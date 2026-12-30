@@ -14,7 +14,7 @@ from django.utils import timezone
 from apps.workspaces import request_memo
 from apps.workspaces.models import Workspace
 
-from .. import canopy_release, clis
+from .. import canopy_release, clis, job_repos
 
 # Owned here (not services.py) so Runner.live_status can use it without a
 # models -> services import cycle (services already imports models). services.py
@@ -552,8 +552,30 @@ class Runner(models.Model):
 
     def offers_project_in(self, project: str, workspace_id) -> bool:
         """THE question for repo work in a workspace: this box holds the repo, its
-        owner opted it in, and assigned it to that workspace or one above it."""
-        return project in self.project_names() and self.project_assigned_to(project, workspace_id)
+        owner opted it in, and assigned it to that workspace or one above it, and it can
+        have its files (`project_repo_refusal`)."""
+        return (project in self.project_names() and self.project_assigned_to(project, workspace_id)
+                and self.project_repo_refusal(project) is None)
+
+    def project_repo(self, project: str) -> str:
+        """The GitHub `owner/name` of `project` on this box, as its owner said
+        (`ProjectOptIn.repos`); "" when nobody has. Never guessed from the name."""
+        if not project:
+            return ""
+        return (self._opt_in().repos or {}).get(project) or (project if job_repos.is_full_name(project) else "")
+
+    def project_repo_refusal(self, project: str) -> str | None:
+        """Why this box cannot have `project`'s files, or None. A laptop works in its own checkout; a
+        cloud box fetches one, so it must be told whose repo it is and be able to read that. One that
+        does not report `project_repo_owner` looks for every name in one fixed organisation."""
+        if self.kind != self.CLOUD or not project:
+            return None
+        if not self.project_repo(project):
+            return (f"nobody has said whose GitHub repo {project} is, so a cloud machine can't fetch it; "
+                    f"the owner of {self.name} says so in Settings → Runners → Opted-in repos")
+        if (self.capabilities or {}).get("project_repo_owner") is not True:
+            return "this machine's runner is too old to fetch a repo by its owner and name"
+        return None
 
     def refresh_pending(self) -> bool:
         """Asked to refresh, and has not bootstrapped since — by an operator, or by
@@ -1171,6 +1193,9 @@ class ProjectOptIn(models.Model):
     # workspaces below each one. A repo absent here belongs to the home workspace
     # of the box holding it (`Runner.project_workspaces`); `[]` is no workspace.
     workspaces = models.JSONField(default=dict, blank=True)
+    # {repo: "owner/name"}: which GitHub repo each one is. A laptop has it checked out; a cloud
+    # box fetches it from here (`Runner.project_repo`), and takes no work in a repo absent here.
+    repos = models.JSONField(default=dict, blank=True, db_default={})
     updated_at = models.DateTimeField(auto_now=True)
 
     class Meta:

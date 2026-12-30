@@ -3,7 +3,7 @@
 An **approval request** asks a person to approve ONE specific action. It is an explicit record
 (`ApprovalRequest`, `apps/approvals/models.py`) with a `kind` from a closed registry; approving
 runs that kind's hard-coded handler, as the approver. No model is involved in approving or
-declining. The one exception is the kind that says so, `agent.run_turns`, which starts agent turns.
+declining. The exceptions are the kinds that say so, `agent.run_turns`, `agent.outbound` and `agent.work_request`, which start agent turns.
 
 Code: `apps/approvals` (framework tier, L2 features), `apps/slack/approvals.py` (the Slack DM and
 its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalPage.tsx`).
@@ -21,12 +21,13 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   the act-as grant's conversation or the request's own provenance, and shown only to a viewer who may
   read that session (`cards.session_url`).
 - **The conversation that asked hears the outcome** (`asker.py`): one canopy message, which starts its next
-  turn, for a yes, a no, a failure, an expiry or a supersession. Never for a withdrawal, in an archived
-  session, or for a kind with `Kind.tells_asker` false (`agent.act_as`, whose asking turn reads the answer). New keys
+  turn, for a yes, a no, a failure, an expiry or a supersession. Never for a yes that itself went there (`agent.outbound`), a withdrawal, in an archived
+  session, or for a kind with `Kind.tells_asker` false: `agent.act_as` says only a yes, in its own turn (`act_as_news.py`). New keys
   for an approved AWS role are told the same way, only when the last ones had already run out.
 - **The authority is the approver's own.** Each kind's `may_approve(user, params, described)` is the
   same rule the real route enforces, and `execute` runs as the approver. The person a request is
-  about never approves it (`Described.about_email`). `services.create` refuses a request nobody could
+  about never approves it (`Described.about_email`), and an agent's login never decides one, whatever it
+  administers (`authority.is_agents_login`). `services.create` refuses a request nobody could
   approve (422).
 - **Hard-coded, not routed to a model.** A kind is Python (`apps/approvals/kinds/*.py`): typed
   params, `describe`, `may_approve`, `execute`, registered with `@register`. The registry is
@@ -54,6 +55,30 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   (`cards.url`); `POST /api/approvals/` refuses to file one; it reaches them whatever their
   approval-card preference (`delivery.deliver`). `Kind.lapsed` closes one whose ask is over (the turn
   ended), as `expired` with its reason, which the page and the asking conversation show, and `Kind.closed` carries a decline, withdrawal or expiry back to its own record.
+- **Work for an agent in another organisation is handed over by the person who asked for it.** `agent.work_request`
+  (`kinds/agent_work_request.py`, personal, `step_up`, filed only by `POST /api/me/work-requests/`,
+  `api_work_requests.py`) starts one turn of that agent as the person's own request, after they read the whole brief
+  and what their yes covers: [dispatch-approval.md](dispatch-approval.md) § Another organisation. A person may let one
+  pair of their agents skip the passkey while they are in the conversation (`live_yes.py`, same section).
+- **A note between two of an agent's chats is passed on by the person both are with.** `agent.own_chat_note`
+  (`kinds/agent_own_chat_note.py`, personal, `own_route`, `step_up`, `browser_only`, waits
+  `own_chat_notes.WAIT_HOURS`) is filed by `leave_note_in_own_chat` alone, for a note that passed every rule between
+  the two chats ([access-sessions-and-people.md](access-sessions-and-people.md) § Notes between an agent's own chats).
+  The page shows the exact stored text, whole and as plain text, as the agent's own words (`evidence`), with links to
+  both chats. `execute` hands back what the request showed: the note is passed on only if its text is the same and every
+  rule still holds, else the request is `failed` with the reason. The yes passes the words on; it starts nothing and
+  approves nothing they ask for. The chat that asked hears the outcome, without the reason a yes was refused, which is
+  about the other chat (`Kind.tells_asker_why`). Chat titles are quoted cleaned (`own_chat_notes.title_of`). When the note is deleted with either chat's words, or by retention, the
+  request loses its text whatever was decided, and closes if it waited (`signals.py::_forget_note`).
+- **A `browser_only` kind is shown to no token.** The API answers one of its person's tokens, an agent's login and
+  a chat's token alike, as if the request did not exist (`api.py::_visible`); it raises no alert, which tokens read and
+  the event log copies; its Slack message, push and email say that something waits, without its words
+  (`delivery.outside`); and the settings log, which tokens and admins read, keeps the ids of its rows and neither its
+  text, the approver's comment nor why it failed (`kept_out.py`). So canopy does not hand its words to an agent before
+  the yes. What an agent can read elsewhere is unchanged.
+- **A key names one kind's request.** Replaying an `idempotency_key` with another kind is a 409 (`services._filed_under`),
+  and `POST /api/approvals/` refuses keys that start with the name of a kind only its own route files
+  (`kinds.key_reserved_for`), since those end in a row id anyone can guess.
 - **Connecting a site is filled in by an agent and signed by an owner.** `workspace.host_site.connect`
   (`kinds/host_site_connect.py`, `step_up`) stands in for registering a host site and linking it to a product. An owner
   of the workspace approves it. The agent reads the values with `discover_site` before it files (a workspace admin's
@@ -86,10 +111,20 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   an agent's admin as such (`apps/approvals/kinds/agent_aws_role.py::AgentAwsRole.may_approve`). Approving makes a grant
   that `aws-credentials` vends under until it ends or is revoked; the rules are
   `apps/agents/api_aws.py`'s module docstring. **A request and its grant belong to the one conversation that
-  asked**, read from its login (`apps/agents/aws_askers.py`), or to the person whose own token asked outside any;
-  the preview names that conversation, links it and says who or what started it. **The keys carry the whole role:
-  no session policy narrows them to the reason**, and the preview says so, and says when the asker already holds the
-  role (`kinds/agent_aws_role.py::already_held`). A request filed with `delivery: sealed` (`aws_sealed.py`)
+  asked**, read from its login (`apps/agents/aws_askers.py`), or to the person whose own token asked outside any,
+  and whoever holds a grant may end it early (`Asker.holds`), never lengthen or change it;
+  the preview names that conversation, links it and says who or what started it. **A request that
+  names its AWS `actions` gets keys that can make only those calls**: `apps/agents/aws_limits.py` stores them as
+  `AgentAwsRoleRequest.limits` and builds the one STS session policy every signer sends (`aws_sealed.sts_request`), first
+  keys and renewed. An action given an ARN is held to it; a name limits the action only; the preview says which. One that
+  names none gets the whole role, and the preview says nothing enforces the reason. Two grants are never added together
+  (`aws_grants.live_grant` says which answers; `grant` picks one). The preview says when the asker already holds the
+  role (`kinds/agent_aws_role.py::already_held`). **What a role can never do is one list beside the roles**,
+  `settings.CANOPY_AWS_ROLE_NEVER`, copied from the roles' own denies: the preview shows it, and a request whose
+  `actions` name something on it is refused before anyone is asked (`aws_grants.refused`; the reason's prose is
+  never matched). So is one AWS would refuse part way: a name AWS does not have, or a stack change whose keys could change
+  nothing in the stack (`aws_limits`). What a call often needs as well is only said, never added (`also_needs`). The limits hold the keys, not a role a
+  CloudFormation stack has of its own: any request that changes a stack says so on its page (`cloudformation_acts`). A request filed with `delivery: sealed` (`aws_sealed.py`)
   may be approved only by someone who also holds the role's sealed key (`may_approve` asks
   `aws_sealed.may_mint`); its card's `client_step` (`Kind.client_step`, `aws.sealed_session`) has
   the page make the session in the approver's browser on the approval's one passkey touch, which
@@ -113,7 +148,8 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   `agent.outbound` (`kinds/agent_outbound.py`, whose `Params` are the one act, exactly) and who asked
   (`asked_by`, who never approves it). Its owner and admins get the card
   (`may_approve` is `Agent.is_admin`); approving starts one turn of the agent as the approver, its
-  prompt rendered from the params, covering that act only. The agent reads a decline with
+  prompt rendered from the params, covering that act only, in the conversation that asked when canopy-web proved which that
+  is ([dispatch-approval.md](dispatch-approval.md) § A yes given after the hand-over, or further down). The agent reads a decline with
   `GET /api/approvals/{id}`; it never asks the person in front of it to carry the question.
 - **What only the approver's browser can supply travels with the approval.** `Kind.attachment`
   checks it before anything runs (a refusal is a 422 and leaves the request waiting) and `execute`
@@ -139,6 +175,6 @@ Once per person per channel (push and Slack first, email only to someone neither
 and expires the undecided. A request in a workspace below another uses the organisation's Slack.
 After any decision every Slack copy is rewritten.
 
-A pending request is also an alert of kind `approval_request` (`alerts_approval.py`), scoped by its
+A pending request, unless its kind is `browser_only`, is also an alert of kind `approval_request` (`alerts_approval.py`), scoped by its
 kind, with the kind's Approve / Decline as server actions (`via: alert`); a person who could not
 approve it has no actions and so does not see it.

@@ -17,8 +17,8 @@ name: CI
 # ~6 min queue) to re-prove what the queue proves anyway. On a PR the two
 # required names are now GATES that pass on the PR-only jobs: `PR fast checks`
 # (version bumps measured against the PR base, which the queue cannot see, then
-# lint, every guard, codegen sync and the PR's changed tests) and `PR frontend
-# checks` (a type check and the tests near the PR's changes). The
+# lint, every guard, codegen sync, the PR's changed tests and those about the code it
+# changed) and `PR frontend checks` (a type check and the tests near the PR's changes). The
 # real suites run in `merge_group`. A failure there ejects the PR AND rebuilds
 # every queue entry behind it, which is why anything a PR alone can fail is
 # caught here first. `Secret scan` still runs on the PR, where it is useful
@@ -27,6 +27,8 @@ name: CI
 # A queue run leaves out what its changes cannot break: each job asks scripts/ci_scope.py first
 # and skips its own steps. The decision is inside the job, not a `needs:` in front of them, so it
 # costs no wait for one more runner and the gate still requires every job.
+#
+# scripts/ci_local.py runs these jobs' steps on a branch before it is pushed, read from this file.
 
 on:
   push:
@@ -269,32 +271,16 @@ jobs:
 
       - name: Check generated frontend types are in sync
         if: github.event_name != 'push'
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
+        run: uv run --extra dev python scripts/gen_api_types.py --check
+
+      # On the merged result too: two changes that each fit may together take a doc over its size
+      # limit. Compared with main as it is now, as scripts/ci_scope.py does, since a whole stack may
+      # land on its last entry's green. A fault main already has holds nothing up.
+      - name: The docs' own checks
+        if: github.event_name != 'push'
         run: |
-          uv run python -c "
-          import django, json
-          django.setup()
-          from apps.api.api import api
-          with open('frontend/openapi.json', 'w') as f:
-              json.dump(api.get_openapi_schema(), f, indent=2)
-          "
-          # Pinned to the same major the frontend declares, so CI and a local
-          # `npm run gen:api:local` cannot disagree about formatting and report
-          # a phantom diff.
-          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
-            --output frontend/src/api/generated.ts --immutable
-          if ! git diff --quiet frontend/src/api/generated.ts; then
-            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
-            echo "You changed a route, a schema, or a route DOCSTRING without regenerating the types."
-            echo "Fix it locally and commit the result:"
-            echo "    cd frontend && npm run gen:api        # backend running on :8000"
-            echo "    # or dump the schema first, then: npm run gen:api:local"
-            echo "--- diff ---"
-            git --no-pager diff frontend/src/api/generated.ts
-            exit 1
-          fi
-          echo "generated.ts is up to date."
+          git fetch --quiet --depth=1 origin main || true
+          uv run python scripts/ci_new_failures.py FETCH_HEAD --only-new-fail -q $(python3 scripts/ci_scope.py --doc-checks)
 
       # A pure function of the migrations, the settings and the pinned dependencies, so it is
       # built once per distinct set of them, on the push to main; a merge_group ref reads main's
@@ -467,6 +453,11 @@ jobs:
     if: github.event_name == 'pull_request'
     runs-on: ubuntu-latest
     timeout-minutes: 15
+    outputs:
+      turn_broker: ${{ steps.changes.outputs.turn_broker }}
+      job_broker: ${{ steps.changes.outputs.job_broker }}
+      windows: ${{ steps.changes.outputs.windows }}
+      windows_installer: ${{ steps.changes.outputs.windows_installer }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -591,68 +582,103 @@ jobs:
           node-version: "24"
 
       - name: Check generated frontend types are in sync
-        env:
-          DJANGO_SETTINGS_MODULE: config.settings.test
-        run: |
-          uv run python -c "
-          import django, json
-          django.setup()
-          from apps.api.api import api
-          with open('frontend/openapi.json', 'w') as f:
-              json.dump(api.get_openapi_schema(), f, indent=2)
-          "
-          npx --yes 'openapi-typescript@^7.13.0' frontend/openapi.json \
-            --output frontend/src/api/generated.ts --immutable
-          if ! git diff --quiet frontend/src/api/generated.ts; then
-            echo "::error file=frontend/src/api/generated.ts::generated.ts is out of date with the OpenAPI schema."
-            echo "Regenerate it locally and commit the result: cd frontend && npm run gen:api"
-            git --no-pager diff frontend/src/api/generated.ts
-            exit 1
-          fi
+        run: uv run --extra dev python scripts/gen_api_types.py --check
 
-      # The source-walking ratchets (seconds each), plus every Django-suite
-      # test file this PR touched. A file deleted by the PR is skipped. The
-      # ratchets listed are the ones that fail a PR on its own; in the queue
-      # each such failure also fails every entry built on top of it.
-      - name: Guard tests
-        id: guards
+      # A test may read a doc: a PR that changes one runs the tests whose code names it, the
+      # runner's included. The suites of the runner and package folders it changed, and the backend
+      # tests closest to the code it changed, within a time limit. And whether it changes what is
+      # tested on a real machine: a root broker, or the runner.
+      - name: What this PR's changes need
+        id: changes
         env:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
-          PYTHONPYCACHEPREFIX: /tmp/pycache
+        run: git diff --name-only --no-renames "$BASE_SHA"...HEAD | python3 scripts/ci_scope.py --pr
+
+      # Every Django-suite test file this PR touched, or that reads a doc it touched. A file
+      # deleted by the PR is skipped.
+      - name: Which test files this PR changed
+        id: changed
+        env:
+          BASE_SHA: ${{ github.event.pull_request.base.sha }}
+          DOC_READERS: ${{ steps.changes.outputs.backend }}
         run: |
           CHANGED=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD \
             | grep -E '^(tests|apps/[^/]+/tests)/(.*/)?test_[^/]*\.py$' || true)
-          # Every guard (a ratchet over the source, docs or a registry) runs here,
-          # so one breaks its own PR instead of ejecting every merge-queue entry
-          # behind it. The guard marker picks them: a new guard needs no edit here.
-          uv run pytest -n auto -q -m "guard and not slow_guard and not needs_migrations"
+          CHANGED=$(printf '%s\n' $CHANGED $DOC_READERS | sort -u)
           # A sweep over the test files would outlast this job's time limit on one machine. The
           # merge queue runs every test on four, and nothing merges without it.
           if [ "$(echo $CHANGED | wc -w)" -gt 60 ]; then
             echo "::notice::$(echo $CHANGED | wc -w) test files changed: the merge queue runs them, not this check."
             CHANGED=
           fi
-          echo "changed=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
+          echo "files=$(echo $CHANGED)" >> "$GITHUB_OUTPUT"
+
+      # Every guard (a ratchet over the source, docs or a registry) runs here,
+      # so one breaks its own PR instead of ejecting every merge-queue entry
+      # behind it. The guard marker picks them: a new guard needs no edit here. HEAD^1 is main as
+      # this PR was merged onto it: a failure main has too is named as main's, but still fails,
+      # because the queue runs every guard and would refuse the PR.
+      - name: Guard tests
+        env:
+          PYTHONPYCACHEPREFIX: /tmp/pycache
+        run: uv run python scripts/ci_new_failures.py HEAD^1 -n auto -q -m "guard and not slow_guard and not needs_migrations"
+
+      # What a doc says must hold: what it cites exists, its links land, it tells no history and
+      # fits its size. On every PR, since a code change can break what a doc cites. Only what this
+      # PR broke or made worse fails.
+      - name: The docs' own checks
+        run: uv run python scripts/ci_new_failures.py HEAD^1 --only-new-fail -q $(python3 scripts/ci_scope.py --doc-checks)
+
+      - name: The runner and package tests that read those docs
+        if: steps.changes.outputs.others != ''
+        env:
+          OTHERS: ${{ steps.changes.outputs.others }}
+        run: |
+          failed=0
+          while read -r suite files; do
+            echo "== $suite: $files"
+            (cd "$suite" && uv run --all-extras --with pytest --with pytest-timeout --with pytest-xdist --with psutil \
+              pytest -q -n auto $files </dev/null) || failed=1
+          done < <(echo "$OTHERS" | tr ';' '\n')
+          exit $failed
+
+      # The whole suite of each folder changed, as the queue runs it: a test of the runner's size or
+      # of how it is shipped fails on a change to a file it never imports by name. canopy_listen's
+      # one extra is speech models for a Mac.
+      - name: The runner and package suites this PR changed
+        if: steps.changes.outputs.suites != ''
+        env:
+          SUITES: ${{ steps.changes.outputs.suites }}
+        run: |
+          failed=0
+          for suite in $SUITES; do
+            echo "== $suite"
+            extras=--all-extras
+            [ "$suite" != packages/canopy_listen ] || extras=
+            (cd "$suite" && uv run $extras --with pytest --with pytest-timeout --with pytest-xdist --with psutil \
+              pytest -q -n auto) || failed=1
+          done
+          exit $failed
 
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
       # then refuses.
       - name: Start PostgreSQL for the changed test files
-        if: steps.guards.outputs.changed != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
         run: >-
           docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 -v /tmp/pgsock:/var/run/postgresql
           --shm-size 1g pgvector/pgvector:pg18
           && timeout 60 bash -c 'until pg_isready -q -h localhost -U postgres; do sleep 1; done'
 
       - name: Build the test database
-        if: steps.guards.outputs.changed != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
         uses: ./.github/actions/postgres-test-db
         with:
           workers: "4"
 
-      - name: The test files this PR changed
-        if: steps.guards.outputs.changed != ''
+      - name: The test files this PR changed, or that read a doc it changed
+        if: steps.changed.outputs.files != ''
         env:
-          CHANGED: ${{ steps.guards.outputs.changed }}
+          CHANGED: ${{ steps.changed.outputs.files }}
           PYTHONPYCACHEPREFIX: /tmp/pycache
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock
@@ -661,6 +687,34 @@ jobs:
           # deselected here (the contract suite needs a live server). Not a failure.
           uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n 4 -q \
             -m "not needs_migrations and not advisory" $CHANGED || [ $? -eq 5 ]
+
+      # The other tests about the code this PR changed (scripts/ci_scope.py, `about`), so that a
+      # test nobody thought of fails here and not in the queue. The guards have run above.
+      - name: The tests about the code this PR changed
+        if: steps.changes.outputs.about != ''
+        env:
+          ABOUT: ${{ steps.changes.outputs.about }}
+          PYTHONPYCACHEPREFIX: /tmp/pycache
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
+          PG_TEST_SOCKET: /tmp/pgsock
+        run: |
+          uv run pytest --ds=config.settings.pgtest --reuse-db --migrations -n 4 -q \
+            -m "not needs_migrations and not nightly and not advisory and not guard and not slow_guard" \
+            $ABOUT || [ $? -eq 5 ]
+
+      # An access rule went live before anyone had tried to get round it, and the review afterwards
+      # found gaps. So a PR that adds or alters one (declared in the script) carries that review in
+      # its text, of the rules as they are now. always(): said beside whatever else failed. The text
+      # is read from GitHub with this token, which any reader of a public repo may do, because a job
+      # run again gets the event of the first run. No step before this one may have
+      # altered the script, and -P: a file beside it is never imported in place of a module it uses.
+      - name: A changed access rule was reviewed before it merges
+        if: always()
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          git diff --exit-code HEAD -- scripts/access_review.py
+          uv run python -P scripts/access_review.py
 
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
@@ -683,11 +737,14 @@ jobs:
           BASE_SHA: ${{ github.event.pull_request.base.sha }}
         run: |
           ALL=$(git diff --name-only --diff-filter=d "$BASE_SHA"...HEAD -- frontend/)
+          # A bundled app's pages, the vault's vectors: `related` cannot follow a file read as text.
+          OUTSIDE=$(git diff --name-only "$BASE_SHA"...HEAD -- $(python3 scripts/ci_scope.py --frontend-reads))
+          if [ -n "$OUTSIDE" ]; then echo "outside=true" >> "$GITHUB_OUTPUT"; fi
           SRC=$(echo "$ALL" | grep -E '^frontend/.*\.(ts|tsx|js|jsx|mts|css)$' \
             | grep -vE '^frontend/(vite|vitest)[^/]*\.config\.' | sed 's#^frontend/##' | tr '\n' ' ' || true)
           if echo "$ALL" | grep -qE '^frontend/(package(-lock)?\.json|tsconfig[^/]*\.json|vite[^/]*\.config\.[a-z]+)$'; then
             echo "mode=all" >> "$GITHUB_OUTPUT"
-          elif [ -n "$ALL" ]; then
+          elif [ -n "$ALL$OUTSIDE" ]; then
             echo "mode=related" >> "$GITHUB_OUTPUT"
           else
             echo "mode=none" >> "$GITHUB_OUTPUT"
@@ -724,11 +781,14 @@ jobs:
       # A convention test reads the whole source tree, not an import, so `related` never
       # picks it, and a break showed up first in the merge queue. Every test file that
       # walks the source runs here (about 25s), found by what it calls: a new one needs no edit.
-      - name: Vitest (every test that walks the source)
+      # So does every one that reads a file outside frontend/, when the PR changes such a file (10s).
+      - name: Vitest (every test that walks the source, or reads what changed outside it)
         if: steps.changed.outputs.mode == 'related'
         working-directory: frontend
+        env:
+          OUTSIDE: ${{ steps.changed.outputs.outside }}
         run: |
-          WALKERS=$(grep -rlE 'readdirSync|globSync|import\.meta\.glob' src --include='*.test.ts' --include='*.test.tsx' | grep -v '\.advisory\.')
+          WALKERS=$(grep -rlE "readdirSync|globSync|import\.meta\.glob${OUTSIDE:+|\.\./(apps|docs)/}" src --include='*.test.ts' --include='*.test.tsx' | grep -v '\.advisory\.')
           npx vitest run $WALKERS
 
       # The slow-runner model (docs/architecture/testing.md § Frontend tests) on the test
@@ -782,9 +842,34 @@ jobs:
         working-directory: frontend
         run: npm run test
 
+  # The runner's root brokers on a real systemd, which every other test stubs. A PR that changes what
+  # they run waits for its own (about a minute); for any other PR the job is skipped, which takes no
+  # machine. Not in the queue: the change was proved on its PR, and both run nightly on main.
+  pr-turn-broker:
+    name: Turn broker
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.turn_broker != 'false'
+    uses: ./.github/workflows/turn-broker-systemd.yml
+
+  pr-job-broker:
+    name: Job broker
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.job_broker != 'false'
+    uses: ./.github/workflows/job-broker-systemd.yml
+
+  # The runner's own suites on real Windows, the same way: about 4 minutes. Its installer too, about 12, only when
+  # the PR changes that. On the PR and not in the queue, where it would hold up every entry behind it.
+  pr-windows:
+    name: Runner on Windows
+    needs: pr-fast-checks
+    if: github.event_name == 'pull_request' && needs.pr-fast-checks.outputs.windows != 'false'
+    uses: ./.github/workflows/runner-windows.yml
+    with:
+      installer: ${{ needs.pr-fast-checks.outputs.windows_installer != 'false' }}
+
   test-backend-gate:
     name: Backend tests
-    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks]
+    needs: [test-backend, test-migrations-and-packages, test-frontend, test-e2e, pr-fast-checks, pr-frontend-checks, pr-turn-broker, pr-job-broker, pr-windows]
     # always(): without it a failed `needs` SKIPS this job, and a skipped
     # required check counts as passing — the gate would wave failures through.
     # Not on push: there the suites do not run, and the commit already carries
@@ -805,12 +890,16 @@ jobs:
           # see the top of this file); everywhere else everything but them runs.
           # A job that was expected must have SUCCEEDED: skipped is not passed.
           on_pr = os.environ["EVENT"] == "pull_request"
-          pr_only = {"pr-fast-checks", "pr-frontend-checks"}
+          pr_only = {"pr-fast-checks", "pr-frontend-checks", "pr-turn-broker", "pr-job-broker", "pr-windows"}
+          # A job on a real machine may be skipped only when the fast checks said this PR does not need it.
+          said = needs["pr-fast-checks"].get("outputs") or {}
+          not_needed = {f"pr-{name}".replace("_", "-") for name in ("turn_broker", "job_broker", "windows")
+                        if said.get(name) == "false"}
           bad = {}
           for job, n in needs.items():
               result = n["result"]
               print(f"{job}: {result}")
-              expected = (job in pr_only) == on_pr
+              expected = (job in pr_only) == on_pr and job not in not_needed
               if result != "success" and (expected or result != "skipped"):
                   bad[job] = result
           if bad:

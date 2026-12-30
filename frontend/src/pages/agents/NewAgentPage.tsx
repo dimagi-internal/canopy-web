@@ -232,7 +232,7 @@ export function NewAgentPage(): JSX.Element {
         <Field label="Google account (optional)"
           hint="The Google login it uses for Drive, Docs and gog, when that is not the mailbox — e.g. beside a canopy-hosted address. Blank: the mailbox, if it is Google.">
           <Input value={googleAccount} onChange={(e) => setGoogleAccount(e.target.value)}
-            placeholder={`${effectiveSlug || 'scout'}@dimagi-ai.com`} aria-label="Google account" />
+            placeholder={`${effectiveSlug || 'scout'}@your-google-domain.org`} aria-label="Google account" />
         </Field>
         <Field label="Who it serves (optional)">
           <Input value={stakeholders} onChange={(e) => setStakeholders(e.target.value)} placeholder="the contributor team" />
@@ -242,7 +242,7 @@ export function NewAgentPage(): JSX.Element {
       {!stored && <Step n={2} title="Where its code lives" done={ready}>
         <div className="grid grid-cols-1 gap-3 sm:grid-cols-[minmax(0,1fr)_minmax(0,1.5fr)]">
           <Field label="Owner" hint="The GitHub account or org it lives under.">
-            <Input value={owner} onChange={(e) => setOwner(e.target.value.trim())} placeholder="dimagi-internal" />
+            <Input value={owner} onChange={(e) => setOwner(e.target.value.trim())} placeholder="your-org" />
           </Field>
           <Field label="Repository name">
             <Input

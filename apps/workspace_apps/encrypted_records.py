@@ -31,8 +31,9 @@ from apps.agents.models import Vault, VaultSecret
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership
 
-from . import access, services
-from .models import LIVE, AppInstallation, AppRecord, AppRecordEvent, AppScheduledEmail
+from . import access, paging, services
+from .app_email import outbox
+from .models import LIVE, AppEmail, AppInstallation, AppRecord, AppRecordEvent
 
 SEALED_KEYS = frozenset({"_sealed", "_uid", "_dk"})
 APPROVED_VERSION = "~approved-version"
@@ -161,18 +162,25 @@ def _lock(inst: AppInstallation) -> tuple[Vault, int]:
     return vault, dk
 
 
-def query(inst: AppInstallation, collection: str, *, where: dict, order: str, limit: int) -> list[dict]:
-    """The stored rows, for the page to open. The server can only pick by id and order by its own times."""
-    if set(where) - {"id"}:
+def read_page(inst: AppInstallation, collection: str, *, where: dict, order: str, limit: int, after: str,
+              count: bool) -> paging.Page:
+    """The stored rows, for the page to open. The server can only pick by id and by its own times, and order by
+    them: matching or ordering on a field is the browser's (`sealedCalls.ts`)."""
+    if set(where) - {"id", *paging.OWN_TIMES}:
         raise ValueError(f"'{collection}' is encrypted: the server cannot match on its fields")
-    if order.lstrip("-") not in ("created_at", "updated_at"):
+    if order.lstrip("-") not in paging.OWN_TIMES:
         raise ValueError(f"'{collection}' is encrypted: order it by created_at or updated_at")
     qs = AppRecord.objects.filter(installation=inst, space=LIVE, collection=collection)
-    if "id" in where:
-        ids = where["id"]
-        qs = qs.filter(pk__in=ids) if isinstance(ids, list) else qs.filter(pk=ids)
-    limit = max(1, min(int(limit or 100), services.MAX_QUERY_LIMIT))
-    return [services._row(r) for r in qs.order_by(order, "-id")[:limit]]
+    for k, v in where.items():
+        if k == "id":
+            qs = qs.filter(pk__in=v) if isinstance(v, list) else qs.filter(pk=v)
+        elif isinstance(v, dict):
+            qs = qs.filter(paging.in_range(k, "time", k, v))
+        else:
+            raise ValueError(f"match {k} on a range: {{\"gte\": …, \"lt\": …}}")
+    name = order.lstrip("-")
+    return paging.page(qs, column=name, order=order, limit=limit, after=after, count=count, row=services._row,
+                       value_of=lambda r: getattr(r, name).isoformat())
 
 
 @transaction.atomic
@@ -218,7 +226,7 @@ def act(inst: AppInstallation, spec: dict, *, action: str, record_id: int | None
 def _scrub_history(inst: AppInstallation) -> None:
     """Empty what the history of these collections kept from before they were encrypted: the values an action wrote
     and the emails it sent, or was still to send. That each thing happened, when, and by whom stays."""
-    AppScheduledEmail.objects.filter(installation=inst, record__collection__in=collections(inst.manifest)).delete()
+    outbox.forget(AppEmail.objects.filter(installation=inst, record__collection__in=collections(inst.manifest)))
     (AppRecordEvent.objects.filter(installation=inst, space=LIVE, collection__in=collections(inst.manifest))
      .filter(~Q(changes={}) | ~Q(effects=[])).update(changes={}, effects=[]))
 

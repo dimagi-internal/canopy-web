@@ -28,6 +28,8 @@ PRESENCE = "asks whether any row exists; reads no words"
 READERS: dict[str, str] = {
     "apps/agents/credentials/secret_requests.py": PLUMBING,
     "apps/agents/move.py": PLUMBING,
+    "apps/brain/audits.py": ("whether a session drawn for a random audit has enough rows and a line a person typed, only over "
+                             "`eligibility.eligible_sources`: two yes-or-no questions, never a word"),
     "apps/brain/lineage.py": ("a learning run's own conversation, for the links its turn reported making (URLs only, "
                               "stored as ids and links, never a word: `lineage.record_reported`)"),
     "apps/brain/happened.py": ("when each message a finding already quotes was written: times only, never a word, for a "
@@ -60,6 +62,12 @@ READERS: dict[str, str] = {
                                              "finished, to keep it open if so; keeps and sends no word"),
     "apps/canopy_sessions/judging.py": ("the sweeps ask whether a finished session's last reply asks anything, "
                                         "to keep it open if so; keeps and sends no word"),
+    "apps/canopy_sessions/own_chat_notes.py": ("an agent leaving a note between two chats of one person: asks whether "
+                                               "anybody else wrote in either, to refuse it if so; reads who, no word"),
+    "apps/canopy_sessions/person_wrote.py": ("a line typed in the terminal withdraws what waits to carry on after a "
+                                             "usage limit: reads who wrote it and when, keeps and sends no word"),
+    "apps/canopy_sessions/still_in_use.py": ("an agent's close or archive asks whether a person typed in the session "
+                                             "lately, to refuse it if so; keeps and sends no word"),
     "apps/canopy_sessions/maintenance.py": PLUMBING,
     "apps/canopy_sessions/placement.py": CHAT,
     "apps/canopy_sessions/private_attachments.py": PLUMBING,

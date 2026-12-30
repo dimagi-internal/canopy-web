@@ -38,6 +38,12 @@ counts are not whole.
 | **returned** | it was marked fixed and happened again. Marked fixed *in the next release*, the running release only counts |
 | **jumped** | it is ignored, and today it happened over 100 times and over 10 times its usual day |
 
+An error seen **once** in a background worker or an installed copy, where nobody waits on a request, is recorded and held
+by its agent but starts no turn of its own (`problem_work.SEEN_ONCE`). A second time does, in the same release or a later
+one, within the five minutes of the timer; so does anything else of the product's that needs a turn, and it rides along.
+Otherwise it is in the agent's next batched turn on its waiting alerts (`apps/harness/alert_work.py`: after 2 hours, at
+most every 12). An error on the website, or from a product that does not say where it happened, starts a turn at once.
+
 Everything else only counts. A report sent twice (`report_id`) counts once. Times are clamped to canopy's clock. Reports
 of one product are counted one at a time (its `ErrorFeed` row is locked), so none is lost and none undoes a decision.
 
@@ -50,13 +56,24 @@ waited for, and the problem is open again.
 fixed longest ago; when none is fixed it is not kept, and the answer to the report (`not_kept`) and the page (`full`) say
 so.
 
+## After a deploy
+
+`GET /api/products/{slug}/problems?since_release=<commit>` answers "what is wrong since this release": every problem that
+happened since it was first heard from, of any status, with `new_since_release` for those it or a later release brought
+(`problems.is_new_since`): an error of the release before that arrives late is not new. A release canopy has not heard from is 409 `release_not_heard`, never an empty list, and
+`since.running` says whether it is what the site runs now. Same readers and same fields as the list without it.
+
 ## Who works on it
 
-`Product.responder`, else the fleet's debugger agent; only an agent of the product's organisation, else nobody, and the
+`Product.responder`, else the agent its organisation named for failures (`harness.RepairAgent`); only an agent of the product's organisation, else nobody, and the
 problem waits on the page and in its managers' alerts. Each problem has one `FailureInvestigation`
 (`normalized_note` `product-problem:<id>`), kept through every return, and that investigation's `turn_failure` alert. The
 agent holds it and nobody is told; it ends it with `resolve_failure_investigation` (naming a `pr` or `fix_commit` means
 fixed in the next release) or `hand_off_failure_investigation`, the one time a person hears.
+
+The prompt also names what that agent already has running on the product's repositories, with the pull requests canopy
+saw it open, so one fault is not fixed twice (`apps/canopy_sessions/work_under_way.py`; a failed turn's prompt has the
+same). Only the agent's own work, and only ids, times and pull request numbers: never a title, a branch or a word.
 
 **Brakes** (`problem_work.blocked`): one turn carries everything waiting, up to 20 problems; turns of a product are 30
 minutes apart, and at most 4 a day; a product that stopped reporting does not wait for tomorrow behind them. The rest is `held` and rides in the next turn. They are separate

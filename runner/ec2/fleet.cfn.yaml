@@ -105,6 +105,20 @@ Parameters:
     Type: String
     AllowedValues: ['']
     Default: ''
+  # runner.cfn.yaml's UserData, which a member boots with, names these three; '' leaves
+  # the first two to what canopy-web says for the fleet, and nothing reads the third.
+  RunnerSharedEnv:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+  RunnerTurnUsers:
+    Type: String
+    AllowedValues: ['', '1']
+    Default: ''
+  RunnerTurnUsersAgents:
+    Type: String
+    AllowedPattern: '^[a-z0-9,-]*$'
+    Default: ''
   RunnerSeedSecret:
     Type: String
     Default: canopy/cloud-runner/runner-seed
@@ -215,13 +229,13 @@ Resources:
       NewInstancesProtectedFromScaleIn: true
       # A member is held where it is until it has bootstrapped (`--fleet-ready`
       # completes this): one warming up is stopped into the pool only once ready,
-      # and one leaving the pool goes in service only once it can take work. An
-      # hour, then AWS continues anyway.
+      # and one leaving the pool goes in service only once it can take work. One not
+      # ready within the hour failed to start: AWS deletes it and starts another.
       LifecycleHookSpecificationList:
         - LifecycleHookName: canopy-ready
           LifecycleTransition: autoscaling:EC2_INSTANCE_LAUNCHING
           HeartbeatTimeout: 3600
-          DefaultResult: CONTINUE
+          DefaultResult: ABANDON
       Tags:
         - { Key: 'canopy:fleet', Value: !Ref FleetName, PropagateAtLaunch: true }
 
@@ -262,6 +276,13 @@ Resources:
             Action: [ autoscaling:DescribeAutoScalingGroups, autoscaling:DescribeAutoScalingInstances,
                       autoscaling:DescribeWarmPool, ec2:DescribeInstances ]
             Resource: '*'
+          # The boot log of a machine that never joined (fleet_replacements.never_joined):
+          # this fleet's own machines only.
+          - Sid: ReadThisFleetsBootLogs
+            Effect: Allow
+            Action: ec2:GetConsoleOutput
+            Resource: !Sub 'arn:${AWS::Partition}:ec2:${AWS::Region}:${AWS::AccountId}:instance/*'
+            Condition: { StringEquals: { 'aws:ResourceTag/canopy:fleet': !Ref FleetName } }
 
 Outputs:
   RoleArn:

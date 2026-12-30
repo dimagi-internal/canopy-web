@@ -10,7 +10,7 @@ from __future__ import annotations
 from django.db import transaction
 from django.db.models import Count, Q
 from django.http import HttpRequest
-from ninja import Router, Status
+from ninja import Query, Router, Status
 from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
@@ -27,7 +27,7 @@ from apps.workspaces.models import Workspace
 
 from . import proposals, services, work
 from .services import recurrence
-from .api_board import act_and_record, apply_task_patch
+from .api_board import act_and_record, apply_task_patch, notes_until
 from .gates import (
     listed_agent_workspaces,
     may_decide_publishing,
@@ -136,8 +136,10 @@ def task_detail(request: HttpRequest, task: AgentTask) -> TaskDetailOut:
 @router.get("/tasks/{key}/", response=TaskDetailOut,
             summary="Get one task by key: its fields, history, relations, subtasks and turn")
 @gate("member")
-def get_task_by_key(request: HttpRequest, key: str) -> TaskDetailOut:
-    return task_detail(request, task_or_404(request, key))
+def get_task_by_key(request: HttpRequest, key: str, notes_to: int | None = Query(None, ge=0)) -> TaskDetailOut:
+    """`notes_to`: only the notes before that character. As a tool, a long card's answer holds the end of
+    its notes and says which `notes_to` reads the part before."""
+    return notes_until(task_detail(request, task_or_404(request, key)), notes_to)
 
 
 @router.patch("/tasks/{key}/", response=AgentTaskOut, summary="Update a task's fields, by key")
@@ -543,7 +545,10 @@ def list_project_updates(request: HttpRequest, workspace: str, handle: str,
 def post_project_update(request: HttpRequest, workspace: str, handle: str, payload: ProjectUpdateIn) -> Status:
     """A person's update is published (unless `draft`). An agent posting under
     its own login always writes a draft — the lead publishes it, choosing the
-    health: the agent proposes, the person decides."""
+    health: the agent proposes, the person decides. The project's lead agent publishes
+    its own draft (`…/updates/{id}/publish`) where the project's `lead_agent_may_publish`
+    is on: post, then publish. `replaces` names your own earlier drafts this one stands in
+    for, which leave the list to publish; 409, with nothing posted, for any other."""
     project = project_ws_or_404(request, workspace, handle)
     require_project_edit(request, project)
     author_agent = project_agent_login(request, project)
@@ -552,9 +557,12 @@ def post_project_update(request: HttpRequest, workspace: str, handle: str, paylo
         run = project.checkin_runs.filter(pk=payload.checkin_run).first()
         if run is None:
             raise HttpError(422, f"check-in run {payload.checkin_run} is not {project.name}'s")
-    update = work.post_update(project, health=payload.health, body=payload.body, draft=payload.draft,
-                              author_user=None if author_agent else request.user, author_agent=author_agent,
-                              checkin_run=run)
+    try:
+        update = work.post_update(project, health=payload.health, body=payload.body, draft=payload.draft,
+                                  author_user=None if author_agent else request.user, author_agent=author_agent,
+                                  checkin_run=run, replaces=payload.replaces)
+    except ValueError as exc:
+        raise HttpError(409, str(exc)) from exc
     return Status(201, ProjectUpdateOut.model_validate(update))
 
 

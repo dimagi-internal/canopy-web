@@ -103,7 +103,7 @@ def _session_or_404(request: HttpRequest, session_id: uuid.UUID, *, write: bool 
     if write and access.is_content_deleted(session):
         raise HttpError(409, access.CONTENT_DELETED_REFUSAL)
     if write and not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     return session
 
 
@@ -301,7 +301,9 @@ def _filtered_sessions(
     if until is not None:
         rows = rows.filter(**{f"{at}__lt": _aware(until)})
     if state == "active":
-        rows = staleness.active(rows, unseen=access.once("unseen_q", staleness.unseen_q))
+        # Asked about one box, a box that went quiet still answers with what was open on it.
+        open_rule = staleness.open_on_box if runner else staleness.active
+        rows = open_rule(rows, unseen=access.once("unseen_q", staleness.unseen_q))
     elif state == "archived":
         rows = rows.filter(Q(status=Session.ARCHIVED) | staleness.unseen_q())
     return rows

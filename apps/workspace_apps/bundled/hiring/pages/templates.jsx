@@ -10,13 +10,13 @@ const TOKENS = [
 
 function fill(text, company) {
   const sample = { name: TOKENS[0][2], 'job.title': TOKENS[1][2], 'settings.company_name': company }
-  return String(text || '').replace(/\{\{\s*([\w.]+)\s*\}\}/g, (m, k) => (k in sample ? sample[k] : m))
+  return String(text || '').replace(/\{\{\s*([\w.]+)\??\s*\}\}/g, (m, k) => (k in sample ? sample[k] : m))
 }
 
 function unknownTokens(...texts) {
   const known = new Set(TOKENS.map(([t]) => t.slice(2, -2)))
   const out = new Set()
-  for (const t of texts) for (const m of String(t || '').matchAll(/\{\{\s*([^}]*?)\s*\}\}/g)) if (!known.has(m[1])) out.add(`{{${m[1]}}}`)
+  for (const t of texts) for (const m of String(t || '').matchAll(/\{\{\s*([^}]*?)\??\s*\}\}/g)) if (!known.has(m[1])) out.add(`{{${m[1]}}}`)
   return [...out]
 }
 
@@ -96,7 +96,7 @@ function Editor({ app, template, onDone }) {
 }
 
 function View({ data, app }) {
-  const templates = Array.isArray(data.templates) ? data.templates : []
+  const templates = useEvery(app, data.templates, 'email_template', {})
   const recruiter = app.roles.includes('recruiter')
   const [editing, setEditing] = useState(null) // null | 'new' | template id
   const [kind, setKind] = useState('')
@@ -139,6 +139,7 @@ function View({ data, app }) {
         The default emails (acknowledgement, rejection, pick-a-time, interview confirmation, offer) are the app's settings.
         Templates here are extra versions recruiters choose from when they write to a candidate.
       </p>
+      <ReadNote lists={[templates]} />
       {error && <p role="alert" className="text-sm text-destructive">{error}</p>}
       <Card title="Email templates">
         <Table

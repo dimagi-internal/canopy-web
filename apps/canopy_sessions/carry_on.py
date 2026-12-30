@@ -13,11 +13,13 @@ so it carries the trigger (whose posture it keeps) and never the `schedule_id`.
 """
 from __future__ import annotations
 
+import dataclasses
+
 from apps.agents import turn_context
 from apps.common import redact
 from apps.harness import initiator as who
+from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
-from apps.harness import triggers
 from apps.harness.models import Turn
 
 from .models import RunnerBinding, Session
@@ -41,6 +43,17 @@ BRIEF = (
 CUT_OFF_BRIEF = (
     "Automatic message from canopy: your last run was cut off part way by a fault, and nobody "
     "asked for it to stop. Carry on with it and finish it.\n\n" + CHECK_FIRST)
+#: For a run its Claude usage limit stopped, in the session it was already in.
+#: `origin_ref` mark of a turn that carries on from one the usage limit cut: capped again, it is its person's move.
+AFTER_CAP = "after_cap"
+CAPPED_BRIEF = (
+    "Automatic message from canopy: your last run stopped part way because this computer had reached "
+    "its Claude usage limit, and nobody asked for it to stop. The limit has passed. Carry on with the "
+    "work and finish it.\n\n" + CHECK_FIRST)
+#: What a session moved with a cut run is told when somebody wrote before that run could go on.
+WITHDRAWN_BRIEF = (
+    "Your last run was cut off by a Claude usage limit, and a person has written here since: their message, not that "
+    "run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it got, and wait.")
 #: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
 #: the agent takes the move for a no.
 NOT_A_REFUSAL = (
@@ -110,7 +123,7 @@ def under_way(turn: Turn | None) -> list[str]:
         else:
             ends[p.get("tool_use_id")] = bool(p.get("is_error")) and REFUSED in str(p.get("content"))
     out, named = [], set()
-    for a in RunnerBinding.objects.filter(session_id=turn.canopy_session_id or turn.chat_session_id).values_list(
+    for a in RunnerBinding.objects.filter(session_id=turn.home_session_id).values_list(
             "subagents", flat=True).first() or []:
         if isinstance(a, dict) and a.get("state") == "running":
             named.add(a.get("tool_use_id"))
@@ -148,22 +161,49 @@ def request_of(turn: Turn | None) -> str:
     return ""
 
 
+def still_theirs(session, turn) -> bool:
+    """May work go on in the name of the person who asked for `turn`: they still have an account and, in a chat, may
+    write there. A turn canopy itself sent names whoever answers for it, who need not be in the chat."""
+    from . import access  # noqa: PLC0415 — access reaches the services stack
+
+    person = turn.initiator_user
+    if person is None:
+        return True
+    return person.is_active and (turn.initiator_kind != who.USER or turn.chat_session_id != session.pk
+                                 or access.can_write(person, session))
+
+
+def went_on_before(turn: Turn | None) -> bool:
+    """Was `turn`, or a run it carries on from, already a second start of work that was cut off (after the usage limit,
+    or after a fault)? One cut request is carried on once, on whatever machine."""
+    seen = set()
+    while turn is not None and turn.pk not in seen:
+        seen.add(turn.pk)
+        ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+        if ref.get(AFTER_CAP) or ref.get("fault_retry") == "resumed":   # `faults.RETRIED`, which imports this module
+            return True
+        before = ref.get(harness_services.CONTINUES)
+        turn = Turn.objects.filter(pk=before).first() if before else None
+    return False
+
+
 def as_run(turn: Turn) -> tuple[dict, dict]:
     """(`origin_ref` keys, `enqueue_turn` arguments) that make a new turn work for
-    whoever `turn` worked for."""
+    whoever `turn` worked for, held to all it was held to (`repeat.again`). Its words are canopy's."""
+    initiator, held = repeat.again(turn, canopys_words=True)
     was = turn.origin_ref or {}
     ref = {k: was[k] for k in ("agent_task", "on_behalf_of", "trigger_id", "trigger_name",
                                "trigger_kind") if was.get(k)}
+    ref.update(held)
     if was.get("schedule_id") and not ref.get("trigger_id"):
         ref.update(trigger_id=was["schedule_id"], trigger_name=was.get("schedule_name", ""),
                    trigger_kind=triggers.CRON)
+    if was.get("acts_as"):
+        ref["acts_as"] = was["acts_as"]   # started in a lower role: it goes on in it
     return ref, {
         "continues": turn, "enqueued_by": turn.enqueued_by,
         "capability": turn_context.requested_of(turn),
-        "initiator": who.Initiator(
-            turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
-            turn.initiator_assurance, user=turn.initiator_user, contact=turn.initiator_contact,
-            agent_slug=turn.initiator_agent),
+        "initiator": dataclasses.replace(initiator, via=initiator.via or "transfer"),
     }
 
 
@@ -174,10 +214,12 @@ def where_it_is(session: Session, *, source: str, turn: Turn, question: str | No
                  prompt=brief(source=source, turn=turn, question=question, moved=False))
 
 
-def after_cut_off(session: Session, turn: Turn, *, ref: dict) -> Turn:
-    """Have a session whose `turn` was cut off with nobody asking carry on where it is, once
-    per cut-off turn. `ref` is added to the new turn's `origin_ref`."""
-    return _here(session, turn=turn, key=turn.pk.hex, prompt=_with_request(CUT_OFF_BRIEF, turn), extra=ref)
+def after_cut_off(session: Session, turn: Turn, *, ref: dict, capped: bool = False) -> Turn:
+    """Have a session whose `turn` was cut off with nobody asking (`capped`: by its runner's usage
+    limit) carry on where it is, once per cut-off turn. `ref` is added to the new turn's `origin_ref`."""
+    return _here(session, turn=turn, key=turn.pk.hex,
+                 prompt=_with_request(CAPPED_BRIEF if capped else CUT_OFF_BRIEF, turn),
+                 extra={**ref, **({AFTER_CAP: True} if capped else {})})
 
 
 def _here(session: Session, *, turn: Turn, key: str, prompt: str, extra: dict | None = None) -> Turn:

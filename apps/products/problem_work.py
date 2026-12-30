@@ -9,6 +9,11 @@ What makes work, once each:
   silence   the product, or a part of it, stopped reporting.
 Everything else only counts.
 
+SEEN ONCE. An error that happened a single time in work nobody is waiting on (`SEEN_ONCE`: a background worker or an
+installed copy, never the website) starts no turn of its own. It is on canopy like any other, held by its agent. The
+second time starts a turn, whatever the release. So does anything else of the product's that needs one, and it rides
+along. Seen only once, it is in the agent's next turn on its waiting alerts (`apps/harness/alert_work.py`).
+
 WHO. A problem that makes work gets a `FailureInvestigation` (one per problem, kept through every return) and that
 investigation's alert, held by the product's agent: on canopy, and nobody is told. One turn is started for everything a
 report brought. The agent ends each investigation as it ends any other: resolved (fixed) or handed to a person, which is
@@ -58,12 +63,15 @@ HELD_FIXED = dt.timedelta(days=30)
 Inv = FailureInvestigation
 #: An investigation nobody is looking at: it waits for a turn.
 WAITING = (Inv.HELD, Inv.DEBUGGER_FAILED)
+#: Of those, one that does not start a turn by itself (the module docstring).
+SEEN_ONCE = Q(product_problem__kind=ProductProblem.ERROR, product_problem__count=1,
+              product_problem__source__in=(wire.WORKER, wire.INSTALLED), triggers=0, resolved_at=None)
 
 
 def responder(product: Product) -> Agent | None:
-    """The agent responsible for the product's problems: the one its managers chose, else the fleet's debugger agent.
+    """The agent responsible for the product's problems: the one its managers chose, else the one its organisation named for failures.
     Only an agent of the product's organisation: its problems name its code."""
-    agent = product.responder or auto_debug.debugger_agent()
+    agent = product.responder or auto_debug.debugger_for(product.workspace_id)
     return agent if agent is not None and in_organisation(product.workspace_id, agent) else None
 
 
@@ -193,12 +201,15 @@ def blocked(product: Product, now: dt.datetime, *, urgent: bool = False) -> str:
 
 
 def _waiting(product: Product) -> list[Inv]:
-    """The investigations a turn could carry, silence first and then the longest waiting, locked."""
-    silence_first = Case(When(product_problem__kind=ProductProblem.SILENCE, then=Value(0)), default=Value(1))
-    return list(Inv.objects.select_for_update(of=("self",))
-                .filter(product_problem__product=product, product_problem__status=ProductProblem.OPEN,
-                        status__in=WAITING)
-                .select_related("product_problem__product")
+    """The investigations a turn could carry, silence first and then the longest waiting, locked. None while nothing
+    but `SEEN_ONCE` waits."""
+    silence_first = Case(When(product_problem__kind=ProductProblem.SILENCE, then=Value(0)),
+                         When(SEEN_ONCE, then=Value(2)), default=Value(1))
+    waiting = Inv.objects.filter(product_problem__product=product, product_problem__status=ProductProblem.OPEN,
+                                 status__in=WAITING)
+    if not waiting.exclude(SEEN_ONCE).exists():
+        return []
+    return list(waiting.select_for_update(of=("self",)).select_related("product_problem__product")
                 .order_by(silence_first, "product_problem__first_seen_at")[:MOST_IN_A_TURN])
 
 

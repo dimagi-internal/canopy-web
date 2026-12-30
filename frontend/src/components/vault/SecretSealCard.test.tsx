@@ -36,6 +36,15 @@ afterEach(() => {
 const PEM = '-----BEGIN TEST VALUE-----\nMIIE\n-----END TEST VALUE-----'
 
 describe('SecretSealCard', () => {
+  it('shows what the value is for and what else it opens, before anything is pasted', async () => {
+    vault.getSecretRequest.mockResolvedValue(partial({
+      status: 'open', reason: 'the weekly report', used_for: 'read one weekly count', also_opens: 'every project, with writes',
+    }))
+    render(<SecretSealCard slug="bailey" name="REPORT_TOKEN" requestId="r1" />)
+    expect((await screen.findByTestId('secret-seal-used-for')).textContent).toBe('Used for: read one weekly count')
+    expect(screen.getByTestId('secret-seal-also-opens').textContent).toBe('It also opens: every project, with writes')
+  })
+
   it('loads a file into the field, keeping its line breaks, and seals nothing until asked', async () => {
     render(<SecretSealCard slug="bailey" name="BAILEY_GH_APP_KEY" />)
     fireEvent.change(screen.getByTestId('secret-seal-upload'), { target: { files: [new File([`${PEM}\n`], 'app.pem')] } })

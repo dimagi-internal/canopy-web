@@ -25,6 +25,7 @@ from django.utils import timezone
 
 from apps.agents import turn_context
 from apps.agents import published_profiles as profiles_mod
+from apps.agents.models import Agent
 from apps.api.errors import TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError
 from apps.canopy_sessions import access, control, lifecycle, send_paths, services
 from apps.canopy_sessions.models import REVIEW_METADATA_KEY, SessionReviewAsk
@@ -89,34 +90,53 @@ def _ask_of(agent, user, session):
     return SessionReviewAsk.objects.filter(session=session, agent=agent, user=user).first()
 
 
-def state(user, session) -> dict | None:
+def _live_ask(user, session):
+    rows = SessionReviewAsk.objects.filter(session=session, user=user).select_related("agent").order_by("-expires_at")
+    return next((a for a in rows if _is_live(a)), None)
+
+
+def _choose(user, session, slug: str):
+    """The coach to show (`slug`'s, else the one already asked, else the first who can be asked, else the first)
+    and the others who can be asked. Only coaches of the SESSION's workspace: one organisation's session is never
+    offered to another's coach. One already asked stays shown, so it can be withdrawn whoever coaches now."""
+    coaches = session_reviewers.coaches_covering({session.workspace_id})
+    asked = _live_ask(user, session)
+    can = [a for a in coaches if not _reason(a, user, session)]
+    if slug:
+        agent = next((a for a in coaches if a.slug == slug), None)
+    else:
+        agent = asked.agent if asked is not None else next(iter(can or coaches), None)
+    return agent, [a for a in can if agent is not None and a.pk != agent.pk]
+
+
+def state(user, session, agent_slug: str = "") -> dict | None:
     """What this person may do about reviewing `session`, or None when nothing is on offer:
-    it is not their own session, or there is no coach they could reach."""
+    it is not their own session, or its workspace has no coach (`agent_slug`: not that one)."""
     if not access.is_own_session(user, session) or session.contact_id is not None:
         return None
-    offer = session_reviewers.coach_offer(user, wsvc.user_workspace_slugs(user))
-    if offer is None:
+    agent, others = _choose(user, session, agent_slug)
+    if agent is None:
         return None
-    agent = session_reviewers.coaching_agent()
     ask = _ask_of(agent, user, session)
     reason = _reason(agent, user, session)
     return {"agent": agent.slug, "name": _name(agent), "available": not reason, "reason": reason,
             "note": "" if reason else _note(session),
+            "others": [{"agent": a.slug, "name": _name(a)} for a in others],
             "ask": ({"expires_at": ask.expires_at, "conversation": ask.review_session_id,
                      "workspace": agent.workspace_id}
                     if _is_live(ask) else None)}
 
 
-def ask(request, person: Person, session) -> SessionReviewAsk:
+def ask(request, person: Person, session, agent_slug: str = "") -> SessionReviewAsk:
     """Open or renew the ask and start the coach's turn. A turn still in flight in its
     conversation stands: pressing twice starts one. Refused (422) with `_reason`'s words."""
     user = request.user
-    current = state(user, session)
+    current = state(user, session, agent_slug)
     if current is None:
         raise ProblemError(404, "There is no coach you can ask to review this session", type_=TYPE_NOT_FOUND)
     if not current["available"]:
         raise ProblemError(422, current["reason"], type_=TYPE_VALIDATION)
-    agent = session_reviewers.coaching_agent()
+    agent = Agent.objects.select_related("workspace", "user").get(slug=current["agent"])
     with transaction.atomic():
         row = _ask_of(agent, user, session)
         was_live = _is_live(row)

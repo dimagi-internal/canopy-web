@@ -204,6 +204,8 @@ class HandoffDueOut(Schema):
     #: Close the task: the target restored the work, or the snapshot is held here.
     close: bool = False
     close_error: str = ""
+    #: With `check`: the session is closed, so say whether it holds work that is nowhere else.
+    closed: bool = False
     #: Say whether the session could be packed whole now, while its run goes on
     #: (`/pack-checks`): nothing is moved, and `id` names no transfer.
     check: bool = False
@@ -249,6 +251,10 @@ class PackCheckIn(Schema):
     ok: bool
     #: Why it could not, without naming its files.
     why: str = Field(default="", max_length=300)
+    #: For a `closed` check: does the session hold work that is nowhere else? Null when it could not tell.
+    work: bool | None = None
+    #: And its agent's held folder: `mine` (what this session put there) and `others`, by name.
+    held: dict[str, list[str]] = {}
 
 
 class PackCheckOut(Schema):

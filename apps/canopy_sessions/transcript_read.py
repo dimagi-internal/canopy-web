@@ -4,6 +4,7 @@ session is running, and asking a runner for a backfill.
 """
 from __future__ import annotations
 
+import bisect
 import copy as _copy
 import datetime as _dt
 import json
@@ -15,7 +16,7 @@ from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
 from django.db.models import BooleanField, ExpressionWrapper, F, OuterRef, Q, Subquery
 from django.db.models.fields.json import KT
-from django.db.models.functions import Coalesce
+from django.db.models.functions import MD5, Coalesce
 from django.utils import timezone
 
 from apps.agents.credentials import secret_requests
@@ -112,7 +113,7 @@ def program_prompts(session: Session) -> set[str]:
     not all of it was typed by a person: a scheduled turn (`/hal:turn`), an
     email turn, an MCP/API caller or a transfer preamble lands there too. The
     turns that drove the session say which: a chat send (`authorship.
-    is_chat_send`) is a person, unless canopy sent it (`authorship.is_canopys`);
+    is_chat_send`) is a person, unless nobody typed it (`authorship.is_automatic`);
     every other turn on the session — a chat-bound
     one, or an agent turn the runner opened this session for (same agent and
     `session_key`, the `with_driving_turn` rule) — is a program, and its prompt
@@ -130,10 +131,10 @@ def program_prompts(session: Session) -> set[str]:
     )
     out = set()
     for t in turns:
-        if not t.prompt or (authorship.is_chat_send(t) and not authorship.is_canopys(t)):
+        if not t.prompt or (authorship.is_chat_send(t) and not authorship.is_automatic(t)):
             continue
         out.add(_normalized_prompt(t.prompt))
-        if authorship.is_canopys(t):
+        if authorship.is_automatic(t):
             # A laptop types it without its line breaks (`transcript_ingest._squash`).
             out.add(transcript_ingest._squash(_normalized_prompt(t.prompt)))
         # A move that planned to resume carries the prompt for a box that could not
@@ -198,6 +199,20 @@ def typed_by_flags(flags: dict) -> bool:
     )
 
 
+def is_loaded_text(message, injected: InjectedPrompts) -> bool:
+    """Is this USER row text Claude Code loaded for the model rather than a message to it: a
+    compaction summary, or a skill's or slash command's body? Narrower than "nobody typed it": a
+    scheduled prompt or another session's message is one too (`prompt_source` "system"), and says
+    what the agent was asked."""
+    if message.role != Message.USER or getattr(message, "author", None):
+        return False
+    flags = record_flags(message)
+    if flags is None:
+        return injected.loaded(message)
+    return bool(flags.get("compact_summary") or flags.get("source_tool_use_id")
+                or (flags.get("meta") and flags.get("prompt_source") not in _PROGRAM_PROMPT_SOURCES))
+
+
 class InjectedPrompts:
     """For rows WITHOUT captured provenance: what the session's own stored rows
     prove was injected rather than typed. Structural, from the server's copy of
@@ -243,6 +258,13 @@ class InjectedPrompts:
         # a "(Re-invocation of /x …)" note, then the body.
         self.expansion_records |= {i // BLOCK_STRIDE + 2 for i in skill_parents}
         self._loaded = True
+
+    def loaded(self, message) -> bool:
+        """A skill's or command's body by its place, or a compaction summary by its shape."""
+        self._load()
+        return (message.turn_index // BLOCK_STRIDE in self.expansion_records
+                or transcript_ingest._squash(_COMPACTION_SHAPE)
+                in transcript_ingest._squash(message.plaintext or "")[:_SHAPE_WINDOW].lower())
 
     def injected(self, message) -> bool:
         self._load()
@@ -293,7 +315,8 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
        tool call carried, a skill/command body, and — last resort — the text
        shapes of a compaction summary, peer message or auto-continue.
 
-    Either way a row attributed to a person (`author`) is theirs, and one whose
+    Either way a row attributed to a person (`author`) is theirs, one attributed to an agent's
+    session (`authorship.automatic_name`) is nobody's typing, and one whose
     text is a program's prompt (a scheduled/email turn, an API caller) is not.
     """
     if getattr(message, "role", None) != Message.USER:
@@ -307,8 +330,9 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
             return False
     elif injected is not None and injected.injected(message):
         return False
-    if getattr(message, "author", None):
-        return True
+    author = getattr(message, "author", None)
+    if author:
+        return not authorship.automatic_name(author)
     said = _normalized_prompt(text)
     return said not in program and transcript_ingest._squash(said) not in program
 
@@ -733,13 +757,17 @@ def view_messages(session: Session, view: str) -> list:
 @dataclass(frozen=True)
 class ReadResult:
     """One page of a session in a view. `next_after` is the turn_index to pass
-    back as `after` when `truncated`; None when the view is read to its end."""
+    back as `after` when `truncated`; None when the view is read to its end.
+    `through` is the last row the page got past, shown or skipped (None: no row).
+    `repeats` is how many second copies it skipped (`read`'s `skip_repeats`)."""
 
     view: str
     messages: list
     truncated: bool
     chars: int
     next_after: int | None
+    through: int | None = None
+    repeats: int = 0
 
 
 def _author(author) -> dict | None:
@@ -748,6 +776,8 @@ def _author(author) -> dict | None:
     for key in ("user_id", "contact_id"):
         if author.get(key) is not None:
             return {key: author[key], "name": author.get("name") or ""}
+    if authorship.automatic_name(author):     # an agent's session wrote it (`authorship.author_of`)
+        return {k: author[k] for k in ("name", "agent") if author.get(k)}
     return None
 
 
@@ -775,8 +805,43 @@ def _row(session, m, view: str, names: dict) -> dict:
     return row
 
 
+def repeated_rows(session: Session) -> set[int]:
+    """The `turn_index` of each row that is a second copy of an earlier one, however it got
+    there: a file stored again further up the session, a new file that opens with the old
+    one's history, or a file that repeats its own records.
+
+    A tool call's id is unique, so one seen again marks a copy and how far it sits from
+    each earlier one. A row is a copy only when the row one of those distances back is
+    identical (role, words, tool call), so the same words said twice are never one. Every
+    earlier one counts, not only the first: two files that share a history and take turns
+    each end their own way, and such an ending is found only in that file's own last copy."""
+    held: dict[str, list[int]] = {}         # tool call id -> the rows that hold it
+    marks: list[tuple[int, str]] = []       # (row, its call), for each call seen before
+    for index, call in (session.messages.filter(role=Message.TOOL_USE).order_by("turn_index")
+                        .values_list("turn_index", "content__id")):
+        if not call:
+            continue
+        if call in held:
+            marks.append((index, call))
+        held.setdefault(call, []).append(index)
+    if not marks:
+        return set()
+    rows = {index: key for index, *key in session.messages.order_by().values_list(
+        "turn_index", "role", MD5("plaintext"), "content__id", "content__tool_use_id")}
+    at = [index for index, _ in marks]
+    out = set()
+    for index, key in rows.items():
+        i = bisect.bisect_left(at, index)
+        # The copy's marks on either side of the row: its first and last rows have one.
+        if any(rows.get(index - (mark - earlier)) == key for mark, call in marks[max(i - 1, 0):i + 1]
+               for earlier in held[call][:bisect.bisect_left(held[call], mark)]):
+            out.add(index)
+    return out
+
+
 def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int | None = None,
-         max_chars: int | None = None, limit: int | None = None, shape=None, measure=None) -> ReadResult:
+         max_chars: int | None = None, limit: int | None = None, shape=None, measure=None,
+         skip_repeats: bool = False) -> ReadResult:
     """THE read of a session's words, in a named view (`VIEWS`), oldest first.
 
     Each row is `{index, role, text, author, tool?}`: `author` is
@@ -785,21 +850,27 @@ def read(session: Session, *, view: str = FULL, scrub: bool = False, after: int 
     Pages by `after` (an exclusive turn_index) and `max_chars` / `limit`, never
     splitting a row: the first row of a page always comes, however long. `shape(row, message)`, when given, reshapes
     each row (e.g. clips it) before it is counted against `max_chars`; `measure(row)` says what a row counts for
-    (default: the length of its text)."""
+    (default: the length of its text). `skip_repeats` leaves out second copies (`repeated_rows`)."""
     out, chars, names = [], 0, {}
-    last = None
+    last = through = None
+    skipped = 0
+    repeats = repeated_rows(session) if skip_repeats else ()
     for m in view_rows(session, view, after=after):
+        if m.turn_index in repeats:
+            through = m.turn_index
+            skipped += 1
+            continue
         row = _row(session, scrubbed(m) if scrub else m, view, names)
         if shape is not None:
             row = shape(row, m)
         size = measure(row) if measure is not None else len(row["text"])
         if out and ((max_chars is not None and chars + size > max_chars)
                     or (limit is not None and len(out) >= limit)):
-            return ReadResult(view, out, True, chars, last)
+            return ReadResult(view, out, True, chars, last, last, skipped)
         out.append(row)
         chars += size
-        last = m.turn_index
-    return ReadResult(view, out, False, chars, None)
+        last = through = m.turn_index
+    return ReadResult(view, out, False, chars, None, through, skipped)
 
 
 # FALLBACK signal only: a binding whose runner cannot say what its engine is doing

@@ -15,6 +15,7 @@ The signals (`SIGNALS`), counted in one query for every session that needs a ver
 - `failed_turns`: turns of its rows that ended failed, lost or cancelled;
 - `rows`: how many rows are new; `typed`: how many a person typed (none: an agent-run session);
 - `people`: the people in it (`SourceParticipant`).
+A row stored again (`transcript_read.repeated_rows`) counts once, as `brain_read` serves it once.
 Tool rows are counted only when the learner's view serves them (`full`); a narrowed view is scored on the rows it
 serves. A judge (`opening`) is not triaged: it reads a few opening lines of each, newest first.
 
@@ -31,13 +32,13 @@ from dataclasses import dataclass
 from django.db.models import Count, IntegerField, Q, Value
 
 from apps.canopy_sessions import transcript_read
-from apps.canopy_sessions.models import Message
+from apps.canopy_sessions.models import Message, Session
 from apps.harness.models import Turn
 
 from .models import BrainTriage, SourceParticipant
 
 #: Bump when what a signal counts or how the score is made changes: older verdicts are then not used.
-VERSION = 1
+VERSION = 2
 #: How many due sessions (newest active first) one ask triages; past them the rest follow newest first.
 MAX = 200
 #: Each signal's weight and the count past which it adds nothing more.
@@ -154,9 +155,34 @@ def judge(due, view: str) -> list[Verdict]:
     return sorted(out.values(), key=lambda v: (-v.score, want[v.source][0]))
 
 
+#: How many copies one count names: a statement takes at most 65,535 parameters.
+COPIES_PER_COUNT = 10_000
+
+
+def _holding_copies(session_ids) -> list:
+    """The sessions among `session_ids` that hold a tool call twice: the only ones worth looking for copies in."""
+    return list(Message.objects.filter(session_id__in=session_ids, role=Message.TOOL_USE).exclude(content__id=None)
+                .order_by().values("session_id", "content__id").annotate(n=Count("pk")).filter(n__gt=1)
+                .values_list("session_id", flat=True).distinct())
+
+
+def _less_copies(row: dict, session, after: int, counts: dict) -> dict:
+    """`row`, a session's `counts` of its rows past `after`, without the rows that are copies. Failed turns stay as
+    they are: they are counted once each, however many rows name them."""
+    copies = sorted(i for i in transcript_read.repeated_rows(session) if i > after)
+    counts = {k: c for k, c in counts.items() if k != "n_failed_turns"}
+    row = dict(row)
+    for at in range(0, len(copies), COPIES_PER_COUNT):
+        extra = Message.objects.filter(session=session,
+                                       turn_index__in=copies[at:at + COPIES_PER_COUNT]).aggregate(**counts)
+        for k in counts:
+            row[k] = (row.get(k) or 0) - (extra[k] or 0)
+    return row
+
+
 def _judge(view: str, missing: dict) -> dict[int, Verdict]:
-    """Count the signals of every session in `missing` ({source: (session, after, upto)}) in one query, and the people
-    in them in one more."""
+    """Count the signals of every session in `missing` ({source: (session, after, upto)}) in one query, the people
+    in them in one more, and finds which hold copies in a third; only those cost more (`_less_copies`)."""
     by_session = {session_id: (pk, after) for pk, (session_id, after, _u) in missing.items()}
     span = Q()
     for session_id, (_pk, after) in by_session.items():
@@ -168,6 +194,8 @@ def _judge(view: str, missing: dict) -> dict[int, Verdict]:
     counts["n_failed_turns"] = Count("turn", distinct=True,
                                      filter=filters["rows"] & Q(turn__status__in=_FAILED_TURNS))
     got = {r["session_id"]: r for r in Message.objects.filter(span).order_by().values("session_id").annotate(**counts)}
+    for session in Session.objects.filter(pk__in=_holding_copies(list(got))):
+        got[session.pk] = _less_copies(got[session.pk], session, by_session[session.pk][1], counts)
     people = dict(SourceParticipant.objects.filter(source_id__in=list(missing)).order_by().values("source_id")
                   .annotate(n=Count("pk")).values_list("source_id", "n"))
     out = {}

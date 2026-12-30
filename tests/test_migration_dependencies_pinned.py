@@ -9,9 +9,12 @@ InconsistentMigrationHistory. A dependency therefore names a migration.
 import ast
 from pathlib import Path
 
+import pytest
+
 ROOT = Path(__file__).resolve().parent.parent
 
 
+@pytest.mark.guard
 def test_no_migration_depends_on_latest():
     offenders = []
     for path in sorted(ROOT.glob("apps/*/migrations/[0-9]*.py")):

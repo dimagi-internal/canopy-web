@@ -28,6 +28,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
 from . import schedule_services as ss
+from . import trigger_modes
 from .schemas import (
     OwnershipFields,
     ScheduledFireOut,
@@ -37,6 +38,7 @@ from .schemas import (
     SchedulePreviewIn,
     SchedulePreviewOut,
     ScheduleWeekOut,
+    TriggerChoicesOut,
     TriggerIn,
     TriggerOut,
     TriggerPatch,
@@ -91,6 +93,15 @@ def _duplicate_name(name: str) -> ProblemError:
     )
 
 
+def _changes(payload: SchedulePatch) -> dict:
+    """The fields a PATCH changes. A null is dropped: the validators let one past, and only
+    `paused_until`, where it ends the pause, is a nullable column a PATCH may clear."""
+    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    if "paused_until" in payload.model_fields_set:
+        fields["paused_until"] = payload.paused_until
+    return fields
+
+
 def _visible_workspace_ids(request: HttpRequest) -> set[str]:
     """The workspaces whose agents this caller may see — pinned to one (tenant
     URL) or spanning every membership (flat/personal) — the same set
@@ -141,7 +152,8 @@ def list_schedules(request: HttpRequest, slug: str, limit: int = 100) -> Page[Sc
 def create_schedule(request: HttpRequest, slug: str, payload: ScheduleIn) -> Status:
     """422 unless: `cron` is a valid cron expression and `timezone` an IANA zone;
     exactly one of `cron` and `run_once_at`; a non-blank `name`; and a `prompt`,
-    or a `job` with its `job_repo`."""
+    or a `job` with its `job_repo` (`owner/name`, or a bare name for a repo of the agent's
+    own GitHub organisation)."""
     try:
         schedule = ss.create_schedule(request.user, slug, payload.dict(), workspace_slug=_pin(request))
     except ss.ScheduleNotFound as exc:
@@ -187,13 +199,9 @@ def preview_cron(
 def update_schedule(
     request: HttpRequest, slug: str, schedule_id: int, payload: SchedulePatch
 ) -> ScheduleOut:
-    """The create's rules apply to the fields sent (422)."""
-    # exclude_none as well as exclude_unset: SchedulePatch's validators are
-    # `validate_cron(v) if v is not None else v`, so an explicit {"cron": null}
-    # slips past validation AND counts as "set" — setattr'ing None onto a
-    # non-nullable column would 500 where a 422 belongs. No AgentSchedule field
-    # is nullable via PATCH, so dropping None is always the right reading.
-    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    """The create's rules apply to the fields sent (422). `paused_until` pauses a
+    repeating schedule until a date, when it resumes by itself; null ends the pause."""
+    fields = _changes(payload)
     try:
         schedule = ss.update_schedule(request.user, slug, schedule_id, fields, workspace_slug=_pin(request))
     except ss.ScheduleNotFound as exc:
@@ -255,24 +263,40 @@ def run_schedule_now(request: HttpRequest, slug: str, schedule_id: int,
 
 
 @router.get("/{slug}/triggers/", response=Page[TriggerOut],
-            summary="List an agent's triggers (schedules and inbound mail)")
+            summary="List an agent's triggers (schedules and mail)")
 @gate("member")
 def list_triggers(request: HttpRequest, slug: str, limit: int = 100) -> Page[TriggerOut]:
-    """Every trigger of the agent: `cron` (a schedule) and `inbound_mail` (mail from
-    a bound sender). `stopped` says why one may not fire — its creator lost the
+    """Every trigger of the agent: `cron` (a schedule), `inbound_mail` (mail from
+    a bound sender) and `mailbox` (anybody's mail to one of its addresses). `stopped` says why one may not fire — its creator lost the
     right to it — and an alert stays open on the agent until that is fixed."""
     try:
         rows = ss.list_schedules(request.user, slug, workspace_slug=_pin(request), kind=None)
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
+    modes = trigger_modes.Modes(rows[0].agent) if rows else None
     return paginate(rows, offset=0, limit=clamp_limit(limit),
-                    map=lambda t: TriggerOut(**ss.serialize_trigger(t)))
+                    map=lambda t: TriggerOut(**ss.serialize_trigger(t, modes=modes)))
+
+
+@router.get("/{slug}/triggers/choices", response=TriggerChoicesOut,
+            summary="The addresses and schedules a trigger of the agent can name")
+@gate("member")
+def list_trigger_choices(request: HttpRequest, slug: str, sender: str = "") -> TriggerChoicesOut:
+    """`addresses`: the agent's own that canopy hosts, for a `mailbox` trigger or a job's `read_mail`.
+    `schedules`: the ones a job's `run_now` may name. `own_rules`: per kind, what a trigger you set up with
+    `turn_mode` "" would do now, `manual` (asks a person first) or `auto`; `sender` is the address an
+    `inbound_mail` one would be bound to, as a rule may name it."""
+    try:
+        return TriggerChoicesOut(**ss.trigger_choices(request.user, slug, sender=sender,
+                                                      workspace_slug=_pin(request)))
+    except ss.ScheduleNotFound as exc:
+        raise _not_found(exc) from None
 
 
 @router.post("/{slug}/triggers/", response={201: TriggerOut, **refusals(422)}, summary="Create a trigger")
 @gate("agent.work", "agent-admin", setting=True)  # per kind, in schedule_services
 def create_trigger(request: HttpRequest, slug: str, payload: TriggerIn) -> Status:
-    """A cron trigger needs `agent.work` (editor); an inbound_mail trigger, or any
+    """A cron trigger needs `agent.work` (editor); one started by mail, one that runs a job, or any
     trigger with `turn_mode: auto`, needs an admin of the agent. You become its
     creator: it fires with no more authority than yours on the agent. The shape
     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
@@ -298,8 +322,9 @@ def update_trigger(request: HttpRequest, slug: str, trigger_id: int,
                    payload: TriggerPatch) -> TriggerOut:
     """Its kind and its creator are fixed; the rest may change, by anyone who may
     set up the trigger both as it is and as it will be. The create's shape rules
-    apply to what changes (422)."""
-    fields = payload.dict(exclude_unset=True, exclude_none=True)
+    apply to what changes (422). `paused_until` pauses a repeating schedule until a
+    date, when it resumes by itself; null ends the pause."""
+    fields = _changes(payload)
     try:
         trigger = ss.update_schedule(request.user, slug, trigger_id, fields,
                                      workspace_slug=_pin(request), kind=None)

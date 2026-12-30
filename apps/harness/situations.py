@@ -108,7 +108,7 @@ TOOLS: tuple[SituationalTool, ...] = (
     SituationalTool(
         "request_agent_secret", (AGENT_TURN, FULL_PROFILE),
         "the work needs a credential or secret you do not have and only a person knows it: asks for it "
-        "into your vault, never through the chat",
+        "into your vault, never through the chat. Say what it is for and what else it opens",
         "missing credential secret api key token password vault ask"),
     SituationalTool(
         "submit_agent_task_result", (AGENT_TASK,),

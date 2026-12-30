@@ -17,6 +17,8 @@ from broker_base import Refused, logger, turn_user
 from turn_farm import SHARED_PREFIX, prune_farms
 from turn_folders import (
     ADOPT_KINDS,
+    TMP_PRESSURE_PCT,
+    _disk_pct,
     adopted_path,
     adopted_rel,
     agent_state,
@@ -30,7 +32,8 @@ from turn_users import own_mount_parents, runner_locked, sync_turn_egress, uid_r
 
 _log = logger("turn-broker")
 
-TMP_GC_EVERY = 3600
+#: How often the conversations' temp folders are looked at, and on a filling disk.
+TMP_GC_EVERY, TMP_GC_EVERY_FULL = 3600, 1800
 _TMP_GC = {"at": 0.0}
 #: A turn user's own download caches: trimmed this often, when no process of its is running, to
 #: these sizes. Every agent has a home of its own, so a machine holds one of each per agent.
@@ -68,9 +71,9 @@ def agent_argv(user: str, home: pathlib.Path, runner_home: str, unit: str, comma
     binds = [(str(home), runner_home), *rw]
     props = [
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs", "PrivateTmp=yes",
-        "PrivateNetwork=yes", "ProtectKernelTunables=yes", "ProtectKernelModules=yes",
-        "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007",
-        "KillMode=control-group", f"RuntimeMaxSec={seconds}",
+        "PrivateNetwork=yes", "PrivateIPC=yes", "ProtectProc=invisible", "ProtectKernelTunables=yes",
+        "ProtectKernelModules=yes", "ProtectControlGroups=yes", "RestrictSUIDSGID=yes", "LockPersonality=yes",
+        "UMask=0007", "KillMode=control-group", f"RuntimeMaxSec={seconds}",
         *(("Nice=19", "IOSchedulingClass=idle") if quiet else ()),
         "ReadWritePaths=" + " ".join(f"-{p}" for pair in binds for p in pair),
         "InaccessiblePaths=" + " ".join(f"-{p}" for p in HIDDEN),
@@ -165,11 +168,15 @@ def sweep_home(root: pathlib.Path, runner: dict, slug: str, *, run=subprocess.ru
     rows = rows if isinstance(rows, dict) else {}
     rows[slug] = row
     with contextlib.suppress(OSError):
-        tmp = record.with_suffix(".new")
-        tmp.write_text(json.dumps(rows))
-        os.chmod(tmp, 0o644)
-        os.replace(tmp, record)
+        _leave_record(record, rows)
     return row
+
+
+def _leave_record(path: pathlib.Path, doc: dict) -> None:
+    tmp = path.with_suffix(".new")
+    tmp.write_text(json.dumps(doc))
+    os.chmod(tmp, 0o644)
+    os.replace(tmp, path)
 
 
 def trim_caches(root: pathlib.Path, runners, *, run=subprocess.run, running=uid_running,
@@ -278,14 +285,38 @@ def maintain(root: pathlib.Path, runners, *, run=subprocess.run, now: float | No
         share = runner_root(root, runner["id"]) / "share"
         with contextlib.suppress(OSError):
             if share.is_dir():
+                if os.geteuid() == 0:
+                    with contextlib.suppress(Refused):   # said by the next turn's start, which it refuses
+                        close_state(share, "", runner["user"], run)
                 prune_farms(share, now=now)
     with contextlib.suppress(OSError):
         keep_canopy_in_step(runners, run=run)
-    if time.time() - _TMP_GC["at"] >= TMP_GC_EVERY:
-        _TMP_GC["at"] = time.time()
-        for runner in runners().values():
-            with contextlib.suppress(OSError):
-                gc_tmp(root, runner, now=now)
+
+
+def clear_tmp(root: pathlib.Path, runners, *, now: float | None = None, disk_pct=_disk_pct, gc=gc_tmp) -> bool:
+    """Clear idle conversations' temp folders when it is time. On a thread of its own: a full machine has
+    a million files to remove. What went is left for the runner's `turn_users` check in `<runner>/tmp-sweep.json`.
+    -> was it time."""
+    now = time.time() if now is None else now
+    try:
+        every = TMP_GC_EVERY_FULL if disk_pct(root) >= TMP_PRESSURE_PCT else TMP_GC_EVERY
+    except OSError:
+        return False   # no runner has had a turn user yet
+    if now - _TMP_GC["at"] < every:
+        return False
+    _TMP_GC["at"] = now
+    for runner in runners().values():
+        try:
+            gone = gc(root, runner)
+        except OSError as exc:
+            _log(f"runner {runner['id']}: temp folders not cleared: {exc}")
+            continue
+        for name, freed in gone.items():
+            _log(f"runner {runner['id']}: cleared {name} ({freed / 2**20:.0f} MB)")
+        with contextlib.suppress(OSError):
+            _leave_record(runner_root(root, runner["id"]) / "tmp-sweep.json",
+                          {"at": int(now), "freed": sum(gone.values()), "conversations": len(gone)})
+    return True
 
 
 def clear_turn(root: pathlib.Path, runner_id: str, turn: str, *, run=subprocess.run) -> bool:

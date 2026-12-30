@@ -10,11 +10,13 @@ import importlib.util
 import json
 import os
 import pathlib
+import pwd
 import shutil
 import subprocess
 import sys
 import tempfile
 import time
+import types
 
 import pytest
 import turn_farm
@@ -245,32 +247,173 @@ def test_a_locked_runners_turn_user_reaches_only_its_proxy():
                      ["-m", "owner", "--uid-owner", "64001", "-j", "REJECT"]]
 
 
-def test_sync_turn_egress_puts_its_rules_in_its_own_chain(tb, monkeypatch):
+class _Tables:
+    """iptables with the turn users' chain in it: `-S` prints it, and a load changes all of it or none."""
+
+    def __init__(self, rules=(), refuse=lambda argv: False):
+        self.rules, self.refuse, self.ran = list(rules), refuse, []
+
+    def __call__(self, argv, **kw):
+        self.ran.append(argv)
+        out, code = "", 0
+        chain = turn_users.TURN_EGRESS_CHAIN
+        if self.refuse(argv):
+            code = 1
+        elif argv[1] == "-S":
+            out = "\n".join([f"-N {chain}", *(f"-A {chain} {r}" for r in self.rules)]) + "\n"
+        elif argv[1] == "-C":
+            code = 1
+        elif argv[0] == "iptables-restore":
+            assert "--noflush" in argv
+            first, *lines, last = kw["input"].splitlines()
+            assert (first, last) == ("*filter", "COMMIT")
+            rules = list(self.rules)
+            for line in lines:
+                flag, name, rule = line.split(" ", 2)
+                assert name == chain
+                if flag == "-A":
+                    rules.append(rule)
+                elif rule in rules:
+                    rules.remove(rule)
+                else:
+                    code = 1
+            if not code:
+                self.rules = rules
+        return subprocess.CompletedProcess(argv, code, out, "")
+
+
+THEIRS = "-m owner --uid-owner 64002 -j REJECT --reject-with icmp-port-unreachable"
+#: As iptables prints a rule, which is not word for word how it was given.
+STORED = "-o lo -p tcp -m owner --uid-owner 64001 -m tcp --dport 20001 -j RETURN"
+
+
+def test_a_turn_users_rules_are_replaced_in_one_step_and_no_one_elses(tb, monkeypatch):
     monkeypatch.setattr(tb.shutil, "which", lambda name: None)       # no ip6tables
-    ran = []
-
-    def run(argv, **kw):
-        ran.append(argv)
-        out = ""
-        if argv[1:2] == ["-S"]:
-            chain = turn_users.TURN_EGRESS_CHAIN
-            out = f"-N {chain}\n-A {chain} -m owner --uid-owner 64001 -j REJECT\n"
-        return subprocess.CompletedProcess(argv, 0 if argv[1] != "-C" else 1, out, "")
-    tb.sync_turn_egress(64001, 1001, True, run=run)
-    assert ["iptables", "-I", "OUTPUT", "1", "-j", turn_users.TURN_EGRESS_CHAIN] in ran
-    assert ["iptables", "-D", turn_users.TURN_EGRESS_CHAIN,
-            "-m", "owner", "--uid-owner", "64001", "-j", "REJECT"] in ran
-    adds = [a for a in ran if a[1] == "-A"]
-    assert [a[3:] for a in adds] == turn_users.turn_egress_rules(64001, 1001, True)
+    box = _Tables([STORED, THEIRS])
+    tb.sync_turn_egress(64001, 1001, True, run=box)
+    assert ["iptables", "-I", "OUTPUT", "1", "-j", turn_users.TURN_EGRESS_CHAIN] in box.ran
+    want = [" ".join(r) for r in turn_users.turn_egress_rules(64001, 1001, True)]
+    assert box.rules == [THEIRS, *want]
+    assert not any(a[1] in ("-D", "-A", "-F") for a in box.ran)
+    box.ran.clear()
+    tb.sync_turn_egress(64001, 1001, True, run=box)                 # as they must be: nothing to load
+    assert not any(a[0] == "iptables-restore" for a in box.ran)
+    tb.sync_turn_egress(64001, 1001, False, run=box)
+    assert box.rules == [THEIRS]
 
 
-def test_a_rule_that_wont_go_in_refuses_a_locked_turn(tb, monkeypatch):
+@pytest.mark.parametrize("refused", [
+    lambda argv: argv[0] == "iptables-restore", lambda argv: argv[1] == "-S",
+    lambda argv: argv[1] in ("-I", "-C")], ids=["load", "list", "jump"])
+def test_a_rule_that_wont_go_in_refuses_a_locked_turn_and_leaves_the_old(tb, monkeypatch, refused):
     monkeypatch.setattr(tb.shutil, "which", lambda name: None)
+    box = _Tables([STORED, THEIRS], refused)
+    with pytest.raises(tb.Refused):
+        tb.sync_turn_egress(64001, 1001, True, run=box)
+    assert box.rules == [STORED, THEIRS]
+
+
+def test_a_chain_changed_between_list_and_load_is_read_again(tb, monkeypatch):
+    monkeypatch.setattr(tb.shutil, "which", lambda name: None)
+    box, moved = _Tables([STORED]), []
 
     def run(argv, **kw):
-        return subprocess.CompletedProcess(argv, 1 if argv[1] in ("-A", "-I", "-C") else 0, "", "")
-    with pytest.raises(tb.Refused):
-        tb.sync_turn_egress(64001, 1001, True, run=run)
+        if argv[0] == "iptables-restore" and not moved:
+            moved.append(box.rules.pop())
+        return box(argv, **kw)
+    tb.sync_turn_egress(64001, 1001, True, run=run)
+    assert box.rules == [" ".join(r) for r in turn_users.turn_egress_rules(64001, 1001, True)]
+
+
+# ── an agent's user is its own ───────────────────────────────────────────────
+
+def test_an_agent_never_gets_a_user_another_agent_has(tb, monkeypatch):
+    """Runner `x`'s agent `y-z` and runner `x-y`'s agent `z` have one name; the first made keeps it."""
+    assert tb.turn_user("x", "y-z") == tb.turn_user("x-y", "z")
+    users = {}
+
+    def getpwnam(name):
+        return users[name]
+
+    def run(argv, **kw):
+        assert argv[0] == "useradd"
+        users[argv[-1]] = types.SimpleNamespace(pw_uid=64001, pw_gid=64001, pw_dir=argv[argv.index("--home-dir") + 1])
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    monkeypatch.setattr(turn_users.pwd, "getpwnam", getpwnam)
+    root = pathlib.Path("/var/lib/canopy-turns")
+    first = tb.turn_home(root, "x", "y-z")
+    for _ in range(2):
+        assert tb.ensure_user(tb.turn_user("x", "y-z"), first, run) == (64001, 64001)
+    with pytest.raises(tb.Refused, match="has that user name"):
+        tb.ensure_user(tb.turn_user("x-y", "z"), tb.turn_home(root, "x-y", "z"), run)
+
+
+# ── sharing a folder a turn can write ────────────────────────────────────────
+
+@pytest.fixture
+def shared_tree(tmp_path):
+    """A turn's tree, with links in it to what is outside."""
+    tree, outside = tmp_path / "tree", tmp_path / "outside"
+    (tree / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for f in (tree / "a", tree / "sub" / "b", outside / "secret", outside / "named-twice"):
+        f.write_text("x")
+        f.chmod(0o600)
+    (tree / "link").symlink_to(outside / "secret")
+    (tree / "sub" / "folder-link").symlink_to(outside)
+    os.mkfifo(tree / "pipe")
+    os.link(outside / "named-twice", tree / "hard")
+    return tree
+
+
+def _granted(tree, owners, during=lambda: None):
+    """{path: the entries it was given} of one `grant_both`, by the files `setfacl` was handed."""
+    seen = {}
+
+    def run(argv, **kw):
+        assert argv[:2] == ["setfacl", "-m"] and "-R" not in argv
+        for path in argv[argv.index("--") + 1:]:
+            assert path.startswith("/proc/self/fd/") and int(path.rpartition("/")[2]) in kw["pass_fds"]
+            seen[os.readlink(path)] = argv[2]
+        during()
+        return subprocess.CompletedProcess(argv, 0, "", "")
+    turn_folders.grant_both(tree, "ct-dimagi-ada", "cu-dimagi", run, owners=owners)
+    return seen
+
+
+def test_a_tree_is_shared_by_the_files_in_it_and_no_link_is_followed(shared_tree):
+    seen = _granted(shared_tree, (os.getuid() + 1, os.getuid()))
+    assert set(seen) == {str(shared_tree), str(shared_tree / "sub"), str(shared_tree / "a"),
+                         str(shared_tree / "sub" / "b")}
+    assert "d:u:ct-dimagi-ada:rwX" in seen[str(shared_tree)] and "d:" not in seen[str(shared_tree / "a")]
+    # A file with a second name is the turn's to share only when the file is its own.
+    assert str(shared_tree / "hard") in _granted(shared_tree, (os.getuid(), os.getuid() + 1))
+
+
+def test_a_folder_swapped_for_a_link_meanwhile_is_not_followed(shared_tree, monkeypatch):
+    monkeypatch.setattr(turn_folders, "GRANT_BATCH", 1)
+    outside = shared_tree.parent / "outside"
+
+    def swap():
+        if not (shared_tree / "sub").is_symlink():
+            (shared_tree / "sub").rename(shared_tree / "was-sub")
+            (shared_tree / "sub").symlink_to(outside)
+    assert not any(p.startswith(str(outside)) for p in _granted(shared_tree, (os.getuid(), 0), swap))
+
+
+def test_only_the_turns_and_the_runners_files_are_shared(shared_tree):
+    with pytest.raises(turn_folders.Refused, match="agent's"):
+        _granted(shared_tree, (os.getuid() + 1, os.getuid() + 2))
+
+
+@pytest.mark.skipif(not shutil.which("setfacl"), reason="no setfacl here")
+def test_the_real_setfacl_shares_what_it_is_handed(shared_tree):
+    me = pwd.getpwuid(os.getuid()).pw_name
+    turn_folders.grant_both(shared_tree, me, me)
+    acl = "system.posix_acl_access"
+    assert os.getxattr(shared_tree / "sub" / "b", acl) and os.getxattr(shared_tree, "system.posix_acl_default")
+    assert acl not in os.listxattr(shared_tree.parent / "outside" / "secret")
+    assert (shared_tree / "a").stat().st_mode & 0o070 == 0o070       # the mask: both read and write it
 
 
 # ── through the broker ───────────────────────────────────────────────────────
@@ -310,6 +453,7 @@ def test_a_mirror_spawn_mounts_the_agents_folders_and_its_files(tb, tmp_path, mo
     assert f"-{home / 'agents' / 'ada'}:{tb.CLONE_SOURCE}" in ro.split("=", 1)[1].split()
     written = json.loads((pathlib.Path(reply["attempt"]) / "env.json").read_text())
     assert written["HOME"] == str(home) and written["GIT_CONFIG_KEY_0"] == "safe.directory"
+    assert written["TMPDIR"] == "/tmp"
 
 
 def test_a_turn_user_owns_its_plugin_data_folders(tb, tmp_path):
@@ -441,10 +585,101 @@ def test_a_conversations_tmp_goes_when_idle(tb, tmp_path):
     (base / "-repo" / "tmp" / "clone" / ".git").mkdir(parents=True)
     day = 86400
     calm, full = (lambda _p: 10.0), (lambda _p: 95.0)
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=calm) == []
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=calm) == ["ada/tmp/-plain"]
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 2 * day, disk_pct=full) == []       # a repo: longer
-    assert turn_folders.gc_tmp(root, r, now=time.time() + 4 * day, disk_pct=full) == ["ada/tmp/-repo"]
+
+    def gone(days, pct, mounted=lambda _b: set()):
+        return list(turn_folders.gc_tmp(root, r, now=time.time() + days * day, disk_pct=pct, mounted=mounted))
+    assert gone(2, calm) == []
+    assert gone(4, calm, lambda _b: {"-plain"}) == gone(4, calm, lambda _b: None) == []   # running; can't tell
+    assert gone(4, calm) == ["ada/tmp/-plain"]
+    assert gone(2, full) == []       # a repo: longer
+    assert gone(4, full) == ["ada/tmp/-repo"]
+
+
+def _installed(folder: pathlib.Path) -> pathlib.Path:
+    """A clone with unsaved work, and what an install put beside it."""
+    (folder / ".git").mkdir(parents=True)
+    (folder / "work.py").write_text("unsaved")
+    (folder / "package.json").write_text("{}")
+    (folder / "pyproject.toml").write_text("")
+    for dep in ("node_modules/pkg/node_modules/deep", ".venv/lib"):
+        (folder / dep).mkdir(parents=True)
+        (folder / dep / "f").write_bytes(b"x" * 100_000)
+    return folder
+
+
+def test_a_filling_disk_takes_idle_conversations_installs_longest_idle_first(tb, tmp_path):
+    """A fleet's machine lives about a day: a clone in /tmp was kept 72 hours, installs and all."""
+    r, root, hour = _runner(tmp_path), tmp_path / "turns", 3600
+    state = tb.agent_state(root, r["id"], "ada")
+    older, newer, running, talking = (_installed(state / "tmp" / c / "tmp" / "clone")
+                                      for c in ("-older", "-newer", "-running", "-talking"))
+    (older / "vendored" / "node_modules" / "theirs").mkdir(parents=True)      # no package.json: no install's
+    outside = tmp_path / "elsewhere"
+    (outside / "keep").mkdir(parents=True)
+    (older / "linked").mkdir()
+    (older / "linked" / "package.json").write_text("{}")
+    (older / "linked" / "node_modules").symlink_to(outside)
+    ahead = time.time() + 400 * 86400
+    os.utime(older / "work.py", (ahead, ahead))                              # an archive's date is not use
+    now = time.time() + 3 * hour
+    for top in (state / "tmp" / "-newer").rglob("*"):
+        os.utime(top, (now - 2.5 * hour,) * 2, follow_symlinks=False)
+    os.utime(state / "tmp" / "-newer", (now - 2.5 * hour,) * 2)
+    said = state / "transcripts" / "-talking" / "s.jsonl"
+    said.parent.mkdir(parents=True)
+    said.write_text("{}")
+    os.utime(said, (now - 60,) * 2)
+    mounted = lambda _base: {"-running"}  # noqa: E731
+
+    assert turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 50.0, mounted=mounted) == {}
+    asked = iter([95.0] * 6 + [50.0] * 99)       # per folder, then the running one and `older`: relieved
+    gone = turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: next(asked), mounted=mounted)
+    assert list(gone) == ["ada/tmp/-older"] and gone["ada/tmp/-older"] >= 200_000
+    assert sorted(p.name for p in older.iterdir()) == [".git", "linked", "package.json", "pyproject.toml",
+                                                       "vendored", "work.py"]
+    assert (older / "vendored" / "node_modules" / "theirs").is_dir() and (outside / "keep").is_dir()
+    assert (newer / "node_modules").is_dir()
+    gone = turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 95.0, mounted=mounted)
+    assert list(gone) == ["ada/tmp/-newer"]                       # `older` has nothing left to take
+    assert (running / "node_modules").is_dir() and (talking / "node_modules").is_dir()
+    assert all((c / "work.py").read_text() == "unsaved" for c in (older, newer, running, talking))
+
+
+def test_a_conversation_given_a_turn_during_the_pass_keeps_its_installs(tb, tmp_path):
+    r, root = _runner(tmp_path), tmp_path / "turns"
+    clone = _installed(tb.agent_state(root, r["id"], "ada") / "tmp" / "-c" / "tmp" / "clone")
+    now = time.time() + 5 * 3600
+
+    def a_turn_starts(base):
+        os.utime(base / "-c", (now + 1,) * 2)
+        return set()
+    assert turn_folders.gc_tmp(root, r, now=now, disk_pct=lambda _p: 95.0, mounted=a_turn_starts) == {}
+    assert (clone / "node_modules").is_dir()
+
+
+def test_the_conversations_running_are_read_from_their_mounts(tmp_path):
+    base = tmp_path / "var" / "dimagi" / "agents" / "ada" / "tmp"
+    (tmp_path / "proc" / "7").mkdir(parents=True)
+    (tmp_path / "proc" / "7" / "mountinfo").write_text(
+        "830 765 259:1 /lib/canopy-turns/dimagi/agents/ada/tmp/-a/tmp /tmp rw - ext4 /dev/root rw\n"
+        "831 765 259:1 /lib/canopy-turns/other/agents/ada/tmp/-b/tmp /tmp rw - ext4 /dev/root rw\n")
+    assert turn_farm.mounted_under(base, 4, proc=tmp_path / "proc") == {"-a"}
+
+
+def test_temp_folders_are_cleared_on_time_and_what_went_is_left_for_the_runner(tmp_path, monkeypatch):
+    r = _runner(tmp_path)
+    (tmp_path / "turns" / r["id"]).mkdir(parents=True)
+    monkeypatch.setitem(turn_upkeep._TMP_GC, "at", 0.0)
+    pct = [95.0]
+
+    def at(now):
+        return turn_upkeep.clear_tmp(tmp_path / "turns", lambda: {r["uid"]: r}, now=now,
+                                     disk_pct=lambda _p: pct[0], gc=lambda *_a: {"ada/tmp/-c": 5 * 2**20})
+    assert at(10_000) and not at(11_000) and at(11_800)          # half an hour on a filling disk
+    pct[0] = 40.0
+    assert not at(13_700) and at(15_400)
+    assert json.loads((tmp_path / "turns" / r["id"] / "tmp-sweep.json").read_text()) == {
+        "at": 15_400, "freed": 5 * 2**20, "conversations": 1}
 
 
 def test_a_turn_is_given_its_own_canopy_logins_and_no_other_turns(tb, tmp_path):
@@ -474,11 +709,12 @@ def test_an_agents_lent_logins_are_mounted_and_no_others(tb, tmp_path):
 
 
 def test_a_half_made_farm_is_cleared(tmp_path):
-    (tmp_path / ".abc.1.2").mkdir()
+    making = tmp_path / f".abc.{os.getpid()}.2"                       # its maker is running, here
+    making.mkdir()
     turn_farm.prune_farms(tmp_path)
-    assert (tmp_path / ".abc.1.2").is_dir()                       # one being made now
+    assert making.is_dir()                                        # one being made now
     turn_farm.prune_farms(tmp_path, now=time.time() + turn_farm.FARM_MAKING_SECONDS + 60)
-    assert not (tmp_path / ".abc.1.2").exists()
+    assert not making.exists()
 
 
 def test_old_farms_go_one_a_pass_and_never_the_last_used(tmp_path):
@@ -1052,7 +1288,13 @@ def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner
         assert (attempt / "host.json").stat().st_mode & 0o777 == 0o660
         import socket  # noqa: PLC0415
         s = socket.socket(socket.AF_UNIX)
-        s.connect(str(attempt / "in.sock"))
+        while True:   # its file is there a moment before it listens
+            try:
+                s.connect(str(attempt / "in.sock"))
+                break
+            except ConnectionRefusedError:
+                assert time.monotonic() < deadline
+                time.sleep(0.05)
         s.sendall(b"ping\n\x00close\n")
         s.close()
         assert host.wait(timeout=20) == 0
@@ -1062,3 +1304,35 @@ def test_a_turn_users_relay_leaves_its_state_readable_by_the_runner(cloud_runner
     assert (attempt / "exit.json").stat().st_mode & 0o777 == 0o660
     assert "o\techo:ping" in (attempt / "wire.log").read_text()
     assert not (attempt / "env.json").exists()
+
+
+def test_a_turn_with_no_agent_is_counted_as_the_runners(cloud_runner, monkeypatch, tmp_path):
+    record = cloud_runner.TurnUserRecord(tmp_path / "record.json")
+    monkeypatch.setattr(cloud_runner, "TURN_USER_RECORD", record)
+    monkeypatch.setattr(cloud_runner, "_cli_refusal", lambda turn: "not here")      # it goes no further
+    monkeypatch.setattr(cloud_runner, "_post_finish", lambda *a, **k: None)
+    for on in (False, True):
+        monkeypatch.setattr(cloud_runner, "TURN_USERS", on)
+        cloud_runner._run_turn("r", {"id": T, "project": "some-repo"})
+    assert record.tally() == f"as the runner by design: {cloud_runner.NO_AGENT} 1"
+
+
+def test_opening_files_to_the_other_user_follows_no_link(cloud_runner, monkeypatch, tmp_path):
+    """The folder swapped for a link while it is walked, too."""
+    tree, outside = tmp_path / "t", tmp_path / "outside"
+    (tree / "sub").mkdir(parents=True)
+    outside.mkdir()
+    for f in (tree / "sub" / "f", outside / "f"):
+        f.write_text("x")
+        f.chmod(0o600)
+    (tree / "link").symlink_to(outside / "f")
+    real = os.chmod
+
+    def chmod(path, mode, **kw):
+        real(path, mode, **kw)
+        if not (tree / "sub").is_symlink():
+            (tree / "sub").rename(tmp_path / "was-sub")
+            (tree / "sub").symlink_to(outside)
+    monkeypatch.setattr(cloud_runner.os, "chmod", chmod)
+    cloud_runner.open_to_runner(tree)
+    assert (outside / "f").stat().st_mode & 0o777 == 0o600

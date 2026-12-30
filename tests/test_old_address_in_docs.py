@@ -18,6 +18,10 @@ import pathlib
 import re
 import subprocess
 
+import pytest
+
+pytestmark = pytest.mark.guard
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 # `…/canopy` but not `…/canopy-host` (connect-labs' own path).
 OLD = re.compile(r"labs\.connect\.dimagi\.com/canopy(?![-\w])")

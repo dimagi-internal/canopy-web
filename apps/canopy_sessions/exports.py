@@ -69,6 +69,8 @@ def _cut(s: str, n: int) -> str:
 def _speaker(m: Message, unnamed: str = "You") -> str:
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    if name := authorship.automatic_name(m.author):
+        return name
     author = m.author or {}
     return author.get("name") or author.get("email") or unnamed
 

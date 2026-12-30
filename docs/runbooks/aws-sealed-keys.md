@@ -57,9 +57,13 @@ printed and never sent unsealed.
 - Approving a sealed grant: the approval page makes the keys in your browser, with ONE passkey
   touch that both approves and opens your vault key; the approval carries the sealed keys, so a
   grant is never approved without them. A vault key with no passkey seal asks for its passphrase
-  first, then the touch. Each set of keys lasts an hour at most (the roles' MaxSessionDuration),
-  so keys taken off a runner stop working soon; a longer grant gets new keys from the same page
+  first, then the touch. Each set of keys lasts an hour at most, or two
+  when the request says the work is long-running (`canopy aws request --long-running`, shown to you before you
+  approve; it needs the role's MaxSessionDuration at 7200, else AWS gives an hour), so keys taken off a runner stop working soon; a longer grant gets new keys from the same page
   with **Make new keys for this grant**.
+- When the request names its AWS actions, your browser sends AWS the session policy canopy-web built for it, and AWS refuses
+  every other call. If AWS cannot take that policy (`PackedPolicyTooLarge`), no keys are made: decline, and the agent asks
+  for fewer calls. `scripts/refresh_aws_actions.py` updates what canopy knows of AWS's actions.
 - Watch CloudTrail: a sealed session's `AssumeRole` is made by `user/canopy-sealed/…`, a custodial
   one by `role/canopy-web-task-role`. Each carries the session tag `delivery=sealed` or no tag.
 

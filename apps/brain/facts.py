@@ -20,7 +20,7 @@ word (`budget.finding_type`), statuses, counts, ages — never a finding's title
   brain.finding.shadowed   the shadow auto-decider proposed a decision for an open finding (nothing changed)
   brain.prediction.checked a finding's prediction was marked held or not, at the confidence it was made with
   brain.run.finished       a learning run ended: how many sessions it read, and whose words were in them (user ids)
-  brain.audit.labelled     a person labelled a randomly drawn finding or session (`audits`): the verdict, its weight,
+  brain.audit.labelled     an agent labelled a randomly drawn finding or session (`audits`): the verdict, its weight,
                            and what the labeller was not shown (the stated confidence, the types the learner found)
 """
 from __future__ import annotations
@@ -102,10 +102,12 @@ def decided(out: BrainOutput, *, by, status: str | None = None, at=None, initiat
 
 def fix_meta(out: BrainOutput) -> dict:
     """What a done or evidenced fact says of a fix: how many of its references are regression tests (`tests`, when
-    any), and the outcome signal it is checked by (`signal`; `signal_derived` when read from `fix_belongs.agent`)."""
+    any), how it stops the problem (`how`, `proof`), and the outcome signal it is checked by (`signal`; `signal_derived` when read from `fix_belongs.agent`)."""
     meta: dict = {}
     if tests := evidence.proven(out.fix_refs):
         meta["tests"] = tests
+    if how := (out.fix_proof or {}).get("how"):
+        meta["how"] = how
     slug = "" if outcomes.stated(out.body) else outcomes.named_agent(out.body)
     agents = set(Agent.objects.filter(slug=slug).values_list("slug", flat=True)) if slug else set()
     signal, derived = outcomes.signal_of(out.body, agents)
@@ -174,13 +176,13 @@ def run_finished(run: BrainRun, *, ok: bool):
 
 
 def audit_labelled(audit: BrainAudit):
-    """Everything an unbiased estimate needs from one label, and nothing of what was said: the verdict, the label's
-    weight (frame / drawn), the hidden stated confidence of a finding, and for a session the types the person named
-    beside the types the learner found."""
+    """What an unbiased estimate needs from one finished label, and nothing of what was said: the verdict, the label's
+    weight (frame / drawn), whether it is from the weeks before its round's, the hidden stated confidence of a finding,
+    and the counts of `BrainAudit.answers`."""
     return activity.emit(activity.BRAIN_AUDIT_LABELLED, workspace=audit.workspace_id, actor=audit.labeller,
                          ref=f"brain-audit:{audit.pk}", at=audit.labelled_at,
                          meta={"kind": audit.kind, "learner": audit.capability.slug, "verdict": audit.verdict,
+                               "before": audit.before, **audit.answers,
                                "weight": round(audit.frame / audit.drawn, 3) if audit.drawn else 1.0,
                                **({"confidence": audit.confidence} if audit.confidence is not None else {}),
-                               **({"issue_types": list(audit.issue_types), "learner_types": list(audit.learner_types)}
-                                  if audit.kind == BrainAudit.SESSION else {})})
+                               **({"issue_types": list(audit.issue_types)} if audit.kind == BrainAudit.SESSION else {})})

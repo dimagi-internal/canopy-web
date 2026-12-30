@@ -7,13 +7,13 @@
  */
 import { getKeyset } from '@/api/vault'
 import {
-  addAppVaultWraps, approveAppVersion, enableAppVault, getAppReseal, postAppReseal, rotateAppVault,
+  addAppVaultWraps, approveAppVersion, enableAppVault, getAppReseal, getAppVault, postAppReseal, rotateAppVault,
   type AppVault,
 } from '@/api/workspaceApps'
 import { isSealedRecord, openRecord, sealRecord, type AppKey, type SealedRecord } from '@/workspaceApps/sealedCalls'
 import { openVk, ownTarget, targetOf, wrapTo, type Target } from './agentVault'
 import type { ConfirmPerson } from './PersonTrustPrompt'
-import { pinPerson, trustPerson } from './trust'
+import { pinPerson, trustPerson, type Pins } from './trust'
 import type { Unlocked } from './userKey'
 import { hasRecoveryCode } from './userKeySetup'
 import { b64u, decryptValue, encryptValue, jkt, randomBytes, unb64u, valueDigest } from './zk'
@@ -21,7 +21,38 @@ import { b64u, decryptValue, encryptValue, jkt, randomBytes, unb64u, valueDigest
 const APPROVED = '~approved-version'
 const dataKeyName = (n: number) => `~data-key-${n}`
 
-export interface AppRef { workspace: string; key: string }
+/**
+ * What these flows ask of canopy-web, and which people's keys this browser trusts. A live app's is `liveServer`; a
+ * test copy's is a stand-in in the page with test keys (`workspaceApps/pageVault.ts`), so the same screens and the
+ * same crypto are tried with no real key, trusted person or record anywhere near them.
+ */
+export interface VaultServer {
+  load(): Promise<AppVault>
+  keyset(): ReturnType<typeof getKeyset>
+  enable(body: Parameters<typeof enableAppVault>[2]): Promise<AppVault>
+  addWraps(body: Parameters<typeof addAppVaultWraps>[2]): Promise<AppVault>
+  rotate(body: Parameters<typeof rotateAppVault>[2]): Promise<AppVault>
+  approve(body: Parameters<typeof approveAppVersion>[2]): Promise<AppVault>
+  toReseal(after: number): ReturnType<typeof getAppReseal>
+  reseal(body: Parameters<typeof postAppReseal>[2]): ReturnType<typeof postAppReseal>
+  /** The people trusted so far (default: this browser's own list). */
+  pins?(): Pins
+  pin(userId: string, thumb: string, email: string): void
+}
+
+export function liveServer(workspace: string, key: string): VaultServer {
+  return {
+    load: () => getAppVault(workspace, key),
+    keyset: () => getKeyset(),
+    enable: (body) => enableAppVault(workspace, key, body),
+    addWraps: (body) => addAppVaultWraps(workspace, key, body),
+    rotate: (body) => rotateAppVault(workspace, key, body),
+    approve: (body) => approveAppVersion(workspace, key, body),
+    toReseal: (after) => getAppReseal(workspace, key, after),
+    reseal: (body) => postAppReseal(workspace, key, body),
+    pin: pinPerson,
+  }
+}
 
 /** The app's key as opened here, and the version its holders last approved. */
 export interface OpenApp extends AppKey {
@@ -42,8 +73,8 @@ export const waitingFor = (s: AppVault, userId: string): Waiting[] =>
 const versionJson = (n: number) => JSON.stringify({ version: n })
 
 /** My own key as a place to keep a copy: the one I just opened, not whatever canopy-web names as mine. */
-async function myTarget(me: Unlocked): Promise<Target> {
-  const ks = await getKeyset()
+async function myTarget(server: VaultServer, me: Unlocked): Promise<Target> {
+  const ks = await server.keyset()
   if (ks.user_id !== me.userId || !ks.public_jwk || await jkt(ks.public_jwk as Target['publicJwk']) !== await jkt(me.publicJwk)) {
     throw new Error('Canopy named a vault key as yours that is not the one you just opened. Nothing was changed.')
   }
@@ -55,11 +86,11 @@ async function myTarget(me: Unlocked): Promise<Target> {
 }
 
 /** Make the app's first key: a copy for me alone. Everyone else waits until I let them in, one by one. */
-export async function setUpAppVault(ref: AppRef, state: AppVault, me: Unlocked): Promise<AppVault> {
-  const mine = await myTarget(me)
+export async function setUpAppVault(server: VaultServer, state: AppVault, me: Unlocked): Promise<AppVault> {
+  const mine = await myTarget(server, me)
   const id = state.zk.agent_id
   const vk = randomBytes(32)
-  return enableAppVault(ref.workspace, ref.key, {
+  return server.enable({
     kv: 1, wraps: [await wrapTo(vk, id, 1, mine)],
     values: [
       { name: dataKeyName(1), value_zk: await encryptValue(vk, id, dataKeyName(1), 1, b64u(randomBytes(32))) },
@@ -87,14 +118,14 @@ export async function openAppVault(state: AppVault, me: Unlocked): Promise<OpenA
 }
 
 /** Trusted here already, or confirmed now against the fingerprint they read out. False when I declined. */
-async function trusted(t: { target: string; publicJwk: Target['publicJwk'] }, email: string, me: Unlocked,
+async function trusted(server: VaultServer, t: { target: string; publicJwk: Target['publicJwk'] }, email: string, me: Unlocked,
                        confirm: ConfirmPerson): Promise<boolean> {
   const verdict = await trustPerson({ user_id: t.target, public_jwk: t.publicJwk, jkt: await jkt(t.publicJwk) },
-    { self: { userId: me.userId, publicJwk: me.publicJwk } })
+    { self: { userId: me.userId, publicJwk: me.publicJwk }, pins: server.pins?.() })
   if (verdict.status === 'self' || verdict.status === 'pinned') return true
   if (verdict.status === 'bad') throw new Error(`The key canopy sent for ${email} does not match its fingerprint. Nothing was shared.`)
   if (!(await confirm({ email, verdict, what: 'the key to this app’s data' }))) return false
-  pinPerson(t.target, verdict.jkt, email)
+  server.pin(t.target, verdict.jkt, email)
   return true
 }
 
@@ -104,18 +135,18 @@ async function copyFor(vk: Uint8Array, id: string, kv: number, t: Target) {
 }
 
 /** Give one waiting person their copy of the app's key. Null when I did not confirm whose key it is. */
-export async function letIn(ref: AppRef, state: AppVault, who: Waiting, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
+export async function letIn(server: VaultServer, state: AppVault, who: Waiting, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
   const t = targetOf(who)
   if (!t || t.kind !== 'member') throw new Error('They have no vault key that can take a copy yet.')
-  if (!(await trusted(t, who.email ?? '', me, confirm))) return null
+  if (!(await trusted(server, t, who.email ?? '', me, confirm))) return null
   const vk = await openVk(state.zk, me)
-  return addAppVaultWraps(ref.workspace, ref.key, { kv: state.zk.kv, wraps: [await copyFor(vk, state.zk.agent_id, state.zk.kv, t)], endorsements: [] })
+  return server.addWraps({ kv: state.zk.kv, wraps: [await copyFor(vk, state.zk.agent_id, state.zk.kv, t)], endorsements: [] })
 }
 
 /** A new vault key and a new data key, for me and the holders who still qualify; someone who lost the role is left
  *  out. Records then move to the new data key (`resealAll`). Null when I did not confirm a holder's key. */
-export async function changeAppKey(ref: AppRef, state: AppVault, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
-  const mine = await myTarget(me)
+export async function changeAppKey(server: VaultServer, state: AppVault, me: Unlocked, confirm: ConfirmPerson): Promise<AppVault | null> {
+  const mine = await myTarget(server, me)
   const { agent_id: id } = state.zk
   const was = await openVk(state.zk, me)
   const kv = state.zk.kv + 1
@@ -125,7 +156,7 @@ export async function changeAppKey(ref: AppRef, state: AppVault, me: Unlocked, c
     if (w.kv !== state.zk.kv || !w.current || w.target === me.userId) continue
     const t = targetOf(w)
     if (!t || t.kind !== 'member') continue
-    if (!(await trusted(t, w.label, me, confirm))) return null
+    if (!(await trusted(server, t, w.label, me, confirm))) return null
     wraps.push(await copyFor(vk, id, kv, t))
   }
   const values = []
@@ -134,12 +165,12 @@ export async function changeAppKey(ref: AppRef, state: AppVault, me: Unlocked, c
   }
   const next = dataKeyName(state.data_key + 1)
   values.push({ name: next, value_zk: await encryptValue(vk, id, next, kv, b64u(randomBytes(32))) })
-  return rotateAppVault(ref.workspace, ref.key, { new_kv: kv, wraps, values })
+  return server.rotate({ new_kv: kv, wraps, values })
 }
 
 /** Let the live version open the data, for every holder. */
-export async function approveVersion(ref: AppRef, state: AppVault, open: OpenApp, version: number): Promise<AppVault> {
-  return approveAppVersion(ref.workspace, ref.key, { kv: open.kv, values: [{
+export async function approveVersion(server: VaultServer, state: AppVault, open: OpenApp, version: number): Promise<AppVault> {
+  return server.approve({ kv: open.kv, values: [{
     name: APPROVED, value_zk: await encryptValue(open.vk, open.bindingId, APPROVED, open.kv, versionJson(version)),
     expect: await valueDigest(state.zk.values?.[APPROVED] ?? ''),
   }] })
@@ -151,13 +182,13 @@ const MAX_SEALED = 1_500_000
 /** Move every record saved before its collection was encrypted, or under an earlier data key, to the current one.
  *  One that cannot be moved (it does not open, or is too large to seal) holds up no other. Stops when nothing is left,
  *  or when a whole pass moves nothing (someone else is at it, or only those remain). Returns what is left. */
-export async function resealAll(ref: AppRef, open: AppKey, onLeft?: (left: number) => void): Promise<number> {
+export async function resealAll(server: VaultServer, open: AppKey, onLeft?: (left: number) => void): Promise<number> {
   let left = 0
   for (;;) {
     let moved = 0
     let stuck = 0
     for (let after = 0; ;) {
-      const todo = await getAppReseal(ref.workspace, ref.key, after)
+      const todo = await server.toReseal(after)
       if (!todo.length) break
       after = Math.max(...todo.map((r) => r.id))
       const tried = await Promise.all(todo.map((r) => resealed(open, r).catch(() => null)))
@@ -165,7 +196,7 @@ export async function resealAll(ref: AppRef, open: AppKey, onLeft?: (left: numbe
       stuck += tried.length - records.length
       // A few at a time: a record may be large, and a request body has a limit.
       for (const batch of batches(records)) {
-        const r = await postAppReseal(ref.workspace, ref.key, { records: batch })
+        const r = await server.reseal({ records: batch })
         moved += r.done
         left = r.clear + r.stale
         onLeft?.(left)

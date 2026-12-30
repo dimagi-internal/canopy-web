@@ -12,7 +12,7 @@ const { saveAgentRunnerRules } = await import('./agents')
 function row(over: Partial<AgentRunnerRuleOut>): AgentRunnerRuleOut {
   return {
     source: 'ace_web', actor: '', rank: 0, runner_id: 'ec2-1', runner_name: 'cloud-ec2-1',
-    kind: 'cloud', strict: true, online: true, ready: true, enabled: true, queued_count: 0,
+    kind: 'cloud', strict: true, online: true, ready: true, enabled: true, queued_count: 0, warning: '',
     ...over,
   }
 }

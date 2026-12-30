@@ -8,13 +8,15 @@ from __future__ import annotations
 
 from typing import Literal
 
+from django.contrib.auth import get_user_model
+
 from apps.common.schemas import StrictModel
 from apps.workspaces import invites, notifications
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
-from apps.workspaces.models import Workspace
+from apps.workspaces.models import Workspace, WorkspaceMembership
 
-from . import Described, ExecError, Kind, KindError, register, user_by_email
+from . import Described, ExecError, Kind, KindError, account_email, register, user_by_email
 
 #: Roles a request may name. (`owner` is changed only by an owner, which `may_manage_member` enforces.)
 Role = Literal["viewer", "editor", "admin", "owner"]
@@ -44,6 +46,14 @@ def _email(value: str) -> str:
     if "@" not in email or " " in email:
         raise KindError(f"{value!r} is not an email address")
     return email
+
+
+def other_address_of_member(email: str, slug: str) -> str:
+    """What to say of `email` when it is no member's main address but another confirmed one of a member of `slug`."""
+    main = account_email(email)
+    if main == email or wsvc.member_role(user_by_email(main), slug) is None:
+        return ""
+    return f"{email} is another address of a member of {slug}; name them by the address they are listed under in its members"
 
 
 def _may_manage(user, slug: str, target_role: str | None, new_role: str) -> bool:
@@ -111,7 +121,8 @@ class WorkspaceMemberSetRole(Kind):
         target = user_by_email(email)
         current = wsvc.member_role(target, ws.slug) if target is not None else None
         if current is None:
-            raise KindError(f"{email} is not a member of {ws.slug}; ask to add them instead")
+            raise KindError(other_address_of_member(email, ws.slug)
+                            or f"{email} is not a member of {ws.slug}; ask to add them instead")
         return Described(
             workspace=ws.slug,
             title=f"Change {email} from {current} to {p.role} in {ws.display_name}",
@@ -119,8 +130,24 @@ class WorkspaceMemberSetRole(Kind):
             plan=[f"{email}'s role in {ws.display_name} changes from {current} to {p.role}"],
             scopes=[f"workspace:{ws.slug}"], about_email=email)
 
+    def lapsed(self, p: SetRoleParams) -> str | None:
+        """Only somebody who left. A closed account may be opened again, and its membership is still there."""
+        email = _email(p.email)
+        accounts = get_user_model().objects.filter(email__iexact=email)
+        if any(wsvc.member_role(u, p.workspace) is not None for u in accounts):
+            return None
+        return other_address_of_member(email, p.workspace) or f"{email} is no longer a member of {p.workspace}"
+
+    def cannot_work(self, p: SetRoleParams) -> str:
+        target = user_by_email(_email(p.email))
+        role = wsvc.member_role(target, p.workspace) if target is not None else None
+        # authz-exempt: whether the TARGET's role is held here or from a workspace above, not who may do anything
+        if role is None or WorkspaceMembership.objects.filter(workspace_id=p.workspace, user=target).exists():
+            return ""
+        return f"{p.email} is {role} of {p.workspace} through a workspace above it; ask to change their role there"
+
     def may_approve(self, user, p: SetRoleParams, d: Described) -> bool:
-        target = user_by_email(d.about_email)
+        target = user_by_email(_email(p.email))
         current = wsvc.member_role(target, p.workspace) if target is not None else None
         return (user.email or "").lower() != d.about_email and current is not None and _may_manage(
             user, p.workspace, current, p.role)
@@ -134,6 +161,6 @@ class WorkspaceMemberSetRole(Kind):
             wsvc.set_member_role(workspace=ws, user_id=target.pk, role=p.role, by=user)
         except wsvc.MemberError as exc:
             raise ExecError({"last_owner": "that would leave the workspace with no owner",
-                             "not_found": f"{p.email} is not a member of {ws.slug}",
+                             "not_found": self.cannot_work(p) or f"{p.email} is not a member of {ws.slug}",
                              "invalid_role": f"{p.role} is not a role"}.get(exc.code, exc.code)) from exc
         return {"email": p.email, "role": p.role}

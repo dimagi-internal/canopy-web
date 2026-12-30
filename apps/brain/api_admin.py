@@ -5,6 +5,7 @@ from __future__ import annotations
 from dataclasses import asdict
 
 from django.contrib.auth import get_user_model
+from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Router, Status
@@ -25,6 +26,7 @@ from apps.workspaces.gates import require as require_role
 from apps.workspaces.links import scoped_url
 
 from . import actor as actor_mod
+from . import fixer as fixer_mod
 from . import (
     audits,
     autonomy,
@@ -40,18 +42,32 @@ from . import (
     outputs,
     pace,
     person,
+    progress,
+    proof,
     recheck,
     registry,
     reporting,
     review,
     scope,
     targets,
+    to_task,
     uncount,
 )
-from .models import AGGREGATE, BrainAudit, BrainCapability, BrainOutput, OutputLineage, SourceLink
+from .models import (
+    AGGREGATE,
+    SUBJECT_TYPES,
+    BrainAudit,
+    BrainCapability,
+    BrainOutput,
+    LearningGroupMember,
+    OutputLineage,
+    SourceLink,
+    SourceParticipant,
+)
 from .schemas import (
     BrainAuditLabelIn,
-    BrainAuditOut,
+    BrainAuditLabelOut,
+    BrainAuditMatchIn,
     BrainAuditsOut,
     BrainAutonomyOut,
     BrainOutputFixIn,
@@ -61,6 +77,8 @@ from .schemas import (
     BrainOutputOut,
     BrainOutputRefsIn,
     BrainOutputStatusIn,
+    BrainOutputTaskOut,
+    BrainProgressOut,
     BrainRestateIn,
     BrainReviewOut,
     BrainUncountIn,
@@ -235,12 +253,16 @@ def list_project_sessions(request: HttpRequest, slug: str, handle: str, tiers: s
                                        tier__in=wanted, source__session__isnull=False)
              .select_related("source__session").order_by("-source__session__created_at"))[:2000]
     readable = access.readable_ids(request.user, [lnk.source.session_id for lnk in links], brain=True)
+    # Whose words are in it, as the declaring route asks (`api._my_session`): a box's owner alone is not in it.
+    yours = set(SourceParticipant.objects.filter(source__in=[lnk.source_id for lnk in links], user=request.user)
+                .exclude(how=SourceParticipant.BOX_OWNER).values_list("source_id", flat=True))
     out = []
     for link in links:
         s = link.source.session
         if s.pk in readable:
             out.append({"session_id": s.pk, "title": redact.redact_text(s.title or "")[0], "workspace": s.workspace_id,
-                        "tier": link.tier, "how": link.how, "confidence": link.confidence, "started_at": s.created_at})
+                        "tier": link.tier, "how": link.how, "confidence": link.confidence, "started_at": s.created_at,
+                        "yours": link.source_id in yours})
         if len(out) >= max(1, min(limit, 500)):
             break
     return out
@@ -259,12 +281,40 @@ def manager_leg_open(request: HttpRequest) -> bool:
 _STATUS_SETS = {"live": findings.FOLDS_INTO, "closed": (findings.DONE, findings.DISMISSED)}
 #: ... and the one that is worked out (`recheck`), not a status.
 _RECHECK = "recheck"
+_STATUS_WORDS = (*findings.STATUSES, findings.DUPLICATE, *_STATUS_SETS, _RECHECK)
 
 
-@router.get("/brain/outputs/", response=list[BrainOutputOut], summary="What learning produced, for you")
+def _refuse_if_closed_to_it(request: HttpRequest, readable, acting, why: str) -> None:
+    """An agent that may read no output at all here is told why: an empty list (or "no such output") would read as
+    "there are none". Said whatever was asked for and whether or not there are any, so it tells of none. An agent
+    that manages learning here is not refused: for it, none means none."""
+    if readable.exists():
+        return
+    slugs = scope.of_request(request)
+    if (refusal := actor_mod.reading_refusal(request.user, acting, why, slugs)) is not None:
+        raise refusal
+
+
+def _about_project(request: HttpRequest, address: str) -> Q:
+    """What is about the project at `address`, or about a learning group it is in now. One you do not read is a 422
+    that says no more than that."""
+    ws, _, handle = address.strip().lower().partition("/")
+    found = (AgentProject.objects.filter(workspace_id=ws, handle=handle).first()
+             if handle and ws in scope.of_request(request) else None)
+    if found is None or not may_read_project(request.user, found):
+        raise ProblemError(422, "No such project", type_=TYPE_VALIDATION,
+                           detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
+    in_groups = LearningGroupMember.objects.filter(
+        project=found, left_at__isnull=True).values_list("group_id", flat=True)
+    return (Q(subject_type="project", subject=str(found.pk))
+            | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+
+
+@router.get("/brain/outputs/", response={200: list[BrainOutputOut], **refusals(403, 422)},
+            summary="What learning produced, for you")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = "", status: str = "",
-                 limit: int = 100) -> list[dict]:
+                 limit: int = 100, project: str = "") -> list[dict]:
     """The learning outputs you may read: about you, about people you coach or manage (outputs, never
     transcripts; the manager's only as yourself, never through an agent or a turn), about projects you may read, and
     canopy's system findings where you own or administer the workspace a run was started for (or one above it),
@@ -272,18 +322,32 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     unpinned, your one organisation's (the read rule every list follows). Never a withdrawn or stale one. `status`
     narrows to open, accepted, dismissed, done or duplicate (one merged into another, left out unless asked for), or
     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
-    last checked: look whether it still holds; the longest open first).
+    last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
+    a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
+    what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
+    nothing here is
+    refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
+    answers for, or one where it or that person is no owner or admin.
     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones."""
+    if status and status not in _STATUS_WORDS:
+        raise ProblemError(422, "No such status", type_=TYPE_VALIDATION,
+                           detail=f"`status` is one of {', '.join(_STATUS_WORDS)}, or left out for all but duplicates")
+    if subject_type and subject_type not in SUBJECT_TYPES:
+        raise ProblemError(422, "No such subject type", type_=TYPE_VALIDATION,
+                           detail=f"`subject_type` is one of {', '.join(SUBJECT_TYPES)}, or left out for all")
     as_person = manager_leg_open(request)
-    acting = None if as_person else actor_mod.resolve(request)[0]
+    acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
     qs = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
           .select_related("capability", "status_by", "run__session__agent")
           .filter(workspace_id__in=scope.of_request(request)).order_by("-created_at", "-pk"))
+    _refuse_if_closed_to_it(request, qs, acting, why)
     if subject_type:
         qs = qs.filter(subject_type=subject_type)
     if subject:
         qs = qs.filter(subject=subject)
+    if project:
+        qs = qs.filter(_about_project(request, project))
     if status == _RECHECK:
         return outputs_out(request.user, recheck.due_among(qs, max(1, min(limit, 500))), as_person=as_person, acting=acting)
     qs = qs.filter(status__in=_STATUS_SETS.get(status, (status,))) if status else qs.exclude(status=findings.DUPLICATE)
@@ -291,18 +355,30 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     return sorted(rows, key=lambda o: o["faded"])                   # stable: newest first within fresh and faded
 
 
-@router.get("/brain/outputs/{output_id}", response={200: BrainOutputOut, **refusals(404)},
+@router.get("/brain/outputs/{output_id}", response={200: BrainOutputOut, **refusals(403, 404)},
             summary="One thing learning produced, whole")
-@gate("authenticated")  # visible_to: its class's audience, never wider
+@gate("authenticated")  # visible_to: its class's audience; or the agent sent to fix it, in that turn (fixer.sent)
 def get_output(request: HttpRequest, output_id: int) -> dict:
-    """One learning output you may read, evidence included, by the rule of the list (`list_outputs`)."""
+    """One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
+    learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
+    could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
+    `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
+    sessions it may read."""
     as_person = manager_leg_open(request)
-    acting = None if as_person else actor_mod.resolve(request)[0]
+    acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
-    out = (outputs.visible_to(request.user, as_person=as_person, acting=acting)
-           .select_related("capability", "status_by", "run__session__agent")
-           .filter(workspace_id__in=scope.of_request(request), pk=output_id).first())
+    readable = outputs.visible_to(request.user, as_person=as_person, acting=acting).filter(
+        workspace_id__in=scope.of_request(request))
+    out = readable.select_related("capability", "status_by", "run__session__agent").filter(pk=output_id).first()
+    if out is None and why == "brain_run":     # said whether or not there is such an output, so it tells nothing of one
+        raise ProblemError(403, "A learning run does not read findings whole", type_=TYPE_FORBIDDEN,
+                           detail="a run learns from the sessions it is given, never from what other runs concluded: "
+                                  "use the id, key, title and `why` of its `open_findings` (who_is_asking, "
+                                  "`brain_run`), and fold a repeat with that key or `same_as`")
+    if out is None and (sent := fixer_mod.sent(request, output_id)) is not None:
+        return fixer_mod.shown(outputs_out(request.user, [sent.out], as_person=False, acting=sent.actor)[0])
     if out is None:
+        _refuse_if_closed_to_it(request, readable, acting, why)
         raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
     return outputs_out(request.user, [out], as_person=as_person, acting=acting)[0]
 
@@ -353,56 +429,95 @@ def autonomy_out(request: HttpRequest) -> dict:
             "can_choose": bool(ws) and actor is not None and actor.may_manage(ws),
             "started_today": autonomy.started_today(slugs),
             "early_days": autonomy.EARLY_DAYS, "early_held": early_held, "early_judged": early_judged,
+            "reasons": autonomy.reasons(slugs),
             "levels": [{**asdict(lv), "now": lv is at} for lv in (autonomy.STOPPED, *autonomy.LEVELS)],
             "may_fix": outputs_out(request.user, autonomy.may_fix(rows, at)[:200], as_person=as_person, acting=acting)}
 
 
 def _audit_out(a) -> dict:
-    if a.kind == a.FINDING:
-        body = a.output.body or {}
-        return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug, "title": a.output.title,
-                "what_happened": str(body.get("what_happened") or "")[:2000],
-                "evidence": [e for e in body.get("evidence") or [] if isinstance(e, dict)][:5]}
-    session = a.source.session
-    return {"id": a.pk, "kind": a.kind, "week": a.week, "learner": a.capability.slug,
-            "title": (session.title if session is not None else "") or "A session",
-            "url": scoped_url(session.workspace_id, f"/sessions/{session.pk}") if session is not None else ""}
+    if a.kind == a.SESSION:
+        return {"id": a.pk, "kind": a.kind, "title": "", "session_ids": [str(a.source.session_id)]}
+    body = a.output.body or {}
+    belongs, readable = body.get("fix_belongs"), audits.readable_sources(a)
+    return {"id": a.pk, "kind": a.kind, "title": a.output.title, "session_ids": audits.cited_sessions(a),
+            "what_happened": str(body.get("what_happened") or "")[:2000],
+            "evidence": [str(e.get("quote") or "")[:500] for e in body.get("evidence") or []
+                         if isinstance(e, dict) and str(e.get("source")) in readable][:5],
+            "suggested_fix": str(body.get("suggested_fix") or "")[:2000],
+            "belongs_to": belongs if isinstance(belongs, dict) else {}}
 
 
-@router.get("/brain/audits", response=BrainAuditsOut,
-            summary="Randomly drawn findings and sessions for you to label")
-@gate("self")  # only the audits drawn for the caller, as themselves
-def my_audits(request: HttpRequest) -> dict:
-    """The audits drawn for you and not yet labelled: findings picked at random from everything a learner raised (is it
-    right?) and sessions picked at random from what it read (what went wrong?). Never the learner's stated confidence,
-    nor what it found in a session: you judge blind, which is what makes Brain's measured precision and recall
-    unbiased. As yourself only."""
-    if not manager_leg_open(request):
-        return {"pending": [], "types": list(audits.TYPES)}
-    rows = [a for a in audits.pending(request.user)[:20] if (a.output_id or (a.source_id and a.source.session_id))]
-    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES)}
+def _auditor(request: HttpRequest):
+    """The agent whose own turn this is, as the labeller of what was drawn for it, or None."""
+    actor = actor_mod.resolve(request)[0]
+    return actor.user if actor is not None and actor.is_agent else None
 
 
-@router.post("/brain/audits/{audit_id}/label", response={200: BrainAuditOut, **refusals(403, 404, 422)},
-             summary="Label an audit drawn for you")
+@router.get("/brain/audits", response=BrainAuditsOut, summary="Randomly drawn findings and sessions for you to judge")
+@gate("self")  # only the audits drawn for the calling agent, in its own turn
+def my_audits(request: HttpRequest, limit: int = 200) -> dict:
+    """For the agent that operates a workspace's learner, in its own turn: the findings and sessions drawn at random and
+    not judged yet. Judge blind: no week, no stated confidence and nothing of what the learner found in a session is
+    here, and that is what makes the result worth anything. Anyone else gets none."""
+    me = _auditor(request)
+    rows = [] if me is None else [a for a in audits.pending(me)[:max(1, min(limit, 500))]
+                                  if a.output_id or a.source.session_id]
+    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES),
+            "fixes": list(audits.FIXES)}
+
+
+def _my_audit(request: HttpRequest, audit_id: int) -> BrainAudit:
+    me = _auditor(request)
+    a = (BrainAudit.objects.filter(pk=audit_id, labeller=me).select_related("output", "source__session", "capability")
+         .first() if me is not None else None)
+    if a is None or (a.kind == a.SESSION and a.source.session_id is None):
+        raise ProblemError(404, "No such audit", type_=TYPE_NOT_FOUND, detail="No audit with that id was drawn for you.")
+    return a
+
+
+@router.post("/brain/audits/{audit_id}/label", response={200: BrainAuditLabelOut, **refusals(404, 422)},
+             summary="Judge an audit drawn for you")
 @gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
 def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
-    """Say whether a drawn finding is `right`, `wrong` or `unsure`, or for a drawn session that it had `issues` (name
-    their types) or `none`. Once, by the person it was drawn for, as themselves. It changes no finding: it is how
-    Brain is measured."""
-    if not manager_leg_open(request):
-        raise ProblemError(403, "Label an audit as yourself", type_=TYPE_FORBIDDEN,
-                           detail="An audit is labelled by the person it was drawn for, never a token.")
-    a = (BrainAudit.objects.filter(pk=audit_id, labeller=request.user)
-         .select_related("output", "source__session", "capability").first())
-    if a is None:
-        raise ProblemError(404, "No such audit", type_=TYPE_NOT_FOUND,
-                           detail="No audit with that id was drawn for you.")
+    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
+    `issues` a drawn session had and their `issue_types`, or `none`. Once. For a session with problems the answer then
+    shows what the learner had `found` there: say how many of yours are among them (`match_audit`). It changes no finding:
+    it is how Brain is measured."""
+    a = _my_audit(request, audit_id)
     try:
-        a = audits.label(a, by=request.user, verdict=payload.verdict, issue_types=payload.issue_types)
+        a = audits.label(a, by=a.labeller, verdict=payload.verdict, issue_types=payload.issue_types,
+                         issues=payload.issues, cause=payload.cause, fix=payload.fix)
     except audits.AuditError as e:
         raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return _audit_out(a)
+    wait = audits.waits_for_match(a)
+    return {"id": a.pk, "match": wait, "found": [
+        {"id": o.pk, "title": o.title, "what_happened": str((o.body or {}).get("what_happened") or "")[:1000]}
+        for o in (audits.found_in(a) if wait else [])]}
+
+
+@router.post("/brain/audits/{audit_id}/match", response={200: BrainAuditLabelOut, **refusals(404, 422)},
+             summary="Say how many of a session's problems learning had found")
+@gate("self", kind="telemetry")  # the labeller only (audits.match); a measurement
+def match_audit(request: HttpRequest, audit_id: int, payload: BrainAuditMatchIn):
+    """After `label_audit` answered with `match`: how many of the problems you named are among what the learner had found.
+    The same problem, in whatever words; not one of the same kind. Once."""
+    a = _my_audit(request, audit_id)
+    try:
+        a = audits.match(a, by=a.labeller, caught=payload.caught)
+    except audits.AuditError as e:
+        raise ProblemError(422, "Nothing to match", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return {"id": a.pk, "match": False, "found": []}
+
+
+@router.get("/brain/progress", response=BrainProgressOut, summary="Is Brain getting better, part by part")
+@gate("authenticated")  # counts only, in workspaces whose learning you manage (actor.managed)
+def get_progress(request: HttpRequest) -> dict:
+    """Each part of Brain's work as a share now against before, with whether the difference is more than chance: fewer
+    problems, sessions read, problems caught, findings that are real, causes and fixes that are right, fixes that held,
+    runs that went well. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
+    workspace's and the ones below it, where you manage learning."""
+    actor = actor_mod.of(request)
+    return progress.progress(actor.managed(scope.of_request(request)))
 
 
 def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
@@ -420,6 +535,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
     after, tried = opinions.after(rows, now), opinions.tried(rows)
+    filed, lists = to_task.tasks_of(user, rows), to_task.lists_of(rows)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
@@ -433,6 +549,14 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
         if acting is not None:
             return findings.actor_may_set(acting, o)
         return as_person and findings.acts_for(user, o, memo)
+
+    writes: dict = {}                    # may they do task work, once per workspace
+    def may_file(o) -> bool:
+        if o.task_id or o.pk not in lists or o.status not in findings.FOLDS_INTO or not may_set(o):
+            return False
+        if o.workspace_id not in writes:
+            writes[o.workspace_id] = perms.can(user, o.workspace_id, perms.AGENT_WORK)
+        return writes[o.workspace_id]
 
     return [{"id": o.pk, "learner": o.capability.slug, "kind": o.kind, "workspace": o.workspace_id,
              "subject_type": o.subject_type, "subject": o.subject, "title": o.title, "body": o.body,
@@ -454,6 +578,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
+             "fix_proof": o.fix_proof or None,
+             "task": filed.get(o.pk), "may_add_task": may_file(o),
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
              "after": after.get(o.pk, ""), "record": record.get(o.pk),
@@ -471,9 +597,14 @@ _UNTRACEABLE = {"sessions": [], "hidden_sessions": 0, "source_sessions": [], "si
 
 
 def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOutput:
-    """An output `actor` sees and acts for: a 404 for one they do not see, a 403 for one that is not theirs to set."""
+    return settable_or_refuse(actor, output_id, wsvc.request_member_slugs(request))
+
+
+def settable_or_refuse(actor, output_id: int, slugs) -> BrainOutput:
+    """An output in `slugs` that `actor` sees and acts for: a 404 for one they do not see, a 403 for one that is not
+    theirs to set."""
     out = (BrainOutput.objects.select_related("capability", "status_by")
-           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=wsvc.request_member_slugs(request))
+           .filter(pk=output_id, state=BrainOutput.ACTIVE, workspace_id__in=slugs)
            .first())
     if out is None or not outputs.visible_to(actor.user, as_person=not actor.is_agent,
                                              acting=actor if actor.is_agent else None).filter(pk=out.pk).exists():
@@ -485,33 +616,54 @@ def _settable_or_refuse(request: HttpRequest, actor, output_id: int) -> BrainOut
 
 @router.post("/brain/outputs/{output_id}/status", response={200: BrainOutputOut, **refusals(403, 404, 422)},
              summary="Say where a finding stands: open, accepted, dismissed or done")
-@gate("brain.manage", "self", kind="action")  # its audience's actors (findings.actor_may_set, actor.of)
+# its audience's actors (findings.actor_may_set, actor.of), or the agent sent to fix it, in that turn (fixer.sent)
+@gate("brain.manage", "self", kind="action")
 def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutputStatusIn) -> dict:
     """Your call on something learning produced: `accepted` (someone takes it up), `dismissed` (not worth acting on),
     `done` (acted on) or back to `open`. Yours only if you see it and act for its audience: a system finding's
     workspace owners and admins (or an ancestor's), a project output's members who may read the project, an output
     about you; an admin agent in its own turn, a system or project finding where it and its person manage learning.
-    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. With `done`, an
+    A repeat later folds into it while it is open or accepted. Every change is in its workspace's log. An agent's `done`
+    says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
+    merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
-    Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`)."""
-    actor = actor_mod.of(request)
+    Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
+    An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
+    from open or accepted, inside that turn, with the same proof; any other status is refused (403)."""
+    sent = fixer_mod.sent(request, output_id)
+    if sent is not None:
+        actor, out = sent.actor, sent.out
+        if payload.status != findings.DONE or out.status not in findings.FOLDS_INTO:
+            raise ProblemError(403, "You were sent to fix this finding, nothing else", type_=TYPE_FORBIDDEN,
+                               detail=f"you may set it `done`, with its proof, while it is open or accepted; it is "
+                                      f"{out.status}. For anything else, report back to whoever sent you")
+    else:
+        actor = actor_mod.of(request)
+        out = _settable_or_refuse(request, actor, output_id)
     user = actor.user
     acting = actor if actor.is_agent else None
-    out = _settable_or_refuse(request, actor, output_id)
+    said_by = sent.record() if sent is not None else actor.record() if actor.is_agent else None
     try:
         refs = evidence.normalize(payload.refs, user=user)
         signal = outcomes.check_signal(payload.outcome_signal) if payload.outcome_signal else ""
         if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
-        out = findings.set_status(out, payload.status, by=user, acting=actor.record() if actor.is_agent else None,
-                                  refs=refs, initiative=actor.initiative, signal=signal,
+        shown = None
+        fixing = payload.status == findings.DONE and out.status != findings.DONE
+        if payload.how or payload.checked or (actor.is_agent and fixing):
+            if payload.status != findings.DONE:
+                raise ValueError("`how` and `checked` go with `done`")
+            shown = proof.check(payload.how or "", payload.checked or "", refs or out.fix_refs)
+        out = findings.set_status(out, payload.status, by=user, acting=said_by,
+                                  refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
                                   worth_knowing=" ".join((payload.worth_knowing or "").split()),
                                   why=" ".join((payload.why or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
-    return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    row = outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+    return fixer_mod.shown(row) if sent is not None else row
 
 
 @router.post("/brain/outputs/{output_id}/refs", response={200: BrainOutputOut, **refusals(403, 404, 422)},
@@ -534,6 +686,29 @@ def add_output_fix_refs(request: HttpRequest, output_id: int, payload: BrainOutp
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
+
+
+@router.post("/brain/outputs/{output_id}/task", response={200: BrainOutputTaskOut, **refusals(403, 404, 422)},
+             summary="Put something learned about a project on that project's task list")
+# its audience's actors, as for its status (findings.actor_may_set), who may do task work there (perms.AGENT_WORK)
+@gate("brain.manage", "self", kind="action")
+def add_output_task(request: HttpRequest, output_id: int) -> dict:
+    """A next step, a risk or an idea about one project becomes a task there: its title and the way back to it, no more
+    of what learning saw. Asked again, the same task is returned. The finding is then `accepted`; when the task ends,
+    say so on the finding too (`set_output_status`). Yours by the rule that sets its status, where you may also add
+    tasks. Refused (422) for an update or a page, for a closed one, and where the project keeps what is learned to its
+    people, since everyone who sees a project sees its tasks."""
+    actor = actor_mod.of(request)
+    out = _settable_or_refuse(request, actor, output_id)
+    try:
+        task = to_task.file(out, by=actor.user, acting=actor.record() if actor.is_agent else None)
+    except PermissionError as e:
+        raise ProblemError(403, "You may not add tasks there", type_=TYPE_FORBIDDEN, detail=str(e)) from e
+    except ValueError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    out.refresh_from_db()
+    row = outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
+    return {"task": row["task"] or to_task.shown(task), "output": row}
 
 
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
@@ -597,9 +772,9 @@ def ask_output_fix(request: HttpRequest, output_id: int, payload: BrainOutputFix
 def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMergeIn) -> dict:
     """Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
-    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, subject and
-    workspace, and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's
-    log."""
+    (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
+    subject, or a system learner's finding about one agent folded into its finding about the workspace; and yours to
+    set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None

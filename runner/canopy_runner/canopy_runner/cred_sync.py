@@ -14,6 +14,10 @@ canopy-web, writes the OAuth client the token names, imports it into gog (the
 Keychain on a Mac) and verifies it with one real call. Then the probe runs again, so
 the next heartbeat reports the mailbox readable.
 
+Never for an agent canopy says this box does not serve (`serves` False on its mailbox
+row): that is refused every time, and a refusal that arrives late, because the laptop
+slept, asks its owner whether their login was stolen.
+
 In the background, one run at a time, and at most once per agent per
 RETRY_SECONDS on its own (a ring may come sooner, after RING_MIN_SECONDS), so an
 agent canopy holds no token for is never a loop. Never raises into the tick.
@@ -69,6 +73,13 @@ def unreadable_agents(candidates: list[dict], readable: list[str] | None) -> set
             and str(r.get("agent_slug") or "").strip()}
 
 
+def not_served(candidates: list[dict]) -> set[str]:
+    """Agents canopy would refuse this box the logins of. Only an explicit False: an older
+    server says nothing, and is asked as before."""
+    return {str(r.get("agent_slug") or "").strip() for r in candidates or []
+            if r.get("serves") is False}
+
+
 def due(unreadable: set[str], *, now: float) -> list[str]:
     """The agents to sync now: each rung one past RING_MIN_SECONDS, and each unreadable
     one past RETRY_SECONDS since its last attempt."""
@@ -113,7 +124,10 @@ def maybe_sync(cfg, candidates: list[dict], readable: list[str] | None, *,
     """Start a sync for every agent due one, unless one is already running. Returns the
     agents it started for. ``on_done`` runs after (the caller re-probes the mailboxes)."""
     now = now_fn()
-    slugs = due(unreadable_agents(candidates, readable), now=now)
+    refused = not_served(candidates)
+    with _lock:
+        _state["rung"] -= refused
+    slugs = due(unreadable_agents(candidates, readable) - refused, now=now)
     if not slugs:
         return []
     with _lock:

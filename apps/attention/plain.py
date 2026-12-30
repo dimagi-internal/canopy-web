@@ -56,3 +56,17 @@ def refuse_jargon(text: str) -> None:
         better = [f"{w} ({INSTEAD[k]})" if (k := w.lower().rstrip("s")) in INSTEAD else w for w in found]
         raise ValueError("write it for someone who does not know how canopy works: what happened to them and the one "
                          "thing to do. Take out: " + ", ".join(better) + ". Put a name that must stay in quotes")
+
+
+#: "Send Ada this in a chat", "tell your agent to go ahead": the person as a messenger between canopy and an agent.
+_RELAY = r"\b(?:send|tell|ask|message|reply to|write to) (?:me\b|(?:your|the) agent\b{names})"
+
+
+def refuse_relay(ask: str, *agents) -> None:
+    """ValueError when what an agent asks of a person is to pass a message to an agent (`agents`: the ones it may
+    name). A yes is a button: an approval request reaches them with Approve on it and starts the work in their name."""
+    names = "".join(rf"|{re.escape(n)}\b" for a in agents if a is not None for n in {a.name, a.slug} if n)
+    if re.search(_RELAY.format(names=names), ask or "", re.I):
+        raise ValueError("never ask a person to send an agent a message. If all you need is their yes, ask for it with "
+                         "an approval request instead (`file_approval`, kind agent.run_turns, `for_email` them, the "
+                         "prompt saying what you will do): they press Approve and it starts in their name")

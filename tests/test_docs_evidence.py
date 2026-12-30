@@ -324,6 +324,10 @@ def _check(tok: str, c: dict) -> str | None:
     return None
 
 
+def _git_ignores(path: str) -> bool:
+    return subprocess.run(["git", "check-ignore", "-q", path], cwd=ROOT, check=False).returncode == 0
+
+
 def _path(path: str, sym: str, c: dict, tok: str) -> str | None:
     p = path.lstrip("./") if path.startswith("./") else path
     top = p.split("/")[0]
@@ -364,6 +368,8 @@ def _path(path: str, sym: str, c: dict, tok: str) -> str | None:
             files = [f for f in c["filelist"] if f.endswith("/" + q) or f == q]
             if not any(f in c["texts"] and _word_in(sym.split(".")[-1], c["texts"][f]) for f in files):
                 return f"{q} no longer mentions {sym}"
+        return None
+    if _git_ignores(p):  # made by a run, so a fresh clone does not have it
         return None
     return "no such file or directory"
 
@@ -496,6 +502,8 @@ def test_the_checker_catches_rot(corpus):
         "manage.py retention_sweep",
     ):
         assert check(tok, corpus) is None, tok
+    # A path .gitignore names is made by a run: a fresh clone does not have it.
+    assert check("frontend/e2e/.shots/", corpus) is None
     # A code-tree README's own relative paths resolve from its directory, and only there.
     assert check_in("runner/canopy_acp/README.md", "tests/test_updates.py", corpus) is None
     assert check_in("CLAUDE.md", "tests/test_updates.py", corpus)

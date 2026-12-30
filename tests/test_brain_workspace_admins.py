@@ -321,6 +321,7 @@ def test_a_consent_count_below_three_is_hidden(w):
 
 # ---- the deploy flag it replaces is gone -------------------------------------------------------------------
 
+@pytest.mark.guard
 def test_the_old_deploy_flag_is_named_nowhere():
     """The env flag that "Learning reads" replaced has no compat shim: any reference left is a failure here."""
     from pathlib import Path

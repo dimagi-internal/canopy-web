@@ -1,12 +1,6 @@
 // Application review: new applicants one at a time, oldest first, with referrals
 // and internal applicants at the front. A advances to the next stage, R opens the
 // reject panel, S skips to the next one. Each decision loads the next applicant.
-function arr(x) { return Array.isArray(x) ? x : [] }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
 function domainOf(email) { return String(email || '').toLowerCase().split('@')[1] || '' }
 function isReferral(a) { return a.source === 'Referral' || !!a.referrer }
 function ago(iso) {
@@ -14,14 +8,13 @@ function ago(iso) {
   const days = Math.floor((Date.now() - new Date(iso).getTime()) / 86400000)
   return days <= 0 ? 'today' : days === 1 ? 'yesterday' : `${days} days ago`
 }
-const DELAYS = [{ value: '0', label: 'Send now' }, { value: '24', label: 'Send tomorrow (in 24 hours)' }, { value: '72', label: 'Send in 3 days' }]
 const BUILT_IN = ['job', 'name', 'email', 'phone', 'location', 'country', 'region', 'linkedin', 'resume', 'resume_url',
   'cover_letter', 'source', 'source_tag', 'referrer', 'credited_to', 'stage', 'status', 'tags']
 
 function View({ data, app, scope }) {
-  const jobs = arr(data.jobs)
-  const pending = arr(data.applications)
-  const allTemplates = arr(data.templates)
+  const jobs = useEvery(app, data.jobs, 'job', { order: 'title' })
+  const pending = useEvery(app, data.applications, 'application', { where: { stage: 'Applied', status: 'active', kind: 'applicant' }, order: 'created_at' })
+  const allTemplates = useEvery(app, data.templates, 'email_template', {})
   const templates = allTemplates.filter((t) => t.kind === 'Rejection').length ? allTemplates.filter((t) => t.kind === 'Rejection') : allTemplates
   const viewer = (scope && scope.viewer && scope.viewer.email) || ''
   const ownDomain = domainOf(viewer)
@@ -74,7 +67,7 @@ function View({ data, app, scope }) {
     setDupes([])
     if (!cur || !cur.email) return
     let live = true
-    app.query('application', { where: { email: cur.email }, limit: 20 })
+    readAll(app, 'application', { where: { email: cur.email } })
       .then((rows) => { if (live) setDupes(arr(rows).filter((r) => r.id !== cur.id)) })
       .catch(() => {})
     return () => { live = false }
@@ -92,7 +85,7 @@ function View({ data, app, scope }) {
     try {
       const out = await fn()
       const sent = ((out && out._effects) || [])[0]
-      setNotice(`${cur.name}: ${kind}${sent ? ` · email to ${sent.to} ${sent.status}` : ''}.`)
+      setNotice(`${cur.name}: ${kind}${sent ? ` · email to ${sent.to}: ${sent.status}` : ''}.`)
       setDecided((d) => ({ ...d, [cur.id]: kind }))
       app.refresh()
     } catch (e) {
@@ -103,7 +96,7 @@ function View({ data, app, scope }) {
   }
   const advance = () => moveTo && decide(`moved to ${app.optionLabel('application', 'stage', moveTo)}`,
     () => app.act('move_stage', { record: cur.id, input: { stage: moveTo } }))
-  const reject = (withEmail) => decide(withEmail ? 'rejected and emailed' : 'rejected', () => {
+  const reject = (withEmail) => decide('rejected', () => {
     const input = { rejection_reason: rej.reason || null, rejection_note: rej.note || null }
     if (!withEmail) return app.act('reject', { record: cur.id, input })
     const params = {}
@@ -161,6 +154,7 @@ function View({ data, app, scope }) {
           <Stat label="Reviewed now" value={reviewed} tone={reviewed ? 'success' : 'default'} />
         </div>
       </div>
+      <ReadNote lists={[pending]} />
       {notice && <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm">{notice}</div>}
       {!cur ? (
         <Card><Empty>{pending.length ? 'Nothing left to review for this job.' : 'No new applications to review.'}</Empty></Card>
@@ -248,7 +242,7 @@ function View({ data, app, scope }) {
                     </>
                   )}
                   <div className="flex flex-wrap gap-2">
-                    {canRejectEmail && <Button tone="destructive" disabled={busy} onClick={() => reject(true)}>Reject and send email</Button>}
+                    {canRejectEmail && <Button tone="destructive" disabled={busy} onClick={() => reject(true)}>{app.emailOn === false ? 'Reject (email is off)' : 'Reject and email'}</Button>}
                     {canReject && <Button disabled={busy} onClick={() => reject(false)}>Reject, no email</Button>}
                     <Button onClick={() => setRejecting(false)}>Cancel (Esc)</Button>
                   </div>

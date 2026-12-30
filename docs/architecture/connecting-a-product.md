@@ -191,6 +191,41 @@ stops reporting is shown as stopped, not healthy.
 
 Any other field refuses the whole report: the message and the data stay with you.
 
+## 6. Send its own mail
+
+A product can send one plain-text message to one person, at once: a link to set a password, a confirmation. Not
+newsletters, HTML, attachments or several people. An owner or admin of its workspace turns it on in canopy, under
+**Settings › Email › Product mail** on the workspace's own domain, and names the address it sends from and its daily limit.
+
+```python
+client.mail_ready()       # {"ready": true, "code": "", "from_address": "games@example.org", ...}: sends nothing
+client.send_mail("pat@example.org", "Set a new password", "Open this link: ...", idempotency_key="reset-81f2c0")
+```
+
+Or `POST /mail`, signed like every other call, with exactly these fields; `GET /mail` checks the set-up:
+
+```json
+{"to": "pat@example.org", "subject": "Set a new password", "text": "Open this link: ...", "idempotency_key": "reset-81f2c0"}
+```
+
+The answer is `{"status": "sent", "duplicate": false, "sent_today": 1, "daily_limit": 50}`. **Use one `idempotency_key` per
+message** (8 to 200 characters) and the same one when you retry, with a freshly signed request: it never sends twice for 30
+days. The subject is one line of up to 200 characters and holds no link or code; the text is up to 10,000. canopy keeps no
+copy of either.
+
+| Code | HTTP | |
+|---|---|---|
+| `not_enabled` | 409 | no admin has turned it on |
+| `suppressed` | 409 | an earlier message to this address bounced or was marked as spam; an admin can allow it again |
+| `key_reused` | 409 | this key was used for a different message |
+| `in_progress` | 409 | the same message is being sent now |
+| `outcome_unknown` | 409, 502 | it may have been sent; this key will not send again |
+| `domain_suspended`, `domain_not_verified` | 409 | the domain may not send now |
+| `bad_recipient` | 422 | `to` is not an email address |
+| `daily_limit`, `domain_limit` | 429 | this product's limit, or what the domain gives to products, for 24 hours |
+| `provider_refused` | 502 | nothing was sent; retry with the same key |
+| `mail_off` | 503 | mail is turned off on this canopy |
+
 ## When it is refused
 
 `detail` starts with a code: `not_linked` (link the site on the product's card), `unknown_issuer` (no such site in that

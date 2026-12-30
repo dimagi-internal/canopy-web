@@ -424,6 +424,6 @@ def test_canopy_is_told_how_to_run_it():
 def test_the_app_offers_no_more_than_the_program_allows():
     fields = json.loads((ROOT / "deploy/ci-burst/app/manifest.json").read_text())["collections"]["burst"]["fields"]
     assert (fields["machines"]["max"], fields["hours"]["max"]) == (c.MAX_MACHINES, c.MAX_HOURS) == (28, 8)
-    page = (ROOT / "deploy/ci-burst/app/bursts.jsx").read_text()
+    page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
     offered = page.split('label="Machines"')[1].split("/>")[0]
     assert max(int(n) for n in re.findall(r"value: '(\d+)'", offered)) == c.MAX_MACHINES

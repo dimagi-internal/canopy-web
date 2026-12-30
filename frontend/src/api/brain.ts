@@ -48,6 +48,45 @@ export async function listBrainOutputs(ws: string, status: 'live' | 'closed'): P
   return unwrap(res, 'Failed to load outputs') as BrainOutput[]
 }
 
+/** What learning produced about one project (`<workspace>/<handle>`), with what spans it and others. */
+export async function listProjectFindings(ws: string, handle: string, status: 'live' | 'closed'): Promise<BrainOutput[]> {
+  const res = await apiV2.GET('/api/brain/outputs/', {
+    params: { query: { limit: OUTPUTS_READ, status, project: `${ws}/${handle}` } }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not load what learning found') as BrainOutput[]
+}
+
+/** Put something learned about a project on that project's task list; the task it already is, asked again. */
+export async function addOutputTask(ws: string, id: number): Promise<BrainOutput> {
+  const res = await apiV2.POST('/api/brain/outputs/{output_id}/task', { params: { path: { output_id: id } }, headers: pin(ws) })
+  return (unwrap(res, 'Could not add the task') as components['schemas']['BrainOutputTaskOut']).output as BrainOutput
+}
+
+export type ProjectLearning = components['schemas']['ProjectLearningOut']
+export type ProjectSession = components['schemas']['ProjectSessionOut']
+
+/** Whether a project is learned from, by whom, and what stops a session being read. */
+export async function getProjectLearning(ws: string, handle: string): Promise<ProjectLearning> {
+  const res = await apiV2.GET('/api/brain/workspaces/{slug}/projects/{handle}/learning/', { params: { path: { slug: ws, handle } } })
+  return unwrap(res, 'Could not load this project’s learning') as ProjectLearning
+}
+
+/** The words that mark a session as maybe this project's: the whole list each time. */
+export async function setProjectNames(ws: string, handle: string, names: string[]): Promise<ProjectLearning> {
+  const res = await apiV2.PUT('/api/brain/workspaces/{slug}/projects/{handle}/learning/names', {
+    params: { path: { slug: ws, handle } }, body: { names },
+  })
+  return unwrap(res, 'Could not save the names') as ProjectLearning
+}
+
+/** The sessions canopy guessed may be a project's, of those you read. */
+export async function listUnsureSessions(ws: string, handle: string): Promise<ProjectSession[]> {
+  const res = await apiV2.GET('/api/brain/workspaces/{slug}/projects/{handle}/sessions/', {
+    params: { path: { slug: ws, handle }, query: { tiers: 'candidate' } },
+  })
+  return unwrap(res, 'Could not load its sessions') as ProjectSession[]
+}
+
 /** One thing learning produced, whatever its status or age. */
 export async function getBrainOutput(ws: string, id: number): Promise<BrainOutput> {
   const res = await apiV2.GET('/api/brain/outputs/{output_id}', { params: { path: { output_id: id } }, headers: pin(ws) })
@@ -62,6 +101,14 @@ export async function getBrainAutonomy(ws: string): Promise<BrainAutonomy> {
   return unwrap(res, 'Could not load what learning may fix by itself') as BrainAutonomy
 }
 
+export type BrainLately = components['schemas']['BrainLatelyOut']
+
+/** What learning read and fixed in the last `hours`, what came undone and what it took (`GET /api/brain/lately`). */
+export async function getBrainLately(ws: string, hours: number): Promise<BrainLately> {
+  const res = await apiV2.GET('/api/brain/lately', { params: { query: { hours } }, headers: pin(ws) })
+  return unwrap(res, 'Could not load how learning went') as BrainLately
+}
+
 export type BrainLevelName = NonNullable<components['schemas']['BrainPaceIn']['level']>
 
 /** Choose how hard learning works in `ws` for `days` from now; '' goes back to what its fixes earn (its owners and admins). */
@@ -70,22 +117,12 @@ export async function setBrainLevel(ws: string, level: BrainLevelName, days: num
   return unwrap(res, 'Could not change how hard learning works') as BrainAutonomy
 }
 
-export type BrainAudits = components['schemas']['BrainAuditsOut']
-export type BrainAudit = components['schemas']['BrainAuditOut']
-export type BrainAuditLabel = components['schemas']['BrainAuditLabelIn']
+export type BrainProgress = components['schemas']['BrainProgressOut']
 
-/** The randomly drawn findings and sessions waiting for you to label (`GET /api/brain/audits`). */
-export async function getBrainAudits(ws: string): Promise<BrainAudits> {
-  const res = await apiV2.GET('/api/brain/audits', { headers: pin(ws) })
-  return unwrap(res, 'Failed to load your audits') as BrainAudits
-}
-
-/** Label one drawn finding (right / wrong / unsure) or session (issues with their types / none). */
-export async function labelBrainAudit(ws: string, id: number, label: BrainAuditLabel): Promise<BrainAudit> {
-  const res = await apiV2.POST('/api/brain/audits/{audit_id}/label', {
-    params: { path: { audit_id: id } }, body: label, headers: pin(ws),
-  })
-  return unwrap(res, 'Could not save the label') as BrainAudit
+/** Is Brain getting better, part by part: now against before (`GET /api/brain/progress`). */
+export async function getBrainProgress(ws: string): Promise<BrainProgress> {
+  const res = await apiV2.GET('/api/brain/progress', { headers: pin(ws) })
+  return unwrap(res, 'Could not load how Brain is doing') as BrainProgress
 }
 
 export type LearningReads = components['schemas']['LearningReadsOut']

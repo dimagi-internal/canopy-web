@@ -29,6 +29,10 @@ class ProjectOptInOut(Schema):
         description="Where a repo you have not assigned belongs: the home workspace of each "
         "of your runners holding it."
     )
+    repo_addresses: dict[str, str] = Field(
+        description="Which GitHub repo each one is, as `owner/name`. A cloud machine fetches it "
+        "from there, and takes no work in a repo with none."
+    )
     workspaces: list[ProjectOptInWorkspaceOut] = Field(
         description="The workspaces you may assign a repo to: those where you may run work."
     )
@@ -41,3 +45,5 @@ class ProjectOptInIn(Schema):
     projects: list[str] = []
     # Replaces every assignment when present; absent leaves them as they are.
     repo_workspaces: dict[str, list[str]] | None = None
+    # Likewise every repo's `owner/name`; a blank one is forgotten.
+    repo_addresses: dict[str, str] | None = None

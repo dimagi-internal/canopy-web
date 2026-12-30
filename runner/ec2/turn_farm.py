@@ -9,6 +9,7 @@ import os
 import pathlib
 import re
 import shutil
+import stat
 import subprocess
 import sys
 import threading
@@ -16,6 +17,7 @@ import time
 
 from broker_base import Refused, logger
 from turn_names import runner_root
+from turn_users import close_state
 
 _log = logger("turn-broker")
 
@@ -54,6 +56,10 @@ FARM_MIN_AGE_SECONDS = 24 * 3600
 FARM_MAKING_SECONDS = 2 * 3600
 #: How long a turn waits for another to finish making it: less than its runner waits for the turn.
 FARM_WAIT_SECONDS = 150
+#: How long a turn waits for the farm with what was just installed before it starts on the last one. A farm
+#: of 100,000 files takes about a second; without the wait, the turn whose claim installed a plugin
+#: release was the one turn that did not get it.
+FARM_FRESH_SECONDS = 10
 
 
 def shared_env_module():
@@ -114,8 +120,8 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
     inside one resolves in the turn's own mounts, as the turn's own user.
 
     A farm is reused while the runner's installed plugins are unchanged. When they change, the
-    turn starts on the newest farm there is and the new one is made beside it (seconds, for a
-    runner's whole cache), so only a runner's very first turn waits for one. Raises Refused when
+    turn waits FARM_FRESH_SECONDS for the new one, so it runs what its own claim installed; if that
+    is slow or fails it starts on the newest farm there is. A runner's very first turn waits longer. Raises Refused when
     there is none to give: canopy's gating guard is one of these plugins, so a turn started without
     them would run with no rails and no error."""
     home = pathlib.Path(runner.get("home") or "")
@@ -143,7 +149,7 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
         share.mkdir(parents=True, exist_ok=True)
         if os.geteuid() == 0:
             os.chown(share, 0, 0)
-        os.chmod(share, 0o755)
+            close_state(share, "", runner["user"], run)
         if (farm / ".done").exists():
             # Its time is when it was last used: `maintain` removes the ones long unused. Never here:
             # a farm is 100,000 files, and the turn, its lock held, would wait for them to go.
@@ -159,8 +165,13 @@ def plugin_share(root: pathlib.Path, runner_id: str, runner: dict, *, run=subpro
             if not _make_farm(farm, home, rels, uid, gid, run, runner_id):
                 raise Refused("Couldn't give the turn its plugins, so it would run without canopy's rails.")
             return _farm_binds(farm, home)
-        threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
-                         daemon=True, name=f"farm-{runner_id}").start()
+        maker = threading.Thread(target=_make_farm, args=(farm, home, rels, uid, gid, run, runner_id),
+                                 daemon=True, name=f"farm-{runner_id}")
+        maker.start()
+        maker.join(FARM_FRESH_SECONDS)
+        if (farm / ".done").exists():
+            return _farm_binds(farm, home)
+        _log(f"runner {runner_id}: the plugins changed and their copy isn't ready; this turn runs the last ones")
         with contextlib.suppress(OSError):
             os.utime(ready, None if now is None else (now, now))
         return _farm_binds(ready, home)
@@ -304,6 +315,22 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
     if maker is not None:
         maker.wait(FARM_WAIT_SECONDS)
         return (farm / ".done").exists()
+    try:
+        return _copy_farm(farm, home, rels, uid, gid, run, runner_id)
+    finally:
+        with _FARMING_LOCK:
+            _FARMING.pop(str(farm)).set()
+
+
+def _plugins_left_out(tmp: pathlib.Path, home: pathlib.Path, rels: list) -> list[str]:
+    """The plugins the copied list says are installed, whose folder the runner has and the copy has not."""
+    cache = home / ".claude/plugins/cache"
+    return sorted(plugin for plugins in _installed_plugins(tmp, home, rels).values() for plugin, copied in plugins.items()
+                  if not copied.is_dir() and (cache / copied.relative_to(tmp).relative_to(copied.relative_to(tmp).parts[0])).is_dir())
+
+
+def _copy_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid: int, run,
+               runner_id: str, again: bool = True) -> bool:
     tmp = farm.with_name(f".{farm.name}.{os.getpid()}.{threading.get_ident()}")
     try:
         shutil.rmtree(tmp, ignore_errors=True)
@@ -321,12 +348,26 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
             if res.returncode != 0:
                 _log(f"runner {runner_id}: no plugin farm ({(res.stderr or '').strip()[:200]})")
                 return False
-            if not rel.startswith("f:"):
+            if rel.startswith("f:"):
+                # Root reads this one, may write another in its place, and mounts it: the folder it is
+                # in stops being the runner's first.
+                os.chown(dest, os.geteuid(), os.getegid())
+                if not stat.S_ISREG(os.lstat(to).st_mode):
+                    _log(f"runner {runner_id}: no plugin farm ({rel[2:]} isn't a plain file)")
+                    return False
+            else:
                 # What is shared here is for every turn, and an installer may leave its folder 0700
                 # (ACE's packages, made with mktemp: its servers died at start). A copied folder is
                 # the farm's own, unlike a file, so this leaves the runner's as it was.
                 run(["find", str(dest), "-type", "d", "!", "-perm", "-005", "-exec", "chmod", "go+rx", "{}", "+"],
                     user=uid, group=gid, extra_groups=[], capture_output=True, text=True, timeout=300)
+        if missing := _plugins_left_out(tmp, home, rels):
+            # Installed between the copy of the cache and that of the list: a turn would load neither the
+            # old nor the new one (canopy's is its rails), with no error.
+            _log(f"runner {runner_id}: {', '.join(missing)} installed while the plugins were copied; copying again")
+            if again:
+                return _copy_farm(farm, home, rels, uid, gid, run, runner_id, again=False)
+            return False
         rels = list(rels)
         _farm_manifests(tmp, home, rels, uid, gid, run, runner_id)
         (tmp / ".done").write_text("\n".join([*rels, FARM_LAYOUT]) + "\n")
@@ -340,8 +381,6 @@ def _make_farm(farm: pathlib.Path, home: pathlib.Path, rels: list, uid: int, gid
         return False
     finally:
         shutil.rmtree(tmp, ignore_errors=True)
-        with _FARMING_LOCK:
-            _FARMING.pop(str(farm)).set()
 
 
 def _farm_layout(farm: pathlib.Path) -> set:
@@ -369,9 +408,15 @@ def _newest_farm(share: pathlib.Path) -> pathlib.Path | None:
 
 
 def farms_mounted(share: pathlib.Path, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
-    """The farms any process on this machine has mounted, by name; None when that cannot be known.
-    Matched on the end of the path: a mount names its source from the top of its filesystem."""
-    pattern = re.compile(rf"/{re.escape(share.parent.name)}/{re.escape(share.name)}/([^/\s]+)")
+    """The farms any process on this machine has mounted, by name; None when that cannot be known."""
+    return mounted_under(share, 2, proc=proc)
+
+
+def mounted_under(folder: pathlib.Path, parts: int, *, proc: pathlib.Path = pathlib.Path("/proc")) -> set[str] | None:
+    """The entries of `folder` any process on this machine has mounted (or mounted something from), by
+    name; None when that cannot be known. Matched on the last `parts` of its path, which start at the
+    runner's id: a mount names its source from the top of its filesystem."""
+    pattern = re.compile("/" + "/".join(map(re.escape, folder.parts[-parts:])) + r"/([^/\s]+)")
     found: set[str] = set()
     try:
         pids = [p for p in os.listdir(proc) if p.isdigit()]

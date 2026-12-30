@@ -9,6 +9,8 @@ from __future__ import annotations
 
 import json
 import os
+import pathlib
+import shutil
 import subprocess
 from types import SimpleNamespace
 
@@ -247,7 +249,7 @@ def updater(cloud_runner, monkeypatch, tmp_path):
     script.write_text("def refresh_plugin(): ...\n")
     monkeypatch.setattr(cloud_runner, "_canopy_fleet_updater", lambda: script)
     calls, logs = [], []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
 
     def answer(rc, out):
         def run(argv, **kw):
@@ -282,6 +284,115 @@ def test_a_failed_install_is_logged_and_the_turn_still_runs(updater, tmp_path):
     assert "runs the version already installed" in logs[0]
 
 
+# ── a claim brings canopy's own release too ─────────────────────────────────
+
+
+@pytest.fixture
+def canopy(load_cloud_runner, monkeypatch, tmp_path):
+    """A box with canopy 0.2.10 installed from a clone of an origin that a test can release to."""
+    mod = load_cloud_runner()
+    monkeypatch.syspath_prepend(str(pathlib.Path(__file__).resolve().parents[3] / "packages" / "canopy_agent_plugins"))
+    plugins = pathlib.Path.home() / ".claude" / "plugins"
+    origin, clone = tmp_path / "origin", plugins / "marketplaces" / "canopy"
+    manifest = origin / "plugins" / "canopy" / ".claude-plugin" / "plugin.json"
+    manifest.parent.mkdir(parents=True)
+    _git("init", "-q", "-b", "main", cwd=origin)
+
+    def release(version, msg="release"):
+        manifest.write_text(json.dumps({"name": "canopy", "version": version}))
+        _commit(origin, f"{msg} {version}", NOW)
+
+    release("0.2.10")
+    clone.parent.mkdir(parents=True, exist_ok=True)
+    shutil.rmtree(clone, ignore_errors=True)  # the tests share one throwaway HOME (conftest)
+    _git("clone", "-q", str(origin), str(clone), cwd=tmp_path)
+    root = tmp_path / "cache" / "0.2.10"
+    (root / "hooks").mkdir(parents=True)
+    updater = root / "hooks" / "fleet_session_start_update.py"
+    updater.write_text("def refresh_plugin(): ...\ndef refresh_canopy_cli(): ...\n")
+    monkeypatch.setattr(mod, "_canopy_plugin_root", lambda: root)
+    monkeypatch.setattr(mod, "_canopy_fleet_updater",
+                        lambda can="def refresh_plugin(": updater if can in updater.read_text() else None)
+    core = mod._import_agent_plugins()
+    monkeypatch.setattr(core, "FETCH_SECONDS", -1)
+    monkeypatch.setattr(core, "_RELEASE", {"fetch_at": 0.0, "tried": ()})
+    installed = []
+    monkeypatch.setattr(mod, "_refresh_agent_plugin", lambda slug, c: installed.append((slug, c)))
+    yield SimpleNamespace(mod=mod, core=core, release=release, clone=clone, installed=installed, updater=updater, origin=origin)
+    shutil.rmtree(clone, ignore_errors=True)
+
+
+def test_a_claim_installs_a_canopy_release_made_since_the_last_one(canopy):
+    canopy.release("0.2.11")
+    canopy.mod._refresh_canopy_plugin()
+    assert canopy.installed == [("canopy", canopy.clone)]
+
+
+def test_a_commit_that_is_no_release_is_not_installed_over_the_version_in_use(canopy):
+    canopy.release("0.2.10", msg="merged, not yet released")
+    (canopy.origin / "more").write_text("x")
+    _commit(canopy.origin, "another", NOW)
+    canopy.mod._refresh_canopy_plugin()
+    assert canopy.installed == []
+
+
+def test_canopy_is_left_to_the_bootstrap_when_its_updater_would_leave_the_cli_behind(canopy):
+    canopy.updater.write_text("def refresh_plugin(): ...\n")
+    canopy.release("0.2.11")
+    canopy.mod._refresh_canopy_plugin()
+    assert canopy.installed == []
+
+
+def test_a_clone_fetched_a_moment_ago_is_not_fetched_again(canopy, monkeypatch):
+    monkeypatch.setattr(canopy.core, "FETCH_SECONDS", 60)
+    canopy.mod._refresh_canopy_plugin()
+    monkeypatch.setattr(canopy.mod, "_fetch_clone", lambda *a, **k: pytest.fail("fetched twice"))
+    canopy.mod._refresh_canopy_plugin()
+
+
+def test_an_origin_that_does_not_answer_holds_up_one_claim_not_each(canopy, monkeypatch):
+    fetches = []
+    monkeypatch.setattr(canopy.mod, "_fetch_clone", lambda *a, **k: fetches.append(1) and False)
+    for _ in range(3):
+        canopy.mod._refresh_canopy_plugin()
+    assert len(fetches) == 1
+
+
+def test_a_release_that_did_not_install_is_tried_once_and_the_next_one_again(canopy):
+    canopy.release("0.2.11")
+    for _ in range(3):
+        canopy.mod._refresh_canopy_plugin()
+    assert len(canopy.installed) == 1
+    canopy.release("0.2.12")
+    canopy.mod._refresh_canopy_plugin()
+    assert len(canopy.installed) == 2
+
+
+def test_a_claim_does_not_wait_long_for_another_that_hangs(canopy, monkeypatch):
+    waited = []
+    monkeypatch.setattr(canopy.core, "_RELEASE_LOCK",
+                        SimpleNamespace(acquire=lambda timeout: waited.append(timeout), release=lambda: pytest.fail("not held")))
+    canopy.release("0.2.11")
+    canopy.mod._refresh_canopy_plugin()
+    assert waited == [30] and canopy.installed == []
+
+
+def test_a_turn_folder_is_made_with_canopy_brought_up_to_date_first(canopy, monkeypatch, tmp_path):
+    """Before the agent's own plugin, whose install runs through canopy's updater."""
+    mod, order = canopy.mod, []
+    monkeypatch.setattr(mod, "AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(mod, "WORK_DIR", str(tmp_path / "work"))
+    (tmp_path / "agents").mkdir()
+    _git("clone", "-q", str(canopy.origin), str(tmp_path / "agents" / "ace"), cwd=tmp_path)
+    monkeypatch.setattr(mod, "_refresh_canopy_plugin", lambda: order.append("canopy"))
+    monkeypatch.setattr(mod, "_refresh_agent_plugin", lambda slug, c: order.append(slug))
+    monkeypatch.setattr(mod, "_ensure_agent_clone", lambda *a, **k: None)
+    monkeypatch.setattr(mod, "_is_stored_agent", lambda *a, **k: False)
+    for ref in ({}, {"chat_session_id": "1" * 8 + "-1111-4111-8111-" + "1" * 12}):
+        mod._turn_cwd({"id": "9" * 36, "agent_slug": "ace", "origin_ref": ref}, "9" * 36)
+    assert order == ["canopy", "ace"] * 2
+
+
 def test_no_canopy_updater_on_the_box_means_nothing_is_run(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner.subprocess, "run",
                         lambda *a, **k: pytest.fail("nothing to run"))
@@ -303,3 +414,4 @@ def test_an_updater_without_refresh_is_never_used(load_cloud_runner, monkeypatch
     assert real._canopy_fleet_updater() is None
     (root / "hooks" / "fleet_session_start_update.py").write_text("def refresh_plugin(): ...\n")
     assert real._canopy_fleet_updater() == root / "hooks" / "fleet_session_start_update.py"
+    assert real._canopy_fleet_updater("def refresh_canopy_cli(") is None   # it would leave the CLI behind

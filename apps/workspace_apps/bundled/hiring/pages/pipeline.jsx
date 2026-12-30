@@ -2,27 +2,13 @@
 // the app's schema, so a stage the workspace adds is a new column with no change
 // here. Hired and rejected candidates are counts (and a list under the status
 // filter). Tick candidates to move or reject them together.
-function arr(x) { return Array.isArray(x) ? x : [] }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
-function daysSince(iso) {
-  if (!iso) return null
-  const t = new Date(iso).getTime()
-  return Number.isNaN(t) ? null : Math.max(0, Math.floor((Date.now() - t) / 86400000))
-}
-function tagList(tags) { return String(tags || '').split(',').map((t) => t.trim()).filter(Boolean) }
 const CONFIRM_ABOVE = 30
 const NO_REJECT = { reason: '', note: '', email: true, template: '', subject: '', body: '', delay: '0' }
-// When the rejection email goes: held-back letters are cancelled if the candidate is un-rejected first.
-const DELAYS = [{ value: '0', label: 'Send now' }, { value: '24', label: 'Send tomorrow (in 24 hours)' }, { value: '72', label: 'Send in 3 days' }]
 
 function View({ data, app }) {
-  const jobs = arr(data.jobs)
-  const apps = arr(data.applications)
-  const allTemplates = arr(data.templates)
+  const jobs = useEvery(app, data.jobs, 'job', { order: 'title' })
+  const apps = useEvery(app, data.applications, 'application', { where: { kind: 'applicant' } })
+  const allTemplates = useEvery(app, data.templates, 'email_template', {})
   const rejectionTemplates = allTemplates.filter((t) => t.kind === 'Rejection')
   const templates = rejectionTemplates.length ? rejectionTemplates : allTemplates
   const canMove = can(app, 'move_stage', 'recruiter')
@@ -68,7 +54,10 @@ function View({ data, app }) {
     setErr(null)
     try {
       const out = await app.bulk(action, { records: ids, ...opts })
-      setResult({ label, done: arr(out && out.done).length, failed: arr(out && out.failed) })
+      const mails = arr(out && out._effects)
+      const count = (s) => mails.filter((x) => (s === 'not sent' ? !['queued', 'held'].includes(x.state) : x.state === s)).length
+      const mail = ['queued', 'held', 'not sent'].map((s) => [count(s), s]).filter(([n]) => n).map(([n, s]) => `${n} email${n === 1 ? '' : 's'} ${s}`).join(', ')
+      setResult({ label: mail ? `${label} (${mail})` : label, done: arr(out && out.done).length, failed: arr(out && out.failed) })
       clear()
       app.refresh()
     } catch (e) {
@@ -87,7 +76,7 @@ function View({ data, app }) {
       if (rej.subject) params.subject = rej.subject
       if (rej.body) params.body = rej.body
       if (Number(rej.delay) > 0) params.delay_hours = Number(rej.delay)
-      return runBulk('reject_and_email', { input, params }, 'Rejected and emailed')
+      return runBulk('reject_and_email', { input, params }, 'Rejected')
     }
     return runBulk('reject', { input }, 'Rejected')
   }
@@ -147,6 +136,7 @@ function View({ data, app }) {
         </div>
       </div>
 
+      <ReadNote lists={[jobs, apps]} />
       {result && (
         <div className="rounded-md border border-border bg-muted px-3 py-2 text-sm">
           {result.label}: <span className="text-success">{result.done} done</span>
@@ -181,7 +171,7 @@ function View({ data, app }) {
                 {canRejectEmail && (
                   <label className="flex items-center gap-2 text-sm">
                     <input type="checkbox" checked={rej.email} onChange={(e) => setRej((r) => ({ ...r, email: e.target.checked }))} />
-                    Email each candidate (skipped for anyone marked do-not-email)
+                    {app.emailOn === false ? 'Email each candidate: email is off for this app, so none goes' : 'Email each candidate (skipped for anyone marked do-not-email)'}
                   </label>
                 )}
                 {canRejectEmail && rej.email && (
@@ -194,7 +184,7 @@ function View({ data, app }) {
                     <div className="text-xs text-muted-foreground">{'{{name}}'}, {'{{job.title}}'} and other fields are filled in for each candidate when the email is sent.</div>
                   </Stack>
                 )}
-                <div><Button tone="destructive" disabled={busy} onClick={bulkReject}>{rej.email && canRejectEmail ? `Reject ${ids.length} and send email` : `Reject ${ids.length}`}</Button></div>
+                <div><Button tone="destructive" disabled={busy} onClick={bulkReject}>{rej.email && canRejectEmail && app.emailOn !== false ? `Reject ${ids.length} and email` : `Reject ${ids.length}`}</Button></div>
               </Stack>
             )}
             {confirming && (

@@ -10,6 +10,8 @@ from __future__ import annotations
 import ast
 from pathlib import Path
 
+import pytest
+
 APPS = Path(__file__).resolve().parent.parent / "apps"
 #: Files whose turns rightly say nothing, and why.
 SAYS_NOTHING = {
@@ -43,12 +45,14 @@ def _silent_files() -> dict[str, list[int]]:
     return found
 
 
+@pytest.mark.guard
 def test_every_enqueue_says_who_owns_the_session():
     silent = {f: lines for f, lines in _silent_files().items() if f not in SAYS_NOTHING}
     assert not silent, (f"{silent}: pass ownership= to enqueue_turn: what the caller declared "
                         "(canopy_sessions.ownership.for_create), or own(agent) for work canopy starts")
 
 
+@pytest.mark.guard
 def test_the_exceptions_still_exist():
     assert set(SAYS_NOTHING) <= set(_silent_files()), "an exception no longer needed: remove it"
 

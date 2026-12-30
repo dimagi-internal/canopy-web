@@ -22,6 +22,21 @@ def _quoted(out) -> set[tuple[int, int]]:
             if isinstance(e, dict) and type(e.get("source")) is int and type(e.get("index")) is int and e["index"] >= 0}
 
 
+def all_before(evidence, when: dt.datetime) -> bool:
+    """Whether every message `evidence` quotes was written before `when`. False when nothing is quoted or one of them
+    cannot be dated: nothing then says it is old."""
+    pairs = {(e["source"], e["index"]) for e in (evidence if isinstance(evidence, list) else [])}
+    if not pairs:
+        return False
+    session_of = dict(BrainSource.objects.filter(pk__in={s for s, _ in pairs}, session__isnull=False)
+                      .values_list("pk", "session_id"))
+    at = {(session, index): made for session, index, made in
+          Message.objects.filter(session_id__in=set(session_of.values()), turn_index__in={i for _, i in pairs})
+          .order_by().values_list("session_id", "turn_index", "created_at")}
+    made = [at.get((session_of.get(source), index)) for source, index in pairs]
+    return all(m is not None and m < when for m in made)
+
+
 def times(outs) -> dict[int, dt.datetime]:
     """For each of `outs` whose evidence still names stored messages, when it last happened. Two reads for a page."""
     quoted = {o.pk: q for o in outs if (q := _quoted(o))}

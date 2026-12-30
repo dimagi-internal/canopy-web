@@ -12,7 +12,9 @@ about it, and this module sees that someone does have it:
     - its message never reached the transcript (the runner says `landed: no`): queued again,
       as itself. Nothing ran, so nothing is repeated;
     - a person's chat whose run was cut off with nobody asking (`turn_status.cut_off`): a new
-      turn carries on (`carry_on.after_cut_off`), told to check what its last step did first.
+      turn carries on (`carry_on.after_cut_off`), told to check what its last step did first;
+    - the same when its runner ran out of Claude usage part way (`turn_status.capped`): the new
+      turn waits with its session for that runner, which starts again by itself once a login works.
   Until then the session reads `feed.RESUMING_WHY`. When neither applies, or the second try
   failed too, a person's session is theirs (`feed.STOPPED_PARTWAY`): only a message moves it.
   A lost turn is never picked up here: its computer went silent, and may still be running it.
@@ -35,6 +37,7 @@ debug is off, the conversation is sensitive or on a personal project, or it has 
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import logging
 
@@ -44,7 +47,7 @@ from django.utils import timezone
 
 from apps.harness import initiator as who
 from apps.harness import sensitivity
-from apps.harness.models import FailureInvestigation, RunnerDrill, Turn
+from apps.harness.models import AgentSchedule, FailureInvestigation, RunnerDrill, Turn
 
 from . import feed, staleness
 from .models import Session
@@ -75,10 +78,10 @@ def handled_by(inv: FailureInvestigation, debugger_name: str) -> str:
     return debugger_name or feed.CANOPY
 
 
-def _debugger_name() -> str:
+def _debugger_name(workspace_slug: str) -> str:
     from apps.harness import auto_debug  # noqa: PLC0415 — auto_debug reaches harness services, which import this app
 
-    agent = auto_debug.debugger_agent()
+    agent = auto_debug.debugger_for(workspace_slug)
     return (agent.name or agent.slug) if agent is not None else ""
 
 
@@ -97,16 +100,16 @@ def investigations_for(turns) -> dict[str, tuple[int, str]]:
     invs = FailureInvestigation.objects.select_related("handler").order_by("last_seen")
     if known and len(known) == len(turns):
         invs = invs.filter(last_seen__gte=min(known))
-    hits = [inv for inv in invs.only("pk", "status", "handler", "turn_ids", "last_seen")
+    hits = [inv for inv in invs.only("pk", "status", "handler", "turn_ids", "last_seen", "workspace")
             if wanted.intersection(str(t) for t in inv.turn_ids or [])]
     if not hits:
         return {}
-    name = _debugger_name()
+    names = {slug: _debugger_name(slug) for slug in {inv.workspace_id for inv in hits}}
     out: dict[str, tuple[int, str]] = {}
     for inv in hits:   # oldest first, so the newest one wins
         for tid in inv.turn_ids or []:
             if str(tid) in wanted:
-                out[str(tid)] = (inv.pk, handled_by(inv, name))
+                out[str(tid)] = (inv.pk, handled_by(inv, names[inv.workspace_id]))
     return out
 
 
@@ -208,6 +211,8 @@ def retry_plan(session, turn: Turn | None, kind: str, now: dt.datetime) -> str:
     if turn is None or turn.job or turn.rides_turn_id or turn.finished_at is None:
         return ""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if ref.get("trigger_kind") == AgentSchedule.MAILBOX:
+        return ""   # its mail goes to that trigger's next turn (`mailbox_trigger.take_back`): run again too, it is done twice
     if ref.get(RETRIED) or now - turn.finished_at > RETRY_WITHIN:
         return ""
     if kind == feed.FAILED and turn.status == Turn.FAILED:
@@ -250,15 +255,29 @@ def _canopys_message_in_a_persons_chat(session, turn: Turn) -> bool:
 
 
 def _resumable(session, turn: Turn) -> bool:
-    """`turn` was cut off with nobody asking, in a chat a person is waiting on, and they may
+    """`turn` was cut off with nobody asking, or by its runner's Claude usage limit, in a chat a person is waiting on, and they may
     still write there. Mail and Slack answer through their own channel, and a managed child's
     parent is told and starts it again (`child_failed`): neither is resumed here."""
     from apps.harness import turn_status  # noqa: PLC0415 — turn_status reaches harness services, which import this app
 
+    from . import carry_on, person_wrote  # noqa: PLC0415 — both reach harness services, which import this app
+
+    return ((turn_status.cut_off(turn) or turn_status.capped(turn)) and not carry_on.went_on_before(turn)
+            and not (turn.finished_at and person_wrote.typed_since(session, turn.finished_at)) and may_carry_on_here(session, turn))
+
+
+def may_carry_on_here(session, turn: Turn) -> bool:
+    """May canopy have `session` carry on from `turn` by itself, where it is? (See `_resumable`.) Never in a private
+    conversation, never a second time in a row, and only while whoever asked still has an account and may write there."""
     from . import access, ownership  # noqa: PLC0415 — both reach feed's importers
     from .send import default_origin  # noqa: PLC0415 — send reaches placement, which imports this package
 
-    return (turn_status.cut_off(turn) and turn.chat_session_id == session.pk
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    if ref.get(RETRIED) or sensitivity.is_sensitive(session):
+        return False
+    if turn.initiator_user is None or not turn.initiator_user.is_active:
+        return False
+    return (turn.chat_session_id == session.pk
             and turn.origin == default_origin(session) and session.ownership != ownership.MANAGED
             and persons_run(session, turn)
             and access.can_write(turn.initiator_user, session))
@@ -276,6 +295,7 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
     or have a new turn carry on from it when it was cut off. Once only (`RETRIED`), soon after
     it ended, never a job, a debug turn, a drill or a turn somebody asked to stop."""
     from apps.harness.ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
+    from apps.harness.requeue import back_in_queue  # noqa: PLC0415 — as above
 
     how = retry_plan(session, turn, kind, now)
     if not how:
@@ -285,9 +305,8 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     with transaction.atomic():
         moved = Turn.objects.filter(pk=turn.pk, status=turn.status, finished_at=turn.finished_at).update(
-            status=Turn.QUEUED, attempts=F("attempts") + 1, claimed_by=None, claimed_at=None,
-            lease_expires_at=None, started_at=None, finished_at=None, cli="", result_note="",
-            origin_ref={**ref, RETRIED: how})
+            **back_in_queue(attempts=F("attempts") + 1, finished_at=None, result_note="",
+                            origin_ref={**ref, RETRIED: how}))
         if not moved:
             return False
         turn.refresh_from_db()
@@ -299,11 +318,13 @@ def retry(session, turn: Turn | None, kind: str, now: dt.datetime) -> bool:
 def _resume(session, turn: Turn) -> bool:
     """Send the turn that carries on from `turn`. One the send refuses is marked, so the
     session becomes its person's at once rather than promising a pickup that never comes."""
+    from apps.harness import turn_status  # noqa: PLC0415 — as below
+
     from . import carry_on  # noqa: PLC0415 — carry_on reaches harness services, which import this app
 
     try:
         with transaction.atomic():
-            carry_on.after_cut_off(session, turn, ref={RETRIED: "resumed"})
+            carry_on.after_cut_off(session, turn, ref={RETRIED: "resumed"}, capped=turn_status.capped(turn))
     except Exception:  # noqa: BLE001 — a refusal (`ValueError`, `HttpError`) or a fault: either way nothing was sent
         logger.exception("faults: could not carry on from turn %s", turn.pk)
         ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
@@ -325,6 +346,21 @@ def investigate(session, turn: Turn | None, kind: str):
             return None
         return auto_debug.on_turn_troubled(turn, kind=f"session-{kind}:{session.pk}:{turn.pk}",
                                            note=_note(session, turn, kind))
+
+
+def unanswered(inv: FailureInvestigation):
+    """The session `inv` was opened on (`investigate`) while the person's message it is about still has no answer: the
+    session has not moved since. None otherwise. Closing the session answers nobody, so it counts for nothing here."""
+    kind, _, about = (inv.normalized_note or "").partition(":")
+    session_id, _, turn_id = about.partition(":")
+    if kind not in (f"session-{feed.STALLED}", f"session-{feed.UNPICKED}"):
+        return None
+    session = Session.objects.select_related("runner_binding", "runner_binding__runner").filter(pk=session_id).first()
+    turn = staleness.driving_turns_of(session).order_by("-created_at").first() if session is not None else None
+    if turn is None or str(turn.pk) != turn_id or not persons_run(session, turn):
+        return None
+    verdict = feed.move_of(dataclasses.replace(feed.facts_for(session), archived=False))
+    return session if (verdict["delayed"] or {}).get("kind") in (feed.STALLED, feed.UNPICKED) else None
 
 
 def _note(session, turn: Turn, kind: str) -> str:

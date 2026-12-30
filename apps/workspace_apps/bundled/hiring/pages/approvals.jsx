@@ -5,13 +5,6 @@
 // by approver, so they know whom to chase.
 const TONE = { pending: 'warning', approved: 'success', declined: 'destructive' }
 
-function blank(v) { return v == null || v === '' }
-function money(n) { return Number(n).toLocaleString('en-US') }
-function jobPay(j, app) {
-  if (!j || (blank(j.pay_min) && blank(j.pay_max))) return 'No pay range set'
-  const range = !blank(j.pay_min) && !blank(j.pay_max) ? `${money(j.pay_min)}–${money(j.pay_max)}` : money(blank(j.pay_min) ? j.pay_max : j.pay_min)
-  return `${j.pay_currency || 'USD'} ${range} per ${app.optionLabel('job', 'pay_period', j.pay_period || 'YEAR')}`
-}
 function since(iso) {
   if (!iso) return ''
   const d = Math.round((Date.now() - new Date(iso).getTime()) / 86400000)
@@ -36,13 +29,13 @@ function Pending({ app, a, job, offer, offerHidden, candidate, onDone }) {
   const facts = a.kind === 'Offer'
     ? (offer
       ? [['Candidate', candidate ? candidate.name : `Candidate #${offer.application}`], ['Title offered', offer.title],
-        ['Salary', blank(offer.salary) ? 'Not set' : `${offer.currency || 'USD'} ${money(offer.salary)} per ${offer.pay_period || 'year'}`],
+        ['Salary', salaryText(offer) || 'Not set'],
         ['Engagement', offer.employment_type], ['Start date', offer.start_date], ['Other terms', offer.details],
-        ['Job pay range', jobPay(job, app)]]
+        ['Job pay range', payRange(job, app) || 'No pay range set']]
       : [['Job', job ? job.title : `Job #${a.job}`], ['What you are approving', a.summary], ['Offer', `#${a.offer || '?'}`],
         ['Terms', offerHidden ? 'Offer terms are readable by recruiters only — ask the recruiter for the letter.' : a.offer ? 'Loading…' : 'This approval names no offer.']])
     : [['Team', job && [job.department, job.office].filter(Boolean).join(' · ')], ['Location', job && [job.location, job.workplace, job.employment_type].filter(Boolean).join(' · ')],
-      ['Pay range', jobPay(job, app)], ['Openings', job && job.openings], ['Requisition ID', job && job.requisition_id],
+      ['Pay range', payRange(job, app) || 'No pay range set'], ['Openings', job && job.openings], ['Requisition ID', job && job.requisition_id],
       ['Hiring manager', job && job.hiring_manager], ['Recruiter', job && job.recruiter]]
   return (
     <Card title={<span className="flex flex-wrap items-center gap-2"><Badge tone={a.kind === 'Offer' ? 'warning' : 'default'}>{a.kind}</Badge>{job ? job.title : `Job #${a.job}`}</span>}
@@ -68,8 +61,8 @@ function Pending({ app, a, job, offer, offerHidden, candidate, onDone }) {
 }
 
 function View({ data, app, scope }) {
-  const all = Array.isArray(data.approvals) ? data.approvals : []
-  const jobs = Array.isArray(data.jobs) ? data.jobs : []
+  const all = useEvery(app, data.approvals, 'approval', {})
+  const jobs = useEvery(app, data.jobs, 'job', {})
   const me = ((scope && scope.viewer && scope.viewer.email) || '').toLowerCase()
   const recruiter = app.roles.includes('recruiter')
   const jobById = Object.fromEntries(jobs.map((j) => [j.id, j]))
@@ -83,11 +76,11 @@ function View({ data, app, scope }) {
 
   useEffect(() => {
     if (offerIds.length === 0) return
-    app.query('offer', { where: { id: offerIds.slice(0, 50) }, limit: 50 }).then((rows) => {
+    byIds(app, 'offer', offerIds).then((rows) => {
       setOffers(Object.fromEntries(rows.map((o) => [o.id, o])))
       const appIds = [...new Set(rows.map((o) => o.application).filter(Boolean))]
       if (appIds.length) {
-        app.query('application', { where: { id: appIds }, limit: 50 })
+        byIds(app, 'application', appIds)
           .then((r) => setPeople(Object.fromEntries(r.map((p) => [p.id, p]))), () => {})
       }
     }, () => setOfferHidden(true))
@@ -112,6 +105,7 @@ function View({ data, app, scope }) {
         <Stat label="You decided" value={myDecided.length} />
         {recruiter && <Stat label="Waiting across the team" value={waiting.length} hint={`${chase.length} approver${chase.length === 1 ? '' : 's'}`} />}
       </Grid>
+      <ReadNote lists={[all, jobs]} />
       {data.approvals && data.approvals.error && <Empty>{data.approvals.error}</Empty>}
       {myPending.length === 0 ? (
         <Card title="Waiting on you"><Empty>Nothing needs your approval right now.</Empty></Card>

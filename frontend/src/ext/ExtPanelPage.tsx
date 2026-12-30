@@ -32,6 +32,7 @@ import { CanopyWordmark } from '@/brand/CanopyWordmark'
 import type { BrowserHost } from '@/dynamicViews/DynamicViewFrame'
 import type { DeclaredConnection } from '@/dynamicViews/connectionCalls'
 import { AppFrame } from '@/workspaceApps/AppFrame'
+import { useOpenPage } from '@/workspaceApps/openPage'
 import { scopedPath } from '@/lib/scopedLinks'
 import { ModeStore } from './modeStore'
 import { myChoices } from '@/connections/choices'
@@ -356,8 +357,11 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
   const [params, setParams] = useState<Record<string, string>>({})
 
   useEffect(() => {
-    getInstalledApp(entry.workspace, entry.app_key).then(setApp, (e) => setError(e instanceof Error ? e.message : String(e)))
+    getInstalledApp(entry.workspace, entry.app_key, null, entry.page_slug).then(setApp, (e) => setError(e instanceof Error ? e.message : String(e)))
+    // eslint-disable-next-line react-hooks/exhaustive-deps -- the page it opened on; `useOpenPage` fetches the others
   }, [entry.workspace, entry.app_key])
+  const page = app?.pages.find((p) => p.slug === pageSlug && p.audience === 'member')
+  const opening = useOpenPage(entry.workspace, app, page, null, setApp)
 
   // The declaration of the page on screen, as the server listed it for this tab; none → no canopy.browser.
   const decl = apps.find((a) => a.workspace === entry.workspace && a.app_key === entry.app_key && a.page_slug === pageSlug) ?? null
@@ -412,8 +416,9 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
 
   if (error) return <p className="p-4 text-sm text-destructive">{error}</p>
   if (!app) return <Loading className="p-4" />
-  const page = app.pages.find((p) => p.slug === pageSlug && p.audience === 'member')
   if (!page) return <p className="p-4 text-sm text-muted-foreground">This page is not available to you.</p>
+  if (opening.error) return <p className="p-4 text-sm text-destructive">{opening.error}</p>
+  if (!opening.ready) return <Loading className="p-4" />
   const full = page.layout === 'full'
   return (
     <>
@@ -425,8 +430,10 @@ function PanelApp({ target: entry, decls: apps, link, context, listeners, me, on
         onParams={() => undefined}
         key={`${page.slug}?${JSON.stringify(params)}`}
         workspace={{ slug: entry.workspace, name: entry.workspace_name }}
-        app={{ key: app.key, name: app.name }}
+        app={{ key: app.key, name: app.name, email_on: app.email_on }}
+        version={app.live_version}
         page={page}
+        shared={app.shared}
         roles={[...app.my_roles]}
         params={params}
         surface="member"

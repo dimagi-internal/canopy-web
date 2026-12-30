@@ -32,7 +32,7 @@ from apps.harness.models import Turn
 from apps.harness.signals import session_menu_changed, transcript_rows_streamed
 from apps.harness.turn_close import close_turn
 from tests.fixtures.accounts import logged_in as _as
-from tests.token_helpers import pat_client
+from tests.token_helpers import agent_client, pat_client
 
 from .fixtures.session_ownership import _managed_child, w  # noqa: F401 — the fixture
 
@@ -69,7 +69,7 @@ def _reply(child, text, index=1):
 
 def _end(capture, turn, status=Turn.DONE, *, reply_landed=True):
     """End `turn`. `reply_landed`: the runner's note is what the session last said."""
-    child = turn.chat_session or turn.canopy_session
+    child = turn.home_session
     last = child.messages.filter(role=Message.ASSISTANT).order_by("-turn_index").first()
     note = last.plaintext if reply_landed and last else "the closing words"
     with capture(execute=True):
@@ -162,6 +162,117 @@ def test_closing_the_child_withdraws_what_its_parent_has_not_started_on(w, djang
     assert str(other.pk) in left.prompt
 
 
+def test_a_parent_that_closes_its_child_gets_the_unread_reports_in_the_answer(w):
+    """It had read the result, closed the child and said its closing words; the report then started it again."""
+    child, other = _managed_child(w), _managed_child(w)
+    decided = lineage_api.report_back(child, asker=w["jj"], summary="jj chose the past", kind="decided")
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All three done", kind="final")
+    others = lineage_api.report_back(other, asker=w["jj"], summary="other work", kind="final")
+    assert "reports" not in agent_client(w["ada"], w["parent"]).post(f"/api/canopy-sessions/{child.pk}/close").json()
+    final.refresh_from_db()
+    assert final.status == Turn.QUEUED                     # a client that does not ask for them loses nothing
+    body = agent_client(w["ada"], w["parent"]).post(f"/api/canopy-sessions/{child.pk}/close?take_reports=true").json()
+    assert body["reason"] == "already_closed"              # also when canopy closed the finished child first
+    assert len(body["reports"]) == 1 and "All three done" in body["reports"][0]
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (decided, final, others)] == [Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
+    again = agent_client(w["ada"], w["parent"]).post(f"/api/canopy-sessions/{child.pk}/close?take_reports=true").json()
+    assert again["reports"] == body["reports"]             # the first answer may never have arrived
+
+
+def test_a_close_that_fails_half_way_withdraws_nothing(w, monkeypatch):
+    child = _managed_child(w)
+    for words in ("part one", "part two"):
+        lineage_api.report_back(child, asker=w["jj"], summary=words, kind="final")
+    calls = []
+
+    def second_fails(*a, **k):
+        calls.append(a)
+        if len(calls) == 2:
+            raise RuntimeError("no")
+        return close_turn(*a, **k)
+
+    monkeypatch.setattr(child_signals, "close_turn", second_fails)
+    with pytest.raises(RuntimeError):
+        child_signals.take_reports(child, w["parent"])
+    assert Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).count() == 2
+
+
+def test_a_report_with_no_words_left_stays_a_message(w):
+    child = _managed_child(w)
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All done", kind="final")
+    Turn.objects.filter(pk=final.pk).update(prompt="")
+    assert child_signals.take_reports(child, w["parent"]) == []
+    final.refresh_from_db()
+    assert final.status == Turn.QUEUED
+
+
+def test_a_close_out_filed_by_a_turn_still_running_comes_with_the_close(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    Turn.objects.filter(pk=turn.pk).update(reported_at=timezone.now(), report_title="Deck built", report_summary="12 slides")
+    lineage_api.report_back(child, asker=w["jj"], summary="fonts are missing", kind="progress")
+    Session.objects.filter(pk=child.pk).update(reported_back_at=None)
+    child = Session.objects.get(pk=child.pk)               # as the close route reads it
+    given = child_signals.take_reports(child, w["parent"])
+    assert len(given) == 2 and "fonts are missing" in given[0] and "12 slides" in given[1]
+    _end(django_capture_on_commit_callbacks, Turn.objects.get(pk=turn.pk), Turn.CANCELLED)
+    assert not Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).exists()
+
+
+def test_a_report_sent_twice_does_not_withdraw_itself(w):
+    child = _managed_child(w)
+    first, again = (lineage_api.report_back(child, asker=w["jj"], summary="half", kind="progress", client_id="same")
+                    for _ in range(2))
+    assert first.pk == again.pk and Turn.objects.get(pk=first.pk).status == Turn.QUEUED
+
+
+def test_a_child_somebody_else_closes_still_reports_to_its_parent(w):
+    elsewhere = Session.objects.create(workspace=w["ws"], agent=w["ada"], created_by=w["jj"], title="another chat")
+    for client in (_as(w["jj"]), agent_client(w["ada"], elsewhere)):
+        child = _managed_child(w)
+        final = lineage_api.report_back(child, asker=w["jj"], summary="All done", kind="final")
+        body = client.post(f"/api/canopy-sessions/{child.pk}/close?take_reports=true").json()
+        final.refresh_from_db()
+        assert body["ok"] and "reports" not in body and final.status == Turn.QUEUED
+
+
+def test_a_managed_session_with_no_parent_going_quiet_tells_nobody(w):
+    child = _managed_child(w)
+    Session.objects.filter(pk=child.pk).update(parent_session=None)
+    _reply(child, "All done here.")
+    turn = _child_turn(child, Turn.DONE)
+    Turn.objects.filter(pk=turn.pk).update(finished_at=timezone.now(), result_note="All done here.")
+    child_signals._on_reply(child.pk)       # raised: there is no parent to look for unread notices in
+    assert not Turn.objects.filter(initiator_via=child_signals.VIA_IDLE).exists()
+
+
+def test_a_newer_quiet_turn_replaces_the_notice_its_parent_has_not_read(w, django_capture_on_commit_callbacks):
+    child, other = _managed_child(w), _managed_child(w)
+    for c, index, said in ((other, 1, "Other work."), (child, 1, "First answer."), (child, 3, "Second answer.")):
+        turn = _child_turn(c)
+        _reply(c, said, index)
+        _end(django_capture_on_commit_callbacks, turn)
+    waiting = _told(w, child_signals.VIA_IDLE).filter(status=Turn.QUEUED)
+    assert sorted(str(child.pk) in t.prompt for t in waiting) == [False, True]  # one per session
+    newest = next(t for t in waiting if str(child.pk) in t.prompt)
+    assert "Second answer." in newest.prompt and "replaces" in newest.prompt
+
+
+def test_a_notice_its_parent_is_reading_is_not_replaced(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _reply(child, "First answer.")
+    _end(django_capture_on_commit_callbacks, turn)
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    _told(w, child_signals.VIA_IDLE).update(status=Turn.RUNNING)
+    turn = _child_turn(child)
+    _reply(child, "Second answer.", 3)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert sorted(t.status for t in _told(w, child_signals.VIA_IDLE)) == [Turn.QUEUED, Turn.RUNNING]
+    assert "replaces" not in _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED).prompt
+
+
 def test_closing_the_child_leaves_a_notice_its_parent_is_already_reading(w, django_capture_on_commit_callbacks):
     child = _managed_child(w)
     turn = _child_turn(child)
@@ -208,6 +319,48 @@ def test_a_child_that_reported_this_turn_or_is_still_busy_says_nothing(w, django
     _reply(busy, "Part one done.")
     _end(django_capture_on_commit_callbacks, first)
     assert not _told(w, child_signals.VIA_IDLE).exists()
+
+
+def test_a_final_report_replaces_the_updates_its_parent_has_not_read(w):
+    child, other = _managed_child(w), _managed_child(w)
+    read = lineage_api.report_back(child, asker=w["jj"], summary="one of three", kind="progress")
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    Turn.objects.filter(pk=read.pk).update(status=Turn.RUNNING)  # the parent is reading this one
+    waiting = lineage_api.report_back(child, asker=w["jj"], summary="two of three", kind="progress")
+    decided = lineage_api.report_back(child, asker=w["jj"], summary="jj chose the past", kind="decided")
+    others = lineage_api.report_back(other, asker=w["jj"], summary="other work", kind="progress")
+    final = lineage_api.report_back(child, asker=w["jj"], summary="All three done", kind="final")
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (read, waiting, decided, others, final)] == [
+        Turn.RUNNING, Turn.CANCELLED, Turn.QUEUED, Turn.QUEUED, Turn.QUEUED]
+    assert "replaces 1 earlier interim update(s)" in final.prompt and "replaces" not in decided.prompt
+
+
+def test_a_newer_update_replaces_the_ones_its_parent_has_not_read(w):
+    child, other = _managed_child(w), _managed_child(w)
+
+    def report(who, words, kind):
+        return lineage_api.report_back(who, asker=w["jj"], summary=words, kind=kind)
+
+    first, others = report(child, "one of three", "progress"), report(other, "other work", "progress")
+    blocked = report(child, "which past?", "blocked")
+    second = report(child, "two of three", "progress")
+    last = report(child, "All but the question", "final")        # nobody answered: still blocked
+    now = {t.pk: t.status for t in Turn.objects.filter(chat_session=w["parent"])}
+    assert [now[t.pk] for t in (first, others, blocked, second, last)] == [
+        Turn.CANCELLED, Turn.QUEUED, Turn.QUEUED, Turn.CANCELLED, Turn.QUEUED]
+    assert "replaces 1 earlier interim update(s)" in second.prompt
+    assert "replaces 2 earlier interim update(s)" in last.prompt  # the one it withdrew had itself replaced one
+
+
+def test_a_report_reads_the_ones_recorded_since_its_child_was_loaded(w):
+    """Two reports sent at the same moment each hold the child as it was before the other."""
+    child = _managed_child(w)
+    stale = Session.objects.get(pk=child.pk)
+    first = lineage_api.report_back(child, asker=w["jj"], summary="one of two", kind="progress")
+    final = lineage_api.report_back(stale, asker=w["jj"], summary="both done", kind="final")
+    first.refresh_from_db()
+    assert first.status == Turn.CANCELLED and "replaces 1 earlier interim update(s)" in final.prompt
 
 
 def test_messages_to_siblings_are_named_when_the_child_goes_quiet(w, django_capture_on_commit_callbacks):
@@ -349,6 +502,12 @@ def test_a_send_behind_a_running_turn_says_it_waits(w):
     body = pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{child.pk}/send", {"text": "decide yourself"},
                                            content_type="application/json").json()
     assert body["queued_behind"] is not None and "stop_session_turn" in body["note"]
+    # Not delivered yet, how to see when it is, and how to take it back: by the same sender.
+    assert "Not delivered yet" in body["note"] and f"turn_id {body['turn_id']}" in body["note"]
+    turn_url = f"/api/harness/turns/{body['turn_id']}"
+    assert pat_client(w["ada_login"]).get(turn_url).json()["status"] == "queued"
+    taken_back = pat_client(w["ada_login"]).post(f"{turn_url}/cancel", {}, content_type="application/json")
+    assert taken_back.status_code == 200 and taken_back.json()["status"] == "cancelled"
     quiet = _managed_child(w)
     assert pat_client(w["ada_login"]).post(f"/api/canopy-sessions/{quiet.pk}/send", {"text": "go"},
                                            content_type="application/json").json()["queued_behind"] is None

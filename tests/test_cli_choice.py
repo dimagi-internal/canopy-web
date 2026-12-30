@@ -18,7 +18,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 pytestmark = pytest.mark.django_db(transaction=True)
 
 _BY_CANOPY = _initiator.system(via="test")
-CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
+CONFINING = {"signed_in": True, "profiles": 5, "envelope": 2}
 BOTH = {"claude-code": CONFINING, "codex": CONFINING}
 
 

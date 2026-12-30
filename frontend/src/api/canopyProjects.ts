@@ -17,6 +17,8 @@ export type CanopyProjects = {
   available: string[]
   /** The workspaces you assigned each repo to (and the ones below them). */
   repo_workspaces: Record<string, string[]>
+  /** Which GitHub repo each one is (`owner/name`): where a cloud machine fetches it. */
+  repo_addresses: Record<string, string>
   /** Where a repo you have not assigned belongs: your boxes' home workspaces. */
   default_workspaces: Record<string, string[]>
   /** The workspaces you may assign a repo to. */
@@ -28,6 +30,7 @@ function normalize(data: {
   projects?: ReadonlyArray<string>
   available?: ReadonlyArray<string>
   repo_workspaces?: Record<string, ReadonlyArray<string>>
+  repo_addresses?: Record<string, string>
   default_workspaces?: Record<string, ReadonlyArray<string>>
   workspaces?: ReadonlyArray<{ slug: string; display_name: string }>
 }): CanopyProjects {
@@ -38,6 +41,7 @@ function normalize(data: {
     projects: [...(data.projects ?? [])],
     available: [...(data.available ?? [])],
     repo_workspaces: lists(data.repo_workspaces),
+    repo_addresses: { ...data.repo_addresses },
     default_workspaces: lists(data.default_workspaces),
     workspaces: (data.workspaces ?? []).map((w) => ({ ...w })),
   }
@@ -53,9 +57,10 @@ export async function setCanopyProjects(
   everything: boolean,
   projects: string[],
   repoWorkspaces: Record<string, string[]>,
+  repoAddresses: Record<string, string>,
 ): Promise<CanopyProjects> {
   const res = await apiV2.PUT('/api/me/canopy-projects/', {
-    body: { everything, projects, repo_workspaces: repoWorkspaces },
+    body: { everything, projects, repo_workspaces: repoWorkspaces, repo_addresses: repoAddresses },
   })
   const data = unwrap(res, 'could not save your canopy projects')
   return normalize(data as unknown as Parameters<typeof normalize>[0])

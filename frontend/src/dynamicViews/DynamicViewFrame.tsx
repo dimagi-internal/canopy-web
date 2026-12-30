@@ -22,7 +22,7 @@ import { actOnDynamicViewTask, getDynamicViewGuide, type DynamicViewSource } fro
 import { ViewAgentTasks, type DeclaredTask } from './agentTasks'
 import { connectionClient } from '@/api/connectionCalls'
 import { myCredentials } from '@/connections/credentialSource'
-import { ConnectionCalls, NEEDS_CLICK, pageClickedFrame, refusalMembers, type DeclaredConnection } from './connectionCalls'
+import { ConnectionCalls, NEEDS_CLICK, pageClickedFrame, refusalMembers, type ConnectionClient, type DeclaredConnection } from './connectionCalls'
 import { checkConnect, connectOutcome, disconnectLent, lendStartPath, type LendRequest } from './connections'
 import { checkAsk, endGoogleAccess, GoogleAccessDialog, type GoogleAccessAsk, type GoogleAccessRequest } from './googleAccess'
 import { connectReturnTo, resolveNavigation, resolveRead, type CatalogModel, type ReadContext } from './bridge'
@@ -52,6 +52,8 @@ import { leavePage } from '@/lib/leavePage'
 
 export interface FrameView {
   code: string
+  /** The app's shared code (its manifest's `shared`), whose names `code` may use. */
+  shared?: string
   sources: DynamicViewSource[]
   /** The agent tasks the code may start (the view's `agent_tasks`); none when absent. */
   agent_tasks?: readonly DeclaredTask[]
@@ -111,6 +113,8 @@ interface Props {
   scope: ViewScope
   /** Called with the frame's compile or runtime error, or null once it draws again. */
   onError?: (message: string | null) => void
+  /** An error's type and line, as the frame says them: neither is to be believed (`pageReport.ts` checks). */
+  onFault?: (error: unknown, line: unknown) => void
   /** The view is the page (its own `/views/<slug>`, or a workspace app's page): it may describe
    *  itself to canopy's panel and offer the agent actions (`pagePanel.ts`). Not on a page drawing several. */
   pagePanel?: boolean
@@ -133,6 +137,8 @@ interface Props {
     canopyReads: boolean
     /** May the page use connections? Only a signed-in member's page. */
     canConnect?: boolean
+    /** A test copy's made-up answers, which stand in for every connected account (`sampleAnswers.ts`). */
+    samples?: ConnectionClient
     /** The app's declared connections, if known here; the server decides when not. */
     connections?: readonly DeclaredConnection[]
   }
@@ -199,13 +205,23 @@ function theme(): 'light' | 'dark' {
   return document.documentElement.classList.contains('dark') ? 'dark' : 'light'
 }
 
-export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false, browser, fill = false, host, frameQuery }: Props) {
+export function DynamicViewFrame({ view, scope, onError, onFault, app, pagePanel = false, browser, fill = false, host, frameQuery }: Props) {
   const frame = useRef<HTMLIFrameElement>(null)
   // A pointerdown/keydown the page saw a live click for, so a drop or a post-dialog write can still open a lease.
   const gestures = useRef<Gestures | null>(null)
   if (gestures.current === null) gestures.current = new Gestures(() => pageClickedFrame(frame.current))
+  const faulted = useRef(onFault)
+  faulted.current = onFault
   const loads = useRef(0)
   const [height, setHeight] = useState(240)
+  // Whether the page has drawn something of its data: the frame was sent it, and is not empty.
+  // `canopy app preview` waits for it (`data-app-drawn`).
+  const [drawn, setDrawn] = useState(false)
+  const paint = useRef({ sent: false, height: 0 })
+  const painted = useCallback((now: Partial<{ sent: boolean; height: number }>) => {
+    Object.assign(paint.current, now)
+    setDrawn(paint.current.sent && paint.current.height > 0)
+  }, [])
   const [gone, setGone] = useState(false)
   // Bumped by a bundle page's `reload` message: a new key mounts a fresh frame, whose first load is a first load.
   const [epoch, setEpoch] = useState(0)
@@ -244,7 +260,8 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           surface: { kind: 'app', workspace: sc.workspace.slug, key: a.context.key },
           declared: a.connections,
           canConnect: a.canConnect === true,
-          draft: a.context.draft,
+          draft: a.context.draft || !!a.context.practice,
+          samples: a.samples,
         }
       }
       const saved = !v.preview && sc.view.id > 0 && sc.view.version > 0
@@ -288,10 +305,11 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
   const draw = useCallback(async () => {
     const data = await load()
     const bundle = view.bundle ? { pages: view.bundle.pages } : undefined
-    post({ channel: CHANNEL, type: 'render', code: view.code, data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
+    post({ channel: CHANNEL, type: 'render', code: view.code, ...(view.shared ? { shared: view.shared } : {}), data, scope, theme: theme(), app: app?.context, browser: browser?.info, bundle,
       mode: modeInfo(browser), google: opsCatalogue(), ...(host ? { host: { events: [...host.events] } } : {}) })
+    painted({ sent: true })
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [post, load, view.code, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
+  }, [post, load, view.code, view.shared, view.bundle, ctxKey, scope.view.version, app?.context, browser, host])
 
   // The tab's declared events (and changes of tab) reach the frame while it is drawn.
   useEffect(() => {
@@ -326,6 +344,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           panel.current?.dispose()
           gestures.current?.forget()
           loads.current = 0
+          painted({ sent: false, height: 0 })
           setEpoch((e) => e + 1)
           return
         }
@@ -354,6 +373,9 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           } else app.go(msg.page, params)
           return
         }
+        case 'fault':
+          faulted.current?.(msg.error, msg.line)
+          return
         case 'gesture':
           gestures.current!.note()
           return
@@ -481,7 +503,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
         }
         case 'read': {
           if (app && !app.canopyReads) {
-            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: 'a public page reads only its own app' })
+            post({ channel: CHANNEL, type: 'read-result', id: msg.id, ok: false, error: app.context.draft || app.context.practice ? 'a test copy reads no live canopy data' : 'a public page reads only its own app' })
             return
           }
           const guide = await getDynamicViewGuide()
@@ -591,6 +613,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           const to = resolveNavigation(ctx.workspace, msg.path, { origin: window.location.origin, base })
           if (to.kind === 'app') navigate(to.to)
           else if (to.kind === 'connect') {
+            if (app?.context.draft || app?.context.practice) return // a test copy uses no account, so it connects none
             // Only on a click in this view; Google's own consent screen is the ask, and it comes back here.
             if (!pageClickedFrame(frame.current)) return
             to.url.searchParams.set('return_to', connectReturnTo(window.location.pathname, window.location.search, base))
@@ -626,7 +649,10 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
           return
         }
         case 'resize':
-          if (Number.isFinite(msg.height)) setHeight(Math.min(Math.max(Math.round(msg.height), 80), 20000))
+          if (Number.isFinite(msg.height)) {
+            setHeight(Math.min(Math.max(Math.round(msg.height), 80), 20000))
+            painted({ height: msg.height })
+          }
           return
         case 'error':
           if (msg.source || msg.stack) console.warn('[canopy] page error', msg.source ?? '', msg.stack ?? '')
@@ -643,7 +669,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
   useEffect(() => {
     if (loads.current > 0 && !gone) draw().catch((e) => onError?.(e instanceof Error ? e.message : String(e)))
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [view.code, view.sources, app?.context])
+  }, [view.code, view.shared, view.sources, app?.context])
 
   if (gone) {
     return (
@@ -674,6 +700,7 @@ export function DynamicViewFrame({ view, scope, onError, app, pagePanel = false,
     <iframe
       key={epoch}
       ref={frame}
+      data-app-drawn={app && drawn ? '' : undefined}
       title={view.bundle ? scope.view.title : 'Dynamic view'}
       src={view.bundle ? apiUrl(view.bundle.src) : apiUrl(`/dynamic-views/frame/?${new URLSearchParams({ theme: theme(), ...frameQuery })}`)}
       sandbox={view.bundle ? BUNDLE_SANDBOX : 'allow-scripts'}

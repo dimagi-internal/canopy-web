@@ -12,6 +12,8 @@ that polls) rather than the write side.
 """
 from __future__ import annotations
 
+
+import pytest
 from tests._source import ROOT, iter_app_sources
 
 APP = ROOT / "apps" / "feedback"
@@ -36,6 +38,7 @@ def test_the_app_has_no_signals_module():
     )
 
 
+@pytest.mark.guard
 def test_no_module_connects_a_receiver_or_creates_an_item():
     offenders = []
     # Every file, tests and migrations included: a receiver is a side effect wherever it sits.

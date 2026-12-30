@@ -451,12 +451,27 @@ class ProductProblemOut(StrictModel):
     held_by: str
     with_person: bool
     asked_for: str
+    # With `since_release`: canopy had not seen it before that release. Null when none was asked about.
+    new_since_release: bool | None = None
 
 
 class ProductPartOut(StrictModel):
     source: Literal["web", "worker"]
     state: Literal["reporting", "stopped"]
     last_report_at: dt.datetime
+
+
+class SinceReleaseOut(StrictModel):
+    # The release asked about, in full, and when its first report arrived. Every report after it, an empty one too, says
+    # it was still looking: compare `last_report_at`.
+    release: str
+    first_heard_at: dt.datetime
+    # It is what the product's site or worker runs now. False: it was replaced, or only an installed copy has it, so a
+    # short list says little.
+    running: bool
+    # How many kinds of error happened since, and how many of them canopy had never seen before.
+    seen: int
+    new: int
 
 
 class ProductProblemsOut(StrictModel):
@@ -485,7 +500,10 @@ class ProductProblemsOut(StrictModel):
     full: bool
     # The days (UTC) of the last 30 it was silent for part of: a problem's count on one is not the whole day's.
     quiet_days: list[dt.date]
-    # The latest of the `status` asked for, at most 200: `open`, `fixed` and `ignored` say how many there are.
+    # What `since_release` asked about; null without it.
+    since: SinceReleaseOut | None = None
+    # The latest of the `status` asked for, at most 200: `open`, `fixed` and `ignored` say how many there are. With
+    # `since_release`, those that happened since, of any status, the new ones first.
     problems: list[ProductProblemOut]
 
 

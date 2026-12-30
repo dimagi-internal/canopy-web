@@ -38,6 +38,7 @@ from .fleet import (  # noqa: F401
     RunnerPairing,
 )
 from .machine_sample import MachineSample  # noqa: F401
+from .repair_agent import RepairAgent  # noqa: F401
 from .runner import (  # noqa: F401
     HEARTBEAT_ONLINE_WINDOW,
     SERVES,
@@ -55,8 +56,10 @@ from .runner import (  # noqa: F401
     WorkspaceRunnerOrder,
     serves_of,
 )
+from .sent_to_fix import SentToFix  # noqa: F401
 from .schedule import (  # noqa: F401
     AgentSchedule,
+    MailboxArrival,
     _default_notify,
 )
 from .turn_mode_rule import TurnModeRule  # noqa: F401

@@ -17,7 +17,7 @@ model is involved in approving. A new kind is a new module here, registered with
 """
 from __future__ import annotations
 
-from dataclasses import dataclass
+from dataclasses import dataclass, replace
 
 from django.contrib.auth import get_user_model
 from pydantic import BaseModel, ValidationError
@@ -76,9 +76,16 @@ class Kind:
     #: Filed only by its own route, which checks rails the params alone cannot carry (who is asking,
     #: for which agent's vault); `POST /api/approvals/` refuses it.
     own_route: bool = False
-    #: The conversation it was filed from is told how it ended (`asker.tell`). False for a kind that lives
-    #: and dies with the asking turn, which reads the answer itself.
+    #: Its page is for its one person's own browser alone, with `personal`: to any token (their own, an agent's, one that
+    #: reads as them) the request is not there, it raises no alert, and a Slack message, push or email about it says that
+    #: something waits, never the words (`delivery.outside`); the settings log keeps its key alone (`kept_out`). For one whose
+    #: words canopy must not hand an agent before the yes. It hides nothing the agent can read elsewhere.
+    browser_only: bool = False
+    #: The conversation it was filed from is told how it ended (`asker.tell`). False for a kind that says
+    #: it its own way, and only for a yes (`act_as_news`).
     tells_asker: bool = True
+    #: ... and, when it could not be done or lapsed, why. False when the reason is for the person's eyes only.
+    tells_asker_why: bool = True
 
     def describe(self, p) -> Described:  # pragma: no cover — abstract
         raise NotImplementedError
@@ -139,6 +146,29 @@ class Kind:
             workspace_id=d.workspace, user__in=approvers).values_list("user_id", flat=True))
         return [u for u in approvers if u.pk in direct] or approvers
 
+    def could_otherwise(self, user, p, d: Described) -> bool:
+        """Whether `user` could approve this if it were about somebody else: only then is being its subject (or having
+        a closed account) the reason they can't. It never lets anyone approve."""
+        return self.may_approve(user, p, replace(d, about_email=""))
+
+    def own_request(self, p, d: Described, *, to_them: bool = False) -> str:
+        """Why the person the request is about (`d.about_email`) is refused as its approver, for the caller
+        who filed it: `needs` alone misleads when they do hold that authority. Asked only of somebody who does
+        (`could_otherwise`). `to_them`: said to that person instead."""
+        if to_them:
+            return "it is about you, and nobody approves a request about themselves"
+        return f"the request is about them ({d.about_email}), and nobody approves a request about themselves"
+
+    def lacks(self, user, p, d: Described, *, to_them: bool = False) -> str:
+        """What `user`, who meets the rule in `needs`, still lacks to approve this one, for a kind that asks more of
+        some requests; "" when the rule itself is the reason. `to_them`: said to that person instead."""
+        return ""
+
+    def cannot_work(self, p) -> str:
+        """Why `execute` would refuse this one however it is approved, "" when it would not: asked only when a request
+        is filed, so one already waiting can still be declined."""
+        return ""
+
     def approvers(self, p, d: Described) -> list:
         """The people who could approve it, strongest authority first."""
         ws = Workspace.objects.filter(slug=d.workspace).first()
@@ -182,6 +212,21 @@ def is_personal(key: str) -> bool:
         return False
 
 
+def is_browser_only(key: str) -> bool:
+    """Whether a request of kind `key` is shown to its person's own browser alone (`Kind.browser_only`)."""
+    try:
+        return get(key).browser_only
+    except KindError:
+        return False
+
+
+def key_reserved_for(idempotency_key: str) -> str:
+    """The start of `idempotency_key` when it names requests only a kind's own route files (`<slug>:`), else "". Such a
+    key can be guessed (it ends in a row's id), so nobody else may file a request under it first."""
+    return next((f"{k.slug}:" for k in all_kinds() if (k.personal or k.own_route)
+                 and idempotency_key.startswith(f"{k.slug}:")), "")
+
+
 def needs_step_up(key: str) -> bool:
     """Whether approving a request of kind `key` needs a passkey (`Kind.step_up`); an unknown kind does not."""
     try:
@@ -217,6 +262,20 @@ def user_by_email(email: str):
     return get_user_model().objects.filter(email__iexact=(email or "").strip(), is_active=True).first()
 
 
+def account_email(email: str) -> str:
+    """The main address of the account `email` is a confirmed address of, lowercased; else `email` itself.
+    Approvals compare people by it, so a person named by another of their addresses is still that person."""
+    from apps.contacts.services import user_for_verified_email
+
+    email = (email or "").strip().lower()
+    user = user_by_email(email) or (user_for_verified_email(email) if email else None)
+    return (user.email or email).lower() if user is not None else email
+
+
+def user_by_pk(pk):
+    return get_user_model().objects.filter(pk=pk, is_active=True).first()
+
+
 _loaded = False
 
 
@@ -227,6 +286,7 @@ def _load() -> None:
         return
     from . import (  # noqa: F401, PLC0415 — registers the kinds
         agent_act_as, agent_admin, agent_aws_role, agent_credential_change, agent_outbound, agent_turns,
+        agent_own_chat_note, agent_work_request,
         fleet_new_key, host_site_connect,
         test_account_adopt, vault_attach, workspace_members)
 

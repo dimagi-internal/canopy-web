@@ -7,7 +7,7 @@
     "dev": "vite",
     "build": "tsc -b && vite build && npm run build:widget",
     "gen:api": "openapi-typescript http://localhost:8000/api/openapi.json --output src/api/generated.ts --immutable",
-    "gen:api:local": "openapi-typescript openapi.json --output src/api/generated.ts --immutable",
+    "gen:api:local": "cd .. && uv run --extra dev python scripts/gen_api_types.py",
     "lint": "eslint .",
     "test:e2e": "playwright test",
     "preview": "vite preview",

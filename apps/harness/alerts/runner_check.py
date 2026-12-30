@@ -10,7 +10,8 @@ One alert per problem, not per check or per machine:
 
 * everything wrong with one MACHINE is one alert (`runner_check:<runner>`), for whoever administers it;
 * an agent's GitHub access (`github.<slug>`) is the same answer on every machine, so it is one alert
-  for the AGENT (`runner_check:github:<agent>`), for its admins.
+  for the AGENT (`runner_check:github:<agent>`), for its admins. Once open it stays open while any
+  machine still says so: a fleet replaces its machines daily, and a new one starts its own count.
 
 Left out: what another source already raises (`_told_elsewhere`), and boxes that are not beating.
 
@@ -24,17 +25,21 @@ time or a count is not news.
 from __future__ import annotations
 
 import uuid
-from datetime import timedelta
+from dataclasses import replace
+from datetime import datetime, timedelta
+
+from django.db.models import Max, Q
 
 from apps.agents.models import Agent
 from apps.attention.alerts import DISMISS, Action, Raise
+from apps.attention.models import Alert, AlertEvent
 
 from .. import drills, runner_behind, runner_checks
 from ..models import HEARTBEAT_ONLINE_WINDOW, Runner
 from ..routing import agents_routed_to
 from ..runners import can_administer_runner
 from . import runner_credential
-from .runner_behind import LIVE, age, threshold
+from .runner_behind import LIVE, THRESHOLDS, age, threshold
 
 KIND = "runner_check"
 SEVERITY = "action"
@@ -51,6 +56,7 @@ GITHUB = "github."
 WORDS = {
     "disk": "disk space", "claude.version": "Claude Code updates", "claude_cli": "Claude Code",
     "claude": "Claude", "shared_env": "tool updates", "update": "Canopy updates",
+    "acp_adapter": "agent adapter updates",
     "updater_clone": "Canopy updates", "code_clone": "Canopy updates", "plugins": "agent plugins",
     "clones": "agents' code", "clone": "an agent's code", "prepare": "an agent's setup", "env": "an agent's settings",
     "zk": "an agent's locked settings", "secrets": "agents' secrets", "bootstrap": "machine setup",
@@ -114,9 +120,24 @@ def _agent_github(agent, f: runner_checks.Failing, now) -> Raise:
         title=f"{agent.display_name} has not been able to use GitHub for {age(now - f.since)}",
         url=_github_path(agent), scopes=(f"agent:{agent.slug}", f"workspace:{agent.workspace_id}"),
         body="It cannot save its work there until someone gives it a new GitHub token, on its settings page.",
-        details=f"{f.detail or 'The check gave no reason'}. First seen {f.since:%d %b %H:%M} UTC.",
+        details=f"{f.detail or 'The check gave no reason'}. Failing since at least {f.since:%d %b %H:%M} UTC.",
         fingerprint="github",
     )
+
+
+def _told_since() -> dict[str, datetime]:
+    """Agent pk -> when its GitHub alert, still open or dismissed, was last raised."""
+    prefix = f"{KIND}:github:"
+    return {a.subject_key.removeprefix(prefix): a.opened_at for a in
+            Alert.objects.filter(kind=KIND, subject_key__startswith=prefix, status__in=[Alert.OPEN, Alert.DISMISSED])
+            .annotate(opened_at=Max("events__at", filter=Q(
+                events__kind__in=[AlertEvent.RAISED, AlertEvent.REOPENED])))}
+
+
+def _continued(agent, f: runner_checks.Failing, told: dict[str, datetime]) -> runner_checks.Failing:
+    """`f`, counted from before its alert was raised: the machine that says so now may be newer."""
+    opened = told.get(str(agent.pk))
+    return replace(f, since=min(f.since, opened - THRESHOLDS[Runner.CLOUD])) if opened else f
 
 
 def reconcile(now) -> list[Raise]:
@@ -124,24 +145,31 @@ def reconcile(now) -> list[Raise]:
             .filter(workspace_id__isnull=False, last_heartbeat_at__gte=now - HEARTBEAT_ONLINE_WINDOW))
     out: list[Raise] = []
     github: dict[str, runner_checks.Failing] = {}
+    due: set[str] = set()                                       # agents failing long enough on one machine to tell
     for runner in rows:
         if runner.live_status not in LIVE:
             continue
-        failing = [f for f in runner_checks.lasting(runner, now, threshold(runner), seen_within=SEEN_WITHIN)
+        failing = [f for f in runner_checks.lasting(runner, now, timedelta(0), seen_within=SEEN_WITHIN)
                    if not _told_elsewhere(runner, f)]
         mine = []
         for f in failing:
+            lasted = now - f.since >= threshold(runner)
             if not f.name.startswith(GITHUB):
-                mine.append(f)
+                if lasted:
+                    mine.append(f)
                 continue
             slug = f.name[len(GITHUB):]
+            if lasted:
+                due.add(slug)
             if slug not in github or f.since < github[slug].since:
                 github[slug] = f
         failed = drills.failed_after_update(runner)
         if mine or failed:
             out.append(_machine(runner, mine, failed, now))
+    told = _told_since() if github else {}
     for agent in Agent.objects.filter(slug__in=github, workspace_id__isnull=False).order_by("slug"):
-        out.append(_agent_github(agent, github[agent.slug], now))
+        if agent.slug in due or str(agent.pk) in told:
+            out.append(_agent_github(agent, _continued(agent, github[agent.slug], told), now))
     return out
 
 

@@ -94,6 +94,8 @@ from . import (
     fleet_replacements,
     fleet_rsa,
     machine_names,
+    mail_reading,
+    runner_checks,
 )
 from .claim_reach import _assignment_rows_for_turns, _coverage
 from .models import (
@@ -325,6 +327,12 @@ class Aws:
         reuse = (warm.get("WarmPoolConfiguration") or {}).get("InstanceReusePolicy") or {}
         return {"desired": int(g.get("DesiredCapacity") or 0), "instances": rows,
                 "reuses": bool(reuse.get("ReuseOnScaleIn"))}
+
+    def console(self, instance_id: str) -> str:
+        """The end of what the machine has printed since it last booted. AWS keeps 64 KB, and
+        only of the latest boot."""
+        out = self._call("read console", self._ec2.get_console_output, InstanceId=instance_id, Latest=True)
+        return out.get("Output") or ""
 
     def set_desired(self, name: str, n: int) -> None:
         self._call("set desired capacity", self._asg.set_desired_capacity,
@@ -608,7 +616,7 @@ def retire_tree(tree: RunnerFleetTree, now: dt.datetime | None = None, *, by=Non
     fleet_charters.withdraw_all(tree=tree, by=by, why="the fleet stopped serving the tree")
     gone = list(tree.members.exclude(status=Runner.RETIRED))
     for m in gone:
-        _retire_gone(m, now, note="retired: its workspace tree left the fleet")
+        _retire_gone(m, now, note="retired: its workspace tree left the fleet", said=by is not None)
     activity.emit(activity.RUNNER_FLEET_TREE_RETIRED, workspace=tree.workspace_id, actor=by, surface="runner",
                   ref=str(tree.pk), meta={"fleet": tree.fleet.name, "tree": tree.workspace_id,
                                           "retired": len(gone), **({"why": why} if why else {})})
@@ -1430,8 +1438,12 @@ def facts(runners: list[Runner], now: dt.datetime) -> dict:
 def _set_power(r: Runner, power: str, now: dt.datetime | None = None, *, note: str | None = None) -> None:
     if r.power == power and note is None:
         return
+    was_counting = runner_checks.counts(r)
     r.power, r.power_changed_at = power, now or timezone.now()
     fields = ["power", "power_changed_at"]
+    if runner_checks.counts(r) and not was_counting and r.checks_failing:
+        r.checks_failing = {}                                   # what it held from before it was switched off
+        fields.append("checks_failing")
     if note is not None:
         # The box's own heartbeat overwrites it, so it reads only while the box is down.
         r.status_note = note[:255]
@@ -1510,6 +1522,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
 
     if group is not None:
         fleet_replacements.track(fleet, group, members, now)
+        for iid in fleet_replacements.note_unjoined(fleet, group, now):
+            did.append(f"{iid} never finished starting")
+            _keep_boot_log(fleet, aws, iid)
     going = fleet_replacements.going(fleet)
     # 1. what AWS says each member is — per MACHINE, the same for all its runners
     live: list[Runner] = []
@@ -1562,7 +1577,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     in_service = {i: rs for i, rs in machines.items() if machine_power[i] == Runner.POWER_ON}
     coming = [i for i, rs in machines.items() if machine_power[i] == Runner.POWER_WAKING]
     # Members AWS has not joined yet (launching, still installing) count as coming too.
-    unjoined = sum(1 for i in in_group if i not in machines
+    # One that never will join (`never_joined`) is not coming, whatever AWS says of it.
+    lost = fleet_replacements.never_joined(fleet, group)
+    unjoined = sum(1 for i in in_group if i not in machines and i not in lost
                    and power_of(in_group[i]["lifecycle"]) == Runner.POWER_WAKING)
     # Work only a held tree's runners could take grows nothing: a new member's runner
     # for that tree would be held too.
@@ -1591,8 +1608,9 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     if (starving or tight) and not resized:
         absorbs = (len(coming) + unjoined) * fleet.member_turns
         extra = max(math.ceil(max(0, len(starving) - absorbs) / fleet.member_turns), int(tight))
-        want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined + extra))
-    want = max(want, fleet_replacements.floor(fleet))
+        want = min(fleet.max_members, max(desired, len(in_service) + len(coming) + unjoined
+                                          + len(lost) + extra))
+    want = max(want, fleet_replacements.floor(fleet, len(lost)))
     if want > desired and not resized:
         aws.set_desired(fleet.group_name, want)
         did.append(f"desired {desired} → {want} for {len(starving)} waiting turn(s)" if starving else
@@ -1611,6 +1629,16 @@ def tick_fleet(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     for holder in _holders(fleet):
         refresh_wraps(holder)
     return did
+
+
+def _keep_boot_log(fleet: RunnerFleet, aws, iid: str) -> None:
+    """Put a failed machine's boot log in canopy-web's own log: the machine is about to be
+    deleted, and its log is the only thing that says why it never joined."""
+    try:
+        said = aws.console(iid)[-60_000:] or "(it printed nothing)"
+    except AwsError as exc:
+        said = f"(its log could not be read: {exc})"
+    logger.warning("fleet %s: %s never finished starting. Its boot log:\n%s", fleet.name, iid, said)
 
 
 def machine_rooms(live: list[Runner], now: dt.datetime) -> dict:
@@ -1657,14 +1685,19 @@ def _placed(live: list[Runner], now: dt.datetime) -> tuple[set, set]:
     return set(by), {pk for pk, runner in by.items() if runner in full}
 
 
-def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group") -> None:
+def _retire_gone(m: Runner, now: dt.datetime, *, note: str = "retired: its instance left the fleet's group",
+                 said: bool = False) -> None:
     """Its instance is no longer in the group (terminated, or detached by hand), or its
     tree left the fleet: the runner is retired through the one retirement
     (`retirement.retire`: its routing rows, vault copies and attachments, tokens), and what
     it was running is queued again (`requeue_lost`). The fleet keeps its routing (`routing`)
-    and its tree its own copy of each vault key (`refresh_wraps`)."""
-    from . import retirement  # noqa: PLC0415 — retirement imports this module
+    and its tree its own copy of each vault key (`refresh_wraps`). The machine is gone, so
+    what only it could open is recorded, never a reason to stop; `said`: a person already
+    accepted that loss."""
+    from . import retirement, sole_holdings  # noqa: PLC0415 — both import this module's stack
 
+    if not said:
+        sole_holdings.record_gone(m)
     retirement.retire(m, now=now, note=note, power=Runner.POWER_STOPPED, requeue_executing=True)
 
 
@@ -1673,6 +1706,7 @@ def requeue_lost(turn: Turn) -> bool:
     in the chat. As `services.finish_turn`'s sessionless requeue does; capped at
     MAX_REQUEUES so a turn that kills its box is not retried forever."""
     from .ledger import append_events  # noqa: PLC0415 — ledger imports the services stack
+    from .requeue import back_in_queue  # noqa: PLC0415 — as the two beside it
     from .services import _finish_riders  # noqa: PLC0415 — services imports this stack
 
     if turn.attempts >= MAX_REQUEUES or turn.job:
@@ -1680,8 +1714,7 @@ def requeue_lost(turn: Turn) -> bool:
         # already have done half of what it does. It ends lost, and the next slot runs.
         return False
     moved = Turn.objects.filter(pk=turn.pk, status__in=list(EXECUTING)).update(
-        status=Turn.QUEUED, attempts=F("attempts") + 1, claimed_by=None, claimed_at=None,
-        lease_expires_at=None, started_at=None, cli="")
+        **back_in_queue(attempts=F("attempts") + 1))
     if not moved:
         return False
     turn.refresh_from_db()
@@ -1732,12 +1765,13 @@ def in_service(members: list[Runner]) -> list[Runner]:
     return [m for m in up if not lag[m.pk] or (m.fleet_tree_id, m.owner_id) not in current]
 
 
-def yields_to_current(runner: Runner) -> bool:
+def yields_to_current(runner: Runner, mailbox: str = "") -> bool:
     """Should this fleet member leave a ROUTED turn (not pinned to it, not of a session it
     holds) to a sibling: it is behind the deployed code (`fleet_replacements.behind`) and a
     current member of its tree and owner is in service (`in_service`) to take it. The claim's
     counterpart of `in_service`'s rule for chats. Never strands a turn: with no current member
     of its tree (every box for a few minutes after a deploy) the behind one still claims.
+    `mailbox`: for an email's turn, only a member that can read it counts.
     False for any runner that is no fleet's member (laptops, standalone boxes). Asked once per
     claim, only by a fleet member: one query, for its tree's other members in service."""
     if runner.fleet_id is None or not fleet_replacements.behind(runner):
@@ -1745,6 +1779,7 @@ def yields_to_current(runner: Runner) -> bool:
     siblings = list(Runner.objects.filter(fleet_id=runner.fleet_id, fleet_tree_id=runner.fleet_tree_id,
                                           owner_id=runner.owner_id, power=Runner.POWER_ON)
                     .exclude(status=Runner.RETIRED).exclude(pk=runner.pk))
+    siblings = [m for m in siblings if not mail_reading.cannot_read(m, mailbox)]
     room = capacity.rooms(siblings)
     return any(not fleet_replacements.behind(m) and not room[m.pk].full for m in in_service(siblings))
 

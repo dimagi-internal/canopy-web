@@ -11,7 +11,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.brain import fix_done, fixes
 from apps.brain.models import BrainOutput
-from apps.canopy_sessions import close_policy, housekeeping, ownership
+from apps.canopy_sessions import close_policy, housekeeping, ownership, staleness
 from apps.canopy_sessions.models import Message, Session
 from apps.harness import drills, services, session_sync
 from apps.harness.models import RunnerDrill, Turn
@@ -39,6 +39,7 @@ def _settle(session):
 
 def _say(session, kind):
     Session.objects.filter(pk=session.pk).update(handback=kind, handback_at=timezone.now())
+    Turn.objects.filter(pk=staleness.driving_turns_of(session).order_by("-created_at").first().pk).update(handback=kind)
 
 
 # -- a session with no work named ----------------------------------------------------
@@ -89,6 +90,30 @@ def test_finished_said_in_an_earlier_turn_does_not_count(w):
     Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_API, prompt="more", status=Turn.DONE,
                         initiator_kind="system", idempotency_key=uuid.uuid4().hex)
     assert _settle(session).action == housekeeping.LEFT_OPEN
+
+
+def test_an_earlier_turn_that_says_finished_late_does_not_close_the_newer_ones_work(w):
+    session = _plain(w, "All done.", said="")
+    first = staleness.driving_turns_of(session).get()
+    Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_API, prompt="more", status=Turn.DONE,
+                        initiator_kind="system", idempotency_key=uuid.uuid4().hex)
+    Session.objects.filter(pk=session.pk).update(handback="finished", handback_at=timezone.now())
+    Turn.objects.filter(pk=first.pk).update(handback="finished")
+    session.refresh_from_db()
+    assert _settle(session).action == housekeeping.LEFT_OPEN
+
+
+def test_only_the_session_made_for_a_turn_takes_its_setting(w):
+    turn = Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_API, prompt="go", status=Turn.RUNNING,
+                               close_when_finished=True, idempotency_key=uuid.uuid4().hex)
+    made = Session.objects.create(workspace=w["ws"], agent=w["hal"])
+    assert close_policy.adopt_from_turn(made, turn) and made.close_when_finished is True
+    theirs = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["jj"])
+    Session.objects.filter(pk=theirs.pk).update(created_at=turn.created_at - dt.timedelta(minutes=1))
+    theirs.refresh_from_db()
+    assert not close_policy.adopt_from_turn(theirs, turn)
+    theirs.refresh_from_db()
+    assert theirs.close_when_finished is None
 
 
 @pytest.mark.parametrize("status", [Turn.FAILED, Turn.LOST, Turn.QUEUED, Turn.RUNNING])
@@ -271,6 +296,14 @@ def test_the_fixers_one_line_is_kept_on_the_finding(brain):
     r = logged_in(brain["owner"]).post(f"/api/w/acme/brain/outputs/{brain['finding'].pk}/status",
                                        {"status": "open", "worth_knowing": "x"}, content_type="application/json")
     assert r.status_code == 422
+
+
+def test_the_fixers_line_is_corrected_on_a_finding_already_done(brain):
+    _fix(brain)
+    _done(brain, worth_knowing="Two chats still move at once.")
+    got = _done(brain, worth_knowing="Nothing is left.").json()
+    assert got["body"]["worth_knowing"] == "Nothing is left."
+    assert _done(brain).json()["body"]["worth_knowing"] == "Nothing is left."       # leaving it out keeps it
 
 
 # -- a readiness check -----------------------------------------------------------------

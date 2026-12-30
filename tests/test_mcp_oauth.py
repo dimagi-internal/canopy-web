@@ -390,6 +390,7 @@ def test_a_missing_verifier_is_an_invalid_request(browser):
     assert resp.status_code == 400 and resp.json()["error"] == "invalid_request"
 
 
+@pytest.mark.guard
 def test_the_sign_in_kept_its_tables_and_routes_when_it_got_its_own_app():
     """Moved out of apps/tokens with no data moved (state-only migrations), and
     still published where it was: paths and operationIds are MCP tool names."""

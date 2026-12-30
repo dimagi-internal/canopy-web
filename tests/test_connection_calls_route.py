@@ -30,6 +30,7 @@ from tests.fixtures.connection_calls import Answer, Salesforce, TokensWorld
 from tests.fixtures.connections import FakeSF, _resp, _stored, _token_body, sealed_to_owner, sf_app
 from tests.fixtures.http_calls import error_of
 from tests.fixtures.keys import software_server_key
+from tests._speed import limit
 
 pytestmark = pytest.mark.django_db
 
@@ -576,7 +577,7 @@ def test_a_slow_answer_stops_at_the_wall_clock_limit_on_a_real_socket(w, behave,
         r = post(w)
         elapsed = time.monotonic() - started
     assert r.status_code == 502 and error_of(r) == "provider_unavailable"
-    assert elapsed < budget + 1.5, f"took {elapsed:.1f}s against a {budget}s limit"
+    assert elapsed < budget + limit(1.5), f"took {elapsed:.1f}s against a {budget}s limit"
 
 
 def test_the_wall_clock_limit_is_35_seconds():

@@ -198,11 +198,11 @@ def test_a_standing_agents_machine_gets_its_key_sealed_to_it_and_what_to_ask_sts
 # --- a sealed grant -----------------------------------------------------------------------------
 
 
-def _ask(w, delivery="sealed", minutes=60):
+def _ask(w, delivery="sealed", minutes=60, **more):
     return agent_client(w.ace).post(
         "/api/agents/ace/aws-role-requests",
         json.dumps({"role": "labs-readwrite", "reason": "resize the labs RDS", "minutes": minutes,
-                    "delivery": delivery}), content_type=J)
+                    "delivery": delivery, **more}), content_type=J)
 
 
 def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w):
@@ -214,9 +214,19 @@ def test_a_sealed_request_needs_the_roles_key_and_only_a_holder_may_approve_it(w
     assert card["delivery"] == "sealed"
     approval = AgentAwsRoleRequest.objects.get(pk=card["id"]).approval
     assert approve_approval(w.other_owner, approval.pk).status_code == 403     # an owner, but holds no key
+    refused = approve_approval(w.other_owner, approval.pk).json()["detail"]
+    assert "sealed approver key" in refused and "you hold no copy" in refused and "needs an owner" not in refused
+    assert "sealed approver key" in _browser(w.other_owner).get(f"/api/approvals/{approval.pk}").json()["why_not"]
     page = _browser(w.owner).get(f"/api/approvals/{approval.pk}").json()
     assert page["client_step"] == {"name": "aws.sealed_session", "agent": "ace", "request": card["id"]}
     assert any("sealed key" in line for line in page["plan"])
+
+
+def test_when_no_member_holds_the_key_the_refusal_names_it(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    M.objects.filter(user=w.owner).delete()
+    r = _ask(w)
+    assert r.status_code == 422 and "sealed approver key" in r.json()["detail"], r.content
 
 
 def _session(expires: dt.datetime) -> str:
@@ -368,11 +378,25 @@ def test_the_machine_opens_the_session_and_the_approver_renews_it_sealed_to_its_
     assert custodial == []
 
 
+def test_keys_longer_than_the_approver_read_are_not_stored(w):
+    row = _approved_sealed_grant(w)
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(expires_at=timezone.now() + dt.timedelta(hours=8))
+    ends = timezone.now() + dt.timedelta(minutes=115)
+    value = _seal_to_device(w, w.ace, _session(ends), binding=aws_sealed.session_binding(row),
+                            name=aws_sealed.SESSION_NAME)
+    assert _hand_over(_browser(w.owner), w, row, value, ends).status_code == 422
+    AgentAwsRoleRequest.objects.filter(pk=row.pk).update(long_running=True)
+    assert _hand_over(_browser(w.owner), w, row, value, ends).status_code == 200
+
+
 def test_an_expired_session_waits_for_the_approver_to_renew_it(w):
     row = _approved_sealed_grant(w)
     AgentAwsRoleRequest.objects.filter(pk=row.pk).update(sealed_session_expires_at=timezone.now())
     pending = _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite")
     assert pending.status_code == 409 and pending.json()["error"] == "session_pending"
+    said = pending.json()["detail"]
+    assert "ran out at" in said and "Make new keys" in said and "long_running" in said
+    assert "has not handed over" not in said
 
 
 def test_a_revoked_sealed_grant_hands_out_nothing(w):
@@ -394,7 +418,28 @@ def test_a_sealed_session_is_asked_for_an_hour_at_most_whatever_the_grant(w):
     gid = _ask(w, minutes=480).json()["id"]
     sealing = _browser(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").json()
     assert sealing["sts"]["duration_seconds"] == 3600
-    assert aws_sealed.sts_request(w.ace, "labs-readwrite", caller="x", seconds=60)["duration_seconds"] == 900
+    assert aws_sealed.sts_request(w.ace, "labs-readwrite", grant=None, caller="x", seconds=60)["duration_seconds"] == 900
+
+
+def test_long_running_work_gets_two_hours_of_keys_and_the_approver_reads_so(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    usual = _ask(w, minutes=480).json()
+    card = _ask(w, minutes=480, long_running=True).json()
+    assert card["id"] != usual["id"] and card["long_running"] is True and usual["long_running"] is False
+    browser = _browser(w.owner)
+    sts = browser.get(f"/api/agents/ace/aws-role-requests/{card['id']}/sealing").json()["sts"]
+    assert sts["duration_seconds"] == 7200
+    page = browser.get(f"/api/approvals/{card['approval_id']}").json()
+    assert "2 hours instead of the usual hour" in " ".join(page["plan"])
+    page = browser.get(f"/api/approvals/{usual['approval_id']}").json()
+    assert "lasts at most 1 hour " in " ".join(page["plan"])
+    # Never past the grant, and never for keys canopy-web makes itself.
+    short = _ask(w, minutes=90, long_running=True).json()
+    assert short["id"] == card["id"]                       # the same ask, still waiting
+    AgentAwsRoleRequest.objects.filter(pk=card["id"]).update(minutes=90)
+    sts = browser.get(f"/api/agents/ace/aws-role-requests/{card['id']}/sealing").json()["sts"]
+    assert sts["duration_seconds"] == 5400
+    assert _ask(w, delivery="custodial", long_running=True).status_code == 422
 
 
 # --- registering under an act-as-you permission ---------------------------------------------------
@@ -483,3 +528,46 @@ def test_the_agents_machine_reads_the_vouches_the_box_broker_accepts(w, monkeypa
 
     # Another agent's login reads nobody's vouches but its own.
     assert agent_client(w.ace).get("/api/agents/hal/aws-credentials/vouches").status_code in (403, 404)
+
+
+# --- keys limited to the actions the request named (tests/test_aws_limited_keys.py has the rest) ------------
+
+
+def test_the_approvers_browser_is_told_to_limit_the_keys_first_and_renewed(w):
+    instance = "arn:aws:ec2:us-east-1:858923557655:instance/i-0abc1234def567890"
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    r = _ask(w, actions=[{"action": "ssm:SendCommand", "on": instance}])
+    row = AgentAwsRoleRequest.objects.get(pk=r.json()["id"])
+    url = f"/api/agents/ace/aws-role-requests/{row.pk}/sealing"
+    # A page from before this would drop the policy and make keys for the whole role: it gets no role key.
+    old = _browser(w.owner).get(url)
+    assert old.status_code == 409 and old.json()["error"] == "page_out_of_date" and "key_value_zk" not in old.json()
+    first = _browser(w.owner).get(url + "?sends_policy=true").json()
+    assert json.loads(first["sts"]["policy"])["Statement"] == [
+        {"Effect": "Allow", "Action": ["ssm:SendCommand"], "Resource": [instance, "arn:aws:ssm:*:*:document/*"]}]
+    assert first["limits"] == [f"ssm:SendCommand, only on {instance}, with any command document"]
+    assert approve_approval(w.owner, row.approval_id, attachment=_attachment(w, row)).json()["status"] == "done"
+    renewed = _browser(w.owner).get(url + "?sends_policy=true").json()
+    assert renewed["sts"]["policy"] == first["sts"]["policy"]
+    assert _sealed_creds(agent_client(w.ace), "ace", "labs-readwrite").json()["limits"] == first["limits"]
+
+
+def test_a_sealed_request_that_names_no_action_is_asked_of_sts_as_before(w):
+    _register(_browser(w.owner), "labs-readwrite", _seal_to_jj(w))
+    gid = _ask(w).json()["id"]
+    body = _browser(w.owner).get(f"/api/agents/ace/aws-role-requests/{gid}/sealing").json()
+    assert "policy" not in body["sts"] and body["limits"] == []
+
+
+def test_a_sealed_grant_whose_keys_ran_out_gives_way_to_one_that_has_keys(w):
+    whole = _approved_sealed_grant(w, 480)
+    r = _ask(w, actions=[{"action": "ecs:UpdateService", "on": "labs-jj-web"}])
+    row = AgentAwsRoleRequest.objects.get(pk=r.json()["id"])
+    approve_approval(w.owner, row.approval_id, attachment=_attachment(w, row))
+    ask = agent_client(w.ace)
+    assert _sealed_creds(ask, "ace", "labs-readwrite").json()["grant"] == whole.pk
+    AgentAwsRoleRequest.objects.filter(pk=whole.pk).update(sealed_session_expires_at=timezone.now())
+    assert _sealed_creds(ask, "ace", "labs-readwrite").json()["grant"] == row.pk
+    picked = ask.post("/api/agents/ace/aws-credentials/sealed", json.dumps({"role": "labs-readwrite", "grant": whole.pk}),
+                      content_type=J)
+    assert picked.status_code == 409 and picked.json()["grant"] == whole.pk

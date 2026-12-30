@@ -186,8 +186,10 @@ page within their own access. The lifecycle is the docstring of
   (`host_gateway.resolve_waiting`: looks again every 2 s without asking twice, goes on
   the moment they confirm, at most `GRANT_WAIT_SECONDS` = 120 s a turn and
   `CALL_WAIT_SECONDS` = 45 s a request; then `page_grant_not_given` tells the agent to
-  say approval was not given and to ask them to approve and ask again; a refused,
-  expired or stopped grant never waits), shows "Waiting for your approval…" in the
+  say approval was not given; **their question is kept and asked again, once, as them, when
+  that same person confirms that conversation's grant within the hour**
+  (`kept_questions.py`, from `_mark_confirmed`; a sensitive conversation keeps no words, so
+  there the agent asks them to ask again); a refused, expired or stopped grant never waits), shows "Waiting for your approval…" in the
   panel (a `chat.live_text` note of its own, `WAIT_NOTE_MESSAGE`), and **pushes** `host_grant.requested` (the grant id
   only) down the conversation's socket (`_push_ask` →
   `SessionConsumer.host_grant_requested`, which passes it only to the grant's own

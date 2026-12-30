@@ -65,7 +65,31 @@ P256_SPKI_PREFIX = bytes.fromhex("3059301306072a8648ce3d020106082a8648ce3d030107
 
 
 def _log(msg: str) -> None:
-    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} canopy-kms-broker: {msg}", flush=True)
+    # One call, one journal line, whatever is quoted in it: only this daemon starts a line.
+    print(f"{time.strftime('%Y-%m-%dT%H:%M:%SZ', time.gmtime())} canopy-kms-broker: "
+          f"{' '.join(str(msg).splitlines())}", flush=True)
+
+
+#: The operations, and whether each uses the runner's private key.
+OPS = {"public_key": False, "derive": True, "rsa_public_key": False, "decrypt": True}
+
+
+def _record(line: bytes | None, uid: int, reply: dict, known: bool) -> None:
+    """The record of one answer, as `broker_base.record` writes it. `uid` is the kernel's word; which
+    turn it was for is not known here: a runner asks for all of them as itself."""
+    try:
+        op = json.loads(line or b"").get("op")
+    except (ValueError, AttributeError, RecursionError):
+        op = ""
+    op = op if isinstance(op, str) and op in OPS else ""
+    if "error" not in reply:
+        if OPS.get(op):
+            _log("record " + json.dumps({"outcome": "used", "uid": uid, "op": op}))
+    elif reply["error"] == NO_RSA_KEY:
+        _log(f"uid {uid}: {NO_RSA_KEY}")   # said on every keeper pass until its stack makes one
+    else:
+        _log("record " + json.dumps({"outcome": "failed" if known else "refused", "uid": uid,
+                                     **({"op": op} if op else {}), "said": reply["error"][:500]}))
 
 
 def b64u(data: bytes) -> str:
@@ -473,8 +497,7 @@ class _Handler(socketserver.BaseRequestHandler):
             # served without restarting the broker.
             reply = answer(line.strip(), uid, server.keys_loader(), server.kms,
                            rsa_keys=server.rsa_keys_loader())
-        if "error" in reply:
-            _log(f"uid {uid}: {reply['error']}")
+        _record(line, uid, reply, known=uid in server.keys_loader())
         try:
             self.request.settimeout(max(0.5, deadline - time.monotonic()))
             self.request.sendall((json.dumps(reply) + "\n").encode())

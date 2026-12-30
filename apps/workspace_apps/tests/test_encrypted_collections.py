@@ -10,6 +10,7 @@ import os
 from types import SimpleNamespace
 
 import pytest
+from cryptography.hazmat.primitives.asymmetric import ec
 from django.db import connection
 from django.utils import timezone
 
@@ -18,15 +19,14 @@ from apps.agents.credentials import vault_members, workspace_vaults
 from apps.agents.models import Vault, VaultKeyWrap, VaultSecret
 from apps.passkeys.models import UserVaultKeyset
 from apps.passkeys.testing import give_vault_key, grant_step_up
-from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import encrypted_records, services, template_diff
+from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.agent_host import Host
-from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppRoleGrant, AppScheduledEmail
+from apps.workspace_apps.models import AppInstallation, AppRecord, AppRecordEvent, AppEmail, AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
-from cryptography.hazmat.primitives.asymmetric import ec
+from tests.fixtures.accounts import user_with_password as _user
 from tests.fixtures.vault_zk import ref
 from tests.fixtures.workspace_apps import BASE, J, _act, _client
-from tests.fixtures.accounts import user_with_password as _user
 
 pytestmark = pytest.mark.django_db
 
@@ -326,6 +326,30 @@ def _reseal_all(me, dks, n):
     return out
 
 
+def test_an_app_member_with_several_roles_may_hold_the_key_while_any_of_them_reads(world):
+    """Eligible while one role reads; the holders are asked to change the key only once none does."""
+    def two(m):
+        m["roles"].update(auditor={"description": "Reads"}, helper={"description": "Neither"})
+        m["collections"]["entry"]["read_also"] = ["auditor"]
+    inst = _install(world, _with(two))
+    _give(inst, world["editor"], world["admin"])
+    me = Holder(inst, world["editor"], _keyset(world["editor"]))
+    vk, _, r = me.set_up()
+    assert r.status_code == 200, r.content
+    row = WorkspaceMembership.objects.create(user=world["outsider"], workspace_id="dimagi", role=WorkspaceMembership.GUEST,
+                                             scope={"apps": {"ledger": ["auditor", "helper", "keeper"]}})
+    them = Holder(inst, world["outsider"], _keyset(world["outsider"]))
+    assert world["outsider"] in encrypted_records.people(inst.vault)
+    assert me.client.post(f"{V}/wraps", {"kv": 1, "wraps": [me.wrap(vk, 1, world["outsider"], them.priv.public_key())]},
+                          content_type=J).status_code == 200
+    for roles, opens in ((["helper", "keeper"], True), (["auditor"], True), ("auditor", True), (["helper"], False)):
+        row.scope = {"apps": {"ledger": roles}}
+        row.save(update_fields=["scope"])
+        assert (world["outsider"] in encrypted_records.people(inst.vault)) is opens, roles
+        assert them.client.get(V).status_code == (200 if opens else 403), roles
+        assert me.client.get(V).json()["zk"]["rotation_recommended"] is not opens, roles
+
+
 def test_someone_removed_keeps_a_key_that_opens_nothing_after_the_change(ledger):
     row = _add(ledger, {"title": "before"})
     _give(ledger.inst, ledger.admin, ledger.admin)
@@ -513,8 +537,8 @@ def test_turning_it_on_empties_held_emails_and_the_history_of_deleted_records(le
     """`note` is encrypted later, when its only remaining trace is history and an email not sent yet."""
     c = _client(ledger.editor)
     kept, gone = (_act(c, "add_note", {"body": f"{MARK}{i}"}, base=S).json()["id"] for i in range(2))
-    AppScheduledEmail.objects.create(installation=ledger.inst, record_id=kept, action="add_note", to="a@dimagi.com",
-                                     subject=MARK, body=MARK, send_at=timezone.now())
+    held = AppEmail.objects.create(installation=ledger.inst, record_id=kept, action="add_note", to="a@dimagi.com",
+                                   to_hash="x", subject=MARK, body=MARK, send_at=timezone.now())
     AppRecordEvent.objects.create(installation=ledger.inst, record_ref=gone, collection="note", action="x", op="delete",
                                   changes={"body": MARK})
     AppRecord.objects.filter(pk=gone).delete()
@@ -527,7 +551,8 @@ def test_turning_it_on_empties_held_emails_and_the_history_of_deleted_records(le
     ledger.inst.refresh_from_db()
     _reseal_all(ledger.me, {1: ledger.dk}, 1)
     assert MARK not in str(list(AppRecordEvent.objects.filter(installation=ledger.inst).values()))
-    assert not AppScheduledEmail.objects.exists()
+    held.refresh_from_db()
+    assert (held.state, held.to, held.subject, held.body) == ("cancelled", "", "", "")
 
     # With no record left at all, going live is what empties it.
     more = _with(encrypt)

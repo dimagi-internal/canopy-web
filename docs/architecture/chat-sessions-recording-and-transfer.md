@@ -22,10 +22,15 @@ How a session is recorded and kept (including coaching uploads and a person dele
   rows, carrying `turn_index` and `message_id`, which `stream_map` and the consumer use
   in place of the raw `seq`, so a live row and the same row from a reload are one row on
   the client. `seq` alone remains only on events with no row.
+- **A transcript a session comes back to is not stored again.** `RunnerBinding.transcript_epochs`
+  keeps where each file's ordinals are held; a return adds only what the file gained. A session
+  that already holds a file twice keeps its rows, and a learning run skips the second copy
+  (`transcript_read.repeated_rows`).
 - **What a person typed is decided once**, as a row is stored: `Message.typed`
   (`transcript_read.mark_typed`). The tail, a conversation's opening and its autotitle
-  read the column. A line canopy sent (`authorship.is_canopys`) has no author and is never
-  typed, whoever it is accountable to. "Newest" is by `turn_index` everywhere.
+  read the column. A line nobody typed (`authorship.is_automatic`) is never typed,
+  whoever it is accountable to: canopy's own has no author, and an agent's report is signed by that
+  agent, with no person's id (`authorship.author_of`). "Newest" is by `turn_index` everywhere.
 - **REST and the socket give a row one shape** (`message_dto`), and all three readers
   (`GET /{id}`, `GET /{id}/messages`, the snapshot) run `transcript_read.readable_window`.
 - **Ledger-sourced** (no transcript: the dev stub): rows are projected from the turn's
@@ -159,6 +164,9 @@ and ignored files never travel.
   (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the
   capture fails and says so; it is never `nothing`. A session an agent's turn started, with no message since, worked in that
   turn's worktree (`work/agents/<agent>/<turn>`), and that is the folder packed (`_handoff_workdir`).
+- **So does what it put in its agent's held folder** (`clones.held`): items of `~/.<agent>/held/` that a command of
+  its transcript names and that were written since it began, under `.canopy-scratch/held/<agent>/<name>/`. One that
+  cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
   They are working files: they give way to the work and the transcript under the size cap, and one that stays
@@ -191,7 +199,7 @@ and ignored files never travel.
   chat one turn per try (`handoff.fetch_late_clones`), and closes again a chat that was closed.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
-  work came); the chat draws that line and folds the rest under "What the agent was told"
+  work came, with up to three clones or temporary files that stayed named and the rest counted); the chat draws that line and folds the rest under "What the agent was told"
   (`frontend/packages/canopy-ui/src/chat/MessageItem.tsx::describeMove`). An idle session's agent is told to answer a clean move
   in one line (`handoff.REPLY_RULE`).
 - **The transfer turn runs first.** Until it has been claimed, the claim holds every

@@ -12,6 +12,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
+from . import product_mail
 from .models import MailDomain, MailEvent, MailForwardLog, MailMessage
 
 WINDOW = dt.timedelta(days=7)
@@ -28,6 +29,20 @@ _EVALUATE_ON = ("Bounce", "Complaint", "Reject")
 RETAIN = dt.timedelta(days=8)  # the 7-day window plus a day; older events are never read
 _STATUS = {"Delivery": MailMessage.DELIVERED, "Bounce": MailMessage.BOUNCED,
            "Complaint": MailMessage.COMPLAINED, "Reject": MailMessage.REJECTED}
+
+
+#: Callables `event -> bool`: who sent mail through canopy's configuration set for something other than a mail
+#: domain (a workspace app), registered from an AppConfig.ready. True: the event was theirs, and is stored.
+_SENDERS: list = []
+
+
+def register_sender(fn) -> None:
+    if fn not in _SENDERS:
+        _SENDERS.append(fn)
+
+
+def claimed(event: dict) -> bool:
+    return any(fn(event) for fn in _SENDERS)
 
 
 def _domain_of(source) -> MailDomain | None:
@@ -64,6 +79,9 @@ def record(event: dict, *, sns_message_id: str = "") -> None:
     if kind in _STATUS and msg_id:
         MailMessage.objects.filter(ses_message_id=msg_id).update(delivery_status=_STATUS[kind])
         MailForwardLog.objects.filter(ses_message_id=msg_id).update(delivery_status=_STATUS[kind])
+    if kind in _STATUS:
+        product_mail.on_event(domain, kind, event, source=parseaddr(mail.get("source"))[1], ses_id=msg_id, hard=hard,
+                              status=_STATUS[kind])
     # Opportunistic prune of this domain only: a small delete on the (domain, kind, at) index.
     MailEvent.objects.filter(domain=domain, at__lt=timezone.now() - RETAIN).delete()
     if kind in _EVALUATE_ON or (kind == "Send" and MailEvent.objects.filter(

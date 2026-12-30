@@ -222,7 +222,7 @@ def test_claude_cmd_without_resume(cloud_runner):
 
 def test_claude_cmd_with_resume(cloud_runner):
     cmd = cloud_runner._claude_cmd("hello", "sess-123")
-    assert cmd[-2:] == ["--resume", "sess-123"]
+    assert cmd[cmd.index("--resume") + 1] == "sess-123"
     # Both would ask the CLI to be two sessions at once.
     assert "--session-id" not in cmd
 
@@ -1838,7 +1838,7 @@ def _acp_install(cloud_runner, monkeypatch, *, executor="acp", on_path=None,
              "npm": "/usr/bin/npm" if has_node else None}
     monkeypatch.setattr(cloud_runner, "RUNNER_EXECUTOR", executor)
     monkeypatch.setattr(cloud_runner.shutil, "which", lambda n: which.get(n))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: logs.append(m))
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     monkeypatch.setattr(cloud_runner.subprocess, "run",
                         lambda cmd, **kw: runs.append(cmd))
     cloud_runner._install_acp_adapter()
@@ -2017,7 +2017,7 @@ def test_the_mailbox_is_the_instances_from_canopy_not_the_repos(cloud_runner, tm
     monkeypatch.setattr(cloud_runner, "_api", lambda m, path, b=None, **k:
                         (200, {"email": canopy[path.strip("/")]}))
     logged = []
-    monkeypatch.setattr(cloud_runner, "_log", logged.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logged.append(m))
 
     boxes = cloud_runner._agent_mailboxes()
 
@@ -2040,7 +2040,7 @@ def test_canopys_record_wins_over_the_repo_and_the_difference_is_said(cloud_runn
     monkeypatch.setattr(cloud_runner, "_INSTANCE_MAILBOX", {})
     monkeypatch.setattr(cloud_runner, "_api", lambda *a, **k: (200, {"email": "ace2@dimagi-ai.com"}))
     logged = []
-    monkeypatch.setattr(cloud_runner, "_log", logged.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logged.append(m))
     assert cloud_runner._agent_mailboxes()["ace"]["account"] == "ace2@dimagi-ai.com"
     assert any("polling ace2@dimagi-ai.com" in m for m in logged)
 
@@ -2057,7 +2057,7 @@ def test_a_doorbell_frame_marks_the_mailbox_due(cloud_runner, monkeypatch):
     rung = []
     fake_due = type("D", (), {"ring": staticmethod(lambda m: rung.append(m))})
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (object(), fake_due))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     core = cloud_runner._inbox_core()
     core[1].ring("ace@dimagi-ai.com")
     assert rung == ["ace@dimagi-ai.com"]
@@ -2085,7 +2085,7 @@ def test_a_broken_mailbox_is_stamped_so_it_is_not_retried_every_tick(cloud_runne
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
     monkeypatch.setattr(cloud_runner, "_agent_mailboxes",
                         lambda: {"ace": {"account": "a@b.c", "client": "canopy"}})
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cloud_runner._INBOX_STAMPS.clear()
     cloud_runner._drain_inbox("runner-1")
     cloud_runner._drain_inbox("runner-1")
@@ -2132,7 +2132,7 @@ def test_candidate_clients_declared_then_gogs_map_then_credential_files(cloud_ru
 def test_the_reader_presents_the_client_whose_token_authenticates(cloud_runner, tmp_path, monkeypatch):
     _gog_home(tmp_path, monkeypatch, account_clients={"echo@dimagi-ai.com": "echo"})
     logs = []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
     probed = []
 
     def probe(account, client):
@@ -2152,7 +2152,7 @@ def test_the_reader_presents_the_client_whose_token_authenticates(cloud_runner, 
 
 def test_a_working_declaration_costs_one_probe_and_is_then_cached(cloud_runner, tmp_path, monkeypatch):
     _gog_home(tmp_path, monkeypatch)
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     probed = []
     boxes = {"hal": {"account": "hal@dimagi-ai.com", "client": "canopy"}}
     cloud_runner._GOG_CLIENT_LIVE.clear()
@@ -2164,7 +2164,7 @@ def test_a_working_declaration_costs_one_probe_and_is_then_cached(cloud_runner, 
 def test_a_mailbox_no_client_can_open_is_dropped_and_names_what_was_tried(cloud_runner, tmp_path, monkeypatch):
     _gog_home(tmp_path, monkeypatch, credentials=("canopy", "echo"))
     logs = []
-    monkeypatch.setattr(cloud_runner, "_log", logs.append)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: logs.append(m))
 
     def probe(account, client):
         raise RuntimeError("No auth")
@@ -2195,7 +2195,7 @@ def test_a_no_auth_failure_evicts_the_cached_client_so_a_rotated_token_is_reprob
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
     monkeypatch.setattr(cloud_runner, "_agent_mailboxes",
                         lambda: {"echo": {"account": "echo@dimagi-ai.com", "client": "canopy"}})
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cloud_runner._INBOX_STAMPS.clear()
     cloud_runner._GOG_CLIENT_LIVE.clear()
     cloud_runner._drain_inbox("runner-1")
@@ -2232,7 +2232,7 @@ def test_a_token_refused_in_other_words_stops_being_reported_readable(cloud_runn
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
     monkeypatch.setattr(cloud_runner, "_agent_mailboxes",
                         lambda: {"echo": {"account": "echo@dimagi-ai.com", "client": "canopy"}})
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     for state in ("_INBOX_STAMPS", "_GOG_CLIENT_LIVE", "_MAILBOX_READABLE"):
         monkeypatch.setattr(cloud_runner, state, {})
     cloud_runner._drain_inbox("runner-1")
@@ -2266,7 +2266,7 @@ def test_the_drain_probes_only_mailboxes_that_are_due(cloud_runner, monkeypatch)
         "ace": {"account": "ace@dimagi-ai.com", "client": "canopy"},
         "hal": {"account": "hal@dimagi-ai.com", "client": "canopy"},
     })
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cloud_runner._INBOX_STAMPS.clear()
     cloud_runner._GOG_CLIENT_LIVE.clear()
     cloud_runner._INBOX_STAMPS["hal"] = 10**12   # not due
@@ -2296,7 +2296,7 @@ def test_the_heartbeat_reports_the_mailboxes_the_probe_could_read(cloud_runner, 
     """The doorbell rings only runners that can read the rung mailbox, so the cloud box reports what `_resolve_mailbox_clients`
     proved — and nothing at all (unknown) before it has looked."""
     _gog_home(tmp_path, monkeypatch)
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cloud_runner, "health_report", lambda: {})
     cloud_runner._GOG_CLIENT_LIVE.clear()
     cloud_runner._MAILBOX_READABLE.clear()
@@ -2313,6 +2313,32 @@ def test_the_heartbeat_reports_the_mailboxes_the_probe_could_read(cloud_runner, 
     assert cloud_runner._heartbeat_body([])["mailboxes_readable"] == ["hal@dimagi-ai.com"]
 
 
+@pytest.mark.parametrize("says,named", [
+    ("No auth for gmail", True), ('oauth2: "invalid_grant" "Token has been expired or revoked."', True),
+    ("dial tcp: no such host", False), ("gog gmail search timed out", False)])
+def test_the_heartbeat_names_a_mailbox_whose_sign_in_was_refused_until_it_reads(cloud_runner, tmp_path, monkeypatch, says, named):
+    """canopy-web gives a box no email of a mailbox it names here; one it merely failed to reach it does not name."""
+    _gog_home(tmp_path, monkeypatch)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
+    monkeypatch.setattr(cloud_runner, "health_report", lambda: {})
+    for state in ("_GOG_CLIENT_LIVE", "_MAILBOX_READABLE", "_MAILBOX_REFUSED"):
+        monkeypatch.setattr(cloud_runner, state, {})
+    boxes = {"hal": {"account": "Hal@dimagi-ai.com", "client": "canopy"}}
+
+    def probe(account, client):
+        raise RuntimeError(says)
+
+    said = lambda: cloud_runner._heartbeat_body([]).get("mailboxes_unreadable")  # noqa: E731
+    cloud_runner._resolve_mailbox_clients(boxes, probe)
+    assert said() == (["hal@dimagi-ai.com"] if named else None)
+    refused = dict(cloud_runner._MAILBOX_REFUSED)
+    cloud_runner._MAILBOX_REFUSED.update({a: at - 3 * cloud_runner.INBOX_POLL_SECONDS - 1 for a, at in refused.items()})
+    assert said() is None, "not looked at for three polls: nothing is known"
+    cloud_runner._MAILBOX_REFUSED.update(refused)
+    cloud_runner._resolve_mailbox_clients(boxes, lambda account, client: None)
+    assert said() is None
+
+
 
 def test_a_browser_minted_mailbox_is_read_under_canopy_web(cloud_runner, tmp_path, monkeypatch):
     """canopy-web's "Connect Google mailbox" button can only mint under
@@ -2320,7 +2346,7 @@ def test_a_browser_minted_mailbox_is_read_under_canopy_web(cloud_runner, tmp_pat
     so the reader tries the other fleet client next — before gog's map or any
     per-agent client — and uses it."""
     _gog_home(tmp_path, monkeypatch, credentials=("canopy", "canopy-web", "echo"))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     probed = []
 
     def probe(account, client):
@@ -2349,6 +2375,18 @@ def test_claude_code_never_backgrounds_on_a_one_shot_turn(cloud_runner):
     on its own, and hints at run_in_background/Monitor; on a one-shot turn nothing
     would wake the session. The env var it honours is on every turn."""
     assert cloud_runner.ONE_SHOT_TURN_ENV["CLAUDE_CODE_DISABLE_BACKGROUND_TASKS"] == "1"
+
+
+def test_a_command_with_no_timeout_of_its_own_outlives_an_ordinary_test_run(cloud_runner):
+    """Killed at Claude Code's two minutes with no background to move to, it was only run again."""
+    assert cloud_runner.ONE_SHOT_TURN_ENV["BASH_DEFAULT_TIMEOUT_MS"] == "270000"
+
+
+def test_a_turns_tool_servers_get_time_to_start_on_a_busy_machine(cloud_runner):
+    """At Claude Code's own 30 s, several chats starting at once on a machine lost the tools
+    of the servers that were still starting. Both kinds of turn carry it
+    (test_every_turn_is_marked_one_shot counts the two uses)."""
+    assert int(cloud_runner.ONE_SHOT_TURN_ENV["MCP_TIMEOUT"]) >= 90_000
 
 
 def test_the_background_switch_reaches_a_confined_turn(cloud_runner, monkeypatch):

@@ -7,7 +7,7 @@
 import { Component, createContext, useCallback, useContext, useMemo, useRef, useState, type ReactNode } from 'react'
 import { Loading as SharedLoading } from 'canopy-ui/ui'
 import { Td, Th, Tr } from '@/components/DataTable'
-import type { AppTaskFilters } from '../protocol'
+import type { AppTaskFilters, Rows } from '../protocol'
 
 type Tone = 'default' | 'success' | 'warning' | 'destructive'
 
@@ -65,6 +65,8 @@ export interface Column<Row> {
   label: ReactNode
   render?: (row: Row) => ReactNode
   align?: 'left' | 'right'
+  /** The order of two rows when sorted by this column (`money.compare` for amounts kept as text). */
+  compare?: (a: Row, b: Row) => number
 }
 
 function cell(row: Record<string, unknown>, key: string): unknown {
@@ -86,6 +88,8 @@ export function Table<Row extends Record<string, unknown>>({ rows, columns, empt
   const list = useMemo(() => (Array.isArray(rows) ? rows : []), [rows])
   const sorted = useMemo(() => {
     if (!sort) return list
+    const compare = columns.find((c) => c.key === sort.key)?.compare
+    if (compare) return [...list].sort((a, b) => compare(a, b) * sort.dir)
     return [...list].sort((a, b) => {
       const x = cell(a, sort.key)
       const y = cell(b, sort.key)
@@ -93,7 +97,7 @@ export function Table<Row extends Record<string, unknown>>({ rows, columns, empt
       if (y == null) return -1
       return (typeof x === 'number' && typeof y === 'number' ? x - y : String(x).localeCompare(String(y))) * sort.dir
     })
-  }, [list, sort])
+  }, [list, sort, columns])
   if (list.length === 0) return <Empty>{empty}</Empty>
   return (
     <div className="overflow-x-auto">
@@ -194,7 +198,7 @@ const CONTROL = 'w-full'
 
 /** `hideLabel`: the label is for screen readers only (a control in a table row
  * whose column already says what it is) — it must still have one. */
-function Labelled({ label, hideLabel, children }: { label?: ReactNode; hideLabel?: boolean; children: ReactNode }) {
+export function Labelled({ label, hideLabel, children }: { label?: ReactNode; hideLabel?: boolean; children: ReactNode }) {
   if (!label) return <>{children}</>
   return (
     <label className="block text-sm">
@@ -357,7 +361,7 @@ export interface FieldSpec {
   origin?: string
 }
 
-type Opts = { where?: Record<string, unknown>; order?: string; limit?: number }
+type Opts = { where?: Record<string, unknown>; order?: string; limit?: number; after?: string; count?: boolean }
 
 /** The `app` prop (frame/main.tsx `appApi`), also reachable by the kit below. */
 export interface AppApi {
@@ -368,12 +372,17 @@ export interface AppApi {
   roles: string[]
   public: boolean
   draft: boolean
+  practice?: boolean
+  /** False: this app's email is off, so an action's email does not go. Undefined on a public or link page. */
+  emailOn?: boolean
   dataModel: Record<string, unknown>
   settings: Record<string, unknown>
   fills: Record<string, { key: string; code: string }[]>
-  query: (collection: string, opts?: Opts) => Promise<Record<string, unknown>[]>
+  query: (collection: string, opts?: Opts) => Promise<Rows>
   act: (action: string, opts?: { record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<Record<string, unknown>>
   bulk: (action: string, opts: { records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }) => Promise<{ done: number[]; failed: { id: number; error: string }[] }>
+  /** Up to 200 new records with one create action, all or none. */
+  createMany: (action: string, inputs: Record<string, unknown>[], params?: Record<string, unknown>) => Promise<Record<string, unknown>[]>
   link: (link: string, record: number) => Promise<{ url: string; days: number }>
   history: (record: number) => Promise<Record<string, unknown>[]>
   upload: (collection: string, field: string, file: File) => Promise<{ id: number; name: string }>
@@ -392,7 +401,7 @@ export interface AppApi {
 
 export interface AppTasksApi {
   declared: { read: string; actions: Record<string, { role: string; do: string; fields: string[]; label: string }> } | null
-  query: (filters?: AppTaskFilters) => Promise<Record<string, unknown>[]>
+  query: (filters?: AppTaskFilters) => Promise<Rows>
   act: (name: string, opts?: { key?: string | null; input?: Record<string, unknown> }) => Promise<Record<string, unknown>>
 }
 
@@ -594,9 +603,4 @@ export function Slot({ name, ...props }: { name: string } & Record<string, unkno
       ))}
     </div>
   )
-}
-
-export const KIT = {
-  Card, Stat, Badge, Table, BarChart, Link, Empty, Loading, Grid, Stack, Form, Button, Input, TextArea, Select,
-  FileInput, FieldInput, FieldInputs, FieldValues, Slot,
 }

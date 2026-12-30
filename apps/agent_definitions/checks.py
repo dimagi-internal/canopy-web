@@ -13,8 +13,10 @@ canopy writes, which change with the revision number). A publish goes through on
 content that passed, so a live revision that moved meanwhile, or a new draft, is tested again.
 
 Where no runner can (`no_checker`), the publisher runs them: `tested` names the draft's
-`root_sha256` they passed on, which is their word and is recorded as that. Going without is
-asked for (`skip_checks`) or is a person's approval of the draft, and is recorded too.
+`root_sha256` they passed on, which is their word and is recorded as that. A person's approval
+of a draft is not such a word: its check waits in the queue (`WAITS`) until a runner can take
+it, and the draft goes live when it passes. Going without is only ever asked for
+(`skip_checks`), and is recorded too.
 """
 from __future__ import annotations
 
@@ -47,6 +49,9 @@ JOB = "check"
 JOBS_FILE = ".canopy/jobs.yaml"
 _TEST = re.compile(r"tests/(?:.+/)?(?:test_[^/]+|[^/]+_test)\.py")
 _NOTE_CHARS = 2000
+#: An approved draft's check that no runner can take yet.
+WAITS = ("No machine could run its tests when it was approved. One runs them as soon as it can, and it goes live if they pass. "
+         "To publish it now, run them yourself with `canopy agent definition publish`, or publish it without them.")
 
 
 def needed(files: dict[str, tuple[bytes, bool]]) -> bool:
@@ -79,7 +84,8 @@ def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: s
           ) -> AgentDefinitionRevision:
     """Test `commit` (the draft as it would go live) and publish it if it passes. The same
     content already being tested is not tested twice. The caller holds the agent's lock.
-    Refused `no_checker` when no runner that takes this agent's work can run it."""
+    Where no runner that takes this agent's work can run it, an approval (`by_approval`) leaves
+    the check queued until one can; anyone else is refused `no_checker` and may run them."""
     from .services import Refused  # noqa: PLC0415 — services imports this module
 
     rev = AgentDefinitionRevision.objects.select_for_update(of=("self",)).get(pk=rev.pk)
@@ -87,11 +93,18 @@ def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: s
     asked = {"by": getattr(by, "pk", None), "act_as": str(act_as.pk) if act_as is not None else None,
              "admin_agent": admin_agent.pk if admin_agent is not None else None, "by_approval": by_approval,
              "own_turn": str(own_turn.pk) if own_turn is not None else None}
-    if (before.get("status") == RUNNING and before.get("content") == content
-            and Turn.objects.filter(pk=before.get("turn")).exclude(status__in=Turn.TERMINAL).exists()):
-        rev.publish_check = {**before, **asked}
+    refused = Refused(f"no runner can run {agent.slug}'s tests: publish with `canopy agent definition publish`, "
+                      "which runs them where you are, or without them from its page",
+                      409, code="no_checker")
+    turn = _open_check(rev)
+    if turn is not None and before.get("content") == content:
+        waits = turn.status == Turn.QUEUED and not turn_reach(turn).runners
+        if waits and not by_approval:
+            raise refused
+        rev.publish_check = {**before, "note": WAITS if waits else "", **asked}
         rev.save(update_fields=["publish_check"])
         return rev
+    stop(rev)
     via = "definition-check"
     once = f"{via}:{rev.pk}:{uuid.uuid4()}"
     turn, _ = harness.enqueue_turn(
@@ -101,26 +114,37 @@ def start(agent: Agent, rev: AgentDefinitionRevision, *, content: str, commit: s
         initiator=(who.for_agent(admin_agent.slug, via=via) if admin_agent is not None
                    else who.for_user(by, via=via, assurance=who.INTERNAL)),
         enqueued_by=by, ownership=own(agent))
-    if not turn_reach(turn).runners:
-        # The transaction is undone, and the turn with it.
-        raise Refused(f"no runner can run {agent.slug}'s tests: publish with `canopy agent definition publish`, "
-                      "which runs them where you are, or without them from its page",
-                      409, code="no_checker")
-    rev.publish_check = {"status": RUNNING, "content": content, "commit": commit, "turn": str(turn.pk), "note": "",
-                         **asked}
+    waits = not turn_reach(turn).runners
+    if waits and not by_approval:
+        raise refused       # the transaction is undone, and the turn with it
+    rev.publish_check = {"status": RUNNING, "content": content, "commit": commit, "turn": str(turn.pk),
+                         "note": WAITS if waits else "", **asked}
     rev.save(update_fields=["publish_check"])
     return rev
 
 
-def untested(by, admin_agent: Agent | None, *, ran: bool, asked: bool) -> dict:
+def _open_check(rev: AgentDefinitionRevision) -> Turn | None:
+    """The turn testing `rev`, while it waits or runs."""
+    check = rev.publish_check or {}
+    if check.get("status") != RUNNING:
+        return None
+    return Turn.objects.filter(pk=check.get("turn")).exclude(status__in=Turn.TERMINAL).first()
+
+
+def stop(rev: AgentDefinitionRevision) -> None:
+    """Nothing waits any more for `rev`'s check: take it out of the queue. One that runs is left to end."""
+    turn = _open_check(rev)
+    if turn is not None and turn.status == Turn.QUEUED:
+        harness.cancel_turn(turn)
+
+
+def untested(by, admin_agent: Agent | None, *, ran: bool) -> dict:
     """The record of a publish whose tests no runner ran: the publisher `ran` them (their word),
-    or `asked` to go without, or approved the draft knowing they had not run."""
+    or asked to go without."""
     name = f"{admin_agent.slug} (agent)" if admin_agent is not None else getattr(by, "email", "") or ""
     if ran:
         return {"status": PASSED, "note": f"Run by the publisher ({name}) before publishing, not by a runner."}
-    if asked:
-        return {"status": SKIPPED, "note": f"Published without running its tests, by {name}."}
-    return {"status": SKIPPED, "note": f"Approved by {name}; no runner here could run its tests."}
+    return {"status": SKIPPED, "note": f"Published without running its tests, by {name}."}
 
 
 def revision_checked_by(turn: Turn) -> AgentDefinitionRevision | None:

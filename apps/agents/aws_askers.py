@@ -49,6 +49,11 @@ class Asker:
             mine |= Q(session_id=self.session_id) | Q(session__isnull=True, turn__canopy_session_id=self.session_id)
         return Q(asked_from=self.asked_from) & mine
 
+    def holds(self, row: AgentAwsRoleRequest) -> bool:
+        """Is this request or grant this asker's own (`rows`)?"""
+        mine = self.rows()
+        return mine is not None and AgentAwsRoleRequest.objects.filter(mine, pk=row.pk).exists()
+
     def fields(self) -> dict:
         """What a request this asker files records about it."""
         return {"asked_from": self.asked_from, "session_id": self.session_id, "turn": self.turn}

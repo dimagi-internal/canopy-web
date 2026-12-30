@@ -12,7 +12,7 @@ import uuid
 
 from django.http import HttpRequest, StreamingHttpResponse
 from django.utils import timezone
-from ninja import Status
+from ninja import Query, Status
 from ninja.errors import HttpError
 
 from apps.agents.gates import agent_for_read
@@ -31,6 +31,7 @@ from . import (
     latency,
     ledger,
     sensitivity,
+    sent_to_fix,
     services,
     session_sync,
     turn_abort,
@@ -64,6 +65,7 @@ from .schemas import (
     LiveTextIn,
     LiveTextOut,
     PageBriefOut,
+    TurnEnqueuedOut,
     TurnEventCountOut,
     TurnEventsIn,
     TurnEventsOut,
@@ -116,7 +118,7 @@ def list_my_unclaimable_turns(request: HttpRequest):
     return sorted(rows, key=lambda r: r["created_at"])
 
 
-@router.post("/turns/", response={200: TurnOut, 201: TurnOut, **refusals(422)})
+@router.post("/turns/", response={200: TurnEnqueuedOut, 201: TurnEnqueuedOut, **refusals(422)})
 @gate("agent.work", kind="turn")  # agent and project turns alike
 def enqueue_turn(request: HttpRequest, payload: TurnIn):
     """Queue a turn for a runner. Started from inside a canopy session? Pass
@@ -134,7 +136,21 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     a short scope: only from inside a running turn that verified person started, and only
     when their own yes approves this agent's outbound (owner, admin, or an editor whose
     line is not manual-only); anything else is a 403 saying why. The turn records it,
-    its brief and caller envelope state it, and it runs `auto` when they may grant that."""
+    its brief and caller envelope state it, and it runs `auto` when they may grant that.
+
+    `fixes` names the one record this turn is sent to fix, `{"kind": "finding" | "investigation", "id": n}`: inside
+    that turn the agent may open it (`get_output`, `get_failure_investigation`) and mark it fixed (`set_output_status`
+    with `done`, `resolve_failure_investigation`), with the proof asked of any agent, and nothing else. You must be able
+    to manage the record yourself (else 403 or 404), and the agent must be a member of its workspace (422).
+
+    `also_open` in the answer lists this agent's open work on the same pull request, issue
+    or board task that you may read: send to that session instead and cancel this turn
+    (`POST /turns/{id}/cancel`), or tell each of the other."""
+    if getattr(request, "via_mcp", False) and turn_asker.of(request.user) is None:
+        # The token middleware attaches the person a turn's login works for to a REST call and only notes the login of
+        # an MCP one. The same dispatch on the same login is made for the same person: worked out here by the same
+        # checks (a stored token, a lowered role, a finished or confined turn attach nobody).
+        turn_asker.attach(request.user, getattr(request, "auth_credential", None))
     turn_gates.check_shape(payload)
     origin_ref = turn_gates.capped_origin_ref(request, payload)
     agent, workspace = turn_gates.resolve_target(request, payload)
@@ -145,6 +161,7 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
     # The person's yes, carried into the dispatch (dispatch_approval): checked against
     # the server's own record of who is in the turn, never the agent's word.
     approval = dispatch_approval.check(request, payload, agent)
+    fixes = sent_to_fix.check(request, payload, agent)
     requested_mode = payload.turn_mode or ""
     requested_by = turn_asker.subject(request.user) if payload.turn_mode else None
     if approval is not None and approval["auto"] and not requested_mode:
@@ -188,9 +205,14 @@ def enqueue_turn(request: HttpRequest, payload: TurnIn):
         ownership=declared,
         closing=close_policy.Setting(payload.close_when_finished),
         dispatch_approval=approval,
+        fixes=fixes,
     )
-    from . import turn_access
+    from . import same_work, turn_access
 
+    # What the agent already has open on the same thing, so two dispatches of one pull
+    # request learn of each other. Mail joins its own thread and asks nothing here.
+    turn.also_open = (same_work.also_open(turn, request.user)
+                      if created and payload.origin != Turn.ORIGIN_EMAIL else [])
     # Through the same content gate the get/list routes use: a replay hands back
     # an existing row, and the caller sees of it only what they may read.
     return Status(201 if created else 200, turn_access.redact([turn], request.user)[0])
@@ -462,24 +484,25 @@ def append_turn_transcript(request: HttpRequest, turn_id: uuid.UUID, payload: Tr
     summary="A turn's transcript as readable messages",
 )
 @gate("turn-content")
-def read_turn_messages(request: HttpRequest, turn_id: uuid.UUID):
+def read_turn_messages(request: HttpRequest, turn_id: uuid.UUID, after: int = Query(-1, ge=-1, le=1_000_000)):
     """The turn's retained transcript parsed into messages (user, assistant,
     tool use, tool result), with secrets scrubbed. Bounded: `truncated` is true
-    when the view stopped early. Empty for a turn that kept no transcript:
-    `note` then says so, and names the session to read instead if it has one."""
+    when the view stopped early; read on with `after`, the last `turn_index` you have. Empty for a turn that kept no transcript:
+    `note` then says so, and names the session to read instead if you may open it."""
     # Same gate as the raw route below — a transcript is a LOG
     # (turn_access.can_read_turn_content). Parsing is bounded
     # (services.TRANSCRIPT_VIEW_MAX_MESSAGES) and reads the blob incrementally.
     turn = turn_content_or_404(request, turn_id)
-    messages, truncated = ledger.transcript_messages(turn)
+    messages, truncated = ledger.transcript_messages(turn, after=after)
     return {"messages": messages, "truncated": truncated,
-            "note": "" if messages else ledger.no_messages_note(turn)}
+            "note": "" if messages or after >= 0 else ledger.no_messages_note(turn, request.user)}
 
 
 @router.get("/turns/{turn_id}/transcript", summary="Raw retained JSONL for a turn")
 @gate("turn-content")
 def read_turn_transcript(request: HttpRequest, turn_id: uuid.UUID):
-    """The byte-for-byte raw transcript, streamed as plain JSONL bytes — a
+    """The byte-for-byte raw transcript, streamed as plain JSONL bytes (as a tool, its first lines
+    when it is long: `read_turn_messages` has all of what was said, in pages) — a
     turn with nothing ever appended reads as an empty 200, not a 404;
     absence of a transcript is not absence of a turn. No `response=` schema
     is declared so Ninja returns this StreamingHttpResponse verbatim instead

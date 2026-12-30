@@ -145,6 +145,23 @@ def test_queued_while_its_session_moves_says_transfer():
     assert st.pending and not st.stuck
 
 
+def test_queued_behind_the_hand_over_turn_says_transfer_not_a_previous_message():
+    """A message to an idle chat whose box was shut down waits for canopy's own
+    hand-over turn. Nobody sent a message before it, so it must not say so."""
+    reach = _reach("live", [_Runner("cloud-ec2-2")])
+    reach.behind = _ahead(holder="cloud-ec2-2")
+    reach.behind.origin_ref = {"transfer_from": "cloud-ec2-1"}
+    st = ts.derive(_turn(Turn.QUEUED), reach=reach)
+    assert (st.state, st.behind, st.runners) == (ts.QUEUED_BEHIND, "transfer", ("cloud-ec2-2",))
+
+
+def test_queued_behind_a_move_that_carries_work_on_is_behind_the_previous_message():
+    reach = _reach("live", [_Runner("cloud-ec2-2")])
+    reach.behind = _ahead(holder="cloud-ec2-2")
+    reach.behind.origin_ref = {"transfer_from": "cloud-ec2-1", "continues_turn": "t1"}
+    assert ts.derive(_turn(Turn.QUEUED), reach=reach).behind == "session"
+
+
 def test_a_live_runner_with_nothing_ahead_is_still_picking_up():
     reach = _reach("live", [_Runner("jj-mbp")])
     reach.behind = None

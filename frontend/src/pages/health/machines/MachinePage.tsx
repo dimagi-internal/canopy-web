@@ -3,9 +3,11 @@ import { Link, useParams } from 'react-router-dom'
 import { StatusBadge, Loading } from 'canopy-ui/ui'
 
 import { BackLink } from '@/components/BackLink'
+import { getSoleHoldings, type SoleHoldings } from '@/api/harness'
 import { getMachine, type MachineDetailOut, type MachineTurnOut } from '@/api/machines'
 import { ApiError } from '@/api/problem'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { SoleHoldingsList } from '@/components/supervisor/SoleHoldingsList'
 import { TimeChart } from '@/components/timeChart/TimeChart'
 import { createChartSync, type TimeSelection } from '@/components/timeChart/timeRangeSelection'
 import { momentLabel } from '@/components/timeChart/timeScale'
@@ -74,6 +76,8 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
         </ul>
       </header>
 
+      <OnlyHere runnerIds={m.runners.filter((r) => r.status !== 'retired').map((r) => r.id)} />
+
       {points.length === 0
         ? <p className="text-[13px] text-muted-foreground">Nothing was recorded on this machine in this range.</p>
         : (
@@ -122,6 +126,36 @@ function Machine({ d, onZoom }: { d: MachineDetailOut; onZoom: (s: TimeSelection
         </section>
       )}
     </div>
+  )
+}
+
+/** What nobody could open once this machine is gone, for whoever administers one of its
+ *  runners. Says nothing when that is nothing, or the reader may not ask. */
+function OnlyHere({ runnerIds }: { runnerIds: readonly string[] }): JSX.Element | null {
+  const [lost, setLost] = useState<SoleHoldings | null>(null)
+  const ids = runnerIds.join(' ')
+  useEffect(() => {
+    let live = true
+    setLost(null)
+    void (async () => {
+      // One answer covers the whole machine; the first runner the reader administers gives it.
+      for (const id of ids.split(' ').filter(Boolean)) {
+        const said = await getSoleHoldings(id).catch(() => null)
+        if (!live) return
+        if (said) return setLost(said)
+      }
+    })()
+    return () => { live = false }
+  }, [ids])
+  if (!lost || (!lost.holdings?.length && !lost.hidden)) return null
+  return (
+    <section aria-label="Only this machine can open">
+      <h3 className="text-[13px] font-semibold text-foreground">Only this machine can open</h3>
+      <p className="mb-1 text-[12px] text-muted-foreground">
+        These are lost if it is retired or deleted: no other running machine and no person has a copy that can be passed on.
+      </p>
+      <SoleHoldingsList lost={lost} />
+    </section>
   )
 }
 

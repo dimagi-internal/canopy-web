@@ -183,7 +183,7 @@ def _slack_session_for(request: HttpRequest, *, turn_id: str = "", session_id: s
     if session is None:
         raise HttpError(404, "no session you can open matches that")
     if not access.can_write(request.user, session):
-        raise HttpError(403, refusals.cannot_write_message(session))
+        raise HttpError(403, refusals.cannot_write_message(session, request.user))
     return session
 
 

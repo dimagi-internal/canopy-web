@@ -59,7 +59,7 @@ async function world(reads: { rsaBox: boolean; ecBox: boolean }) {
     key_value_zk: await sealValue(JSON.stringify({ AccessKeyId: 'AKIAROLEKEY', SecretAccessKey: 'role-secret' }),
                                   'aws-role:labs-readwrite', 'AWS_ACCESS_KEY', 0,
                                   [{ kind: 'member', target: '7', publicJwk: me.publicJwk }]),
-    session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: null, machines,
+    session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', grant_expires_at: null, limits: [], machines,
     sts: { role_arn: 'arn:aws:iam::1:role/r', role_session_name: 'canopy-ace', source_identity: 'canopy-agent-ace',
            tags: [], duration_seconds: 3600, region: 'us-east-1' },
   } as unknown as AwsSealing
@@ -211,7 +211,7 @@ describe('a trusted machine whose RSA key nobody has vouched for', () => {
     const w = await fleet()
     const begin = vi.fn()
     const out = await approveSealedGrant(9, '', new Set(), {
-      keyset: async () => ({ user_id: '7', public_jwk: w.me.publicJwk }), sealing: async () => ({ machines: w.machines }), begin,
+      keyset: async () => ({ user_id: '7', public_jwk: w.me.publicJwk }), sealing: async () => ({ machines: w.machines, limits: [] }), begin,
     } as unknown as ApproveDeps)
     expect(out).toMatchObject({ kind: 'keys', keys: [{ kid: w.rsa.kid }] })
     expect(begin).not.toHaveBeenCalled()
@@ -233,7 +233,7 @@ describe('a trusted machine whose RSA key nobody has vouched for', () => {
     const out = await approveSealedGrant(9, '', new Set(), {
       keyset: async () => ({ user_id: '7', public_jwk: w.me.publicJwk, seals: [{ alg: 'prf', cred: 'c' }] }),
       sealing: async () => ({ machines: w.machines, role: 'r', key_value_zk: roleKey, key_binding: 'aws-role:r', key_name: 'AWS_ACCESS_KEY',
-                              sts: {}, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', kv: 0 }),
+                              sts: {}, session_binding: 'aws-grant:5', session_name: 'AWS_SESSION', kv: 0, limits: [] }),
       begin: vi.fn().mockResolvedValue({}), touch, unlock: async () => w.unlocked, finish,
     } as unknown as ApproveDeps, new Set([w.rsa.kid]))
     expect(out).toMatchObject({ kind: 'approved' })

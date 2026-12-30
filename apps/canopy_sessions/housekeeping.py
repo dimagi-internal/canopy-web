@@ -24,7 +24,9 @@ runnable by hand with a dry run, each with a kill switch.
   a participant of a conversation no one may read. One whose
   agent stopped mid-work is not done: it opens a failure investigation (`stopped_midwork`).
   A session with `close_when_finished` on is judged by its work instead of its words, attended or not
-  (`close_policy.judge`); one with it off is never archived here.
+  (`close_policy.judge`); one with it off is never archived here. A person's own mail closes too, once its
+  agent has answered it in auto mode and said `finished` (`staleness.answered_mail_q`,
+  `close_policy.judge_answered_mail`); new mail on the thread reopens it.
 * **Stale-handoff nudges** — `nudge_stale_handoffs`: a handoff open longer than
   `SESSION_HANDOFF_STALE` and untouched (`reaper.stale_handoffs`) gets ONE push to its
   person, and its attention row rises again (`attention.items` reads the nudge's time).
@@ -54,8 +56,8 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
-from .models import BRAIN_RUN_METADATA_KEY, Session, SessionOwnershipEvent, SessionSweepSwitch
+from . import access, blocked, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
+from .models import BRAIN_RUN_METADATA_KEY, PullRequestWatch, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
 
@@ -252,7 +254,7 @@ def quiet_candidates_q() -> Q:
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
     to_themselves = Q(parent_session__isnull=True, parent_turn__isnull=True) & reaper.own_handoff_q()
-    return ((answers_to_nobody_q() | to_themselves)
+    return ((answers_to_nobody_q() | to_themselves) & ~blocked.unanswered_q()
             & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
@@ -304,14 +306,16 @@ def close_quiet(*, dry_run: bool, session_ids=None, workspace_slugs=None, actor=
 
 def candidates_q() -> Q:
     """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
-    learning run's own conversation, that either answers to nobody and was unattended, or is set to close when
-    finished (`close_policy`). One settle handed to a person is a candidate again only once it was set anew after that."""
-    unattended = answers_to_nobody_q() & staleness.unattended_q()
+    learning run's own conversation nor one waiting for a pull request (`pr_watches`), that either answers to nobody and
+    was unattended or is mail its agent finished answering, or is set to close when finished (`close_policy`).
+    Not one somebody reopened after a settle, until a turn has run in it. One settle handed to a person is a candidate again only once it was set anew after that."""
+    unattended = (answers_to_nobody_q() & (staleness.unattended_q() | staleness.answered_mail_q())
+                  & staleness.worked_in_since_decided_q())
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
     closes = Q(close_when_finished=True) & (Q(ownership__in=("", ownership.OWN)) | set_anew)
-    return (~Q(status=Session.ARCHIVED) & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
+    return (~Q(status=Session.ARCHIVED) & ~blocked.unanswered_q() & (Q(reap_state="") | Q(reap_state=ownership.SETTLED))
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
-            & (unattended | closes))
+            & ~Q(PullRequestWatch.live_in_session()) & (unattended | closes))
 
 
 def _why_not(session: Session) -> str:
@@ -320,15 +324,22 @@ def _why_not(session: Session) -> str:
         return "already closed"
     if session.ownership not in ("", ownership.OWN):
         return f"already {session.ownership}"
+    if blocked.is_unanswered(session):
+        return "it told its parent it is blocked, and nobody has answered"
     if not session.ownership and (session.parent_session_id or session.parent_turn_id):
         return "a child session nobody said who owns: take it over, or close it"
     if "slack_thread" in (session.metadata or {}):
         return "bound to a Slack thread: a reply into a closed thread would not reach it"
     if access.is_brain_conversation(session):
         return "a learning run's own conversation: the run closes it, and no one is handed it"
+    if session.pull_request_watches.filter(ended_at__isnull=True).exists():
+        return "waiting for a pull request: canopy starts its next turn when that is over"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
-    return "not unattended: a person's conversation or work, or not run in auto mode"
+    if session.reaped_at and not staleness.driving_turns_of(session).filter(created_at__gt=session.reaped_at).exists():
+        return "reopened since it was settled, and no turn has run in it"
+    return ("not unattended: a person's conversation or work, or not run in auto mode (mail closes once its agent "
+            "answered it in auto mode and said `finished`, unless a person has written in the session)")
 
 
 def handoff_person(session: Session):
@@ -373,7 +384,9 @@ def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate:
         if stopped:
             return _stopped_row(session, turn, may_open=may_investigate, dry_run=dry_run, actor=actor)
         closes = session.close_when_finished
+        mail = not closes and Session.objects.filter(staleness.answered_mail_q(), pk=session.pk).exists()
         verdict, why = (close_policy.judge(session) if closes
+                        else close_policy.judge_answered_mail(session) if mail
                         else judging.classify(session, empty_is_inert=False))
     except Exception:  # noqa: BLE001 — doubt leaves it open, never closes
         logger.exception("settle could not classify %s", session.pk)
@@ -395,7 +408,7 @@ def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate:
             session.reap_state, session.reaped_at = ownership.SETTLED, now
             Session.objects.filter(pk=session.pk).update(reap_state=ownership.SETTLED, reaped_at=now)
             ownership.log_event(session, SessionOwnershipEvent.SETTLED, before=session.ownership, actor=actor,
-                                reason=ownership.one_line(why) if closes else "unattended and done: archived",
+                                reason=ownership.one_line(why) if closes or mail else "unattended and done: archived",
                                 system=ownership.SYS_SETTLE)
     return reaper.Row(session, ownership.SETTLED, why)
 
@@ -444,12 +457,12 @@ def closing_of(session: Session) -> dict:
 
 
 def settle_after_turn(turn_id) -> None:
-    """A turn ended done: settle its session, if it is one nobody attended. Never raises."""
+    """A turn ended done: settle the session it ran in, if it is one the settle may close. Never raises."""
     try:
         if not settle_enabled() or not is_on(SETTLE):
             return
         turn = Turn.objects.filter(pk=turn_id).only("chat_session_id", "canopy_session_id", "status").first()
-        sid = turn and (turn.chat_session_id or turn.canopy_session_id)
+        sid = turn and turn.home_session_id
         if not sid or turn.status != Turn.DONE:
             return
         if Session.objects.filter(candidates_q(), pk=sid).exists():

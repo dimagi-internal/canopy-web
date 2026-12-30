@@ -15,7 +15,7 @@ const { SessionReviewersPanel } = await import('./SessionReviewersPanel')
 
 const trellis = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'trellis', name: 'Trellis', workspace: 'dimagi' })
 const ada = partial<components['schemas']['CoachOut']>({ kind: 'agent', slug: 'ada', name: 'Ada', workspace: 'dimagi' })
-const off = partial<SessionReviewers>({ on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null })
+const off = partial<SessionReviewers>({ on: false, since: null, coaches: [trellis, ada], reviewers: [], agents: [], coach: null, offers: [] })
 const at = '2026-10-01T00:00:00Z'
 
 afterEach(() => {
@@ -45,9 +45,18 @@ describe('SessionReviewersPanel', () => {
     await waitFor(() => expect(box.getAttribute('aria-checked')).toBe('false'))
   })
 
+  it('says when a coach is not running its coaching', async () => {
+    listMySessionReviewers.mockResolvedValue({
+      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division',
+        not_running: 'Bailey has no coaching schedule yet.' }],
+    })
+    render(<SessionReviewersPanel />)
+    expect(await screen.findByText('Bailey has no coaching schedule yet.')).toBeTruthy()
+  })
+
   it('makes no claims about coaches the detailed copy was not checked for', async () => {
     listMySessionReviewers.mockResolvedValue({
-      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division' }],
+      ...off, coaches: [{ kind: 'agent', slug: 'bailey', name: 'Bailey', workspace: 'division', not_running: '' }],
     })
     render(<SessionReviewersPanel />)
     await screen.findByRole('switch', { name: /Opt in to coaching: Bailey/ })

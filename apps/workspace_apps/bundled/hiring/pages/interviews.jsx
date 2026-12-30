@@ -1,17 +1,10 @@
 // My interviews: what's coming up for me (today, this week, later), the
 // scorecards I still owe, and — for recruiters — every interview, including the
 // ones still waiting for the candidate to pick a time.
-function arr(x) { return Array.isArray(x) ? x : [] }
-function people(text) { return String(text || '').split(/[,;\s]+/).map((e) => e.trim().toLowerCase()).filter(Boolean) }
-function localDay(offsetDays) {
-  const d = new Date(Date.now() + (offsetDays || 0) * 86400000)
-  return new Date(d.getTime() - d.getTimezoneOffset() * 60000).toISOString().slice(0, 10)
-}
-function chunks(list, n) { const out = []; for (let i = 0; i < list.length; i += n) out.push(list.slice(i, i + n)); return out }
 
 function View({ data, app, scope }) {
-  const interviews = arr(data.interviews)
-  const scorecards = arr(data.scorecards)
+  const interviews = useEvery(app, data.interviews, 'interview', { order: 'date' })
+  const scorecards = useEvery(app, data.scorecards, 'scorecard', {})
   const me = String((scope && scope.viewer && scope.viewer.email) || '').toLowerCase()
   const recruiter = app.roles.includes('recruiter')
   const [everyone, setEveryone] = useState(false)
@@ -32,18 +25,17 @@ function View({ data, app, scope }) {
     } catch (e) { setResult(e.message) }
   }
 
-  // Names and job titles for the interviews on screen (a `where` list takes at most 50 ids).
+  // Names and job titles for the interviews on screen.
   const appIds = useMemo(() => [...new Set(interviews.map((x) => x.application).filter(Boolean))], [interviews])
   useEffect(() => {
     let live = true
-    Promise.all(chunks(appIds, 50).map((ids) => app.query('application', { where: { id: ids }, limit: 50 }).catch(() => [])))
-      .then((parts) => { if (live) setCands(Object.fromEntries(parts.flatMap(arr).map((a) => [a.id, a]))) })
-    app.query('job', { limit: 2000 }).then((rows) => { if (live) setJobs(Object.fromEntries(arr(rows).map((j) => [j.id, j]))) }).catch(() => {})
+    byIds(app, 'application', appIds).then((rows) => { if (live) setCands(Object.fromEntries(rows.map((a) => [a.id, a]))) }).catch(() => {})
+    readAll(app, 'job', {}).then((rows) => { if (live) setJobs(Object.fromEntries(rows.map((j) => [j.id, j]))) }).catch(() => {})
     return () => { live = false }
   }, [appIds.join(',')])
 
-  const today = localDay(0)
-  const weekEnd = localDay(7)
+  const today = dates.today()
+  const weekEnd = dates.add(today, { days: 7 })
   const mineOnly = (x) => people(x.interviewers).includes(me)
   const scope_ = everyone && recruiter ? interviews : interviews.filter(mineOnly)
   const submitted = (x, who) => scorecards.some((s) => s.interview === x.id && String(s.interviewer || '').toLowerCase() === who)
@@ -102,10 +94,11 @@ function View({ data, app, scope }) {
         )}
       </div>
 
+      <ReadNote lists={[interviews, scorecards]} />
       {canCancel && pickedIds.length > 0 && (
         <div className="flex flex-wrap items-center gap-2 rounded-md border border-border bg-muted px-3 py-2 text-sm">
           <span>{pickedIds.length} selected</span>
-          <Button size="sm" tone="destructive" confirm={`Cancel ${pickedIds.length} interview${pickedIds.length === 1 ? '' : 's'}? Candidates are emailed if interview emails are on.`} onClick={cancelPicked}>Cancel selected</Button>
+          <Button size="sm" tone="destructive" confirm={`Cancel ${pickedIds.length} interview${pickedIds.length === 1 ? '' : 's'}? ${app.emailOn === false ? 'Email is off for this app: tell the candidates and interviewers yourself.' : 'Candidates and interviewers are emailed if interview emails are on.'}`} onClick={cancelPicked}>Cancel selected</Button>
           <Button size="sm" onClick={() => setPicked({})}>Clear</Button>
         </div>
       )}

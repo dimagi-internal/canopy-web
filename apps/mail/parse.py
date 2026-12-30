@@ -163,6 +163,17 @@ def _is_automated(msg) -> bool:
                 or _raw(msg, "List-Unsubscribe").strip())
 
 
+def from_a_machine(headers: list[tuple[str, str]], from_addr: str) -> bool:
+    """A bounce or an auto-reply, by the signs senders leave when they do not set the header
+    `_is_automated` reads."""
+    by_name: dict[str, str] = {}
+    for k, v in headers:
+        by_name.setdefault(k.lower(), v.strip().lower())
+    return bool(by_name.get("return-path") == "<>" or from_addr.partition("@")[0] in ("mailer-daemon", "postmaster")
+                or by_name.get("content-type", "").startswith("multipart/report")
+                or by_name.get("precedence") in ("auto_reply", "auto-reply") or by_name.get("x-failed-recipients") or by_name.get("x-autoreply") or by_name.get("x-autorespond"))
+
+
 def parse(raw: bytes) -> Parsed:
     msg = BytesParser(policy=policy.default).parsebytes(raw)
     frm = _addr_pairs(msg, "From")

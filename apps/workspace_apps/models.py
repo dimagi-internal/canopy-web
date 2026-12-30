@@ -18,9 +18,11 @@ packages (docs/architecture/workspace-apps.md):
 An app is DATA, never server code, so installing or changing one — even one a
 workspace wrote — runs nothing on the server. Records (`AppRecord`), their history
 (`AppRecordEvent`) and files (`AppFile`) belong to the installation, and to a
-`space`: "live", or one draft's private test copy.
+`space`: "live", one draft's private test copy, or one person's practice.
 """
 from __future__ import annotations
+
+import uuid
 
 from django.conf import settings
 from django.db import models
@@ -64,6 +66,9 @@ class AppTemplateVersion(models.Model):
     manifest = models.JSONField()
     changelog = models.TextField(blank=True, default="")
     released_at = models.DateTimeField(auto_now_add=True)
+    #: Held only by an open draft trying it (`services.start_release_draft`): not released, so the store,
+    #: installs and updates never offer it. Publishing that draft releases this same row; discarding deletes it.
+    pending = models.BooleanField(default=False, db_default=False)
 
     class Meta:
         ordering = ["-released_at", "-id"]
@@ -131,6 +136,8 @@ class AppVersion(models.Model):
     published_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                      related_name="+")
     published_at = models.DateTimeField(null=True, blank=True)
+    #: When its pages began to fail (`page_health.watch`): set once, and what its one alert stands on.
+    failing_at = models.DateTimeField(null=True, blank=True)
     #: The last scenario run on this version: {ok, ran_at, results: [...]}.
     checks = models.JSONField(default=dict, blank=True)
     #: Agents a maintainer asked to work on THIS draft: they may read it, change
@@ -155,6 +162,21 @@ class AppVersion(models.Model):
     def space(self) -> str:
         """Where this version's test copy keeps its records."""
         return LIVE if self.status != self.DRAFT else f"draft-{self.pk}"
+
+
+class AppPractice(models.Model):
+    """One person practising on the live version of an app, on made-up records of their own (`practice.py`).
+    Gone, with everything in its space, when they leave or after a few hours."""
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="practices")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: Started with no made-up records, to try the app with files of one's own.
+    empty = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    @property
+    def space(self) -> str:
+        return f"practice-{self.pk}"
 
 
 class AppRoleGrant(models.Model):
@@ -266,31 +288,153 @@ class AppFile(models.Model):
     created_at = models.DateTimeField(auto_now_add=True)
 
 
-class AppScheduledEmail(models.Model):
-    """An action's email held back until `send_at` (a rejection sent the next
-    morning, not the minute someone clicked). Rendered when the action ran; sent
-    by the clock only if its record still exists and still matches `when`, so an
-    un-rejected candidate never gets the letter."""
+class AppEmailControl(models.Model):
+    """One switch of app email (`app_email/control.py`): the server's, a workspace's or an app's row, by `key`
+    ("server", "ws:<slug>", "app:<slug>/<app key>"). No row means the default: server and workspace on, an app OFF.
+    An app's row outlives its removal, switched off, so installing it again does not forget that it was paused.
+    The server's row is also the lock the sender claims under, and holds the salt address hashes are made with."""
 
-    SCHEDULED, SENT, CANCELLED, FAILED = "scheduled", "sent", "cancelled", "failed"
-    STATUSES = [(s, s) for s in (SCHEDULED, SENT, CANCELLED, FAILED)]
+    key = models.CharField(max_length=200, unique=True)
+    workspace = models.ForeignKey("workspaces.Workspace", null=True, blank=True, on_delete=models.CASCADE,
+                                  related_name="+")
+    on = models.BooleanField(default=False)
+    #: canopy stopped it by itself (bounces, complaints): why, in plain words. Mail waits, held, until a person resumes.
+    paused_reason = models.CharField(max_length=300, blank=True, default="")
+    #: An app's reply-to: an address a person reads.
+    reply_to = models.CharField(max_length=254, blank=True, default="")
+    #: Caps a canopy admin raised here: {name: number} over `control.DEFAULTS`.
+    limits = models.JSONField(default=dict, blank=True)
+    #: The server's row: the salt of address hashes, and when the provider's events were last heard.
+    salt = models.CharField(max_length=64, blank=True, default="")
+    events_heard_at = models.DateTimeField(null=True, blank=True)
+    #: An app's row: when its people were last sent the summary of held mail.
+    summary_sent_at = models.DateTimeField(null=True, blank=True)
+    changed_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                   related_name="+")
+    changed_at = models.DateTimeField(auto_now=True)
 
-    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="scheduled_emails")
-    #: Deleting the record (retention, a removed candidate) takes its letter with it.
-    record = models.ForeignKey(AppRecord, on_delete=models.CASCADE, related_name="scheduled_emails")
+
+class AppEmailApproval(models.Model):
+    """An admin's yes to one email of one action, as it was then (`words.digest`). A message whose digest is no longer
+    this one is held until someone approves it again. `stopped` is the action's own switch."""
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="email_approvals")
     action = models.CharField(max_length=40)
-    to = models.TextField()
-    subject = models.CharField(max_length=200)
-    body = models.TextField()
-    when = models.JSONField(default=dict, blank=True)
-    send_at = models.DateTimeField()
-    status = models.CharField(max_length=12, choices=STATUSES, default=SCHEDULED)
-    note = models.CharField(max_length=200, blank=True, default="")
-    created_at = models.DateTimeField(auto_now_add=True)
-    sent_at = models.DateTimeField(null=True, blank=True)
+    effect = models.PositiveSmallIntegerField(default=0)
+    digest = models.CharField(max_length=64)
+    stopped = models.BooleanField(default=False)
+    paused_reason = models.CharField(max_length=300, blank=True, default="")
+    approved_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+    approved_at = models.DateTimeField(default=timezone.now)
 
     class Meta:
-        indexes = [models.Index(fields=["status", "send_at"])]
+        constraints = [models.UniqueConstraint(fields=["installation", "action", "effect"], name="app_email_approval_once")]
+
+
+class AppEmailSuppression(models.Model):
+    """An address app email is never sent to again: it bounced, it complained, or its owner said stop. A salted hash,
+    never the address. `app`: "" for every app, else only that one ("<workspace>/<app key>": the person chose so on
+    the stop page)."""
+
+    BOUNCED, COMPLAINED, STOPPED = "bounced", "complained", "stopped"
+    REASONS = [(BOUNCED, "bounced"), (COMPLAINED, "complained"), (STOPPED, "asked for no more")]
+
+    to_hash = models.CharField(max_length=64)
+    app = models.CharField(max_length=200, blank=True, default="")
+    reason = models.CharField(max_length=12, choices=REASONS)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["to_hash", "app"], name="app_email_suppressed_once"),
+        ]
+
+
+class AppEmail(models.Model):
+    """One email of an app to ONE address (`app_email/outbox.py` writes it, `app_email/sender.py` sends it). The
+    outcome facts stay; `to`, `subject`, `body` and `ics` are erased when they are no longer needed (`erase`)."""
+
+    QUEUED, SENDING, SENT, HELD = "queued", "sending", "sent", "held"
+    REFUSED, CANCELLED, FAILED, DISCARDED, UNKNOWN = "refused", "cancelled", "failed", "discarded", "unknown"
+    STATES = [(s, s) for s in (QUEUED, SENDING, SENT, HELD, REFUSED, CANCELLED, FAILED, DISCARDED, UNKNOWN)]
+    #: Still able to go out. Everything else has ended.
+    OPEN = (QUEUED, SENDING, HELD)
+    #: Handed to the provider, or perhaps: what the caps count.
+    WENT = (SENDING, SENT, UNKNOWN)
+    APP, TEST, PROBE = "app", "test", "probe"
+
+    #: Carried to the provider as a tag, so its events find the row.
+    uid = models.UUIDField(unique=True, default=uuid.uuid4, editable=False)
+    #: `test`: "send me a test"; `probe`: the server's own check that bounces reach canopy (no app).
+    kind = models.CharField(max_length=6, default=APP)
+    #: Null once the app is removed: the row stays, erased, so the caps and a late bounce still count.
+    installation = models.ForeignKey(AppInstallation, null=True, blank=True, on_delete=models.SET_NULL,
+                                     related_name="emails")
+    #: "<workspace>/<app key>" (`control.app_of`): what the caps count by, whichever installation wrote it.
+    app = models.CharField(max_length=200, blank=True, default="")
+    record = models.ForeignKey(AppRecord, null=True, blank=True, on_delete=models.SET_NULL, related_name="emails")
+    record_ref = models.BigIntegerField(default=0)
+    collection = models.CharField(max_length=40, blank=True, default="")
+    action = models.CharField(max_length=40, blank=True, default="")
+    effect = models.PositiveSmallIntegerField(default=0)
+    name = models.CharField(max_length=120, blank=True, default="")
+    digest = models.CharField(max_length=64, blank=True, default="")
+
+    to = models.CharField(max_length=320, blank=True, default="")
+    to_hash = models.CharField(max_length=64)
+    subject = models.CharField(max_length=300, blank=True, default="")
+    body = models.TextField(blank=True, default="")
+    ics = models.TextField(blank=True, default="")
+    ics_cancel = models.BooleanField(default=False)
+    why = models.CharField(max_length=300, blank=True, default="")
+    text_hash = models.CharField(max_length=64, blank=True, default="")
+
+    state = models.CharField(max_length=10, choices=STATES, default=QUEUED)
+    #: Why it is held, refused or cancelled: [{"code", "text", "hard"}].
+    reasons = models.JSONField(default=list, blank=True)
+    #: Reason codes a person released it past.
+    waived = models.JSONField(default=list, blank=True)
+    #: A visitor or a link holder set it off.
+    outside = models.BooleanField(default=False)
+    #: The person saw the count, the recipients and the text, and said yes (`outbox.NeedsConfirmation`).
+    confirmed = models.BooleanField(default=False)
+    #: The record values it was written from: {path: sha of the value}, and the guard {field: value} it needs to still hold.
+    used = models.JSONField(default=dict, blank=True)
+    guard = models.JSONField(default=dict, blank=True)
+
+    send_at = models.DateTimeField()
+    attempts = models.PositiveSmallIntegerField(default=0)
+    claimed_at = models.DateTimeField(null=True, blank=True)
+    ended_at = models.DateTimeField(null=True, blank=True)
+    erased_at = models.DateTimeField(null=True, blank=True)
+    provider_id = models.CharField(max_length=120, blank=True, default="")
+    #: What the provider said after taking it: delivered, bounced, complained, rejected.
+    delivery = models.CharField(max_length=12, blank=True, default="")
+    delivery_at = models.DateTimeField(null=True, blank=True)
+
+    actor = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    released_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
+    released_at = models.DateTimeField(null=True, blank=True)
+    created_at = models.DateTimeField(default=timezone.now)
+
+    class Meta:
+        ordering = ["-id"]
+        indexes = [
+            models.Index(fields=["state", "send_at"]),
+            models.Index(fields=["installation", "state", "-created_at"]),
+            models.Index(fields=["to_hash", "-created_at"]),
+            models.Index(fields=["record", "to_hash"]),
+            models.Index(fields=["app", "claimed_at"]),
+            models.Index(fields=["claimed_at"]),
+        ]
+
+    def erase(self) -> None:
+        """Forget who it was to and what it said; the outcome stays."""
+        self.to = self.subject = self.body = self.ics = self.why = ""
+        self.used, self.guard = {}, {}
+        self.erased_at = self.erased_at or timezone.now()
 
 
 class AppBundleBlob(models.Model):
@@ -342,6 +486,26 @@ class AppAiCall(models.Model):
     class Meta:
         indexes = [models.Index(fields=["user", "-created_at"]),
                    models.Index(fields=["installation", "-created_at"])]
+
+
+class AppPageTotal(models.Model):
+    """One page of one version on one day: how often it was opened (`error` empty), or in how many openings one error
+    happened. A total with nobody's name, no message and no content (`page_health.py`)."""
+
+    installation = models.ForeignKey(AppInstallation, on_delete=models.CASCADE, related_name="page_totals")
+    version = models.PositiveIntegerField()
+    page = models.CharField(max_length=60)
+    day = models.DateField()
+    #: The error's type, one of `page_health.TYPES`; "" counts openings.
+    error = models.CharField(max_length=40, blank=True, default="")
+    #: The line in the page's code; 0 when not known or not kept.
+    line = models.PositiveIntegerField(default=0)
+    count = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["installation", "version", "page", "day", "error", "line"],
+                                               name="app_page_total_once")]
+        indexes = [models.Index(fields=["day"])]
 
 
 class AppJobRun(models.Model):

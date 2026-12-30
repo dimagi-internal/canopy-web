@@ -1,6 +1,7 @@
 import { useState, type JSX } from 'react'
 import { Button, Loading } from 'canopy-ui/ui'
-import { retireRunner } from '@/api/harness'
+import { retireRunner, type SoleHoldings } from '@/api/harness'
+import { ApiError } from '@/api/problem'
 import { AgentRouting } from '@/components/agents/AgentRouting'
 import { Section } from '@/components/objectPage/settingsLayout'
 import { RunnerAdmins } from '@/components/supervisor/RunnerAdmins'
@@ -16,6 +17,7 @@ import { RunnerPrivate } from '@/components/supervisor/RunnerPrivate'
 import { RunnerAgentCodeList, RunnerProjects } from '@/components/supervisor/RunnerProjects'
 import { RunnerSessions } from '@/components/supervisor/RunnerSessions'
 import { RunnerWorkspaces } from '@/components/supervisor/RunnerWorkspaces'
+import { SoleHoldingsList } from '@/components/supervisor/SoleHoldingsList'
 import type { RunnerOutletContext } from './RunnerPage'
 
 // The runner page's tabs after Overview (RunnerOverview.tsx). Each control is the
@@ -158,17 +160,22 @@ export function RunnerSettingsTab({ runner, onChanged, onRetired }: RunnerOutlet
 }
 
 /** Two clicks, because it drops every route to this box (the server deletes its
- *  assignments and un-retiring does not bring them back). */
+ *  assignments and un-retiring does not bring them back). A third when this box alone can
+ *  open some secrets: the server refuses, they are listed, and "Retire anyway" accepts it. */
 function RunnerRetire({ runnerId, onRetired }: { runnerId: string; onRetired: () => void }): JSX.Element {
   const [confirm, setConfirm] = useState(false)
   const [busy, setBusy] = useState(false)
   const [err, setErr] = useState<string | null>(null)
+  const [lost, setLost] = useState<SoleHoldings | null>(null)
   const retire = () => {
     setBusy(true)
     setErr(null)
-    retireRunner(runnerId)
+    ;(lost ? retireRunner(runnerId, true) : retireRunner(runnerId))
       .then(onRetired)
-      .catch((e: unknown) => setErr(e instanceof Error ? e.message : 'could not retire'))
+      .catch((e: unknown) => {
+        if (e instanceof ApiError && e.code === 'sole_holder') setLost(e.body as SoleHoldings)
+        else setErr(e instanceof Error ? e.message : 'could not retire')
+      })
       .finally(() => setBusy(false))
   }
   return (
@@ -181,11 +188,11 @@ function RunnerRetire({ runnerId, onRetired }: { runnerId: string; onRetired: ()
         </p>
         {confirm ? (
           <span className="ml-auto flex shrink-0 gap-2">
-            <Button onClick={() => setConfirm(false)} disabled={busy}
+            <Button onClick={() => { setConfirm(false); setLost(null) }} disabled={busy}
               variant="outline" size="sm">Keep</Button>
             <Button onClick={retire} disabled={busy} data-testid="runner-retire-confirm"
               variant="destructive" size="sm">
-              {busy ? '…' : 'Retire it'}
+              {busy ? '…' : lost ? 'Retire anyway' : 'Retire it'}
             </Button>
           </span>
         ) : (
@@ -195,6 +202,15 @@ function RunnerRetire({ runnerId, onRetired }: { runnerId: string; onRetired: ()
           </Button>
         )}
       </div>
+      {lost && (
+        <div className="space-y-1">
+          <p className="text-[12px] text-destructive">
+            Not retired. Only this box can open these, and they are lost when it goes. First route their agents to
+            another running box as well and wait a few minutes for it to get a copy, or have each one given again after.
+          </p>
+          <SoleHoldingsList lost={lost} />
+        </div>
+      )}
       {err && <p className="text-[12px] text-destructive">{err}</p>}
     </div>
   )

@@ -82,9 +82,11 @@ from apps.agents.read_mode import (  # noqa: F401  (re-exported)
     READ_MODE_NAMES,
     READ_MODE_STAMP,
     READ_PROFILE_VERSION,
+    SEARCH_RULE,
     default_interface,
     default_read_profile,
     is_read_mode,
+    with_chat_search,
 )
 from apps.harness import invocations
 

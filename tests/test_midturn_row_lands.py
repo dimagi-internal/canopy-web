@@ -119,6 +119,16 @@ def test_every_comparison_with_the_prompt_reads_the_words_sent(delivered):
     assert authorship.without_rider_note(quoted) == quoted
 
 
+def test_the_note_about_a_file_that_did_not_come_is_not_the_senders(delivered):
+    from runner.canopy_runner.canopy_runner import execute  # noqa: PLC0415 — the laptop's own words
+
+    said = "[Image #1] what is wrong?"
+    typed = execute.prompt_with_attachments(said, [])
+    for text in (delivered(said), typed, " ".join(typed.split())):  # a laptop types it as one line
+        assert "No file came" in text
+        assert authorship.as_sent(text) == said and authorship.as_shown(text) == said
+
+
 def test_the_live_frame_reads_as_the_stored_row(delivered):
     def frame(**extra):
         return stream_map.turn_event_to_frames(

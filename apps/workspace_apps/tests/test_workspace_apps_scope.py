@@ -2,15 +2,12 @@
 reader, held-back emails, a then-step that links back, and bulk cancel."""
 from __future__ import annotations
 
-import datetime as dt
 
 import pytest
-from django.core import mail
-from django.utils import timezone
 
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps import services
-from apps.workspace_apps.models import AppRecord, AppRoleGrant, AppScheduledEmail
+from apps.workspace_apps.models import AppRecord, AppEmail, AppRoleGrant
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as _user
 from tests.fixtures.workspace_apps import BASE, J, _act, _client, _job
@@ -96,26 +93,25 @@ def test_recruiter_is_for_admins_and_names_and_compliance_reads_applications(wor
     assert _ids(admin, "application") == {cand}  # an admin holds recruiter by capability
 
 
-def test_a_held_back_rejection_is_sent_when_due_and_cancelled_if_the_candidate_is_back(world, hiring, settings):
-    settings.WORKSPACE_APPS_SEND_EMAIL = True
+def test_a_held_back_rejection_is_sent_when_due_and_cancelled_if_the_candidate_is_back(world, hiring, emailing):
     editor = _client(world["editor"])
     job = _job(editor)
-    a, b = _cand(editor, job), _cand(editor, job, email="bo@example.org", name="Bo")
+    a, b = _cand(editor, job, email="ada@applicants.dev"), _cand(editor, job, email="bo@applicants.dev", name="Bo")
     for rid in (a, b):
         r = editor.post(f"{BASE}/hiring/actions/reject_and_email",
                         {"record": rid, "input": {"rejection_reason": "Other"}, "params": {"delay_hours": 24}},
                         content_type=J)
         assert r.status_code == 200, r.content
-        assert r.json()["_effects"][0]["status"].startswith("scheduled for ")
-    assert mail.outbox == [] and AppScheduledEmail.objects.count() == 2
+        assert r.json()["_effects"][0]["status"].startswith("queued — goes at ")
+    assert emailing.go() == {} and emailing.sent == []  # the undo window is not the delay
     assert _act(editor, "unreject", {"stage": "Applied"}, record=b).status_code == 200
 
-    assert services.send_scheduled() == {"sent": 0, "cancelled": 0, "failed": 0}  # not due yet
-    out = services.send_scheduled(now=timezone.now() + dt.timedelta(hours=25))
-    assert out == {"sent": 1, "cancelled": 1, "failed": 0}
-    assert [m.to for m in mail.outbox] == [["ada@example.org"]]
-    assert AppScheduledEmail.objects.get(record_id=b).status == "cancelled"
-    assert any(e["op"] == "email" for e in editor.get(f"{BASE}/hiring/records/{a}/history").json())
+    assert emailing.go(hours=25) == {"sent": 1}
+    assert emailing.to == ["ada@applicants.dev"]
+    back = AppEmail.objects.get(record_id=b)
+    assert back.state == "cancelled" and "the record changed" in back.reasons[0]["text"]
+    # The record's history says what became of it, not what was true when it was written.
+    assert editor.get(f"{BASE}/hiring/records/{a}/history").json()[0]["effects"][0]["status"] == "sent"
 
 
 def test_a_referral_links_to_the_application_it_became_and_interviews_cancel_in_bulk(world, hiring):

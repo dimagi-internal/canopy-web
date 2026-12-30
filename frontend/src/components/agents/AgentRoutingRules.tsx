@@ -234,6 +234,11 @@ export function RuleRowView({
             : ' — this work will wait until one returns.'}
         </p>
       )}
+      {m.runners.filter((r) => r.warning).map((r) => (
+        <p key={r.runner_id} className="mt-1 text-[11px] text-warning" data-testid={`runner-rule-warning-${testId}-${r.runner_id}`}>
+          ⚠ {r.warning}
+        </p>
+      ))}
     </div>
   )
 }

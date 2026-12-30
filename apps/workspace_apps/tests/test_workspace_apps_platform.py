@@ -6,12 +6,12 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
-from django.core import mail, signing
+from django.core import signing
 from django.test import Client, override_settings
 from django.utils import timezone
 
 from apps.workspace_apps import services
-from apps.workspace_apps.models import AppFile, AppRecord
+from apps.workspace_apps.models import AppEmail, AppFile, AppRecord
 from tests.fixtures.workspace_apps import BASE, PUB, J, _act, _client, _job
 
 pytestmark = pytest.mark.django_db
@@ -73,48 +73,54 @@ def test_a_field_only_one_role_reads_is_absent_for_everyone_else(world, hiring):
     assert services.query(hiring, roles={"interviewer", "compliance"}, collection="application")[0]["eeo_gender"] == "Female"
 
 
-def test_params_word_one_email_and_bulk_runs_each_record_alone(world, hiring, settings):
-    settings.WORKSPACE_APPS_SEND_EMAIL = True
+def test_params_word_one_email_and_bulk_runs_each_record_alone(world, hiring, emailing):
     editor = _client(world["editor"])
     job = _job(editor)
-    ids = [_cand(editor, job, email=f"c{i}@example.org", name=f"Cand {i}") for i in range(3)]
+    ids = [_cand(editor, job, email=f"c{i}@applicants.dev", name=f"Cand {'ABC'[i]}") for i in range(3)]
     _act(editor, "reject", {"rejection_reason": "Other"}, record=ids[0])
+    press = {"records": ids, "input": {"rejection_reason": "Position filled"},
+             "params": {"subject": "About {{job.title}}", "body": "Hi {{name}}, it is filled."}}
+    # Words of the recruiter's own are shown to them by canopy before anything happens.
+    ask = editor.post(f"{BASE}/hiring/actions/reject_and_email/bulk", press, content_type=J)
+    assert ask.status_code == 409 and ask.json()["extras"]["count"] == 2
     r = editor.post(f"{BASE}/hiring/actions/reject_and_email/bulk",
-                    {"records": ids, "input": {"rejection_reason": "Position filled"},
-                     "params": {"subject": "About {{job.title}}", "body": "Hi {{name}}, it is filled."}},
-                    content_type=J)
+                    {**press, "confirm_email": ask.json()["extras"]["token"]}, content_type=J)
     assert r.status_code == 200, r.content
     out = r.json()
     assert out["done"] == ids[1:] and [f["id"] for f in out["failed"]] == [ids[0]]
-    assert sorted(m.to[0] for m in mail.outbox) == ["c1@example.org", "c2@example.org"]
-    assert {m.body for m in mail.outbox} == {"Hi Cand 1, it is filled.", "Hi Cand 2, it is filled."}
-    assert mail.outbox[0].subject == "About Senior Engineer"
+    emailing.go()
+    assert emailing.to == ["c1@applicants.dev", "c2@applicants.dev"]
+    assert {emailing.text(i).splitlines()[0] for i in (0, 1)} == {"Hi Cand B, it is filled.", "Hi Cand C, it is filled."}
+    assert emailing.sent[0]["msg"]["Subject"] == "About Senior Engineer"
     # Only an action the template marked bulk runs in bulk.
     assert editor.post(f"{BASE}/hiring/actions/add_note/bulk", {"records": ids}, content_type=J).status_code == 404
 
 
-def test_an_interview_invite_carries_a_calendar_file(world, hiring, settings):
-    settings.WORKSPACE_APPS_SEND_EMAIL = True
+def test_an_interview_invite_carries_a_calendar_file(world, hiring, emailing):
     editor = _client(world["editor"])
     job = _job(editor)
-    cand = _cand(editor, job)
-    r = _act(editor, "schedule_interview", {"application": cand, "job": job, "kind": "Technical", "date": "2026-11-03",
-                                            "time": "14:00", "duration": 60, "interviewers": "ivan@example.org"})
+    cand = _cand(editor, job, email="ada@applicants.dev")
+    r = _act(editor, "schedule_interview", {"application": cand, "job": job, "kind": "Technical", "date": "2036-11-03",
+                                            "time": "14:00", "duration": 60, "interviewers": "ivan@dimagi.com",
+                                            "meeting_link": "https://meet.dimagi.com/abc"})
     assert r.status_code == 200, r.content
-    assert sorted(m.to[0] for m in mail.outbox) == ["ada@example.org", "ivan@example.org"]
-    name, body, kind = mail.outbox[0].attachments[0]
-    assert name == "invite.ics" and "DTSTART:20261103T140000" in body and "DTEND:20261103T150000" in body
+    emailing.go()
+    assert emailing.to == ["ada@applicants.dev", "ivan@dimagi.com"]
+    (ics,) = [p for p in emailing.sent[0]["msg"].iter_attachments()]
+    body = ics.get_content()
+    assert ics.get_filename() == "invite.ics" and ics.get_content_type() == "text/calendar"
+    assert ics["Content-Type"].params["method"] == "REQUEST"
+    assert "DTSTART:20361103T190000Z" in body and "DTEND:20361103T200000Z" in body  # New York, the default
 
 
-def test_a_private_link_opens_one_record_and_runs_only_its_actions(world, hiring, settings):
-    settings.WORKSPACE_APPS_SEND_EMAIL = True
+def test_a_private_link_opens_one_record_and_runs_only_its_actions(world, hiring, emailing):
     editor = _client(world["editor"])
     job = _job(editor)
     cand = _cand(editor, job)
     iv = _act(editor, "request_availability", {"application": cand, "job": job, "kind": "Phone screen", "duration": 30,
                                                "slot_options": "2026-11-04 10:00\n2026-11-04 15:00"}).json()["id"]
     # The email carried the link; the recruiter can also make one to send by hand.
-    assert "/w/dimagi/app/hiring/l/" in mail.outbox[0].body
+    assert "/w/dimagi/app/hiring/l/" in AppEmail.objects.get().body
     made = editor.post(f"{BASE}/hiring/links/schedule/{iv}").json()
     token = made["token"]
     anon = Client()
@@ -245,3 +251,44 @@ def test_files_of_an_anonymized_candidate_are_deleted(world, hiring, settings):
     services.retention_apply(hiring)
     assert not AppFile.objects.filter(pk=f.pk).exists()
     assert "resume" not in AppRecord.objects.get(pk=cand).data
+
+
+# --- a retention rule with more records than one run takes ----------------------------------
+
+_KEPT = {"key": "kept", "name": "Kept", "version": "1",
+         "collections": {"row": {"fields": {"title": {"type": "text"}, "day": {"type": "date"}}}},
+         "pages": [{"slug": "home", "title": "Home", "code": "function View() { return null }"}]}
+
+
+def _kept(world, monkeypatch, **rule):
+    monkeypatch.setattr(services, "RETENTION_BATCH", 2)
+    inst = services.install(workspace_id="dimagi", user=world["admin"], manifest={**_KEPT, "retention": [
+        {"name": "old", "collection": "row", "after_days": 30, **rule}]})
+    return inst, timezone.now()
+
+
+@pytest.mark.parametrize("date_field", ["updated_at", "day"])
+def test_finished_records_never_hold_up_the_rest(world, monkeypatch, date_field):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"], date_field=date_field)
+    ids = []
+    for age in (90, 80, 70, 60, 50, 5):
+        when = now - dt.timedelta(days=age)
+        r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                     data={"title": f"t{age}", "day": when.date().isoformat()})
+        AppRecord.objects.filter(pk=r.pk).update(updated_at=when)
+        ids.append(r.pk)
+    AppRecord.objects.create(installation=inst, space="live", collection="row", data={"title": "no day"})
+    assert services.retention_preview(inst, now)[0]["count"] == 5  # all of them, not one run's
+    left = []
+    for _ in range(4):
+        services.retention_apply(inst, now)
+        left.append([t for t in ids if "title" in AppRecord.objects.get(pk=t).data])
+    assert left == [ids[2:], ids[4:], ids[5:], ids[5:]]  # the oldest two each run, then nothing more
+
+
+def test_a_record_another_rule_anonymized_is_still_due(world, monkeypatch):
+    inst, now = _kept(world, monkeypatch, anonymize=["title"])
+    r = AppRecord.objects.create(installation=inst, space="live", collection="row",
+                                 data={"title": "x", "_anonymized": "another"})
+    AppRecord.objects.filter(pk=r.pk).update(updated_at=now - dt.timedelta(days=40))
+    assert services.retention_apply(inst, now) == {"old": 1}

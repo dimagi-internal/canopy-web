@@ -138,6 +138,8 @@ def _to_consent(fleet) -> tuple[str, str]:
     mint_id = _start(fleet).json()["id"]
     work = _claim(fleet)
     assert work == {**work, "id": mint_id, "agent": "ace", "status": "requested", "code": ""}
+    # Enough for the box to check it can read the client before anyone is sent to Google.
+    assert work["client"] and work["client_id"] and work["agent_id"]
     assert _runner_post(fleet, mint_id, "challenge", {"code_challenge": CHALLENGE}).status_code == 204
     out = fleet["client"].get(f"/api/agents/ace/google/mint/{mint_id}").json()
     assert out["status"] == "awaiting"

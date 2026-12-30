@@ -38,13 +38,16 @@ by `tests/test_act_as_you_on_canopy.py`:
   a laptop's session-scoped login), that conversation still active with its newest turn
   still the person's. A chat reply carrying the approve link reaches the person only when
   the asking turn ends, and each later message is a new turn with a new login, so a
-  request waits 30 minutes for the person whatever its turn does, and any later turn
+  request waits 4 hours (`REQUEST_TTL`) for the person whatever its turn does, and any later turn
   login of the same agent in that conversation for that person reads it, collects the
   token (once) and stops it (`agent_may`).
-* **Returned once.** The agent collects the token on its first status read after the
-  approval (`collect_token`); only its hash is kept, and later reads omit it.
+* **Returned once, by its own call.** After the approval the agent collects the token with
+  `POST …/{id}/collect` (`collect_token`); only its hash is kept. Reading the status hands out
+  nothing, so a poll never uses it up; the one exception is the canopy command line, whose
+  releases before that call store what the read returns (`collects_by_reading`).
 * **One list of what it never reaches** (`EXCLUDED_PREFIXES`, `EXCLUDED_PATTERNS`,
-  `PERSON_ONLY`, `EXCLUDED_TOOLS`): minting or rotating tokens, the person's memory switches and grants,
+  `PERSON_ONLY`, `EXCLUDED_TOOLS`), said in plain words before anyone is asked
+  (`NEVER_REACHES`: the ask's tool text, its answer, the approval page): minting or rotating tokens, the person's memory switches and grants,
   passkeys, vaults, keys and secrets, act-as and host-grant approvals, agent-login
   acceptance, and the runner protocol.
 * **One exception: a vault's STRUCTURE** (`VAULT_STRUCTURE`). Under `write` it may list a
@@ -74,9 +77,9 @@ import datetime as dt
 import logging
 import re
 import secrets
-import uuid
 
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 
 from apps.common.token_hash import hash_token
@@ -84,23 +87,23 @@ from apps.events import services as events
 from apps.tokens import kinds
 
 from . import initiator as who
-from . import turn_asker
+from . import repeat, turn_asker
 from .caller_context import is_verified
 from .models import ActAsGrant, Turn
 from .routing import EXECUTING
-from .turn_mode import AUTO
+from .turn_mode import AUTO, MANUAL
 
 logger = logging.getLogger(__name__)
 
 PREFIX = "cact_"
 #: How long an approval lasts, from the passkey touch. Never extended.
 LIFETIME = dt.timedelta(minutes=30)
-#: How long a request waits for the person before it lapses. Long enough for a chat reply
-#: carrying the link to reach them after the asking turn ends, and for the push.
-REQUEST_TTL = dt.timedelta(minutes=30)
+#: How long a request waits for the person before it lapses (the owner's choice): they are often in a
+#: meeting or away when it is asked. Waiting gives nothing: `LIFETIME` starts at their touch.
+REQUEST_TTL = dt.timedelta(hours=4)
 REASON_MAX = 500
 
-_RUNNER = "the runner protocol and its enrolment"
+_RUNNER = "pairing or enrolling a machine, and the calls a machine makes for itself"
 
 # --- what an act-as token never reaches -------------------------------------------------
 # ONE list, for both routes. Paths are FLAT (`/api/…`, the tenant prefix `/api/w/<ws>`
@@ -194,6 +197,25 @@ EXCLUDED_TOOLS: dict[str, str] = {
     "site_call": "a host site is reached only under that site's own act-as-you permission",
     "site_read": "a host site is reached only under that site's own act-as-you permission",
 }
+
+#: All of the above in plain words, short enough for a tool's text: what the agent reads before it asks
+#: and the person before they approve. A new exclusion belongs under one of these or adds one
+#: (`tests/test_act_as_you_on_canopy.py::test_every_reason_a_permission_refuses_is_in_the_plain_list`).
+NEVER_REACHES: tuple[str, ...] = (
+    "pairing a machine (a runner) or inviting one to pair, its logins and credentials",
+    "vault values, members and keys, an agent's credentials, an app's encryption key",
+    "making, rotating or listing tokens (a storyboard's share link included), authorized apps, or making a test person",
+    "passkeys",
+    "approvals, and permissions to act as someone or to use their accounts",
+    "memory settings, collections and grants",
+    "accepting an invitation to a workspace",
+    "a conversation's keys, secrets and sealed files, or deleting its words for good",
+    "a workspace's host sites and their keys, or acting on a host site",
+    "managing canopy learning",
+    "starting or ending a recording, deleting a meeting, asking for its follow-up",
+    "apps on the person's computer, and their account menu",
+    "anything canopy's own tools do not offer",
+)
 
 _TENANT_PATH = re.compile(r"^/api/w/[^/]+(?P<rest>/.*)$")
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
@@ -484,13 +506,7 @@ def session_of(turn, login=None):
     """The conversation a turn (or the session-scoped login serving it) belongs to, or None."""
     if login is not None and login.session_id:
         return login.session_id
-    if turn.chat_session_id:
-        return turn.chat_session_id
-    sid = (turn.origin_ref or {}).get("chat_session_id") if isinstance(turn.origin_ref, dict) else None
-    try:
-        return uuid.UUID(str(sid)) if sid else None
-    except ValueError:
-        return None
+    return turn_asker.named_conversation(turn)
 
 
 def agent_turn(user, credential: dict | None):
@@ -565,8 +581,6 @@ def settle(grant: ActAsGrant) -> ActAsGrant:
 def expire_due() -> int:
     """The off-request clock's sweep: settle every request or approval that ran out."""
     now = timezone.now()
-    from django.db.models import Q  # noqa: PLC0415 — the tick's only import
-
     due = (ActAsGrant.objects.select_related("person", "agent", "turn")
            .filter(Q(status=ActAsGrant.PENDING, request_expires_at__lte=now)
                    | Q(status=ActAsGrant.PENDING) & ~Q(turn__status__in=EXECUTING)
@@ -596,7 +610,8 @@ def attended_by(turn, person, *, live: bool) -> bool:
 
     All of: the turn is a message the person typed in the canopy-web chat
     (`origin=canopy_web_chat`, asker kind `user` and that very person — not a chain on their
-    behalf, a schedule, an inbound email, Slack, a dispatch or another agent), it is not
+    behalf, a schedule, an inbound email, Slack, a dispatch, another agent, an agent's
+    report or canopy's own words), it is not
     a confined turn (read mode or a host site), the asker is verified, and it belongs to a chat
     session. `live` (asking) also needs the person present in that session right now
     (`presence.is_present`); approving does not, since the approval page is where they
@@ -604,7 +619,7 @@ def attended_by(turn, person, *, live: bool) -> bool:
     if person is None or turn is None:
         return False
     if (turn.origin != Turn.ORIGIN_CANOPY_WEB_CHAT or turn.initiator_kind != who.USER
-            or turn.initiator_user_id != person.pk or turn.capability
+            or turn.initiator_user_id != person.pk or turn.capability or who.written_by(turn) is not None
             or not is_verified(turn) or not turn.chat_session_id):
         return False
     if live:
@@ -678,7 +693,7 @@ def ask(user, credential: dict | None, *, reason: str, scope: str, bound_actions
             login_session_id=session_id,
             login_runner_id=ob.login.runner_id if ob.login is not None and ob.login.session_id else None,
             reason=reason, requested_scope=scope, request_expires_at=now + REQUEST_TTL,
-            bound_actions=bound)
+            bound_actions=bound, asked_in_mode=ob.turn.turn_mode)
     _requested(grant)
     return grant
 
@@ -736,7 +751,7 @@ def _chat_ask(user, credential: dict | None, *, reason: str, scope: str, bound_a
         grant = ActAsGrant.objects.create(
             person=user, agent=None, turn=turn, login_token_id=int(credential["id"]),
             login_session_id=turn.chat_session_id, reason=reason, requested_scope=scope,
-            request_expires_at=now + REQUEST_TTL, bound_actions=bound)
+            request_expires_at=now + REQUEST_TTL, bound_actions=bound, asked_in_mode=turn.turn_mode)
     _requested(grant)
     return grant
 
@@ -818,8 +833,102 @@ def stop(grant: ActAsGrant, *, by: str) -> ActAsGrant:
     return grant
 
 
+def token_ready(grant: ActAsGrant) -> bool:
+    """A live approval whose token nobody has collected yet."""
+    return not grant.token_hash and status_of(grant) == ActAsGrant.APPROVED
+
+
+#: `Turn.origin_ref` key: the requests an approval's message names (`approvals.act_as_news`), and only that message's
+#: own turn carries it: one that carries on after a cut does not.
+NEWS_OF = "act_as_requests"
+
+
+def news_is_over(turn) -> str | None:
+    """Why `turn`, queued to say an act-as request was approved, is not worth running any more: the permission was
+    stopped, ran out or was collected before it started. None while one it names still waits, and for any other turn."""
+    # Only a message canopy wrote (the server's own mark): a caller's copy of the key says nothing.
+    if who.written_by(turn) != who.BY_CANOPY or not (named := turn.origin_ref.get(NEWS_OF)):
+        return None
+    grants = list(ActAsGrant.objects.select_related("person", "turn").filter(pk__in=named))
+    if any(token_ready(g) for g in grants):
+        return None
+    how = "; ".join(f"{g.pk}: {'its token was collected' if g.token_hash else status_of(g)}" for g in grants)
+    return f"not run: the act-as permission it was about no longer waits to be collected ({how or 'deleted'})"
+
+
+#: What `canopy act-as` sends on every call, since its first release: the command line's `X-Canopy-Client` AND this
+#: exact `Accept`. `canopy api <address>`, the same program with the same client header, sends no `Accept`.
+_CANOPY_CLI, _ACT_AS_ACCEPT = "canopy-cli/", "application/json"
+
+
+def collects_by_reading(request) -> bool:
+    """Whether a status read still hands this caller the token: only the canopy command line's own `act-as` command,
+    over REST. Its releases before `POST …/{id}/collect` store the token the read returns, so none is lost there;
+    `canopy api` only prints what it reads. It decides nothing about access (the caller already may collect). Goes
+    away once the releases in use collect."""
+    if getattr(request, "via_mcp", False):
+        return False
+    return ((request.META.get("HTTP_X_CANOPY_CLIENT") or "").startswith(_CANOPY_CLI)
+            and request.META.get("HTTP_ACCEPT") == _ACT_AS_ACCEPT)
+
+
+def _working_turn(user, credential: dict | None) -> list[Turn]:
+    """Every turn a request may be made in, whoever started it (`agent_turn` knows only one that does a person's
+    work), with the messages typed into it while it ran. A laptop's login is its session's: a message only queued
+    there is not what the agent is working on, so what runs, and the newest that ever started, count too."""
+    cred = credential or {}
+    session_id = None
+    if kinds.kind_of(cred) is kinds.KINDS[kinds.CALLER_TOKEN]:  # a chat with no agent
+        found = [Turn.objects.filter(pk=cred.get("turn_id")).first()]
+    else:
+        turn, session_id = turn_asker.serving(user, credential) or (None, None)
+        found = [turn]
+    if session_id is not None:
+        found += [turn_asker.newest_turn(session_id, besides=Q(status=Turn.QUEUED)),
+                  *Turn.objects.filter(chat_session_id=session_id, status__in=EXECUTING)]
+    hosts = {t.rides_turn_id or t.pk for t in found if t is not None}
+    return list(Turn.objects.filter(Q(pk__in=hosts) | Q(rides_turn_id__in=hosts)))
+
+
+def _news_of(turn: Turn, grant: ActAsGrant) -> bool:
+    """Canopy's own message that `grant`, asked for by a chat with no agent, was approved."""
+    return (grant.agent_id is None and who.written_by(turn) == who.BY_CANOPY
+            and str(grant.pk) in (turn.origin_ref.get(NEWS_OF) or ()))
+
+
+def asked_under_review(grant: ActAsGrant) -> bool:
+    """Whether the turn that asked was reviewed: as it was when it asked, or as it is now (a turn put back in the
+    queue is given its mode again). Only one that was unreviewed throughout is not."""
+    return (grant.asked_in_mode or AUTO) != AUTO or grant.turn.turn_mode != AUTO
+
+
+def person_wrote(turn: Turn, person) -> bool:
+    """Whether `person` themselves, verified, wrote the message `turn` answers: not another agent, a colleague, a
+    schedule, an agent's report, canopy moving the conversation or carrying on after a cut, or mail that others'
+    messages were folded into (`mail_coalesce`)."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    return (turn.initiator_kind == who.USER and turn.initiator_user_id == person.pk and is_verified(turn)
+            and who.written_by(turn) is None and turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER
+            and not repeat.canopy_carried(turn) and not ref.get("coalesced_messages"))
+
+
+def collect_refusal(user, credential: dict | None, grant: ActAsGrant) -> str | None:
+    """Why the turn collecting now may not have `grant`'s token, or None: a write asked for by a reviewed turn is
+    handed only to a reviewed one, or to one whose every message the grant's own person wrote. A chat with no agent
+    has no review, so there canopy's own message about this request does as well."""
+    if grant.scope != ActAsGrant.WRITE or not asked_under_review(grant):
+        return None
+    turns = _working_turn(user, credential)
+    if turns and (all(t.turn_mode == MANUAL for t in turns)
+                  or all(person_wrote(t, grant.person) or _news_of(t, grant) for t in turns)):
+        return None
+    return ("this turn runs unreviewed (auto) and is not only that person's own message, so it may not collect a write "
+            "permission a reviewed turn asked for. The token still waits: collect it in the turn their next message "
+            "starts")
+
+
 def collect_token(grant: ActAsGrant) -> str | None:
-    """The token, the FIRST time the agent reads a live approval; None ever after. Only
+    """The token, the FIRST time the agent collects a live approval's; None ever after. Only
     its hash is stored."""
     with transaction.atomic():
         row = (ActAsGrant.objects.select_for_update(of=("self",)).select_related("turn", "person")

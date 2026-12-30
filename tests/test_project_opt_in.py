@@ -198,11 +198,12 @@ def kid(family):
 @pytest.fixture
 def laptop(jj, ws, family):
     """A box living in `dimagi`, enrolled in both trees and listed in family's order."""
-    ProjectOptIn.objects.create(user=jj, everything=True)
+    ProjectOptIn.objects.create(user=jj, everything=True, repos={
+        "work-repo": "acme/work-repo", "family-repo": "family/family-repo"})
     r = Runner.objects.create(
         name="laptop", kind=Runner.CLOUD, host="h", owner=jj, workspace=ws, status=Runner.ONLINE,
         last_heartbeat_at=timezone.now(),
-        capabilities={"sessions": True, "projects": ["work-repo", "family-repo"]},
+        capabilities={"sessions": True, "projects": ["work-repo", "family-repo"], "project_repo_owner": True},
     )
     enrolled(r, ws, family)
     WorkspaceRunnerOrder.objects.create(workspace=family, runner=r, rank=0)

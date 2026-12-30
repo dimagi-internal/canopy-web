@@ -218,6 +218,10 @@ class RunnerFleet(models.Model):
     #: {instance id: iso time} — when the scaler first saw each machine in service, which
     #: its age counts from: a spare waits in the warm pool for days without ageing.
     in_service_since = models.JSONField(default=dict, blank=True, db_default={})
+    #: {instance id: {"since": iso time, "late": iso time}} — each machine AWS lists that no
+    #: runner ever joined from, when the scaler first saw it, and when it had taken too long
+    #: (`fleet_replacements.START_WITHIN`). A late one is kept here for a day after it is gone.
+    unjoined = models.JSONField(default=dict, blank=True, db_default={})
     #: What stops canopy-web replacing or removing any machine, as of the last tick ("" when
     #: nothing does): the group is set up to keep used machines.
     group_problem = models.CharField(max_length=300, blank=True, default="", db_default="")
@@ -254,8 +258,9 @@ class RunnerFleetReplacement(models.Model):
     stopped and kept. Usually a clean machine is started first and takes its sessions
     over; one the fleet no longer needs (`IDLE`) goes to a machine already there."""
 
-    AGE, ASKED, IDLE = "age", "asked", "idle"
-    REASON_CHOICES = [(AGE, "Reached its age"), (ASKED, "A person asked"), (IDLE, "No longer needed")]
+    AGE, ASKED, IDLE, UNJOINED = "age", "asked", "idle", "unjoined"
+    REASON_CHOICES = [(AGE, "Reached its age"), (ASKED, "A person asked"), (IDLE, "No longer needed"),
+                      (UNJOINED, "Never finished starting")]
 
     WAITING, STARTING, DRAINING, DELETING = "waiting", "starting", "draining", "deleting"
     DONE, CANCELLED, GONE = "done", "cancelled", "gone"
@@ -288,6 +293,9 @@ class RunnerFleetReplacement(models.Model):
     in_service_before = models.JSONField(default=list, blank=True)
     leaves = models.JSONField(default=list, blank=True)
     sessions = models.JSONField(default=dict, blank=True)
+    #: {session id: "nothing" | "saved" | "only_there"}: what the conversations that were closed already held
+    #: (`canopy_sessions.closed_work.outcomes`).
+    closed_work = models.JSONField(default=dict, blank=True, db_default={})
     created_at = models.DateTimeField(auto_now_add=True)
     started_at = models.DateTimeField(null=True, blank=True)
     ready_at = models.DateTimeField(null=True, blank=True)
@@ -331,6 +339,9 @@ class RunnerFleetMinute(models.Model):
     with_room = models.PositiveSmallIntegerField(default=0)
     #: The fleet could have done without one of them (`fleet_replacements.spare`).
     spare = models.BooleanField(default=False)
+    #: Why a machine the fleet does not need stays, when that is only that an organisation is not ready on any other
+    #: one (`fleet_replacements.kept_by`); "" otherwise.
+    unready = models.CharField(max_length=300, blank=True, default="", db_default="")
     #: Turns: executing; waiting for the fleet at all, long enough to grow for, and on a full
     #: machine though another has room; and the longest wait among them.
     turns = models.PositiveIntegerField(default=0)

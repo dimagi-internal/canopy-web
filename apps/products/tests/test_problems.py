@@ -19,7 +19,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.harness import auto_debug
+from apps.harness import alert_work, auto_debug
 from apps.harness.models import FailureInvestigation, Turn
 from apps.products import own_errors, problem_work, problems
 from apps.products import canopy_usage
@@ -28,6 +28,7 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as as_user
 from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as post
+from tests.fixtures.repair_agent import looks_into_failures
 
 User = get_user_model()
 Inv = FailureInvestigation
@@ -132,7 +133,7 @@ def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_ba
     assert mail.outbox == []                                    # an agent has it: nobody is told
 
     c = as_user(world["login"])                                 # its agent fixes it
-    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key."})
+    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key.", "still_broken": ""})
     assert r.status_code == 200, r.content
     row.refresh_from_db()
     alert.refresh_from_db()
@@ -365,6 +366,45 @@ def test_one_bad_release_is_a_few_turns_and_nothing_is_lost(world):
     assert mail.outbox == []
 
 
+@pytest.mark.parametrize("source", ["worker", "installed"])
+def test_an_error_seen_once_behind_the_scenes_starts_a_turn_when_it_is_seen_again(world, source):
+    report(world, problem(), source=source)
+    problem_work.drain()
+    alert = Alert.objects.get()
+    assert not turns().exists() and Inv.objects.get().status == Inv.HELD
+    assert (alert.status, alert.handler_agent, alert.work_started_at) == (Alert.OPEN, world["keeper"], None)
+    report(world, problem(), source=source, release="r2")       # it outlived a deploy
+    problem_work.drain()
+    assert turns().get().agent == world["keeper"] and Inv.objects.get().status == Inv.OPEN
+
+
+def test_an_error_seen_once_is_in_its_agents_next_turn_on_alerts(world):
+    report(world, problem(), source="worker")
+    [turn] = alert_work.start_waiting(timezone.now() + alert_work.SETTLE + dt.timedelta(minutes=1))
+    assert turn.agent == world["keeper"] and f"alert {Alert.objects.get().pk} " in turn.prompt
+
+
+@pytest.mark.parametrize("found, source", [
+    (problem(request_id="req-0001"), "web"), (problem(), "web"), (problem(), ""), (problem(count=2), "worker")])
+def test_an_error_somebody_may_have_met_or_seen_twice_starts_a_turn_at_once(world, found, source):
+    report(world, found, source=source)
+    assert turns().count() == 1
+
+
+def test_an_error_seen_once_rides_in_the_turn_another_starts(world):
+    report(world, problem(function="once"), source="worker")
+    report(world, problem(function="page"), source="web")
+    assert "once" in turns().get().prompt and not Inv.objects.filter(status=Inv.HELD).exists()
+
+
+def test_an_error_seen_once_and_opened_again_by_a_person_starts_a_turn(world):
+    report(world, problem(), source="worker")
+    row = ProductProblem.objects.get()
+    _decide(row, "fixed", by=world["owner"])
+    _decide(row, "open", by=world["owner"])
+    assert turns().count() == 1
+
+
 def test_a_product_that_stopped_does_not_wait_behind_a_day_of_bugs(world, monkeypatch):
     monkeypatch.setattr(problems, "_started", -10**9)
     for i in "abcde":
@@ -418,9 +458,9 @@ def test_a_turn_that_failed_or_said_nothing_is_not_the_end(world):
 def test_with_no_agent_it_waits_where_its_managers_see_it_until_one_is_chosen(world):
     Product.objects.update(responder=None)
     outside = Workspace.objects.create(slug="else", display_name="Else", created_by=world["owner"])
-    Agent.objects.create(slug="ada", name="Ada", workspace=outside, owner=world["owner"])
+    looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=outside, owner=world["owner"]))
     world["shop"].refresh_from_db()
-    report(world, problem())                                    # the default agent is another organisation's
+    report(world, problem())                                    # only another organisation has named an agent
     alert = Alert.objects.get()
     assert not turns().exists() and alert.handler_agent is None and mail.outbox == []
     assert alerts.visible_actions(alert, world["owner"]) and not alerts.visible_actions(alert, world["viewer"])
@@ -433,7 +473,7 @@ def test_with_no_agent_it_waits_where_its_managers_see_it_until_one_is_chosen(wo
 
 
 def test_a_products_investigation_never_rides_in_a_failed_turns(world, settings):
-    ada = Agent.objects.create(slug="ada", name="Ada", workspace=world["acme"], owner=world["owner"])
+    ada = looks_into_failures(Agent.objects.create(slug="ada", name="Ada", workspace=world["acme"], owner=world["owner"]))
     report(world, problem())
     Inv.objects.update(status=Inv.HELD)
     failed = Turn.objects.create(agent=ada, origin="api", idempotency_key="x", status=Turn.FAILED, result_note="broke")
@@ -716,3 +756,80 @@ def test_the_turn_is_told_how_to_read_the_logs_and_whether_it_must_ask(world, se
     report(world, problem(file="shop/orders/pay.py"))
     asks = turns().last().prompt
     assert "canopy aws request --role labs-read" in asks and "with no approval" not in asks
+
+
+# ---- after a deploy: what is wrong since it ----------------------------------------
+
+
+OLD, NEW = "a" * 40, "b" * 40
+
+
+def _since(user, release, **kw):
+    return as_user(user).get("/api/products/shop/problems", {"since_release": release, **kw})
+
+
+def test_what_is_new_since_a_release_and_what_went_on_happening(world):
+    start = timezone.now() - dt.timedelta(hours=3)
+    hour = dt.timedelta(hours=1)
+    report(world, problem(function="over_before"), problem(function="goes_on", at=start), release=OLD, now=start)
+    # The first report of a release holds what went wrong in the minutes before it.
+    report(world, problem(function="made_by_it", at=start + hour - dt.timedelta(minutes=3)),
+           problem(function="goes_on", at=start + hour), release=NEW, now=start + hour)
+    fixed = ProductProblem.objects.get(function="made_by_it")
+    _decide(fixed, "fixed")                                     # a status hides nothing here
+    got = _since(world["login"], NEW).json()
+    assert [(p["function"], p["new_since_release"]) for p in got["problems"]] == [("made_by_it", True), ("goes_on", False)]
+    assert (got["since"]["release"], got["since"]["new"], got["since"]["seen"]) == (NEW, 1, 2)
+    assert dt.datetime.fromisoformat(got["since"]["first_heard_at"]) == start + hour
+    assert _since(world["login"], NEW[:9]).json()["problems"] == got["problems"]     # a short commit id will do
+    plain = as_user(world["login"]).get("/api/products/shop/problems").json()
+    assert plain["since"] is None and {p["new_since_release"] for p in plain["problems"]} == {None}
+
+
+def test_a_clean_release_answers_clean_and_one_not_heard_from_never_does(world):
+    report(world, problem(), release=OLD, now=timezone.now() - dt.timedelta(hours=1))
+    r = _since(world["viewer"], NEW)
+    assert r.status_code == 409 and r.json()["error"] == "release_not_heard"
+    assert OLD in r.json()["detail"] and "five minutes" in r.json()["detail"]
+    report(world, release=NEW)
+    got = _since(world["viewer"], NEW).json()
+    assert (got["problems"], got["since"]["new"], got["state"]) == ([], 0, "reporting")
+    assert got["since"]["running"] is True and _since(world["viewer"], OLD).json()["since"]["running"] is False
+
+
+def test_a_release_only_an_installed_copy_has_is_not_called_running(world):
+    report(world, release=OLD)
+    report(world, release=NEW, source="installed")
+    assert _since(world["viewer"], NEW).json()["since"]["running"] is False
+
+
+@pytest.mark.parametrize("release", ["b", "bbbbbb", "%", "zz" * 40])
+def test_a_release_named_too_loosely_is_not_guessed(world, release):
+    report(world, release=NEW)
+    assert _since(world["viewer"], release).status_code in (409, 422)
+
+
+def test_two_releases_that_start_the_same_are_not_mixed_up(world):
+    report(world, release="abcdef0" + "1" * 33)
+    report(world, release="abcdef0" + "2" * 33)
+    assert _since(world["viewer"], "abcdef0").status_code == 409
+
+
+def test_a_late_error_of_the_release_before_is_not_new(world):
+    """Two releases run side by side while one replaces the other, and a report comes minutes after what it tells."""
+    start, minute = timezone.now() - dt.timedelta(hours=2), dt.timedelta(minutes=1)
+    newest = "c" * 40
+    for release, function, after in ((OLD, "", 0), (NEW, "", 1), (OLD, "old_ones", 5), (NEW, "new_ones", 6),
+                                     (newest, "newest_ones", 9), ("", "unsaid", 10)):
+        at = start + after * minute
+        report(world, *([problem(function=function, at=at)] if function else []), release=release, now=at)
+    got = _since(world["login"], NEW).json()
+    assert {p["function"]: p["new_since_release"] for p in got["problems"]} == {
+        "old_ones": False, "new_ones": True, "newest_ones": True, "unsaid": True}
+    assert (got["since"]["new"], got["since"]["seen"]) == (3, 4)
+
+
+def test_what_happened_since_a_release_is_only_for_who_may_read_the_product(world):
+    report(world, problem(), release=NEW)
+    other = User.objects.create(username="other", email="other@x.org")
+    assert _since(other, NEW).status_code == 404

@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, turn_snapshot
+from . import isolation, mail_reading, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -65,6 +65,7 @@ from .routing import (
     is_project_session_turn,
     is_repo_turn,
     job_refusal,
+    project_repo_refusal,
     kind_allows,
     load_assignment_rows,
     profile_q,
@@ -418,6 +419,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     holders = thread_holders(candidates)
     admins: dict = {}
     now = timezone.now()
+    # {mailbox: whether this box leaves its email to a current fleet member that can read it}, asked once each.
+    leaves_mail: dict = {}
     my_flags = rr.in_force(runner)
     # At most one job at a time per box (they share a Unix user): asked once, if a job
     # turn is among the candidates.
@@ -429,6 +432,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # (`_note_skips`) so "queued, no runner has claimed it" never has to be
     # debugged from outside.
     skips: dict = {}
+    from . import act_as  # noqa: PLC0415 — cycle: act_as -> turn_asker -> services
+
     for turn in candidates:
         # Above the pin on purpose, like profile_q: a pin is a placement, never a
         # way past what the conversation's host requires of the box.
@@ -441,6 +446,14 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         # places work, it does not make a box able. Every claim comes through here —
         # REST and the socket — so this is the only way in.
         if (why := job_refusal(runner, turn)) is not None:
+            skips[turn.pk] = why
+            continue
+        # A repo's turn on a box that cannot have that repo's files.
+        if (why := project_repo_refusal(runner, turn)) is not None:
+            skips[turn.pk] = why
+            continue
+        # An email of a mailbox this box says it cannot read: the turn would fail on its first look at the mail.
+        if (why := mail_reading.refusal(runner, turn)) is not None:
             skips[turn.pk] = why
             continue
         # A learning run's turn keeps nothing on the box for later turns (`isolation.is_isolated`): only a box whose
@@ -496,7 +509,14 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                 if yields is None:
                     from . import fleets  # noqa: PLC0415 — fleets reaches AWS and placement; only a member asks
                     yields = fleets.yields_to_current(runner)
-                if yields:
+                leaves = yields
+                if yields and (box := mail_reading.mailbox_of(turn)):
+                    # An email is left only to a member that can read its mailbox.
+                    if box not in leaves_mail:
+                        from . import fleets  # noqa: PLC0415 — as above
+                        leaves_mail[box] = fleets.yields_to_current(runner, mailbox=box)
+                    leaves = leaves_mail[box]
+                if leaves:
                     skips[turn.pk] = ("this fleet machine is behind the deployed code, and a current machine "
                                       "of its tree is in service to take it")
                     continue
@@ -543,6 +563,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         # admission rules, which read it, and before a runner cap below is laid on
         # the initiator, which the enqueue never saw.
         queued_as = turn.capability
+        # Queued to say an act-as request was approved, and that permission is over: there is nothing to run.
+        if (over := act_as.news_is_over(turn)) is not None:
+            close_turn(turn, Turn.CANCELLED, over, from_states=[Turn.QUEUED], canopys_note=True)
+            continue
         now_ctx = _resolve_now(turn)
         if now_ctx is None:
             skips[turn.pk] = "canopy could not work out what it may do now"
@@ -602,8 +626,10 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         if admission.at_claim(turn, runner, mode.mode if mode else ""):
             continue
         rides = ridable.get(turn.chat_session_id) if turn.chat_session_id else None
-        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)):
-            # A confined turn never rides into the owner's session; one whose
+        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)
+                                  or modes.held_to(turn) is not None):
+            # A confined turn never rides into the owner's session, nor one held to
+            # its own review into a turn that may run without it; one whose
             # mid-turn delivery already failed waits for the turn to end.
             continue
         if rides is not None and cli != (Turn.objects.filter(pk=rides).values_list(

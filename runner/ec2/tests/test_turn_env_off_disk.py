@@ -31,7 +31,7 @@ def off_disk(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "_canopy_cli_version", lambda **k: (0, 2, 736))
     monkeypatch.setattr(cloud_runner.pathlib.Path, "home", lambda: tmp_path / "home")
     monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     monkeypatch.setattr(cloud_runner, "_TURN_VALUES", {})
     return cloud_runner, root
 
@@ -394,6 +394,32 @@ def test_legacy_secret_files_are_removed(off_disk, tmp_path):
     assert not any(f.exists() for f in files) and keep.exists()
 
 
+def test_a_bootstrap_beside_a_running_turn_keeps_that_agents_file(off_disk, monkeypatch, tmp_path):
+    """A bootstrap runs beside the turns under way. An agent that filled its settings file
+    (`canopy agent env`) keeps it while it works; the next pass, with it idle, takes it away."""
+    mod, _ = off_disk
+    files = {s: tmp_path / "home" / f".{s}" / ".env" for s in ("eva", "hal")}
+    for slug, f in files.items():
+        f.parent.mkdir(parents=True)
+        f.write_text("secret")
+        mod._off_disk_marker(slug).parent.mkdir(parents=True, exist_ok=True)
+        mod._off_disk_marker(slug).write_text("1")
+        (tmp_path / "agents" / slug).mkdir(parents=True)
+    monkeypatch.setattr(mod, "TURN_STATE_ROOT", tmp_path / "turns")
+    for name, answer in {"_await_signed_in": True, "_signed_in": True, "_run_bootstrap": None,
+                         "_github_readiness": None, "_install_repo_worktree_shim": None,
+                         "_guard_shared_clone": None}.items():
+        monkeypatch.setattr(mod, name, lambda *a, _answer=answer, **k: _answer)
+    monkeypatch.setattr(mod, "BOOTSTRAPPED_MARKER", tmp_path / "bootstrapped")
+    monkeypatch.setattr(mod, "_IN_FLIGHT", {TID: None})
+    mod._update_turn_state(TID, turn={"id": TID, "agent_slug": "hal"})
+    mod.bootstrap_agent_fleet()
+    assert files["hal"].exists() and not files["eva"].exists()
+    mod._IN_FLIGHT.clear()
+    mod.bootstrap_agent_fleet()
+    assert not files["hal"].exists()
+
+
 # ---- gog: one home and password per agent --------------------------------------------
 
 def test_gog_password_matches_canopys_vectors(cloud_runner):
@@ -491,7 +517,7 @@ def test_drain_inbox_probes_each_mailbox_in_its_agents_gog_home(cloud_runner, ru
     monkeypatch.setattr(cloud_runner, "_inbox_core", lambda: (_Inbox, _Due))
     monkeypatch.setattr(cloud_runner, "_agent_mailboxes", lambda: {
         "eva": {"account": "eva@x", "client": "canopy"}, "ace": {"account": "ace@x", "client": "canopy"}})
-    monkeypatch.setattr(cloud_runner, "_log", lambda m: None)
+    monkeypatch.setattr(cloud_runner, "_log", lambda m, **_k: None)
     cloud_runner._INBOX_STAMPS.clear()
     cloud_runner._GOG_CLIENT_LIVE.clear()
     seen_env = []
@@ -605,7 +631,7 @@ def pem_turn(off_disk, monkeypatch):
     """The canopy CLI's answer for an agent holding a PEM and a name no variable can have."""
     mod, _ = off_disk
     logs = []
-    monkeypatch.setattr(mod, "_log", logs.append)
+    monkeypatch.setattr(mod, "_log", lambda m, **_k: logs.append(m))
     monkeypatch.setattr(mod, "_TURN_VALUE_GAPS", {})
     monkeypatch.setattr(mod, "_api", lambda *a, **k: (200, {}))
     monkeypatch.setattr(mod, "_cred_env_doc", lambda slug, turn_id, **k: {

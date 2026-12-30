@@ -7,8 +7,8 @@ its own user (`turn_broker.py`, `ct-<runner>-<agent>`) cannot see a runner's hom
 none of them. This builds them once, as root, at PREFIX:
 
     PREFIX/gens/<id>/            one generation, never changed once published
-        bin/                     uv uvx gog claude claude-agent-acp tsx canopy (+ uv's python)
-        tools/                   bin/ minus the canopy CLI: what a runner user puts first on PATH
+        bin/                     uv uvx gog claude claude-agent-acp tsx canopy canopy-repo-worktree
+        tools/                   bin/ minus the last two: what a runner user puts first on PATH
         node/                    the npm packages behind those bins
         uv-tools/ python/        the canopy CLI's venv and the Python it runs on
         manifest.json            what this generation holds, and from which versions
@@ -200,6 +200,8 @@ def resolve_versions(conf: dict, *, run=subprocess.run, http=_http, env=None, ha
         "tsx": npm_version(TSX_PACKAGE, run=run, env=env),
         "canopy_cli": git_head(CANOPY_CLI_REPO, run=run, env=env),
         "cli_python": CLI_PYTHON,
+        # Our own script, by its text: a machine whose tools are otherwise current builds to get it.
+        "repo_worktree": hashlib.sha256(repo_worktree_script().encode()).hexdigest()[:12],
     }
 
 
@@ -222,6 +224,40 @@ def pinned_playwright_versions(homes_glob: str = RUNNER_HOMES_GLOB) -> set[str]:
                 if isinstance(v, str) and re.fullmatch(r"\d+\.\d+\.\d+", v):
                     found.add(v)
     return found
+
+
+#: Where a runner's repo checkouts say which Playwright they run their browser tests with: the lock
+#: file or pinned requirements of each `WORK_DIR/repos/*/*` (`cloud_runner.repo_worktree`).
+REPO_PINS = (
+    ("work/repos/*/*/package-lock.json", rb'"node_modules/playwright-core":\s*\{\s*"version":\s*"(\d+\.\d+\.\d+)"'),
+    ("work/repos/*/*/frontend/package-lock.json",
+     rb'"node_modules/playwright-core":\s*\{\s*"version":\s*"(\d+\.\d+\.\d+)"'),
+    ("work/repos/*/*/requirements*.txt", rb"(?m)^playwright==(\d+\.\d+\.\d+)\b"),
+    ("work/repos/*/*/requirements/*.txt", rb"(?m)^playwright==(\d+\.\d+\.\d+)\b"),
+)
+#: A version's browsers are about 600 MB, and an old branch may pin an old one: the newest few only.
+REPO_PINS_KEPT = 3
+
+
+def repo_playwright_versions(homes_glob: str = RUNNER_HOMES_GLOB) -> set[str]:
+    """The newest Playwright versions the repos checked out on this box pin. Without them a repo whose
+    version no plugin shares found no browser, and each session downloaded its own. Read as
+    `pinned_playwright_versions` reads: a version string or nothing."""
+    found: set[str] = set()
+    for home in sorted(pathlib.Path("/").glob(homes_glob.lstrip("/"))):
+        for pattern, pin in REPO_PINS:
+            for path in home.glob(pattern):
+                try:
+                    if not path.is_file():
+                        continue
+                    with open(path, "rb") as fh:
+                        m = re.search(pin, fh.read(8 << 20))
+                except OSError:
+                    continue
+                if m:
+                    found.add(m.group(1).decode())
+    newest = sorted(found, key=lambda v: tuple(map(int, v.split("."))), reverse=True)
+    return set(newest[:REPO_PINS_KEPT])
 
 
 # ── building a generation ───────────────────────────────────────────────────
@@ -316,6 +352,26 @@ def install_gog(gen: pathlib.Path, tag: str, work: pathlib.Path, *, http=_http) 
     out = work / "gog"
     _extract(tarball, out)
     shutil.copy2(_find_exe(out, "gog"), gen / "bin" / "gog")
+
+
+#: The box's runner program: root's, readable by all, and what already runs as a turn user (`turn_names.RELAY`).
+RUNNER_PROGRAM = "/opt/canopy-runner/cloud_runner.py"
+
+
+def repo_worktree_script() -> str:
+    return ("#!/bin/sh\n"
+            "# Built by shared_env.py: this session's own checkout of a repo, made as whoever runs it.\n"
+            f'exec /usr/bin/python3 "{RUNNER_PROGRAM}" repo-worktree --own-user "$@"\n')
+
+
+def install_repo_worktree(gen: pathlib.Path) -> None:
+    """`canopy-repo-worktree` for a turn user, which cannot see the runner's own copy in its home
+    (`cloud_runner._install_repo_worktree_shim`). It holds no privilege and no login: the folder, the
+    git and its credentials are the caller's. Before the build user is given bin/, where root must
+    not write through a link that user may have left."""
+    shim = gen / "bin" / "canopy-repo-worktree"
+    shim.write_text(repo_worktree_script())
+    shim.chmod(0o755)
 
 
 def _run(argv: list, *, env: dict, cwd=None, timeout: int = 1800, run=subprocess.run, as_user=None) -> None:
@@ -427,8 +483,8 @@ with tempfile.TemporaryDirectory() as cwd, tempfile.TemporaryFile() as log:
 
 
 #: What a RUNNER user takes from the generation (`tools/`, first on its PATH): everything but
-#: the canopy CLI, which a runner keeps in step with its own canopy plugin. A turn user, which
-#: has no CLI of its own, takes all of `bin/`.
+#: the canopy CLI, which a runner keeps in step with its own canopy plugin, and canopy-repo-worktree,
+#: which it installs itself. A turn user, which has neither, takes all of `bin/`.
 RUNNER_TOOLS = ("claude", "claude-agent-acp", "tsx", "uv", "uvx", "gog")
 
 
@@ -490,8 +546,13 @@ def browser_system_packages(gen: pathlib.Path, versions: set[str], env: dict, *,
 
 
 #: What agents' own tools need from Ubuntu, besides the browsers' libraries. Java runs CommCare's
-#: command-line checker, which opens a released app the way a phone would.
-TOOL_PACKAGES = frozenset({"default-jre-headless"})
+#: command-line checker, which opens a released app the way a phone would. ffmpeg (with ffprobe) cuts,
+#: joins and samples the videos agents render; the one Playwright downloads only records a page.
+#: poppler-utils (pdftotext, pdftoppm) reads a PDF, Claude Code's own Read included. bzip2 opens the
+#: .tar.bz2 archives some tools ship as. python3-pytest and python3-yaml make `python3 -m pytest` run
+#: an agent repo's tests; a repo with needs of its own runs them through uv.
+TOOL_PACKAGES = frozenset({"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils", "python3-pytest",
+                           "python3-yaml"})
 
 
 def box_packages(conf: dict, gen: pathlib.Path, pins: set[str], env: dict, *, run=subprocess.run) -> set[str]:
@@ -745,6 +806,10 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
             # `browsers: false`: a sensitive-data box (`cloud_runner._shared_env_files`).
             pins = (set() if conf.get("browsers") is False
                     else set(playwright if playwright is not None else pinned_playwright_versions()))
+            # What the repos' own tests run with. A pin no Playwright release answers is theirs, not a fault here.
+            extra = (repo_playwright_versions() - pins
+                     if playwright is None and conf.get("browsers") is not False else set())
+            pins |= extra
             failed = install_browsers(prefix, cur, pins, env, run=brun, as_user=as_user) if pins else []
             _kill_build_user(run, as_user)
             if as_user:
@@ -757,8 +822,8 @@ def build(prefix: pathlib.Path = PREFIX, *, conf: dict | None = None, run=subpro
             if (prefix / "ms-playwright").exists():
                 lock_down(prefix / "ms-playwright", chown=chown)
             status["browsers"] = sorted(pins - set(failed))
-            if failed:
-                status["errors"].append(f"playwright browsers failed: {', '.join(failed)}")
+            if set(failed) - extra:
+                status["errors"].append(f"playwright browsers failed: {', '.join(sorted(set(failed) - extra))}")
             status["pruned"] = prune_generations(prefix) + prune_browsers(prefix, now=now)
             status["ok"] = not status["errors"]
         except (BuildError, OSError, subprocess.SubprocessError) as exc:
@@ -785,6 +850,7 @@ def build_generation(prefix: pathlib.Path, versions: dict, env: dict, *, run=sub
     (gen / ".incomplete").write_text("")
     (gen / "bin").mkdir()
     try:
+        install_repo_worktree(gen)
         with tempfile.TemporaryDirectory(dir=prefix / ".root") as tmp:
             work = pathlib.Path(tmp)
             install_uv(gen, versions["uv"], work, http=http)

@@ -1,20 +1,27 @@
 """Alert source `learning_run_health`: a target's learning runs could not do their job of reading.
 
 One `action` alert per target whose latest finished run could not read (`health.could_not_read`): it was served sessions
-it never showed arriving, or its own turn reported that its reading was stopped (`brain_report`). A run that read what it
-was served and left notes raises nothing here. WHO HAS IT:
+it never showed arriving, or its own turn reported that its reading was stopped (`brain_report`). A run that read what
+it was served and left notes raises nothing here. WHO HAS IT:
 
 * after one such run, the target's operator AGENT: on the brain page, and nobody is notified. What was not read is
   due again, and a debug turn is already looking at why (`health.investigate`);
-* after two in a row it is not healing, and it is the accountable PERSON's (the target's schedule's creator, else the
-  learner's accountable admin), who is told once, unless the investigation is with a person already.
+* after two in a row that no agent has in hand, it is the accountable PERSON's (the target's schedule's creator, else
+  the learner's accountable admin), who is told once, unless the investigation is with a person already. Runs can start
+  a second apart, so a second bad one is no sign by itself: `_in_hand` says when an agent still has it.
 
 It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
-it again (its fingerprint is the run). A failed turn is told by `harness.alerts.turn_failure`, not here. Counts, kinds
-and the run's own one-line reports; never a word of a session."""
+it again (its fingerprint is the run). A target that has NEVER run a day after its first slot is told too
+(`_never_ran`), to its operator agent only, with why no run starts. A failed turn is told by
+`harness.alerts.turn_failure`, not here. Counts, kinds and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
 
+from datetime import timedelta
+
+from canopy_cron import next_slots
+
 from apps.attention.alerts import DISMISS, NOTHING_OWED, Action, Raise
+from apps.harness import schedule_turns
 from apps.harness.models import FailureInvestigation, Turn
 
 from . import actor as actor_mod
@@ -26,6 +33,10 @@ SEVERITY = "action"
 HANDLER = "source"
 CONFIRM_WITHIN = None
 CLOSING_ACTION_IDS = ("dismiss",)
+#: How long after its first slot a target may still have no run before that is told.
+FIRST_RUN_WITHIN = timedelta(days=1)
+#: How long after a slot canopy's clock may still be about to fire it.
+SLOT_LAG = timedelta(minutes=15)
 
 
 def brain_path(workspace: str) -> str:
@@ -37,11 +48,73 @@ def _accountable(t: BrainTarget):
     return who if who is not None and who.is_active else None
 
 
-def _with_a_person(run: BrainRun) -> bool:
-    """Is the investigation this run's trouble opened with a person, who was told when it was handed to them?"""
+def _investigations(run: BrainRun) -> list[FailureInvestigation]:
+    """The investigations this run's trouble with its reading was recorded on: another fault of the same run, being
+    looked into, is no reason to leave this one."""
+    other = {p.get("investigation") for p in run.problems or [] if p.get("kind") != "read"}
+    other -= {p.get("investigation") for p in run.problems or [] if p.get("kind") == "read"}
     turns = {str(pk) for pk in Turn.objects.filter(chat_session_id=run.session_id).values_list("pk", flat=True)}
-    return bool(turns) and any(turns & set(ids or []) for ids in FailureInvestigation.objects.filter(
-        status=FailureInvestigation.ESCALATED).values_list("turn_ids", flat=True))
+    if not turns:
+        return []
+    return [inv for inv in FailureInvestigation.objects.filter(last_seen__gte=run.created_at)
+            .select_related("debug_turn") if turns & set(inv.turn_ids or []) and inv.pk not in other]
+
+
+def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool:
+    """Is a person not needed for `run`, the second bad run in a row after `before`? So when a person has `inv`
+    already (told when it was handed to them), when no run has started since it was fixed, or while its debug turn is
+    at work, unless it was fixed between the two runs: then the fix did not hold."""
+    if inv.status in (FailureInvestigation.ESCALATED, FailureInvestigation.PENDING_DEPLOY):
+        return True
+    fixed = inv.resolved_at
+    if fixed is not None and fixed >= run.created_at:
+        return True
+    if inv.status != FailureInvestigation.OPEN or inv.debug_turn is None or inv.debug_turn.finished_at is not None:
+        return False
+    return fixed is None or before.finished_at is None or fixed < before.finished_at
+
+
+def _waits_for_its_next_slot(t: BrainTarget, now) -> bool:
+    """Is no slot of `t` owed yet, and did the latest one lose no start: nothing to read then, or refused for a reason
+    that is gone? Then the next slot reads what is due now: nobody has anything to repair. A schedule that was paused, retimed or switched on again
+    counts from then (`fire_after_of`), and `last_slot` is then no slot of its own: none has fired since."""
+    s = t.schedule
+    owed = next_slots(s.cron, s.timezone, now=schedule_turns.fire_after_of(s), count=1)
+    if not owed or now >= owed[0] + SLOT_LAG:
+        return False
+    fired = s.last_slot is not None and next_slots(s.cron, s.timezone, now=s.last_slot - timedelta(microseconds=1),
+                                                   count=1) == [s.last_slot]
+    return not fired or targets.no_start_was_lost(t)
+
+
+def _never_ran(t: BrainTarget, now) -> Raise | None:
+    """`t`, on and with no run of any state, once its first slot is `FIRST_RUN_WITHIN` past. With nothing to read there
+    is nothing to repair, so that is only shown; what its latest slot had good reason to leave waits for the next one; a refusal is
+    its operator agent's work."""
+    s = t.schedule
+    first = next_slots(s.cron, s.timezone, now=t.created_at, count=1)
+    if not first or now - first[0] < FIRST_RUN_WITHIN or BrainRun.objects.filter(target=t).exists():
+        return None
+    refused = targets.why_not(t, accountable=_accountable(t))
+    empty = not refused and not targets.has_new(t)
+    if not refused and not empty and _waits_for_its_next_slot(t, now):
+        return None
+    why = refused or ("there is nothing it may read" if empty else "nothing stops one now, and none was started")
+    return Raise(
+        subject_key=f"brain-target:{t.pk}",
+        workspace=t.workspace_id,
+        title=f"{t.capability.name} for {targets.label(t)} has never run",
+        body="It has been switched on for more than a day and has learned nothing yet. Nothing is needed from you.",
+        details=(f"Target {t.pk}, first due {first[0]:%Y-%m-%d %H:%M} UTC. Why no run starts: {why}. "
+                 + ("Check that it is aimed at the right place and that people there let learning read their "
+                    "conversations; if nobody will, take the target off." if empty else
+                    "`run_learning_target` tries one now and answers with the refusal.")),
+        url=brain_path(t.workspace_id),
+        scopes=(f"workspace:{t.workspace_id}",),
+        fingerprint=f"never-ran:{'empty' if empty else 'refused' if refused else 'not-started'}",
+        handler_agent=t.operator.pk,
+        work=NOTHING_OWED if empty else "",
+    )
 
 
 def reconcile(now) -> list[Raise]:
@@ -54,17 +127,20 @@ def reconcile(now) -> list[Raise]:
     counts = health.reads_of(r.pk for got in latest.values() for r in got)
     for t in aimed:
         rows = [health.of_run(r, counts) for r in latest[t.pk]]
+        if not rows and (never := _never_ran(t, now)) is not None:
+            out.append(never)
         if not rows or not health.could_not_read(rows[0]):
             continue
         run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
         again = len(rows) > 1 and health.could_not_read(rows[1])
-        person = _accountable(t) if again and not _with_a_person(run) else None
+        person = (_accountable(t) if again and not any(_in_hand(inv, latest[t.pk][1], run)
+                                                       for inv in _investigations(run)) else None)
         agent = t.operator
         told = health.said(row)
         details = f"Run {run.pk} {health.what(row)}." + (f" The run said: {told}." if told else "")
         if person is not None:
-            body = (f"It failed twice in a row, so it will not fix itself. Ask {agent.name} to find out why, or turn this "
-                    f"learning off on the Learning page. Nothing is lost.")
+            body = (f"It failed twice in a row and no agent is fixing it. Ask {agent.name} to find out why, or turn "
+                    f"this learning off on the Learning page. Nothing is lost.")
         else:
             body = "Nothing is needed from you. The next run tries again."
         out.append(Raise(

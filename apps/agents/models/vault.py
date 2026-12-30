@@ -449,6 +449,27 @@ class VaultKeyWrap(models.Model):
         return f"{self.vault_id}:kv{self.kv}:{self.kind}"
 
 
+class WorkspaceVaultRead(models.Model):
+    """One value a person took out of a workspace vault as ciphertext (`GET /api/vaults/{id}/zk?values=true`):
+    the read log, one row per value, as `AgentCredentialRead` is for an agent's. `name` is a plain
+    string: deleting the secret must not erase the record that it was read."""
+
+    vault = models.ForeignKey(Vault, on_delete=models.CASCADE, related_name="reads")
+    name = models.CharField(max_length=120)
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                             related_name="+")
+    #: The turn the read was made in, from its credential (`harness.turn_asker.turn_id_of`).
+    turn_id = models.CharField(max_length=36, blank=True, default="")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at"]
+        indexes = [models.Index(fields=["vault", "-created_at"])]
+
+    def __str__(self) -> str:
+        return f"{self.vault_id}:{self.name}@{self.created_at:%Y-%m-%d %H:%M}"
+
+
 class VaultAttachment(models.Model):
     """What a WORKSPACE vault serves: one agent, or every agent in a workspace and
     below it (`workspace`, a subtree), or every CURRENT member agent of a project
@@ -575,6 +596,10 @@ class AgentSecretRequest(models.Model):
     agent = models.ForeignKey(Agent, on_delete=models.CASCADE, related_name="secret_requests")
     name = models.CharField(max_length=200)
     reason = models.CharField(max_length=300, blank=True, default="")
+    #: What the value will be used for, and what else it opens beyond that, in the agent's words:
+    #: every request says both and the card shows them. Blank only on rows older than the fields.
+    used_for = models.CharField(max_length=500, blank=True, default="", db_default="")
+    also_opens = models.CharField(max_length=500, blank=True, default="", db_default="")
     #: The chat it was asked from (the turn's session), where the card renders.
     session = models.ForeignKey("canopy_sessions.Session", on_delete=models.CASCADE, null=True, blank=True,
                                 related_name="secret_requests")

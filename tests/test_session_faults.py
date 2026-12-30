@@ -26,13 +26,14 @@ from apps.harness.services import CONTINUES
 from apps.harness.testing import enrolled
 from apps.push import services as push_services
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
 
 @pytest.fixture
 def world(settings):
-    settings.CANOPY_AUTO_DEBUG, settings.CANOPY_AUTO_DEBUG_AGENT = True, "ada"
+    settings.CANOPY_AUTO_DEBUG = True
     jj = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     mate = User.objects.create_user("mate", "mate@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=jj)
@@ -41,7 +42,8 @@ def world(settings):
     for slug in ("hal", "ada"):
         login = User.objects.create_user(slug, f"{slug}@dimagi-ai.com", "pw")
         WorkspaceMembership.objects.create(user=login, workspace=ws, role=WorkspaceMembership.EDITOR)
-        Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=jj, user=login)
+        agent = Agent.objects.create(slug=slug, name=slug.title(), workspace=ws, owner=jj, user=login)
+    looks_into_failures(agent)
     laptop = enrolled(Runner.objects.create(
         name="jj-laptop", workspace=ws, kind=Runner.LOCAL, status=Runner.ONLINE, host="mac",
         last_heartbeat_at=timezone.now(), owner=jj))
@@ -297,6 +299,24 @@ def test_a_stall_is_investigated(world, monkeypatch):
     assert FailureInvestigation.objects.filter(normalized_note__startswith="session-stalled").count() == 1
 
 
+def test_an_agent_does_not_close_a_stall_while_its_message_is_unanswered(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
+    _turn(world, s, Turn.CANCELLED, claimed=False)
+    assert faults.sweep()["opened"] == 1
+    inv = FailureInvestigation.objects.get()
+    c = Client()
+    c.force_login(User.objects.get(username="ada"))
+
+    def resolve(left):
+        return c.post(f"/api/harness/failure-investigations/{inv.pk}/resolve",
+                      {"note": "The cause is fixed.", "still_broken": left}, content_type="application/json")
+    Session.objects.filter(pk=s.pk).update(status=Session.ARCHIVED)   # closing it answered nobody
+    r = resolve("")
+    assert r.status_code == 409 and str(s.pk) in r.json()["detail"]
+    Message.objects.create(session=s, turn_index=9, role="assistant", plaintext="Shipped.")
+    assert faults.unanswered(inv) is None and resolve("").status_code == 200
+
+
 def test_a_dropped_unclaimed_message_is_offered_again_once(world):
     s = _chat(world, runner=world.laptop, said=(("user", "Ship it"),))
     t = _turn(world, s, Turn.MISSED, claimed=False)
@@ -353,3 +373,61 @@ def test_someone_elses_box_tells_me_nothing(world):
     assert row["attention"]["why"] == "waiting for mate-laptop"
     assert row["feed_status"] == ""
 
+
+
+# --- a usage limit reached part way ---------------------------------------------------
+
+CAPPED_NOTE = ("Built the first two pages.\n\nYou've hit your weekly limit\n\n[runner] out of Claude usage — every Claude "
+               "credential on this box is exhausted (tried: a, b). You've hit your weekly limit This runner has paused "
+               "itself until 2026-12-21T23:00Z so other runners take its work")
+
+
+def test_a_chat_the_usage_limit_cut_part_way_carries_on_by_itself(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Built the first two pages.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Runner.objects.filter(pk=world.laptop.pk).update(paused=True, paused_at=timezone.now())
+    assert _row(world, s)["attention"]["why"] == feed.RESUMING_WHY
+    assert faults.sweep() == {"retried": 1, "opened": 0}
+    again = Turn.objects.exclude(pk=t.pk).get()
+    assert again.status == Turn.QUEUED and again.origin_ref[CONTINUES] == str(t.pk)    # it waits for the runner
+    assert "usage limit" in again.prompt and "find out what was already done" in again.prompt
+    assert "by a fault" not in again.prompt
+    assert faults.sweep()["retried"] == 0
+
+
+def test_being_out_of_credit_is_not_carried_on(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    _turn(world, s, Turn.FAILED, result_note="Working.\n\n[runner] out of credit — every Claude credential on this box is "
+                                             "out of credit. This will NOT clear on its own")
+    assert faults.sweep()["retried"] == 0 and _is_theirs(world, s)
+
+
+@pytest.mark.parametrize("case", ["left_canopy", "private", "carried_on_before"])
+def test_a_capped_chat_that_must_not_go_on_by_itself(world, case, monkeypatch):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    assert faults.may_carry_on_here(s, t)
+    if case == "left_canopy":
+        t.initiator_user.is_active = False
+    elif case == "private":
+        monkeypatch.setattr(faults.sensitivity, "is_sensitive", lambda session: True)
+    else:
+        t.origin_ref = {**(t.origin_ref or {}), faults.RETRIED: "resumed"}
+    assert not faults.may_carry_on_here(s, t)
+
+
+def test_a_run_started_in_a_lower_role_goes_on_in_it(world):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    t = _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Turn.objects.filter(pk=t.pk).update(origin_ref={**(t.origin_ref or {}), "acts_as": "viewer"})
+    assert faults.sweep()["retried"] == 1
+    assert Turn.objects.exclude(pk=t.pk).get().origin_ref["acts_as"] == "viewer"
+
+
+@pytest.mark.parametrize("known", [True, False])
+def test_a_line_typed_in_the_terminal_since_the_limit_leaves_it_to_the_person(world, known):
+    s = _chat(world, runner=world.laptop, said=(("user", "Ship it"), ("assistant", "Working.")))
+    _turn(world, s, Turn.FAILED, result_note=CAPPED_NOTE)
+    Message.objects.create(session=s, role=Message.USER, plaintext="never mind", typed=True, turn_index=50,
+                           content={"record": {"at": timezone.now().isoformat()} if known else {}})
+    assert faults.sweep()["retried"] == (0 if known else 1)

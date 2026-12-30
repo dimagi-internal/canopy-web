@@ -3,6 +3,7 @@ import { useEffect, useState } from 'react'
 import { Button } from 'canopy-ui/ui'
 import { askMySessionReview, getMySessionReview, withdrawMySessionReview } from '@/api/people'
 import type { SessionReviewOffer } from '@/api/people'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 import { scopedPath } from '@/lib/scopedLinks'
 
 /** The coach this session could be asked to review by, or null. Asked only of a session the
@@ -78,12 +79,28 @@ export function SessionReviewPanel({
     )
   }
 
+  const others = offer.others ?? []
+  const choose = others.length > 0 && (
+    <AgentPicker
+      agents={[{ slug: offer.agent, name }, ...others.map((o) => ({ slug: o.agent, name: o.name }))]}
+      value={offer.agent} label="Coach" empty="" disabled={busy}
+      onChange={(slug) => { if (slug) void act((id) => getMySessionReview(id, slug)) }}
+    />
+  )
+
   if (!offer.available) {
-    return <p className="text-[12px] text-foreground-secondary" data-testid="session-review-reason">{offer.reason}</p>
+    return (
+      <div className="space-y-2 text-[12px] text-foreground-secondary">
+        {choose}
+        <p data-testid="session-review-reason">{offer.reason}</p>
+        {error && <p className="text-destructive">{error}</p>}
+      </div>
+    )
   }
 
   return (
     <div className="space-y-2 text-[12px] text-foreground-secondary" data-testid="session-review-ask">
+      {choose}
       <p>
         This opens a chat with {name}, which reads this one session, read-only, and replies to you there. You
         can withdraw it, and its access ends by itself after 7 days. Withdrawing can&apos;t undo what it has
@@ -96,7 +113,7 @@ export function SessionReviewPanel({
       {offer.note && <p data-testid="session-review-note">{offer.note}</p>}
       <Button
         disabled={busy}
-        onClick={() => void act(askMySessionReview)}
+        onClick={() => void act((id) => askMySessionReview(id, offer.agent))}
         data-testid="session-review-press"
         size="sm"
       >

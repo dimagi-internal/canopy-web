@@ -14,6 +14,8 @@ from __future__ import annotations
 import ast
 import pathlib
 
+import pytest
+
 ROOT = pathlib.Path(__file__).resolve().parent.parent
 MESSAGE_IMPORTS = ("canopy_sessions.models import", "from .models import")
 
@@ -56,6 +58,7 @@ def _touches_sealed(tree: ast.AST) -> list[int]:
     return lines
 
 
+@pytest.mark.guard
 def test_only_the_gate_reads_a_sensitive_conversations_words():
     offenders = []
     for path in sorted((ROOT / "apps").rglob("*.py")):

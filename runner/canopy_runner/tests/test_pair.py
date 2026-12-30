@@ -66,6 +66,8 @@ def env(tmp_path, monkeypatch):
     pair as whoever runs them, and on the `acedimagi` account that collides with
     the fake server's existing `acedimagi-mbp-cdp`."""
     monkeypatch.setattr(pair, "macos_user", lambda: "newbie")
+    for name in pair.AGENT_SESSION_VARS:  # an agent may be running this suite
+        monkeypatch.delenv(name, raising=False)
     home = tmp_path / "Users" / "newbie"
     (home / ".claude" / "canopy").mkdir(parents=True)
     tok = home / ".claude" / "canopy" / "workbench-token"
@@ -373,3 +375,19 @@ def test_name_clash_with_someone_elses_runner_says_new_name_or_retire(env):
     assert "--runner-id never transfers ownership" in str(exc.value)
     assert "--runner-id theirs" not in str(exc.value)  # no adopt hint that can't work
     assert not fake.posts()
+
+
+@pytest.mark.parametrize("name", ["CANOPY_TURN_ID", "CANOPY_AGENT"])
+def test_an_agents_session_does_not_pair_with_a_persons_token(env, monkeypatch, name):
+    """The PAT file is a person's login: pairing with it from an agent's turn acts as them."""
+    monkeypatch.setenv(name, "hal")
+    client = FakeClient()
+    with pytest.raises(pair.PairError, match="agent's session"):
+        _run(env, client, workspace="dimagi")
+    assert client.calls == []
+
+
+def test_a_persons_own_claude_session_still_pairs(env, monkeypatch):
+    monkeypatch.setenv("CLAUDECODE", "1")
+    monkeypatch.setenv("CANOPY_AGENT", "")
+    assert _run(env, FakeClient(), workspace="dimagi") == 0

@@ -42,6 +42,9 @@ docstring states the shape.
   that way reports with `audit.note_change`.
 - **Not settings:** the audit's own rows, the logs and the rolling session
   (`audit._NOT_SETTINGS`).
+- **Some rows by key alone:** an app whose rows may hold what no log should keep registers which of them may be
+  recorded in full (`audit.register_recordable`; approvals, for a request only its person's browser is shown). A handler
+  keeps a body value out with `audit.withhold(request, key)`.
 - **Secrets:** a secret-named field, any `*_enc`, hash, digest or salt field, and binary fields
   are `[redacted]` (`audit._SECRET_KEY`, `audit._SECRET_FIELD`).
 
@@ -65,7 +68,8 @@ The rows are append-only. No route edits or deletes them.
 ## Related logs
 
 - `MCPAuditLog` (`apps/mcp/models.py`): one row per MCP tool call, including failed and
-  rate-limited ones. A call log, not a change log.
+  rate-limited ones, with the turn and the request it was made in
+  ([logging.md](logging.md) § Reading them). A call log, not a change log.
 - `Event` (`GET /api/events/`): operational events and faults.
 
 ## Agent roles

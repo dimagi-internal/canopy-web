@@ -2,7 +2,8 @@
 
 A trigger is an `AgentSchedule` row (the model keeps its historical name; see its
 docstring): `cron` fires on a cadence (`schedule_turns`), `inbound_mail` fires when
-aligned mail from its bound sender reaches the agent (`channels/email.arrive`).
+aligned mail from its bound sender reaches the agent (`channels/email.arrive`),
+`mailbox` when anybody's mail reaches one of the agent's own addresses (`mailbox_trigger`).
 
 **Authority is the creator's, never more.** A trigger has no standing of its own:
 its turn is a SYSTEM turn accountable to the person who set it up, so the access
@@ -27,8 +28,10 @@ from .models import AgentSchedule
 
 logger = logging.getLogger(__name__)
 
-CRON, INBOUND_MAIL = AgentSchedule.CRON, AgentSchedule.INBOUND_MAIL
-KINDS = (CRON, INBOUND_MAIL)
+CRON, INBOUND_MAIL, MAILBOX = AgentSchedule.CRON, AgentSchedule.INBOUND_MAIL, AgentSchedule.MAILBOX
+KINDS = (CRON, INBOUND_MAIL, MAILBOX)
+#: Started by mail, so by somebody outside: an agent admin's to set up.
+MAIL_KINDS = (INBOUND_MAIL, MAILBOX)
 #: A trigger's own turn mode. "" = the agent's routing decides.
 TURN_MODES = ("", "manual", "auto")
 #: `Turn.initiator_via` of a mail trigger's turn; a cron trigger's stays `schedule:<id>`.
@@ -62,15 +65,15 @@ def may_set_up(user, agent, *, kind: str, turn_mode: str = "", job: bool = False
     trigger's creator later, so what may be set up is exactly what may fire.
 
     * cron: `agent.work` (an editor; its turns are bounded by them anyway);
-    * inbound_mail: an agent admin — it admits an outside sender to make the agent
-      work, the tier of `SenderTrust` and the agent's interface;
+    * inbound_mail, mailbox: an agent admin — it admits an outside sender to make the
+      agent work, the tier of `SenderTrust` and the agent's interface;
     * turn_mode auto: an agent admin, as for a dispatch that asks for auto;
     * a plain job (`job`): an agent admin — it runs a command from a repo with the
       agent's connections and no model to read it first, so it is not an editor's.
 
     The agent's own login holds its workspace role like anyone; `refusal` alone
     lets it stand for itself on a cron trigger it already set up."""
-    if kind == INBOUND_MAIL or turn_mode == "auto" or job:
+    if kind in MAIL_KINDS or turn_mode == "auto" or job:
         return None if agent.is_admin(user) else "agent admin"
     if not perms.can(user, agent.workspace_id, perms.AGENT_WORK):
         return perms.MINIMUM_ROLE[perms.AGENT_WORK]
@@ -101,7 +104,7 @@ def refusal(trigger: AgentSchedule) -> str | None:
     if needed == "agent admin":
         # What it lacks, never that it was lost: whoever set it up may never have had it (an
         # admin can turn auto on for somebody else's trigger, or could once).
-        what = ("started by mail" if trigger.kind == INBOUND_MAIL else "that runs a job" if trigger.job
+        what = ("started by mail" if trigger.kind in MAIL_KINDS else "that runs a job" if trigger.job
                 else "in auto mode")
         return f"{person.email}, who set it up, is not an admin of {agent.slug}, and a trigger {what} needs one"
     if needed is not None:

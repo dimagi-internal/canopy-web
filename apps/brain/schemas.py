@@ -196,6 +196,20 @@ class BrainFixRef(StrictModel):
                      "when one was named, after `#`).")
 
 
+class BrainOutputTask(StrictModel):
+    key: str
+    url: str = Field(description="The task's page (`/w/<ws>/tasks/<key>`).")
+    status: str
+    category: str = Field(
+        description="backlog | unstarted | started | completed | canceled | triage: where that status stands.")
+
+
+class BrainFixProof(StrictModel):
+    how: Literal["prevents", "catches", "corrects", "stopped"] = Field(description="How the fix stops the problem "
+                                                                       "(`apps/brain/proof.py`).")
+    checked: str = Field(description="What was repeated to see it stopped, and what happened.")
+
+
 class BrainOutcomeWindow(StrictModel):
     bad: int = Field(description="Failed or lost runs, or MCP calls that came back an error; for an area metric, its "
                      "sum over the window's whole weeks.")
@@ -276,6 +290,9 @@ class BrainOutputOut(StrictModel):
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
                        "as a whole.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
+    sent_to_fix: bool = Field(False, description="You are the agent sent to fix it, in this turn: you may set it `done` "
+                              "with its proof, and nothing else. `body.evidence` then holds only quotes from sessions "
+                              "you may read, and `body.evidence_withheld` counts the rest.")
     fixer: BrainOutputAgent | None = Field(None, description="The agent asked unless you choose another: its "
                                            "learner's operator.")
     may_request_fix: bool = Field(False, description="Whether you may ask an agent to fix or check it (`/fix`): the "
@@ -283,9 +300,13 @@ class BrainOutputOut(StrictModel):
     fix_session: str | None = Field(None, description="The address of the newest conversation asking an agent about it "
                                      "(`/fix`) that you read, if any.")
     fix_agent: BrainOutputAgent | None = Field(None, description="The agent that conversation is with.")
+    task: BrainOutputTask | None = Field(None, description="The task of its project it became (`/task`), while it is "
+                                         "still that project's.")
+    may_add_task: bool = Field(False, description="Whether you may put it on its project's task list (`/task`).")
     fix_refs: list[BrainFixRef] = Field(default_factory=list, description="What fixed it, as given when it was marked "
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
+    fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")
@@ -354,6 +375,9 @@ class BrainReadSource(StrictModel):
     next_index: int | None = None
     read_before: int | None = Field(None, description="Set when this session was learned from before and has grown "
                                     "since: only the rows after this one are served (what is new).")
+    repeats: int = Field(0, description="Rows left out of this page because the session stores them twice and the "
+                         "first copy comes earlier. With no `messages`, all that was new here was such copies: "
+                         "nothing is missing and there is nothing to report.")
     directives: list[str] = Field(description="Words the people in this source asked every reader to be shown.")
     projects: list[str] = Field(default_factory=list, description="In a joint run, which of its projects this session "
                                 "is tied to, by handle.")
@@ -420,6 +444,10 @@ class BrainJudgmentIn(StrictModel):
         "the next summary. hold: wait to see it again. owner: only a person can decide, asked as `question`.")
     question: str = Field("", max_length=400, description="With `owner`: the one decision, as a question a yes or no "
                           "answers, with what you recommend, in everyday words: it is shown on their Home.")
+    stricter: str = Field("", max_length=300, description="High stakes only, when the whole fix just makes something "
+                          "stricter: what it then refuses, hides, narrows or records. It lets an agent ship it with nobody "
+                          "asked. Leave it empty when any part gives somebody access, spends money, changes consent, "
+                          "sends to people, deletes data, or takes away what people use today.")
     prediction: BrainPredictionIn
     link: str = Field("", max_length=500, description="The PR or task acting on it, if there is one: its full "
                       "https:// address. Sent by the run that just emitted the finding, a new link is added and its words stay.")
@@ -430,6 +458,8 @@ class BrainJudgmentIn(StrictModel):
             raise ValueError("high stakes are never routed to act: a person decides (owner) or it waits")
         if self.route == "owner" and not self.question.strip():
             raise ValueError("route owner needs its question: the one decision, answerable yes or no")
+        if self.stricter.strip() and (self.stakes != "high" or self.route == "owner"):
+            raise ValueError("stricter is for a high-stakes finding that leaves nothing to a person's choice")
         if self.link and not self.link.startswith("https://"):
             raise ValueError("link is a full https:// address, not a path: write the site in front of it")
         return self
@@ -441,11 +471,37 @@ class BrainMarkIn(StrictModel):
     output: int = Field(description="The finding whose prediction it is (`predictions_due`).")
     held: bool = Field(description="Did what it claimed come true?")
     why: str = Field(min_length=5, max_length=600, description="What showed it, in a sentence.")
+    sources: list[int] = Field(default_factory=list, max_length=20, description="Not held: the sources of this run where you "
+                               "saw it. When all of them began before the fix was in, canopy counts nothing against the "
+                               "fix and asks again later; needed with `before_fix`.")
+    because: Literal["weak_fix", "less_often", "wrong_cause", "no_fix", "not_a_problem", "bad_claim", "other_problem", "before_fix",
+                     "seen_working", "code_only", "not_met"] = Field(description=(
+        "Not held, one of: `weak_fix` (right problem and cause, but the fix does not stop it or covers part), `less_often` (it still "
+        "happens, but plainly less than before the fix), `wrong_cause` "
+        "(the fix worked on the wrong thing), `no_fix` (nothing was live to stop it), `not_a_problem` (it was meant to work "
+        "that way), `bad_claim` (the claim tests something else than the fix), `other_problem` (what you saw is a different "
+        "one), `before_fix` (what you saw is from before the fix was live). Held, one of: `seen_working` (the situation came "
+        "up and went right), `code_only` (you read it in the code), `not_met` (it did not come up)."))
+
+
+class BrainLinkIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    output: int = Field(description="The finding, by the id `brain_emit` answered (also in `open_findings`).")
+    link: str = Field(max_length=500, pattern=r"^https://\S+$", description="The PR or task on it: its full https:// "
+                      "address.")
+
+
+class BrainLinkOut(StrictModel):
+    id: int
+    link: str
 
 
 class BrainMarkOut(StrictModel):
     id: int
     held: bool
+    counted: bool = Field(description="False when all you named is from before the fix was in: nothing is counted against "
+                          "the fix, and the claim is due again later.")
 
 
 class BrainRestatedJudgmentIn(BrainJudgmentIn):
@@ -507,7 +563,7 @@ class BrainEmitOut(StrictModel):
     folded: bool = Field(False, description="It was a repeat, folded into an existing output (`id`).")
     status: str = Field("", description="Where the output stands: `dismissed` when this repeat folded into a finding "
                         "the people dismissed lately (it stays dismissed: do not raise it again unless something "
-                        "changed).")
+                        "changed), `done` when it folded into a finished one because all it quotes is from before that.")
     recurs_of: int | None = Field(None, description="A new output that repeats a finding already `done`: that one's "
                                   "id (it came back after it was acted on).")
 
@@ -533,6 +589,7 @@ class ProjectSessionOut(StrictModel):
     how: str = Field(description="dispatched | signals | judged | declared.")
     confidence: float | None = None
     started_at: dt.datetime
+    yours: bool = Field(False, description="You are in it, so you may say whether it belongs to the project.")
 
 
 # ---- the relations graph ----------------------------------------------------------------------------------
@@ -783,6 +840,13 @@ class BrainOutputStatusIn(StrictModel):
                             description="With `done`: what fixed it, each a pull request or commit URL, another https "
                             "link, a canopy task key, or a regression test as `test:<owner>/<repo>:<path>[::<test "
                             "id>]`. An agent marking a finding done gives at least one.")
+    how: Literal["prevents", "catches", "corrects", "stopped"] | None = Field(None, description=(
+        "With `done`, needed from an agent: how the fix stops the problem. `prevents`: code, a setting or access makes it "
+        "impossible. `catches`: a check or alert sees it and somebody acts on that. `corrects`: an instruction said "
+        "something false and now doesn't. `stopped`: nothing was built, it was already fixed or overtaken. A rule that only "
+        "asks agents to do better is none of these: leave the finding `accepted`."))
+    checked: str | None = Field(None, max_length=1000, description="With `done`, needed from an agent: what you repeated of "
+                                "what went wrong, on what is live, and what happened. Not that it merged or tests pass.")
     outcome_signal: str | None = Field(None, description="With `done`: the number the fix should move, put on the finding's "
                                 "body: `agent_failed_runs:<agent slug>` or `mcp_tool_errors:<tool, or prefix*>`.")
     worth_knowing: str | None = Field(None, max_length=300, description="With `done`: one line for the people who read the "
@@ -1113,12 +1177,19 @@ class BrainRunState(StrictModel):
     problems: list[BrainRunProblem] = Field(default_factory=list, description="What its own turn reported stopped it.")
     context: BrainRunContext | None = Field(None, description="What the run was told when it started, without the ids "
                                             "of the sessions due (their count stays).")
+    canopy_version: str = Field("", description="The canopy plugin its turn loaded, which holds the instructions it "
+                                "followed. Empty when the machine did not record it.")
 
 
 class BrainRunPageOut(StrictModel):
     runs: list[BrainRunState]
     next_before: int
     done: bool
+
+
+class BrainOutputTaskOut(StrictModel):
+    task: BrainOutputTask
+    output: BrainOutputOut
 
 
 class BrainTargetIn(StrictModel):
@@ -1251,6 +1322,67 @@ class BrainReviewOut(StrictModel):
     findings: list[BrainOutputOut]
 
 
+class BrainLatelyRun(StrictModel):
+    run: int
+    learner: str
+    scope: str = Field(description="The workspace it was started for.")
+    health: str = Field(description="How it went at reading: `health.verdict`.")
+    read: int = Field(description="Sessions it read.")
+    findings: int
+    minutes: int
+    minutes_after_reading: int = Field(description="Of those, the ones after its last session was served.")
+
+
+class BrainLatelyReading(StrictModel):
+    runs: int = Field(description="Learning runs that started in the window.")
+    running: int
+    unwell: int = Field(description="Runs that failed, could not read all they were served, or reported a problem.")
+    read: int = Field(description="Sessions read, once for each run that read them.")
+    findings: int = Field(description="Outputs those runs raised.")
+    minutes: int = Field(description="How long the runs took, added up.")
+    minutes_after_reading: int = Field(description="Of those, the ones after each run's last session was served.")
+    tokens: int = Field(description="Input and output tokens the machines reported for those runs.")
+    runs_without_tokens: int = Field(description="Finished runs no machine reported tokens for: unknown, never zero.")
+    slowest: list[BrainLatelyRun]
+
+
+class BrainLatelyFinding(StrictModel):
+    id: int
+    title: str
+    status: str
+    why: str = Field("", description="For a fix that did not hold, what the check saw; for an unfinished one, why it was left.")
+
+
+class BrainLatelyFixing(StrictModel):
+    done: int = Field(description="System findings that became done in the window and still are.")
+    done_with_test: int = Field(description="Of those, the ones that name a regression test.")
+    done_without_link: int = Field(description="Of those, the ones that name nothing that fixed them.")
+    done_raised_since: int = Field(description="Of those, the ones also raised in the window.")
+    done_high_stakes: int = Field(description="Of those, the high-stakes ones, which only a person's decision may fix.")
+    unfinished: int = Field(description="Taken up in the window and not done.")
+    unfinished_named: list[BrainLatelyFinding] = Field(description="The newest of them.")
+    reopened: int = Field(description="Fixes from any time that a check in the window found did not hold.")
+    reopened_named: list[BrainLatelyFinding] = Field(description="The newest of them.")
+
+
+class BrainLatelyOut(StrictModel):
+    """How learning went over the last hours (`apps/brain/lately.py`)."""
+
+    since: dt.datetime
+    hours: int
+    reading: BrainLatelyReading
+    fixing: BrainLatelyFixing
+
+
+class BrainFixReason(StrictModel):
+    """How many judged fixes held, or did not, for one reason."""
+
+    held: bool
+    because: str = Field(description="`brain_mark_prediction`'s reason; `not_said` for a check that gave none; `unchecked`: "
+                         "no check says so, the problem was only not seen again, or was seen again or reopened.")
+    fixes: int
+
+
 class BrainAutonomyOut(StrictModel):
     """What learning may fix with nobody asked, and the record that earned it (`apps/brain/autonomy.py`)."""
 
@@ -1267,6 +1399,8 @@ class BrainAutonomyOut(StrictModel):
     early_days: int = Field(description="A first look at the newest fixes is taken after this many days. It earns nothing.")
     early_judged: int = Field(description="Recent fixes that have had `early_days` to fail.")
     early_held: int = Field(description="Of those, the ones whose problem has not come back.")
+    reasons: list[BrainFixReason] = Field(description="The `judged` fixes by whether they held and what the last check of "
+                                          "each said.")
     levels: list[BrainAutonomyLevel] = Field(description="Every level, least first.")
     may_fix: list[BrainOutputOut] = Field(description="The open findings the level offers, best first, at most 200. "
                                           "No number of them a day: all of them are to be worked.")
@@ -1281,27 +1415,82 @@ class BrainPaceIn(StrictModel):
 
 
 class BrainAuditOut(StrictModel):
-    """What a labeller is shown of a randomly drawn finding or session — never the learner's stated confidence, and for
-    a session never what the learner found in it (`apps/brain/audits.py`)."""
+    """What a labeller is shown of a randomly drawn finding or session (`apps/brain/audits.py`): never the week, how sure
+    the learner was, nor, for a session, what the learner found in it."""
 
     id: int
     kind: Literal["finding", "session"]
-    week: dt.date
-    learner: str
-    title: str = Field(description="The finding's title, or the session's.")
+    title: str = Field(description="The finding's title; empty for a session.")
     what_happened: str = Field(default="", description="A finding's account of what went wrong.")
-    evidence: list[dict] = Field(default_factory=list, description="A finding's quoted evidence.")
-    url: str = Field(default="", description="Where to read the session, for a session audit.")
+    evidence: list[str] = Field(default_factory=list, description="A finding's quotes.")
+    suggested_fix: str = Field(default="", description="What the finding says would fix it.")
+    belongs_to: dict = Field(default_factory=dict, description="Where the finding says the fix belongs.")
+    session_ids: list[str] = Field(description="The session to judge, or the ones a finding came from, as far as you may "
+                                   "read them.")
 
 
 class BrainAuditsOut(StrictModel):
     pending: list[BrainAuditOut]
     types: list[str] = Field(description="The problem types a session audit may name.")
+    causes: list[str] = Field(description="What a real finding's cause may be said to be.")
+    fixes: list[str] = Field(description="What a real finding's fix may be said to be.")
 
 
 class BrainAuditLabelIn(StrictModel):
-    verdict: Literal["right", "wrong", "unsure", "issues", "none"]
-    issue_types: list[str] = Field(default_factory=list)
+    model_config = ConfigDict(extra="forbid")
+
+    verdict: Literal["right", "wrong", "unsure", "issues", "none"] = Field(
+        description="A finding: is the problem real. A session: did anything go wrong.")
+    cause: str = Field(default="", description="A real finding: is the cause it gives right (`causes`).")
+    fix: str = Field(default="", description="A real finding: would its fix stop the problem (`fixes`).")
+    issues: int = Field(default=0, ge=0, description="A session with issues: how many separate problems.")
+    issue_types: list[str] = Field(default_factory=list, description="A session with issues: each kind there was.")
+
+
+class BrainAuditFound(StrictModel):
+    id: int
+    title: str
+    what_happened: str
+
+
+class BrainAuditLabelOut(StrictModel):
+    id: int
+    match: bool = Field(description="Whether it is still to be said how many of the problems you named are in `found`.")
+    found: list[BrainAuditFound] = Field(description="What the learner had found in the session, when `match`.")
+
+
+class BrainAuditMatchIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    caught: int = Field(ge=0, description="How many of the problems you named the learner had found too.")
+
+
+class BrainProgressShare(StrictModel):
+    count: int
+    of: int
+
+
+class BrainProgressWeek(BrainProgressShare):
+    week: dt.date
+
+
+class BrainProgressPart(StrictModel):
+    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "runs"]
+    more_is_better: bool
+    now: BrainProgressShare
+    before: BrainProgressShare
+    verdict: Literal["improved", "no_change", "worse", "too_few"]
+    earlier: list[BrainProgressWeek] = Field(description="`now` of the rounds before, oldest first.")
+    less_often: int = Field(0, description="Of `held`'s fixes now that did not hold, those whose problem happens less than "
+                            "before the fix.")
+
+
+class BrainProgressOut(StrictModel):
+    """Is Brain getting better, part by part (`apps/brain/progress.py`)."""
+
+    week: dt.date | None = Field(description="The Monday of the week the latest round of audits asked about.")
+    waiting: int = Field(description="Audits drawn and not judged yet.")
+    parts: list[BrainProgressPart]
 
 
 # ---- Brain by level (`apps/brain/levels.py`) ------------------------------------------------------------------------

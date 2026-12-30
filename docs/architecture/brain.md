@@ -110,7 +110,8 @@ the project's lead's and admins' (`api_manage.may_manage_target`), and an agent'
 member agent of the project. A learning run's own turn (its conversation stamped `brain_run`, canopy's `brain-run`
 initiator, or a credential or `X-Canopy-Turn-Id` naming one) is refused every management route, person or agent, so a run
 never widens itself. An OAuth client, a delegated, act-as (`act_as.EXCLUDED_PATTERNS`) or caller token, an app member, a
-contact and a non-member are refused. These routes are MCP tools, since agents reach canopy through MCP; a person's
+contact and a non-member are refused. One narrow exception: an agent sent to fix ONE finding opens it and marks it done
+(`fixer.py` → [brain-findings.md](brain-findings.md) § A finding's lifecycle). These routes are MCP tools, since agents reach canopy through MCP; a person's
 token over MCP is still refused. Every management write names who acted: a setting's `SettingChange.acting` (agent,
 turn, the person it answers to; `audit.note_acting`), shown on the page as "by <agent> for <person>", and an event for
 Run now, a flag or a finding's status (`actor.event`, `findings.set_status`) (`tests/test_brain_agent_admin.py`).
@@ -174,7 +175,9 @@ tied to it too; `system` by canopy admins and the owners and admins of the outpu
 (`perms.BRAIN_MANAGE`; inherited roles count, so an ancestor's owner or admin sees a descendant's findings and a
 sub-workspace's or a sibling's never sees them; this leg opens to the person as themselves and to an admin agent in its
 own turn (`actor.of`: where its login and its turn's person both manage, `Actor.managed`), never an agent's stored token
-or a person's token over MCP; a run started for a workspace writes its findings as that workspace's, `emit`). Pinned to a
+or a person's token over MCP; an agent that could see nothing at all (a run's own turn, a stored
+token, nobody answerable behind its turn, or it or that person no owner or admin) is refused with the reason,
+`actor.reading_refusal`, never told there are none; a run started for a workspace writes its findings as that workspace's, `emit`). Pinned to a
 workspace, the route answers only that workspace's outputs and the ones below it. Only `active`
 outputs are seen: a withdrawn or stale one is seen by no one. Outputs are derived, so they stay readable after
 a workspace turns "Learning reads" off; nothing new is made from its sessions then. `ReportingLine` (`apps/brain/reporting.py`, set by a workspace
@@ -233,7 +236,7 @@ follows the operator's turn mode and rails. What makes it a learning run:
   (`harness.session_sync._brain_run_conversation`; `brain_purge_run_copies`). It is archived at its end.
 
 - **`brain_read`** (the `reading` module docstring is the contract) serves the run's next eligible sources once each,
-  best first by triage, only those active within its target's window (an older session is never read and no run walks
+  best first by triage, only those active within its target's window, counted from the run's start (an older session is never read and no run walks
   back through a backlog), leaving out what a clean run of the same feature already read for the same subject (a workspace
   and an agent of it count as one: the learner looks for the same things in both, `reading.ONE_READING`) unless it
   grew since. Each comes through the core read (`transcript_read.read`) in the feature's scope (`reading.view_of`; a
@@ -260,6 +263,8 @@ follows the operator's turn mode and rails. What makes it a learning run:
   fails refuses the whole emit, naming the item and why, so the run fixes it in the same run.
   A missing `index` is found and written in; the sources evidence names are cited. Emits spend a budget of their own per run turn
   (`mcp.rate_limit`, `BRAIN_RUN_WRITE_LIMIT`), not the accountable admin's.
+- **`brain_link_fix`** puts the pull request or task on a finding the run itself saw last, by id alone
+  (`findings.add_link`), also once it was marked `done`: a long run's conversation is compacted, and its login reads no output (`outputs.visible_to`).
 - The run's conversation holds the words it read. It has no creator and no participant and is not runner-discovered, so
   no session leg reads it and nor do its turns' content routes (`turn_access` asks the session's ACL): nobody reads it
   in canopy-web, the operator's admins included. When a source it read is removed the cascade deletes its content.

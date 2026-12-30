@@ -30,11 +30,13 @@ conversation, an investigation takes it, or `FORGET` passes. Not raised at all: 
 someone made, a message refused by a rule (apps/admission tells them), a failed web chat
 that already pushed "failed" on its finish (`push.services._send_finish`, when it asked
 to hear about every completion), a fault canopy is about to retry by itself
-(`faults.retry_plan`), or an agent's own work.
+(`faults.retry_plan`), or an agent's own work, which includes what canopy itself posts into a
+conversation (a session it started reported back).
 
-A SCHEDULED RUN is nobody's message, but whoever set the schedule up is waiting on it.
-When the agent's Google login was refused (`login_refusal`: only a person can reconnect it,
-and the run is not made up), `informs_for` tells them too, once per schedule per outage.
+A SCHEDULED RUN is nobody's message, but whoever set the schedule up is waiting on it, and the
+run is not made up. When it was aborted because it could not be done (a login refused, or the
+agent said so: `schedule_turns.IF_IT_CANNOT_BE_DONE`), `informs_for` tells them too, once per
+schedule per outage. An agent's own schedule is its owner's to hear about.
 
 Seen by the sender only: they may open the session or dismiss it.
 """
@@ -44,12 +46,13 @@ import datetime as dt
 import logging
 from collections import defaultdict
 
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
+from apps.attention import plain
 from apps.attention.alerts import DISMISS, Action, Inform, Raise
 from apps.canopy_sessions import faults, feed, staleness
-from apps.harness import claim_reach, login_refusal, sensitivity, turn_asker
+from apps.harness import claim_reach, login_refusal, mail_reading, sensitivity, turn_asker
 from apps.harness.models import FailureInvestigation, FleetHold, Runner, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.routing_orders import blocking_turn
@@ -84,7 +87,10 @@ REASON_MAX = 400
 # --- what is stuck -----------------------------------------------------------
 
 def _from_people(origins):
-    return (Turn.objects.filter(origin__in=origins, initiator_user__isnull=False,
+    """Messages a person sent themselves (`staleness.person_turn_q`). Canopy's own news in a conversation
+    (a session it started reported back, went idle, was approved) names the accountable person as its
+    initiator, but they sent nothing and wait on nothing."""
+    return (Turn.objects.filter(staleness.person_turn_q(), origin__in=origins, initiator_user__isnull=False,
                                 initiator_user__is_active=True, rides_turn__isnull=True, job="")
             .select_related("agent", "chat_session__agent", "initiator_user"))
 
@@ -107,7 +113,10 @@ def _waiting_since(turn: Turn) -> dt.datetime:
     times = [turn.created_at,
              turn.events.filter(kind="status").aggregate(m=Max("ts"))["m"]]
     if turn.chat_session_id:
-        times.append(Turn.objects.filter(chat_session_id=turn.chat_session_id, claimed_at__isnull=False)
+        # A scheduled or dispatched run names the conversation it opened as `canopy_session`, and
+        # holds it just the same (`blocking_turn`).
+        times.append(Turn.objects.filter(Q(chat_session_id=turn.chat_session_id)
+                                         | Q(canopy_session_id=turn.chat_session_id), claimed_at__isnull=False)
                      .exclude(pk=turn.pk).aggregate(m=Max("finished_at"))["m"])
     return max(t for t in times if t is not None)
 
@@ -345,6 +354,8 @@ def _why_waiting(turn: Turn, reach) -> str:
     if reach.kind == claim_reach.SIGNED_OUT:
         return (f"The computer that runs {name} ({names}) is on, but {reach.cli or 'Claude'} is signed out "
                 f"there, so it cannot start.")
+    if reach.reason and mail_reading.mailbox_of(turn):
+        return f"No computer that is on can read {name}'s mailbox: its Google sign-in there has to be renewed."
     return f"{name} has no computer set up that can run it."
 
 
@@ -540,9 +551,7 @@ def informs_for(inv, now=None) -> tuple[Inform, ...]:
     (with the investigation's page): what `turn_failure` informs instead of a second alert."""
     now = now or timezone.now()
     ids = [str(t) for t in inv.turn_ids or []]
-    turns = (Turn.objects.filter(pk__in=ids, origin__in=_WAITING_ORIGINS, initiator_user__isnull=False,
-                                 initiator_user__is_active=True, rides_turn__isnull=True, job="",
-                                 created_at__gte=now - FORGET)
+    turns = (_from_people(_WAITING_ORIGINS).filter(pk__in=ids, created_at__gte=now - FORGET)
              .select_related("agent", "chat_session__agent", "initiator_user", "claimed_by"))
     out = []
     for turn in turns:
@@ -560,33 +569,39 @@ def informs_for(inv, now=None) -> tuple[Inform, ...]:
 
 
 def _missed_runs(inv, ids: list[str], now) -> list[Inform]:
-    """Who set up each scheduled run `inv`'s refused Google login stopped. Keyed by the
-    outage (when it was last resolved), so a login revoked again is told again."""
+    """Who set up each scheduled run that `inv`'s fault stopped before it was done. Keyed by the
+    outage (when it was last resolved), so the same fault coming back is told again."""
     out = {}
     turns = (Turn.objects.filter(pk__in=ids, origin=Turn.ORIGIN_CANOPY_SCHEDULER, status=Turn.FAILED, job="",
                                  created_at__gte=now - FORGET)
-             .select_related("agent", "initiator_user", "claimed_by").order_by("created_at"))
+             .select_related("agent__owner", "initiator_user", "claimed_by").order_by("created_at"))
     for turn in turns:
         ref = turn.origin_ref or {}
-        person = turn_asker.accountable_person(turn)
+        person = turn_asker.accountable_person(turn) or (turn.agent.owner if turn.agent is not None else None)
         if (not ref.get("schedule_id") or person is None or turn.agent is None
-                or not login_refusal.google_login_refused(turn.result_note)
+                or not login_refusal.aborted(turn.result_note)
                 or not wsvc.is_member(person, turn.tenant_slug)):
             continue
         key = f"schedule:{ref['schedule_id']}:{inv.resolved_at.isoformat() if inv.resolved_at else 'first'}"
         name, run = turn.agent.name, str(ref.get("schedule_name") or "its scheduled run")[:120]
         by, inv_id = _holder(turn, {})
+        google = login_refusal.google_login_refused(turn.result_note)
+        said = login_refusal.gave_up(turn.result_note)
+        why = (f": Google refused {name}'s login" if google else
+               f": {_clip(said).rstrip('.')}" if said and not plain.jargon(said) else " before it was done")
         handled, todo = (_handled(turn, by, inv_id, "failed") if by else
-                         ("No one is looking into it yet.", f"Reconnect {name}'s Google login, or ask who runs it to."))
-        lines = [f"{name} started “{run}” at {_when(turn.created_at)} and had to stop: Google refused {name}'s "
-                 f"login. What it was due to send may not have gone out.",
+                         ("No one is looking into it yet.",
+                          f"Reconnect {name}'s Google login, or ask who runs it to." if google else
+                          f"Ask {name} what stopped it."))
+        lines = [f"{name} started “{run}” at {_when(turn.created_at)} and had to stop{why}. "
+                 f"What it was due to send may not have gone out.",
                  f"Who is on it: {handled}",
-                 f"What you need to do: {todo} This run is not run again by itself: once the login works, "
+                 f"What you need to do: {todo} This run is not run again by itself: once it is fixed, "
                  f"press Run now on the schedule if you still need it."]
         if inv_id is not None:
             lines.append(f"See the investigation: {_absolute(_investigation_url(turn, inv_id))}")
         out.setdefault(key, Inform(
-            user=person.pk, key=key, title=f"{name} couldn't finish “{run}”: its Google login was refused",
+            user=person.pk, key=key, title=f"{name} couldn't finish “{run}”" + (": its Google login was refused" if google else ""),
             body="\n".join(lines), url=f"/w/{turn.tenant_slug}/agents/{turn.agent.slug}",
             push=f"{handled} It is not run again by itself."))
     return list(out.values())

@@ -972,6 +972,21 @@ def attachment_lines(prompt: str, paths: list[pathlib.Path]) -> tuple[str, bool]
     return "\n".join(lines), any_placed
 
 
+def files_not_sent(prompt: str, came: int) -> str:
+    """What the agent is told of files a message names ("[Image #2]") that are not among
+    the `came` files sent with it, or "": an upload that failed or never finished leaves
+    only its name, and an agent told nothing went looking for the picture. canopy-web takes
+    this off a line again (`apps/canopy_sessions/authorship._NO_FILE_NOTE`): change the two
+    together (and ec2/cloud_runner._files_not_sent)."""
+    named = list(dict.fromkeys(m.group(0) for m in _PLACEHOLDER.finditer(prompt or "")
+                               if not 1 <= int(m.group(1)) <= came))
+    if not named:
+        return ""
+    return (f"\n\n[canopy] No file came with this message for {', '.join(named[:10])}. Unless a file "
+            "sent earlier in this conversation is meant, say that it did not arrive and ask for it "
+            "again, rather than answering as if you had seen it.")
+
+
 def prompt_with_attachments(prompt: str, paths: list[pathlib.Path],
                             missing: list[str] | tuple[str, ...] = ()) -> str:
     """Put the files in front of the agent — and say which ones never arrived.
@@ -1001,7 +1016,26 @@ def prompt_with_attachments(prompt: str, paths: list[pathlib.Path],
             "Tell the user, rather than answering as if you had seen "
             f"{'it' if len(missing) == 1 else 'them'}."
         )
-    return out
+    return out + files_not_sent(prompt, len(paths) + len(missing))
+
+
+def prompt_with_files(client, runner_id: str, turn: dict, prompt: str) -> str:
+    """The message with its files, or, in a confined session, with why it has none: its guard
+    opens nothing under `ATTACHMENT_ROOT`, so they are not downloaded and the agent is not told
+    to read them. Same words as ec2/cloud_runner's `_with_attachments` for files it withholds."""
+    if caller.confined_profile(turn) is None:
+        return prompt_with_attachments(prompt, *fetch_attachments(client, runner_id, turn))
+    names = [_safe_name(r.get("filename", "")) for r in
+             (turn.get("origin_ref") or {}).get("attachments") or [] if r.get("id")]
+    if not names:
+        return prompt_with_attachments(prompt, [])
+    one = len(names) == 1
+    listed = ", ".join(names[:10]) + (f" and {len(names) - 10} more" if len(names) > 10 else "")
+    return (f"{prompt}\n\n{len(names)} attached file{'' if one else 's'} {'was' if one else 'were'} not given "
+            f"to you: {listed}. Nothing failed and sending {'it' if one else 'them'} again will not help: the "
+            "machine serving this chat does not open files in a restricted chat. Tell the user that, and ask "
+            "them to paste what you need as text, rather than answering as if you had seen "
+            f"{'it' if one else 'them'}.{files_not_sent(prompt, len(names))}")
 
 
 # How much of an unreadable frame a COMPOSER_NOT_VISIBLE failure records: the
@@ -1168,7 +1202,7 @@ def execute_chat_turn(cfg, client, runner_id: str, turn: dict, cancel_check=None
         # A caller's words never reach Claude Code with a live file mention: it
         # would read the file into the prompt with no tool call to confine.
         prompt = caller.neutralise_mentions(prompt)
-    prompt = prompt_with_attachments(prompt, *fetch_attachments(client, runner_id, turn))
+    prompt = prompt_with_files(client, runner_id, turn, prompt)
     # The envelope lands on disk for `who_is_asking` and the agent's skills; the
     # prompt itself is the person's words and stays as they wrote it (a caller's,
     # with its file mentions made inert).

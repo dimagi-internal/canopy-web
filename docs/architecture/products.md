@@ -125,6 +125,8 @@ Either speaks for one `Product`, which belongs to one workspace, so what it may 
 | in | `POST /api/product/v1/area-usage` | one week of its area numbers, checked as `post_area_usage` checks them |
 | in | `POST /api/product/v1/manifest` | its `.canopy/product-areas.yaml`, applied at once (`via=product:*`) |
 | in | `POST /api/product/v1/errors` | the kinds of error it had since its last report, or none ([product-problems.md](product-problems.md)) |
+| in | `POST /api/product/v1/mail` | one automatic message to one person, once an admin allows it ([mail.md](mail.md) § A product's own mail) |
+| out | `GET /api/product/v1/mail` | whether it could send now |
 | out | `GET /api/product/v1/areas` | its areas as canopy holds them |
 | out | `GET /api/product/v1/area-usage` | its numbers as canopy holds them |
 

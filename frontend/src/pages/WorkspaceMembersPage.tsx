@@ -27,6 +27,7 @@ import { MemberLearningModeSection } from '@/components/people/MemberLearningMod
 import { WorkspaceCoachesSection } from '@/components/people/WorkspaceCoaches'
 import { scopedPath } from '@/lib/scopedLinks'
 import { Td, Th, Tr } from '@/components/DataTable'
+import { appsOf, rolesIn } from '@/lib/appRoles'
 import { grantableRoles, isAppMember, mayManageMember, memberRoleWord, roleAllows, ROLE_RANK, type Capability, type WorkspaceRole } from '@/lib/workspaceRoles'
 import { emailOutcomeText, inviteExpiryLabel, inviteLink, isInviteOutstanding, isInvitePending, type EmailStatus } from './workspaceInvites'
 import { ApiError } from '@/api/problem'
@@ -132,7 +133,7 @@ export function WorkspaceMembersPage(): JSX.Element | null {
     if (!slug || !canManage || isTeam) return
     let cancelled = false
     listInstalledApps(slug)
-      .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key).catch(() => null))))
+      .then((summaries) => Promise.all(summaries.map((a) => getInstalledApp(slug, a.key, null, '').catch(() => null))))
       .then((apps) => {
         if (cancelled) return
         setInvitableApps(apps.flatMap((a) => (a && a.may_maintain && (a.app_member_roles ?? []).length
@@ -412,8 +413,8 @@ export function WorkspaceMembersPage(): JSX.Element | null {
                       <span className="capitalize">{memberRoleWord(inv.role)}</span>
                       {isAppMember(inv.role) && (
                         <div className="text-[11px] text-muted-foreground">
-                          {Object.entries((inv.scope as { apps?: Record<string, string> } | undefined)?.apps ?? {})
-                            .map(([key, r]) => `${invitableApps.find((a) => a.key === key)?.name ?? key} (${r})`)
+                          {Object.keys(appsOf(inv.scope))
+                            .map((key) => `${invitableApps.find((a) => a.key === key)?.name ?? key} (${rolesIn(inv.scope, key).join(', ')})`)
                             .join(', ')}
                         </div>
                       )}

@@ -23,7 +23,9 @@ def password_user(email: str, *, active: bool = True, totp: bool = False):
 
 
 def totp_code(secret: str = SECRET) -> str:
-    return format_hotp_value(hotp_value(secret, next(yield_hotp_counters_from_time())))
+    """The code for this moment: the middle one of those accepted (`MFA_TOTP_TOLERANCE` in the test settings)."""
+    accepted = list(yield_hotp_counters_from_time())
+    return format_hotp_value(hotp_value(secret, accepted[len(accepted) // 2]))
 
 
 def sign_in(client: Client, email: str, password: str = PASSWORD):

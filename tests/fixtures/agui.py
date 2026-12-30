@@ -84,6 +84,7 @@ ROUND_TRIP_FRAMES = [
      "data": {"requests": [{"id": "5b1d", "session_id": "8f2e", "requested_by": "ada@dimagi.com",
                             "requested_by_name": "Ada", "status": "pending", "decided_by": "",
                             "decided_at": None, "created_at": "2026-10-23T12:00:00+00:00"}]}},
+    {"event": "session.move", "data": {}},
     {"event": "session.stop", "data": {"state": "failed"}},
     # The reply being written, whole so far (`chat.live_text`, never stored).
     {"event": "chat.live_text", "data": {"message_id": "live:t1:0", "turn_id": "t1",

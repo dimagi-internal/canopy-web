@@ -37,6 +37,7 @@ class FakeAws:
         self.calls: list[tuple] = []
         self.deleted = False  # `fleet.sh down` deleted the stack, and the group with it
         self.refused = False  # ... and the stack's policy that let canopy-web read it
+        self.no_console = False  # the stack does not let canopy-web read a machine's console
         self.reuses = False  # an old group: a used machine goes back to the warm pool
 
     def add(self, iid, *, lifecycle="InService", state="running", group=GROUP):
@@ -63,6 +64,12 @@ class FakeAws:
         for k in free:
             del self.instances[k]
         return free
+
+    def console(self, iid):
+        self.calls.append(("console", iid))
+        if self.no_console:
+            raise fleets.AwsError("read console: UnauthorizedOperation")
+        return "E: Unable to fetch some archives"
 
     def set_desired(self, name, n):
         self.calls.append(("desired", n))

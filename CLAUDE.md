@@ -13,7 +13,7 @@ Collaborative web workspace for the canopy agent ecosystem — first-class AI ag
 - **MCP:** `apps/mcp/` (FastMCP at `/api/mcp/`, `config/asgi.py`) exposes every REST route as a tool, run in-process as the caller → `docs/architecture/mcp-surface.md`. Project toolboxes go through the fixed gateway `/api/mcp/projects/` (`apps/mcp/project_gateway.py`); never wire a project's own server into a plugin → `docs/architecture/work.md`.
 - **Framework/product boundary:** framework apps never import product apps. A new app is tiered in `ARCHITECTURE.md` and `tests/test_architecture_boundary.py`; inside the framework, imports point only down (kit → core → features), upward ones a shrink-only ratchet in `tests/test_layered_app_imports.py` → `ARCHITECTURE.md` § Layers inside the framework.
 - **Deployment:** one container (Django serves SPA + API + MCP) on AWS ECS Fargate in the labs account, at `https://canopy.dimagi.com/`. Merging does NOT deploy; CloudFormation owns the task def and service (never `ecs update-service` by hand); a post-deploy watch rolls a bad release back → `docs/architecture/deploy.md` § Deploying.
-- **Merge and deploy are one decision, yours: whoever merges deploys at once**, without asking, and checks it is live with clean logs about 5 minutes later. Only infrastructure and new or wider access need the owner's yes, once, before the merge → `docs/architecture/deploy.md` § Deploying.
+- **Merge and deploy are one decision, yours: whoever merges deploys at once**, without asking, and checks about 5 minutes later that it is live and `list_product_problems` (`canopy`, `since_release=<commit>`) shows nothing new. Only infrastructure and new or wider access need the owner's yes, once, before the merge → `docs/architecture/deploy.md` § Deploying.
 - The old address `labs.connect.dimagi.com/canopy/` still serves machine traffic (API, WS, OAuth, health) and 302s browser pages to canopy.dimagi.com — don't turn machine paths into redirects; docs name the new address (`tests/test_old_address_in_docs.py`).
 - **IAM:** the deploy role trusts the IMMUTABLE OIDC subject `repo:dimagi-internal@272902307/canopy-web@1193139337:ref:refs/heads/main` (name-based silently fails); never attach `SecretsManagerReadWrite` to the shared task-execution role → `docs/architecture/deploy.md` § AWS IAM.
 
@@ -45,10 +45,12 @@ gh workflow run "Deploy to Labs (AWS)" --ref main -f reason="<what ships>" -f se
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py     # the files you touched; seconds, not minutes
+uv run --extra dev python scripts/ci_local.py           # before the first push: lists what its checks and the queue will run, in parts; add a number to run one
 uv run --extra dev python scripts/guards.py             # the structural guards, once before a PR (busy machine: --part 1/4 … 4/4, in turn)
+scripts/test_postgres.sh tests/test_x.py -n 2   # on PostgreSQL with pgvector, as CI (Linux; the first run builds it); --stop
 uv run --extra dev pytest --migrations -m needs_migrations <file>  # only a test that walks the migrations
 cd frontend && npm run build                     # frontend type check + build
-cd frontend && npm run gen:api                   # regenerate TS types (backend on :8000), or gen:api:local
+uv run --extra dev python scripts/gen_api_types.py   # regenerate TS types, no server needed
 ```
 
 - **`--nomigrations` is the default** (addopts); a `needs_migrations` test is skipped without `--migrations`. Leave the whole suite to CI, which splits it across machines.
@@ -96,7 +98,7 @@ Each is enforced or load-bearing across the codebase; the pointer says where.
 - **Rolling sessions:** every request writes the session, so a view catching `IntegrityError` needs its own `transaction.atomic()` savepoint → `docs/architecture/tenancy-session-access-and-retention.md` § Rolling sessions
 
 **Access**
-- **Nothing outside `apps/workspaces/` names a role:** gate with `perms.can(user, ws, perms.X)`; every route declares `@gate(...)` directly above its `def` (`apps/api/route_gates.py`) → `docs/architecture/roles.md`, `tests/test_every_route_declares_its_gate.py`
+- **Nothing outside `apps/workspaces/` names a role:** gate with `perms.can(user, ws, perms.X)`; every route declares `@gate(...)` directly above its `def` (`apps/api/route_gates.py`); a PR that changes an access rule carries a review of it (`scripts/access_review.py`) → `docs/architecture/roles.md`, `tests/test_every_route_declares_its_gate.py`
 - **One rule decides what a person may make an agent do: `apps/agents/turn_context.resolve_turn_context`**; never a second predicate. Nobody gets in by workspace membership alone → `docs/architecture/access.md`, `tests/test_access_matrix.py`
 - **Agent roles:** who holds one is the access list (`apps/agents/grants.py`) plus workspace default lines; owner and admin are fixed (`apps/agents/roles.py`). Never branch on a role's name (`permissions` is the contract); a role never holds `admin`/`own`; an address-only line never drives the agent; roles change only via `roleadmin` → `docs/architecture/access-agent-roles-and-access-list.md` § Configurable roles
 - **Read mode is the default confined profile for `read`, on every agent** (`published_profiles.default_read_profile`, pinned by `tests/test_default_read_profile.py`; an agent's own read mode replaces it whole). An agent's session reads in a turn bind to its verified asker (`review_grantors`; no asker, no reads) → `docs/architecture/access.md`, `tests/test_agent_session_reads_bind_to_the_asker.py`
@@ -164,7 +166,7 @@ Topic docs state current behaviour, and only what the code cannot say. Read the 
 - Production logs → `docs/architecture/logging.md` (read them with `scripts/logs.py`; levels, fields and what a line may never hold)
 - Settings audit → `docs/architecture/settings-audit.md`; analytics → `analytics.md`; Pulse (every workspace week by week) → `pulse.md`; products, their areas and area analytics → `products.md` (connecting one: `connecting-a-product.md`; its errors: `product-problems.md`); alerts → `alerts.md`; approvals → `approvals.md`; a person's yes carried into a dispatch → `dispatch-approval.md`
 - **Dynamic views** → `docs/architecture/dynamic-views.md`: the frame is never `allow-same-origin`, and a catalog entry is a read every viewer's author may see.
-- **Workspace apps** → `docs/architecture/workspace-apps.md` (an app is a manifest, never server code; its roles are workspace permissions; its actions are its only writes); encrypted records → `app-encryption.md`; model calls → `app-ai.md`; the browser side panel (the canopy page checks every call against the declaration and the tab's URL) → `browser-extension.md`; local vs server modes (never a fallback) → `local-and-server-modes.md`
+- **Workspace apps** → `docs/architecture/workspace-apps.md` (an app is a manifest, never server code; its roles are workspace permissions; its actions are its only writes); encrypted records → `app-encryption.md`; email → `app-email.md`; model calls → `app-ai.md`; the browser side panel (the page checks every call against the declaration) → `browser-extension.md`; local vs server modes (never a fallback) → `local-and-server-modes.md`
 - **Stored agents** → `docs/architecture/stored-agents.md`: publish and rollback are a person's or another admin agent's act (never its own login or a caller token); convert, export and detach a person's only; an agent that creates an agent administers it; every commit goes through `check_tree`; a `git push` makes a draft and never moves `main`.
 - Local apps (the server never runs a package; a run reaches only sessions it opened) → `docs/architecture/local-apps.md`; the account menu (one feed, a new `kind`, never a second menu) → `account-menu.md`
 - Meetings → `docs/architecture/meetings.md`; the listen relay (ciphertext only) → `listen-relay.md`

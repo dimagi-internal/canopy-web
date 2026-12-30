@@ -31,6 +31,9 @@ PASSWORD_HASHERS = [
     "django.contrib.auth.hashers.MD5PasswordHasher",
 ]
 
+# A one-time code lasts 30 seconds; a test that makes one just before they end sends it just after.
+MFA_TOTP_TOLERANCE = 1
+
 # Default tests to unauthenticated access so existing suites keep passing.
 # Auth-specific tests override this per-test via settings().
 REQUIRE_AUTH = False

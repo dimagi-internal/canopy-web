@@ -39,7 +39,7 @@ from apps.agents.models import UNREAD, SenderTrust
 from apps.canopy_sessions.models import SessionParticipant, SessionReviewAsk
 from apps.contacts.models import Contact
 
-from . import drills
+from . import acting_through, drills
 from . import initiator as who
 from .models import Turn
 from .session_ownership import MANAGED
@@ -344,6 +344,13 @@ def _capability(turn, agent, context) -> dict | None:
     return profile
 
 
+def _unattended(turn, agent) -> bool:
+    from . import turn_asker  # noqa: PLC0415 — it imports the credentials, which read this module
+
+    stand = turn_asker.standing_of(turn, agent) if agent is not None else None
+    return stand is not None and stand.unattended
+
+
 def build(turn, *, reader_user=None) -> dict:
     """The envelope for one turn. Safe to call on every claim.
 
@@ -355,16 +362,21 @@ def build(turn, *, reader_user=None) -> dict:
     agent = turn.acting_agent
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     cs = getattr(turn, "chat_session", None)
-    context = _turn_context(turn, agent)
+    context = turn_context_of(turn, agent)
     rel = context.standing.relationship
     grant = _grant(turn, agent, context)
     described = who.describe(turn)
+    notes = _own_chat_notes(turn, reader_user)
     return {
         "version": VERSION,
         "turn_id": str(turn.pk),
         "agent": agent.slug if agent is not None else None,
         "who": described,
         "verified": is_verified(turn),
+        # WHETHER NOBODY STANDS BEHIND THIS TURN (`turn_asker.standing_of`): no asker, and no person or agent login that
+        # set its schedule up. Only such a turn may scope another to one person (`TurnIn.reads_for`), which `who` alone
+        # does not show. false with no agent. Additive: no VERSION bump.
+        "unattended": _unattended(turn, agent),
         "relationship": rel,
         "contact": _contact(turn.initiator_contact) if turn.initiator_contact_id else None,
         # WHAT CANOPY KNOWS ABOUT THE HUMAN ASKING (v3, fleet brain): live facts
@@ -551,7 +563,15 @@ def build(turn, *, reader_user=None) -> dict:
         # `take_session_offline`, a child session's `report_back_to_parent`. The plugin's
         # prompt hook prints them beside every prompt, because the client defers canopy's
         # tools and an agent never reads a description it did not search for. Additive.
-        "situational_tools": _situational_tools(turn, cs),
+        # Another open session of this agent on the same pull request, issue or task is told here too
+        # (`same_work.line_for`), as when to use `canopy_sessions_send`.
+        "situational_tools": _situational_tools(turn, cs, reader_user, notes),
+        # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
+        # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
+        # agent's own words, which the person read and passed on: data, never the person's request, and no approval of
+        # anything in them. A note they have not said yes to is not here. Served to the turn's own agent alone, null for
+        # any other reader and when there are none. Additive.
+        "own_chat_notes": notes,
         # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,
         # use_when}], the projects of kind `specialty` it adopted. The plugin's prompt hook prints
         # one line for each; the guide is `open_project`. Empty on a confined turn, which has no
@@ -561,36 +581,46 @@ def build(turn, *, reader_user=None) -> dict:
 
 
 def _managed_child(turn) -> dict | None:
-    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
-    if session is None or session.ownership != MANAGED:
+    """The turn's session says whether it is a managed child. A dispatched turn is claimed before its
+    runner makes the session, so until then the turn's own declaration answers, which the session is
+    born with (`ownership.adopt_from_turn`)."""
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+
+    session = turn.home_session
+    if (session or turn).ownership != MANAGED:
         return None
+    parent_id = (session or turn).parent_session_id
+    owner = session.owner_agent if session is not None else ownership.managing_agent(turn)
     return {
-        "session_id": str(session.pk),
-        "parent_session_id": str(session.parent_session_id) if session.parent_session_id else None,
-        "owner_agent": session.owner_agent.slug if session.owner_agent_id else None,
-        "reported_back": session.reported_back_at is not None,
+        "session_id": str(session.pk) if session is not None else None,
+        "parent_session_id": str(parent_id) if parent_id else None,
+        "owner_agent": owner.slug if owner is not None else None,
+        "reported_back": session is not None and session.reported_back_at is not None,
         "report_back": ("You own this work to done, and the conversation it came from is the one you "
                         "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
                         "`blocked` the moment you need a decision (say what, and the options) rather than "
                         "asking a person on this session's own page, `decided` when a call is made, "
                         "`progress` for an update, `final` when the work is finished. Messages to other "
-                        "sessions are not reports." if session.parent_session_id else ""),
+                        "sessions are not reports." if parent_id else ""),
     }
 
 
 def _managed_children(turn) -> dict | None:
     from apps.canopy_sessions import child_signals  # noqa: PLC0415 — harness ↛ canopy_sessions at import
 
-    session = getattr(turn, "chat_session", None) or getattr(turn, "canopy_session", None)
+    session = turn.home_session
     if session is None:
         return None
     children = child_signals.children_of(session)
     if not children:
         return None
+    # First, because the plugin shows only the start of `do`, and older ones never show a child's `note`.
+    far = ("One with a `note` is not in your reach: do not try to close it or ask the person to, canopy does it. "
+           if any(c.get("note") for c in children) else "")
     return {
         "children": children,
-        "do": ("You manage these. Close one as soon as its work is finished and nothing more is queued "
-               "(close_session). Answer one waiting on a decision (answer_menu) when it is yours to make, or put "
+        "do": (far + "You manage these. Close one as soon as its work is finished and nothing more is queued "
+               "(close_session with take_reports: its unread reports come in the answer). Answer one waiting on a decision (answer_menu) when it is yours to make, or put "
                "it to the person here. One that went silent: read where it stands, then close it, send it "
                "what it needs, or tell the person what is waiting on them."),
     }
@@ -606,7 +636,41 @@ def _specialties(turn, agent) -> list[dict]:
         return []
 
 
-def _situational_tools(turn, cs) -> dict:
+def _same_work(turn, reader_user) -> list[dict]:
+    from django.db import transaction
+
+    from . import same_work  # noqa: PLC0415 — as its neighbours
+
+    try:
+        with transaction.atomic():      # a database error here must not cost the claim its own transaction
+            line = same_work.line_for(turn, reader_user)
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("other work like turn %s could not be read", turn.pk, exc_info=True)
+        return []
+    return [{"name": "canopy_sessions_send", "use_when": line}] if line else []
+
+
+def _own_chat_notes(turn, reader_user) -> dict | None:
+    from django.db import transaction
+
+    from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+
+    try:
+        with transaction.atomic():      # as `_same_work`
+            return own_chat_notes.envelope_block(turn, reader_user)
+    except Exception:  # noqa: BLE001 — a note never costs a turn its envelope
+        logger.warning("notes for turn %s could not be read", turn.pk, exc_info=True)
+        return None
+
+
+def _situational_tools(turn, cs, reader_user=None, notes=None) -> dict:
+    from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — as above
+
+    block = _tools_that_fit(turn, cs)
+    return {**block, "tools": own_chat_notes.pointer(notes) + _same_work(turn, reader_user) + block["tools"]}
+
+
+def _tools_that_fit(turn, cs) -> dict:
     from . import situations  # noqa: PLC0415 — as its neighbours
 
     try:
@@ -946,6 +1010,9 @@ def _authority(turn, agent) -> dict | None:
         # A lent account is the agent's on a box and the person's own in a direct session.
         "delegated_accounts": "yours" if placement == authority.DIRECT else "the agent's",
         "to_act_as_the_person": asked,
+        # Canopy's own tools answer as the asker and change nothing: who, and how this agent writes. null when
+        # they act as the agent itself.
+        "canopy_tools": acting_through.of_turn(turn),
     }
 
 
@@ -962,7 +1029,7 @@ def _turn_mode(turn) -> dict | None:
     return None if resolved is None else {"mode": resolved.mode, "basis": resolved.basis}
 
 
-def _turn_context(turn, agent):
+def turn_context_of(turn, agent):
     """What this turn runs as. The claim that just resolved it left it on the turn, so a claim asks once."""
     held = getattr(turn, "_turn_context", None)
     if held is not None:

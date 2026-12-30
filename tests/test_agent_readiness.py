@@ -18,7 +18,7 @@ from django.contrib.auth import get_user_model
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentCredential
 from apps.harness.models import Runner, RunnerAssignment
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_token
@@ -312,3 +312,53 @@ def test_a_report_from_an_unpaired_name_still_shows(fleet):
     _post(fleet["user"], {**DEAD, "runner_name": "jj-mbp-cdp"})
     rows = fleet["client"].get("/api/agents/ace/readiness").json()
     assert [r["runner_name"] for r in rows] == ["jj-mbp-cdp"]
+
+
+# ── what stands against "ready" ──────────────────────────────────────────────
+
+READY = {"runner_name": "cloud-ec2-1", "client_creds_ok": True, "mailbox_ok": True,
+         "turn_ready": True, "env_ok": True, "detail": ""}
+
+
+def _login(fleet):
+    agent = fleet["agent"]
+    agent.user = get_user_model().objects.create_user(username="ace-agent", email="ace@example.org")
+    agent.save(update_fields=["user"])
+
+
+def _row(fleet):
+    return fleet["client"].get("/api/agents/ace/readiness").json()[0]
+
+
+def test_a_ready_report_with_nothing_against_it_has_no_problems(fleet):
+    _login(fleet)
+    _post(fleet["user"], READY)
+    assert _row(fleet)["problems"] == []
+
+
+def test_a_machine_that_could_not_update_the_code_says_so_beside_ready(fleet):
+    _login(fleet)
+    _post(fleet["user"], {**READY, "detail": (
+        "plugins: one skipped; repo not updated: fatal: could not read Username for "
+        "'https://github.com' \u2014 its owner may have lent no GitHub token")})
+    row = _row(fleet)
+    assert row["turn_ready"] is True
+    [problem] = row["problems"]
+    assert "could not get the agent's latest code" in problem and "could not read Username" in problem
+    assert "GitHub token that can read its repository" in problem
+
+
+def test_a_report_older_than_the_newest_credential_is_marked_out_of_date(fleet):
+    _login(fleet)
+    _post(fleet["user"], READY)
+    AgentCredential.objects.create(agent=fleet["agent"], name="A_KEY", value_zk="zk1:x", kv=1)
+    [problem] = _row(fleet)["problems"]
+    assert "older than the agent's newest credential change" in problem
+    _post(fleet["user"], READY)  # the machine's next check
+    assert _row(fleet)["problems"] == []
+
+
+def test_an_agent_with_no_canopy_login_says_so_beside_ready(fleet):
+    _post(fleet["user"], READY)
+    [problem] = _row(fleet)["problems"]
+    assert "no canopy login of its own" in problem and "Canopy login" in problem

@@ -20,6 +20,7 @@ import {
 } from 'canopy-ui/ui'
 import { FleetHoldCard } from '@/components/supervisor/FleetHoldCard'
 import { OperatorsCard } from '@/components/supervisor/OperatorsCard'
+import { AppEmailCard } from '@/components/supervisor/AppEmailCard'
 import { DowngradeGuardCard } from '@/components/supervisor/DowngradeGuardCard'
 import { WorkspaceControlsCard } from '@/components/supervisor/WorkspaceControlsCard'
 import { SessionFeed } from '@/components/supervisor/SessionFeed'
@@ -371,6 +372,7 @@ export default function SupervisorPage(): JSX.Element {
           <WorkspaceControlsCard slug={activeWorkspace} name={activeWorkspaceName} />
           <FleetHoldCard hold={fleetHold} onChange={setFleetHold} />
           <OperatorsCard show={fleetHold?.can_stop_running ?? false} />
+          <AppEmailCard show={fleetHold?.can_stop_running ?? false} />
           <DowngradeGuardCard show={fleetHold?.can_stop_running ?? false} />
 
           {openAlerts && <AlertsPageState alerts={openAlerts} />}

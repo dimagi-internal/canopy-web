@@ -311,6 +311,14 @@ def auto_rule(turn, runner, mode) -> AdmissionRule | None:
     return sorted(autos, key=lambda r: (-r.specificity, r.pk))[0] if autos else None
 
 
+def may_raise(agent):
+    """`turn -> bool`: could an enabled `auto` rule raise this standing-manual turn on some machine? For saying
+    ahead of the claim what a turn will do, so a condition not known yet (which machine) counts as met. The
+    agent's rules are read once."""
+    autos = [r for r in _rules(agent) if r.action == AdmissionRule.AUTO]
+    return lambda turn: any(match(r, facts(turn, mode="manual")) is not False for r in autos)
+
+
 def auto_basis(rule: AdmissionRule) -> str:
     return f"admission rule {rule.pk}: {rule.reason}"[:320]
 

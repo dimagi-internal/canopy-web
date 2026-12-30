@@ -241,7 +241,7 @@ def reread(run: BrainRun, *, sources=None) -> int:
 
 def _close_rederivations(run: BrainRun) -> None:
     """A re-derivation is done once a clean run of its feature for its subject read every source of the output
-    that is still open to that feature."""
+    that is still open to that feature and in the run's window."""
     # Only what arrived was read: a page served whose answer was lost taught it nothing (`reading._clean_reads`).
     read = set(BrainRunRead.objects.filter(run=run, received=True).values_list("source_id", flat=True))
     if not read:
@@ -250,13 +250,27 @@ def _close_rederivations(run: BrainRun) -> None:
     subject = run.subject_user_id
     asks = RederiveRequest.objects.filter(done_at__isnull=True, output__capability=cap,
                                           output__subject_type=run.subject_type, output__subject=run.subject)
+    since = reading.window_start(run)
     for ask in asks:
         ids = OutputLineage.objects.filter(output_kind="brain.output", output_id=str(ask.output_id)).values_list(
             "source_id", flat=True)
-        left = [s for s in BrainSource.objects.filter(pk__in=list(ids)).select_related("session")
-                if eligible(s, cap, run.purpose, subject)]
+        rows = BrainSource.objects.filter(pk__in=list(ids)).select_related("session").annotate(_active=reading.activity())
+        if since is not None:            # one last active before the window is never served, so it is not waited for
+            rows = rows.filter(_active__gte=since)
+        left = [s for s in rows if eligible(s, cap, run.purpose, subject)]
         if all(s.pk in read for s in left):
             RederiveRequest.objects.filter(pk=ask.pk, done_at__isnull=True).update(done_at=timezone.now())
+
+
+def _timed_out_before(now: dt.datetime) -> dt.datetime:
+    return now - dt.timedelta(seconds=int(getattr(settings, "BRAIN_RUN_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS)))
+
+
+def at_work(pks, now=None) -> set[int]:
+    """Which of these runs are still going: open, and not past the timeout (`abandon_stale` closes those only when a
+    target next starts)."""
+    return set(BrainRun.objects.filter(pk__in=pks, state=BrainRun.OPEN,
+                                       created_at__gte=_timed_out_before(now or timezone.now())).values_list("pk", flat=True))
 
 
 def abandon_stale(now=None) -> int:
@@ -264,8 +278,7 @@ def abandon_stale(now=None) -> int:
     counts for nothing, so the next run reads it again. Its turn is stopped too (`harness.cancel_turn`: a queued one
     at once, a running one by its runner), so no turn runs on for a run that is over."""
     now = now or timezone.now()
-    timeout = int(getattr(settings, "BRAIN_RUN_TIMEOUT_SECONDS", DEFAULT_TIMEOUT_SECONDS))
-    stale = list(BrainRun.objects.filter(state=BrainRun.OPEN, created_at__lt=now - dt.timedelta(seconds=timeout))
+    stale = list(BrainRun.objects.filter(state=BrainRun.OPEN, created_at__lt=_timed_out_before(now))
                  .values_list("pk", "session_id"))
     n = BrainRun.objects.filter(pk__in=[pk for pk, _ in stale], state=BrainRun.OPEN).update(
         state=BrainRun.FAILED, finished_at=now)

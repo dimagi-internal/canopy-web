@@ -13,12 +13,11 @@ Every opt-in and opt-out is on the person's audit (`sessionReviewer.granted` / `
 event log of each workspace that coaches them; every coach designated or removed is in that workspace's
 event log. The coach lists who opted in within its reach (`granted_to`); nobody else can.
 
-The agent the product offers for one-session reviews and the weekly note's sender is still a setting
-(`settings.COACHING_AGENT_SLUG`, `coach_offer`), never named in logic.
+No agent is canopy's coach by default: who is offered, to opt in to or to ask about one session, is
+who that workspace designated (`coach_offers`, `coaches_covering`).
 """
 from __future__ import annotations
 
-from django.conf import settings
 from django.db import transaction
 from django.dispatch import receiver
 from django.utils import timezone
@@ -31,7 +30,7 @@ from apps.workspaces import access_requests
 
 from apps.brain import consent as brain_consent
 
-from . import hcp
+from . import coaching_pass, hcp
 from .models import Person
 from .services import person_for
 
@@ -54,7 +53,7 @@ def coaches_for(user) -> list[dict]:
              .select_related("agent", "workspace").order_by("created_at"))
     for r in roles:
         out.append({"kind": "agent", "slug": r.agent.slug, "name": r.agent.display_name,
-                    "workspace": r.workspace_id})
+                    "workspace": r.workspace_id, "not_running": coaching_pass.not_running(r.agent)})
     return out
 
 
@@ -119,30 +118,24 @@ def granted_to(user) -> list[CoachingOptIn]:
     return list(access.review_grantors(user).select_related("user").order_by("created_at"))
 
 
-def agent_named(slug: str):
-    return Agent.objects.filter(slug=slug).first()
+def coaches_covering(slugs) -> list[Agent]:
+    """The agents designated to coach any of the workspaces `slugs`, or one above it, the first designated first."""
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — as the other lazy imports here
+
+    slugs = set(slugs)
+    if not slugs:
+        return []
+    roles = (CoachingRole.objects.filter(revoked_at__isnull=True, workspace_id__in=wsvc.with_ancestors(slugs))
+             .select_related("agent", "agent__workspace", "agent__user").order_by("created_at", "pk"))
+    return list({r.agent_id: r.agent for r in roles}.values())
 
 
-def coaching_agent():
-    """The agent the product offers as a coach (`COACHING_AGENT_SLUG`), or None
-    when the setting is blank or names no agent."""
-    slug = (getattr(settings, "COACHING_AGENT_SLUG", "") or "").strip()
-    if not slug:
-        return None
-    return agent_named(slug)
-
-
-def coach_offer(user, member_slugs) -> dict | None:
-    """The coach to offer `user`, or None: only when it is an agent of a
-    workspace they belong to (`member_slugs`) or may ask to join — so the offer
-    never names an agent, or a workspace, they could not otherwise reach."""
-    agent = coaching_agent()
-    if agent is None:
-        return None
-    member = agent.workspace_id in set(member_slugs)
-    if not member:
-        requestable = {ws.slug for ws, _domain, _pending in access_requests.requestable_workspaces(user)}
-        if agent.workspace_id not in requestable:
-            return None
-    return {"agent": agent.slug, "name": agent.display_name, "workspace": agent.workspace_id,
-            "member": member, "on": member and live(user).exists()}
+def coach_offers(user, member_slugs) -> list[dict]:
+    """The coaches `user` may opt in to: those of each workspace they belong to (`member_slugs`), then those of each
+    they may ask to join, so the offer never names an agent or a workspace they could not otherwise reach. An offer
+    grants nothing: only their own opt-in does."""
+    on = live(user).exists()
+    joinable = [ws.slug for ws, _domain, _pending in access_requests.requestable_workspaces(user)]
+    return [{"agent": agent.slug, "name": agent.display_name, "workspace": slug, "member": member, "on": member and on}
+            for member, slugs in ((True, sorted(member_slugs)), (False, joinable))
+            for slug in slugs for agent in coaches_covering({slug})]

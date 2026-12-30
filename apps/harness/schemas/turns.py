@@ -61,6 +61,13 @@ class ClosingFields(Schema):
     close_when_finished: bool | None = None
 
 
+class FixesIn(Schema):
+    """The one record a dispatch is sent to fix (apps/harness/sent_to_fix.py)."""
+
+    kind: Literal["finding", "investigation"]
+    id: int = Field(ge=1)
+
+
 class TurnIn(OwnershipFields, ClosingFields):
     # Exactly one of agent_slug / project. Enforced in the view (422) rather than
     # by a validator so the error matches the rest of the harness's shape.
@@ -101,10 +108,13 @@ class TurnIn(OwnershipFields, ClosingFields):
     # ("build and deploy the labs data-space fixes"). Accepted only from an agent's login inside
     # a running turn that person started, verified, whose own yes approves this agent's outbound
     # (owner, admin, or a `write` line not manual-only); else 403 (`harness.dispatch_approval`).
+    # The canopy tools (MCP) cannot carry one: `canopy agent dispatch --approved` can.
     # The turn then records who approved, in which turn, the scope and when; its brief and caller
     # envelope say so; it runs `auto` when they may grant it, unless `turn_mode` asks manual; and
     # the parent session lists it.
     approved: str | None = Field(default=None, max_length=300)
+    # The record this turn is sent to fix. The caller must be able to manage it (else 403 or 404).
+    fixes: FixesIn | None = None
 
     _norm_origin = field_validator("origin")(staticmethod(normalize_origin))
 
@@ -122,6 +132,12 @@ class InitiatorOnBehalfOut(Schema):
     turn: str = ""
 
 
+class WrittenByOut(Schema):
+    name: str
+    #: The agent's slug, when an agent's session wrote it.
+    agent: str | None = None
+
+
 class InitiatorOut(Schema):
     """Who asked for this turn, and how that was established."""
 
@@ -130,6 +146,9 @@ class InitiatorOut(Schema):
     assurance: str
     user: InitiatorPersonOut | None = None
     contact: InitiatorPersonOut | None = None
+    # Who WROTE the turn's words when it was not `user`, for whom it runs: the agent whose session
+    # reported back here, or canopy. Its line is automatic, never read as the person's own words.
+    written_by: WrittenByOut | None = None
     agent: str | None = None
     # The user is an AGENT'S OWN LOGIN (its slug), not a person; `self` when it is
     # this turn's own agent — the agent started this turn itself (e.g. testing).
@@ -153,6 +172,18 @@ class InitiatorOut(Schema):
     # The turn / session it was started from, and the runner that parent turn ran
     # on ({id, name, kind}) — see TurnOut.parent_*.
     parent: dict | None = None
+
+
+class AlsoOpenOut(Schema):
+    """Open work of the same agent that names the same thing (`harness.same_work`)."""
+
+    turn_id: uuid.UUID
+    status: str
+    #: The pull requests, issues (`repo#123`) and board tasks both prompts name.
+    about: list[str]
+    created_at: dt.datetime
+    #: Its conversation: send there instead. Null while a runner has not made it.
+    canopy_session_id: uuid.UUID | None = None
 
 
 class TurnOut(Schema):
@@ -222,8 +253,8 @@ class TurnOut(Schema):
     # ext_id, the way every route names a task (it is the agent's own task).
     raised_from_task_ext_id: str | None = None
     session_id: str
-    # The canopy conversation this turn ran in — a chat turn's own session, or the
-    # one its runner made for an agent/project turn (`Turn.canopy_session`). Null
+    # The canopy conversation this turn ran in (`Turn.home_session`) — a chat turn's own
+    # session, or the one its runner made for an agent, project or email turn. Null
     # until that exists (the turn is still queued, or no runner reported one).
     # NOT `session_id` above, which is the runner's own name for its live session.
     # Follow up there with `POST /api/canopy-sessions/{canopy_session_id}/send`.
@@ -326,12 +357,11 @@ class TurnOut(Schema):
 
     @staticmethod
     def resolve_canopy_session_id(obj) -> uuid.UUID | None:
-        return getattr(obj, "chat_session_id", None) or getattr(obj, "canopy_session_id", None)
+        return getattr(obj, "home_session_id", None)
 
     @staticmethod
     def resolve_canopy_session_url(obj) -> str | None:
-        session = (obj.chat_session if getattr(obj, "chat_session_id", None)
-                   else obj.canopy_session if getattr(obj, "canopy_session_id", None) else None)
+        session = getattr(obj, "home_session", None)
         if session is None:
             return None
         return links.scoped_url_or_none(session.workspace_id, f"/sessions/{session.pk}")
@@ -376,6 +406,12 @@ class TurnOut(Schema):
         from ..initiator import describe
 
         return describe(obj)
+
+
+class TurnEnqueuedOut(TurnOut):
+    # What this agent already has open on the pull request, issue or task the prompt
+    # names, as far as the caller may read it (`harness.same_work`).
+    also_open: list[AlsoOpenOut] = []
 
 
 class CallerContextOut(Schema):
@@ -436,6 +472,15 @@ class LateClonesOut(Schema):
     paths: list[str]
 
 
+class ChatFileOut(Schema):
+    """A file the asker sent in this chat that a read-mode turn's agent may open."""
+
+    id: uuid.UUID
+    filename: str
+    # Sent with an earlier message of the chat, not this one.
+    earlier: bool = False
+
+
 class ClaimedTurnOut(TurnOut):
     """A turn as its CLAIMING runner receives it: everything `TurnOut` has, plus
     the caller envelope, so the runner can hand it to the agent without a second
@@ -443,6 +488,9 @@ class ClaimedTurnOut(TurnOut):
     person, which a turn LISTING has no reason to spread."""
 
     caller_context: dict
+    # The GitHub `owner/name` of a project turn's repo, from the box owner's own list
+    # (`Runner.project_repo`): a cloud box fetches this and nothing else. "" for any other turn.
+    project_repo: str = ""
     # (`job` / `job_repo` are on `TurnOut`. The command itself is never sent: the box
     # reads it from the repo.)
     # For a CONFINED turn only: the token the session uses for canopy's MCP in
@@ -481,6 +529,21 @@ class ClaimedTurnOut(TurnOut):
     # runner materializes and syncs it rather than cloning and pulling a GitHub
     # repo. Null for a repo agent and for a turn with no agent.
     definition: ClaimDefinitionOut | None = None
+
+    # For a turn in READ MODE: the files its agent may open (`canopy_sessions/chat_files.py`). The runner puts these,
+    # and no other, in the turn's own folder; any other file the turn names stays withheld. Empty for every other turn.
+    chat_files: list[ChatFileOut] = []
+
+    @staticmethod
+    def resolve_chat_files(obj) -> list[dict]:
+        from apps.canopy_sessions.chat_files import may_open  # noqa: PLC0415 — sessions import harness
+
+        return may_open(obj)
+
+    @staticmethod
+    def resolve_project_repo(obj) -> str:
+        project = TurnOut.resolve_project(obj)
+        return obj.claimed_by.project_repo(project) if project and obj.claimed_by_id else ""
 
     # Clones an earlier move of this chat packed and could not restore: the runner puts them in
     # before the agent starts, and says how it went on the handoff's `restored` route.
@@ -648,6 +711,10 @@ class TurnFinishIn(Schema):
     # queue, once (`services.requeue_capped`). The value is the runner's id for this
     # delivery of the turn, so a finish re-sent after a lost answer is the same report.
     capped_attempt: str = Field(default="", max_length=64)
+    # The `claimed_at` of the claim this finish is for, as the claim returned it. A turn can be
+    # queued again and claimed again, by the same runner too: a finish ends only the claim it
+    # names (409 for any other). A runner that sends none ends whichever claim holds.
+    claimed_at: dt.datetime | None = None
 
     _legacy_key = model_validator(mode="after")(adopt_legacy_session_key)
 
@@ -673,8 +740,7 @@ class TurnMessageOut(Schema):
 
 class TurnMessagesOut(Schema):
     messages: list[TurnMessageOut]
-    #: The view stopped at services.TRANSCRIPT_VIEW_MAX_MESSAGES; the raw
-    #: transcript route has the rest.
+    #: The view stopped at services.TRANSCRIPT_VIEW_MAX_MESSAGES: `after` the last `turn_index` reads on.
     truncated: bool
     #: Why `messages` is empty and where to read instead; "" when it is not.
     note: str = ""

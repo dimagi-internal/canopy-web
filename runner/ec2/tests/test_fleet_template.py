@@ -40,6 +40,17 @@ def test_the_rendered_user_data_fits_ec2s_cap(rendered):
     assert len("\n".join(line.strip() for line in body.splitlines()).encode()) < 16 * 1024
 
 
+def test_every_name_the_members_cloud_init_uses_is_one_the_fleet_template_has(rendered):
+    # AWS refuses the whole template over one it lacks ("Unresolved resource dependencies").
+    import re
+
+    params = rendered[rendered.index("\nParameters:"):rendered.index("\nConditions:")]
+    known = set(re.findall(r"^  (\w+):$", params, re.M)) | {"GroupName", "LifecycleHookName"}
+    user_data = rendered[rendered.index("#cloud-config"):rendered.index("- GroupName:")]
+    used = {n for n in re.findall(r"\$\{([^!}][^}]*)\}", user_data) if not n.startswith("AWS::")}
+    assert used and used <= known, used - known
+
+
 def test_a_box_template_without_its_name_line_is_refused():
     with pytest.raises(SystemExit):
         fleet_template.member_user_data(["#cloud-config", "RUNNER_WORKSPACE=x"])
@@ -75,3 +86,13 @@ def test_a_member_runs_tree_runners_only_and_is_never_a_sensitive_data_box():
         assert not re.fullmatch(pattern, bad), bad
     mode = text[text.index("  RunnerDataMode:"):text.index("  RunnerSeedSecret:")]
     assert "AllowedValues: ['']" in mode
+
+
+def test_a_machine_that_never_says_it_is_ready_is_never_put_in_service(rendered):
+    # With CONTINUE, AWS counted one whose first boot failed as working after an hour.
+    assert "DefaultResult: ABANDON" in rendered and "DefaultResult: CONTINUE" not in rendered
+
+
+def test_canopy_web_reads_the_boot_log_of_this_fleets_machines_only(rendered):
+    rule = rendered[rendered.index("Sid: ReadThisFleetsBootLogs"):rendered.index("Outputs:")]
+    assert "ec2:GetConsoleOutput" in rule and "aws:ResourceTag/canopy:fleet" in rule

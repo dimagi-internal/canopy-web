@@ -19,8 +19,19 @@ from apps.canopy_sessions.models import RunnerBinding
 from apps.session_sharing.models import ShareToken
 from apps.workspaces import links as wslinks
 
-from . import sensitivity
+from . import act_as, dispatch_approval, repeat, sensitivity, turn_asker, turn_mode
+from . import initiator as who
 from .models import Turn, TurnTranscript
+
+#: `Turn.origin_ref` keys that say who a turn is for, what it is held to, or where it came from. Canopy decides them
+#: as the turn starts, and a close-out, whose words are the agent's, neither sets nor clears one.
+NOT_THE_REPORTS = frozenset({
+    who.WRITTEN_BY, turn_mode.HELD_TO, act_as.NEWS_OF, dispatch_approval.KEY, turn_asker.UNATTENDED_DISPATCH,
+    turn_asker.READS_FOR, *repeat.CANOPY_CARRIED, "acts_as", "on_behalf_of", "agent_task", "agent_task_nudge",
+    "trigger_id", "trigger_name", "trigger_kind", "schedule_id", "queued_for", "chat_session_id", "thread_key",
+    "from", "to", "cc", "headers", "thread_id", "coalesced_messages", "coalesced_keys", "slack_identity", "doc_comment",
+    "attachments", "host_context", "brain_run", "kept_for_approval",
+})
 
 
 def _aware(value):
@@ -99,7 +110,7 @@ def upsert_turn(agent: Agent, data, initiator=None) -> Turn:
         "cli_session_id": data.cli_session_id,
         "reported_at": timezone.now(),
     }
-    extra_ref = dict(getattr(data, "origin_ref", None) or {})
+    extra_ref = {k: v for k, v in (getattr(data, "origin_ref", None) or {}).items() if k not in NOT_THE_REPORTS}
     turn = _claim_dispatch_row(agent, data)
     if turn is not None:
         # Keep the card the turn was dispatched for beside the ones the report names.
@@ -112,18 +123,20 @@ def upsert_turn(agent: Agent, data, initiator=None) -> Turn:
             # A report is the agent's words about what it read: a sensitive turn
             # keeps that there was one, never what it says.
             fields.update(report_title="", report_summary="", share_token="", session_slug="")
-        for key, value in fields.items():
-            setattr(turn, key, value)
         if extra_ref:
-            turn.origin_ref = {**(turn.origin_ref or {}), **extra_ref}
+            fields["origin_ref"] = {**(turn.origin_ref or {}), **extra_ref}
         # The agent's own timings are better than the runner's: `started_at` from
         # the harness is when the SESSION was created, `ended_at` only the agent
         # knows. Never overwrite a known dispatch time with a null.
         if _aware(data.started_at):
-            turn.started_at = _aware(data.started_at)
+            fields["started_at"] = _aware(data.started_at)
         if _aware(data.ended_at):
-            turn.finished_at = _aware(data.ended_at)
-        turn.save()
+            fields["finished_at"] = _aware(data.ended_at)
+        for key, value in fields.items():
+            setattr(turn, key, value)
+        # Only what a report says: the turn's finish may land at the same moment, and its
+        # status, note and claim are the harness's.
+        turn.save(update_fields=[*fields])
         return turn
 
     return Turn.objects.create(

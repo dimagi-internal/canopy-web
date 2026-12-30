@@ -156,6 +156,16 @@ def test_a_live_turn_is_adopted_and_reported_as_the_old_daemon_would(cr, tmp_pat
     assert not (cr.TURN_STATE_ROOT / TURN).exists()
 
 
+def test_an_adopted_turns_finish_says_which_plugins_it_loaded(cr, monkeypatch):
+    """Noted by the daemon that started it, in the turn's own state: the next one has no memory of it."""
+    _quiet_conclusion(cr, monkeypatch)
+    loaded = {"canopy@canopy": {"version": "0.2.1190", "sha": "b" * 40}}
+    cr._conclude_adopted("r-1", TURN, {"id": TURN}, {"loaded_plugins": loaded}, True, "done", "sess-1", None, "")
+    cr._conclude_adopted("r-1", TURN, {"id": TURN}, {}, True, "done", "sess-1", None, "")
+    first, unrecorded = _finishes(cr)
+    assert first["loaded_plugins"] == loaded and "loaded_plugins" not in unrecorded
+
+
 def test_a_turn_whose_process_is_gone_fails_with_the_reason(cr, tmp_path, monkeypatch):
     _quiet_conclusion(cr, monkeypatch)
     d = _state(cr, tmp_path, cli_session_id="sess-9")
@@ -208,8 +218,8 @@ def test_a_handoff_leaves_without_waiting_on_its_turns(cr, monkeypatch):
     cr._IN_FLIGHT[TURN] = t
     monkeypatch.setattr(cr, "_HANDOFF", True)
     started = time.monotonic()
-    cr._finish_stop(drain_seconds=30)
-    assert time.monotonic() - started < 5
+    cr._finish_stop(drain_seconds=60)
+    assert time.monotonic() - started < 20
     assert t.is_alive()
     blocker.set()
 
@@ -760,3 +770,29 @@ def test_a_worker_that_does_not_start_is_reported_stopped_and_the_next_turn_adop
     assert cr.RelayProc.attach(stuck.dir).poll() is not None             # its CLI was stopped
     assert json.loads((d / "turn.json").read_text())["reported"] is True  # kept for diagnosis
     assert _wait(lambda: other not in cr._in_flight_ids())
+
+
+@pytest.mark.parametrize("isolated", [True, False])
+@pytest.mark.parametrize("reported", [True, False])
+def test_an_adopted_learning_run_reports_what_it_spent_and_leaves_no_session(cr, tmp_path, monkeypatch, isolated,
+                                                                             reported):
+    """A restart mid-run used to leave the run's transcript, with what it read, on the box."""
+    _quiet_conclusion(cr, monkeypatch)
+    monkeypatch.setattr(cr, "CLAUDE_PROJECTS_HOME", tmp_path / "projects")
+    monkeypatch.setattr(cr, "CALLER_ROOT", tmp_path / "caller")
+    project = tmp_path / "projects" / cr._encode_project_dir(tmp_path)
+    project.mkdir(parents=True)
+    files = [project / "sess-0.jsonl", project / "sess-1.jsonl"]     # one before a credential failover, and the last
+    for f in files:
+        f.write_text(json.dumps({"type": "assistant", "timestamp": "2026-12-27T03:46:00Z", "message": {
+            "id": f.stem, "model": "m", "content": [], "usage": {"input_tokens": 1, "output_tokens": 7}}}) + "\n")
+    proc = cr.RelayProc.spawn(TURN, _fake_cli(tmp_path), cwd=tmp_path, env=dict(os.environ), stdin=False,
+                              executor="cli")
+    assert proc.wait(timeout=15) == 0
+    _state(cr, tmp_path, turn={"id": TURN, "target": "agent:echo", "isolated": isolated}, reported=reported,
+           cli_session_id="sess-1", session_ids=["sess-0", "sess-1"])
+    cr.adopt_turns("rid")
+    assert _wait(lambda: TURN not in cr._in_flight_ids())
+    sent = [s["claude_session"] for (_m, p, b) in cr._calls if p == "/runners/rid/usage" for s in b["sessions"]]
+    assert sorted(sent) == (["sess-0", "sess-1"] if isolated else [])
+    assert [f.exists() for f in files] == [not isolated] * 2

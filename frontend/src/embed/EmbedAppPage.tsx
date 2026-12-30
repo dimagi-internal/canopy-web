@@ -22,6 +22,7 @@ import { API_BASE } from '@/api/base'
 import { getInstalledApp, type InstalledApp } from '@/api/workspaceApps'
 import type { AppHost } from '@/dynamicViews/hostEvents'
 import { AppFrame } from '@/workspaceApps/AppFrame'
+import { useOpenPage } from '@/workspaceApps/openPage'
 import { AppTokenRefused, exchangeAppToken, installAppTokenFetch, type AppToken } from './appToken'
 import type { HostLink } from './hostLink'
 
@@ -69,7 +70,7 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
           origin: window.location.origin, base: API_BASE,
           current: async () => current.token, refresh,
         })
-        const app = await getInstalledApp(workspace, appKey)
+        const app = await getInstalledApp(workspace, appKey, null, firstPage)
         if (!cancelled) setLoaded({ app, viewer: current.viewer, fill: init.fill === true })
       })
       .catch((e: unknown) => {
@@ -96,6 +97,10 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
     return () => observer.disconnect()
   }, [link, loaded, error])
 
+  const current = loaded?.app.pages.find((p) => p.slug === page && p.audience === 'member')
+  const opening = useOpenPage(workspace, loaded?.app ?? null, current, null,
+    (app) => setLoaded((l) => (l ? { ...l, app } : l)))
+
   const host: AppHost = useMemo(() => ({
     events: (loaded?.app.host_events ?? []).map((e) => String((e as { name?: unknown }).name ?? '')),
     emit(name, payload) {
@@ -110,18 +115,21 @@ export function EmbedAppPage({ link, site, workspace, appKey, page: firstPage }:
   if (error) return <div ref={box} className="p-4 text-sm text-muted-foreground">{error}</div>
   if (!loaded) return <div ref={box} className="p-4 text-sm text-muted-foreground">Loading&hellip;</div>
   const { app, viewer, fill } = loaded
-  const current = app.pages.find((p) => p.slug === page && p.audience === 'member')
   if (!current) {
     return <div ref={box} className="p-4 text-sm text-muted-foreground">You can&rsquo;t open this page of {app.name}.</div>
   }
+  if (opening.error) return <div ref={box} className="p-4 text-sm text-muted-foreground">{opening.error}</div>
+  if (!opening.ready) return <div ref={box} className="p-4 text-sm text-muted-foreground">Loading&hellip;</div>
   return (
     <MemoryRouter>
       <div ref={box} className={fill || current.layout === 'full' ? 'h-screen' : undefined}>
         <AppFrame
           key={`${page}?${new URLSearchParams(params).toString()}`}
           workspace={{ slug: workspace, name: workspace }}
-          app={{ key: app.key, name: app.name }}
+          app={{ key: app.key, name: app.name, email_on: app.email_on }}
+          version={app.live_version}
           page={current}
+          shared={app.shared}
           roles={[...app.my_roles]}
           params={params}
           surface="member"

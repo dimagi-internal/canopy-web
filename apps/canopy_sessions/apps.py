@@ -12,10 +12,16 @@ class CanopySessionsConfig(AppConfig):
         from . import departure  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         departure.register()
+        from apps.harness import schedule_hooks  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from .coaching import nobody_enrolled  # noqa: PLC0415 — ready(): as above
+
+        schedule_hooks.register_idle_check("coaching_pass", nobody_enrolled)
         from . import signals  # noqa: F401  (Message projection receiver)
         from . import autotitle  # noqa: F401  (auto-title receiver)
         from . import child_failed  # noqa: F401, PLC0415 — ready(): a failed managed child tells its parent
         from . import child_signals  # noqa: F401, PLC0415 — ready(): a managed child's ask, answer and idle reach its parent
+        from . import person_wrote  # noqa: F401, PLC0415 — ready(): a person's message withdraws a waiting carry-on
         # Shared chat secrets past their 30 minutes are deleted off-request, so the
         # ciphertext goes even if nobody reads the chat again.
         from apps.common import ticks
@@ -26,6 +32,9 @@ class CanopySessionsConfig(AppConfig):
         # A leaving runner's sessions move once no turn drives them (`runner_leave`);
         # the backstop for a turn whose end its box reported late.
         ticks.register("canopy_sessions.runner_leave", _drain_leaving_runners, 30)
+        # A move asked for during a turn is made when it ends (`transfer_requests.after_turn`);
+        # the backstop for a box that still reported the session at work then.
+        ticks.register("canopy_sessions.kept_transfers", _make_kept_transfers, 30)
         # A laptop parked at its Claude usage cap: what it holds up moves (`cap_pause`);
         # the backstop for a turn still running when the pause began.
         ticks.register("canopy_sessions.cap_pause", _move_off_capped_laptops, 60)
@@ -42,8 +51,16 @@ class CanopySessionsConfig(AppConfig):
         # A fault the fleet owns on a session (a stall, a message no turn picked up) is
         # retried where that is safe, else handed to a failure investigation (`faults`).
         ticks.register("canopy_sessions.faults_sweep", _sweep_faults, 60)
+        # A conversation waiting for a pull request is started again when that is over (`pr_watches`).
+        ticks.register("canopy_sessions.pr_watches", _tick_pr_watches, 60)
         # An upload no send ever claimed (`manage.py sweep_orphaned_attachments` by hand).
         ticks.register("canopy_sessions.orphaned_attachments", _sweep_orphaned_attachments, 60 * 60)
+
+
+def _tick_pr_watches() -> None:
+    from .pr_watches import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
 
 
 def _sweep_faults() -> None:
@@ -66,6 +83,12 @@ def _settle_handoffs() -> None:
 
 def _drain_leaving_runners() -> None:
     from .runner_leave import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    tick()
+
+
+def _make_kept_transfers() -> None:
+    from .transfer_requests import tick  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     tick()
 

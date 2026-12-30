@@ -144,7 +144,8 @@ class MailThread(models.Model):
     """The mailbox address this thread belongs to, snapshotted from the route at creation."""
     agent_slug = models.CharField(max_length=100, blank=True, default="", db_index=True)
     """The agent whose mailbox received the thread, snapshotted at creation ("" for a
-    non-agent route), so the agent's list keeps the thread after its route is removed."""
+    non-agent route), so the agent's list keeps the thread after its route is removed. Set to
+    the agent that has the route whenever it leaves that agent (`threads.keep_holder`)."""
     uuid = models.UUIDField(default=uuid.uuid4, unique=True, editable=False)
     """The `thread_id` turns and agents carry."""
     subject = models.CharField(max_length=998, blank=True, default="")
@@ -208,6 +209,11 @@ class MailMessage(models.Model):
     auth_results = models.TextField(blank=True, default="")
     ses_message_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
     delivery_status = models.CharField(max_length=12, blank=True, default="")
+    turn_id = models.CharField(max_length=36, blank=True, default="", db_default="")
+    """Outbound only: the turn that sent it, from the credential of the request that did
+    (`harness.turn_asker.turn_id_of`). Blank when a person or canopy sent it."""
+    request_id = models.CharField(max_length=128, blank=True, default="", db_default="")
+    """Outbound only: that request's id, on its log lines and its MCP call-log row."""
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
@@ -323,7 +329,7 @@ class MailInboundLog(models.Model):
     original_from = models.CharField(max_length=320, blank=True, default="")
     subject = models.CharField(max_length=998, blank=True, default="")
     outcome = models.CharField(max_length=80)
-    """`forwarded`, `agent`, `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`; for a team
+    """`forwarded`, `agent`, `trigger` (waits for the address's own trigger), `stored:*`, `duplicate`, `dropped:<why>` or `error:<Type>`; for a team
     address, `team:` and each copy's outcome with its count (`team_mail.summary`)."""
     verdicts = models.JSONField(default=dict, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
@@ -350,3 +356,59 @@ class MailEvent(models.Model):
             models.UniqueConstraint(fields=["sns_message_id"], name="mail_event_once",
                                     condition=~models.Q(sns_message_id="")),
         ]
+
+
+class MailProductSender(models.Model):
+    """A product's permission to send its own automatic mail from a domain, given by an admin of the workspace that
+    owns both (`product_mail`). No row, or `enabled` off: it may not."""
+    product = models.OneToOneField("products.Product", on_delete=models.CASCADE, related_name="mail_sender")
+    domain = models.ForeignKey(MailDomain, on_delete=models.CASCADE, related_name="product_senders")
+    local_part = models.CharField(max_length=64)
+    """The one address it sends from, before the @. The product never chooses it."""
+    enabled = models.BooleanField(default=False)
+    daily_cap = models.PositiveIntegerField(default=50)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["domain", "local_part"], name="mail_product_sender_address")]
+
+    @property
+    def address(self) -> str:
+        return f"{self.local_part}@{self.domain.name}"
+
+
+class MailProductSend(models.Model):
+    """One message a product sent: when, how it went and a hint of the address. Never what it said. The unique key is
+    what makes a retry safe, so the row is written before the message goes. Kept for `product_mail.RETAIN`."""
+    SENDING, SENT, UNKNOWN = "sending", MailMessage.SENT, "unknown"
+
+    domain = models.ForeignKey(MailDomain, on_delete=models.CASCADE, related_name="+")
+    product = models.ForeignKey("products.Product", on_delete=models.CASCADE, related_name="+")
+    key_hash = models.CharField(max_length=64)
+    message_hash = models.CharField(max_length=64)
+    """Keyed hash of the address, subject and text: tells a retry from another message under the same key."""
+    address_hint = models.CharField(max_length=80)
+    status = models.CharField(max_length=12)
+    """`sending`, `sent`, `unknown` (the provider never answered), then what SES reported: `delivered`, `bounced`,
+    `complained` or `rejected`."""
+    ses_message_id = models.CharField(max_length=128, blank=True, default="", db_index=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["product", "key_hash"], name="mail_product_send_once")]
+        indexes = [models.Index(fields=["domain", "product", "created_at"], name="mail_product_send_day")]
+
+
+class MailProductSuppression(models.Model):
+    """An address a product may not write to again: its mail bounced for good, or the person called it spam. An admin
+    may allow it again, which deletes the row."""
+    product = models.ForeignKey("products.Product", on_delete=models.CASCADE, related_name="+")
+    address_hash = models.CharField(max_length=64)
+    address_hint = models.CharField(max_length=80)
+    reason = models.CharField(max_length=12)
+    """`bounced` or `complained`."""
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        ordering = ["-created_at", "-pk"]
+        constraints = [models.UniqueConstraint(fields=["product", "address_hash"], name="mail_product_suppressed_once")]

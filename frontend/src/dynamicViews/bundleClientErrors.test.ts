@@ -38,6 +38,30 @@ beforeEach(() => {
   vi.spyOn(console, 'warn').mockImplementation(() => undefined)
 })
 
+describe('canopy.connection.prompt', () => {
+  type Prompt = (error: unknown, into: Element | string | null, options?: { title?: string }) => boolean
+  const prompt: Prompt = (...a) => (window as unknown as { canopy: { connection: { prompt: Prompt } } }).canopy.connection.prompt(...a)
+  const into = () => document.body.appendChild(document.createElement('div'))
+
+  it('draws the reason and a button that goes where the refusal says', () => {
+    const box = into()
+    expect(prompt(Object.assign(new Error('Google is <b>not</b> connected.'), { connect_url: 'https://canopy.example/connect' }), box)).toBe(true)
+    expect(box.textContent).toContain('Google is <b>not</b> connected.')
+    box.querySelector('button')!.click()
+    expect(post.mock.calls.map((c: unknown[]) => c[0])).toContainEqual(expect.objectContaining({ type: 'navigate', path: 'https://canopy.example/connect' }))
+    expect(prompt(null, box)).toBe(false)
+    expect(box.childNodes).toHaveLength(0)
+  })
+
+  it('only says why when connecting would not help, and needs somewhere to draw', () => {
+    const box = into()
+    expect(prompt(new Error('Not declared.'), box)).toBe(false)
+    expect(box.querySelector('button')).toBeNull()
+    expect(box.querySelector('[role=alert]')?.textContent).toBe('Not declared.')
+    expect(() => prompt(new Error('x'), '#nowhere')).toThrow(/must be an element/)
+  })
+})
+
 describe('bundle client error reporting', () => {
   it("does not report an extension script's error (the sandboxed-localStorage banner)", () => {
     fireError('chrome-extension://abcdefghijklmnop/content.js')
@@ -55,6 +79,16 @@ describe('bundle client error reporting', () => {
   it('does not report a cross-origin "Script error." with no source file', () => {
     fireError('', 'Script error.')
     expect(errors()).toEqual([])
+  })
+
+  it('counts its own errors by type and line, with nothing of the message', () => {
+    const faults = () => post.mock.calls.map((c: unknown[]) => c[0] as { type: string }).filter((m) => m.type === 'fault')
+    fireError(`${location.origin}/app.js`, 'SECRET', new TypeError('SECRET'))
+    fireRejection(errorWithStack('SECRET', `    at x (${location.origin}/app-bundles/client.js:9:9)\n    at y (${location.origin}/app.js:42:7)`))
+    fireRejection('SECRET')
+    fireError('chrome-extension://abcdefghijklmnop/content.js')
+    expect(faults()).toMatchObject([{ error: 'TypeError', line: 3 }, { error: 'Error', line: 42 }, { error: 'Error', line: 0 }])
+    expect(JSON.stringify(faults())).not.toContain('SECRET')
   })
 
   it("reports the page's own script error, with where it happened", () => {

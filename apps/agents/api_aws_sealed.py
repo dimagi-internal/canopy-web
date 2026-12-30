@@ -27,7 +27,7 @@ from apps.api.route_gates import gate
 from apps.passkeys import stepup
 from apps.tokens import kinds as token_kinds
 
-from . import aws_askers, aws_grants, aws_sealed
+from . import aws_askers, aws_grants, aws_limits, aws_sealed
 from .gates import agent_for_work
 from .models import AwsSealedKey
 
@@ -212,6 +212,8 @@ def delete_aws_sealed_key(request: HttpRequest, role: str, agent: str = "") -> d
 
 class AwsSealedCredentialsIn(Schema):
     role: str
+    grant: int | None = Field(default=None, description="Only this grant's keys (a request's id), when you hold several "
+                                                        "for the role. A role you stand for needs no grant and ignores it.")
 
 
 class AwsSealedCredentialsOut(Schema):
@@ -227,6 +229,8 @@ class AwsSealedCredentialsOut(Schema):
     #: For `session`: when its keys end.
     expires_at: dt.datetime | None = None
     grant: int | None = None
+    #: The only calls these keys can make, in words; empty when they carry the whole role.
+    limits: list[str] = []
 
 
 @router.post("/{slug}/aws-credentials/sealed", response=AwsSealedCredentialsOut,
@@ -251,20 +255,19 @@ def agent_aws_sealed_credentials(request: HttpRequest, slug: str, payload: AwsSe
         caller = "agent-login" if agent.is_own_login(request.user) else f"user-{request.user.pk}"
         return AwsSealedCredentialsOut(
             kind="key", value_zk=standing.value_zk, binding=aws_sealed.key_binding(role, agent),
-            name=aws_sealed.KEY_NAME, sts=aws_sealed.sts_request(agent, role, caller=caller, seconds=3600))
-    grant = aws_sealed.live_sealed_grant(agent, role, aws_askers.of_request(request))
+            name=aws_sealed.KEY_NAME, sts=aws_sealed.sts_request(agent, role, grant=None, caller=caller, seconds=3600))
+    grant = aws_sealed.live_sealed_grant(agent, role, aws_askers.of_request(request), only=payload.grant)
     if grant is not None:
         if not aws_sealed.session_ok(grant):
             raise ProblemError(409, "Waiting for the approver's browser",
-                               detail=f"grant {grant.pk} is approved, but its approver's browser has not handed "
-                                      "over a live session yet; it does as they approve (or from the request's "
-                                      "page, 'Make new keys')",
+                               detail=aws_sealed.no_keys_yet(grant),
                                members={"error": "session_pending", "grant": grant.pk})
         return AwsSealedCredentialsOut(kind="session", value_zk=grant.sealed_session,
                                        binding=aws_sealed.session_binding(grant), name=aws_sealed.SESSION_NAME,
-                                       expires_at=grant.sealed_session_expires_at, grant=grant.pk)
+                                       expires_at=grant.sealed_session_expires_at, grant=grant.pk,
+                                       limits=[aws_limits.says(each) for each in grant.limits])
     if aws_grants.sealed_only(role) and agent.slug not in (aws_grants.standing(role) or []):
-        raise aws_grants.needs_approval(agent, role)
+        raise aws_grants.needs_approval(agent, role, only=payload.grant)
     raise ProblemError(404, "No sealed source", detail=f"{agent.slug} has no sealed key or sealed grant for {role}",
                        members={"error": "no_sealed_source"})
 

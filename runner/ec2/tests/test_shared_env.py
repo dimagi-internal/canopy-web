@@ -19,6 +19,7 @@ import time
 
 import pytest
 import turn_farm
+import turn_names
 import turn_upkeep
 
 EC2 = pathlib.Path(__file__).resolve().parent.parent
@@ -129,9 +130,12 @@ def test_a_build_publishes_one_whole_read_only_generation(se, tmp_path):
     prefix = tmp_path / "shared"
     gen = se.current_gen(prefix)
     assert gen is not None and gen.name == status["built"]
-    assert se.read_manifest(gen)["versions"] == VERSIONS
-    assert sorted(os.listdir(gen / "bin")) == ["canopy", "claude", "claude-agent-acp", "gog", "tsx", "uv", "uvx"]
-    # A runner takes everything but the canopy CLI, which it keeps in step with its own plugin.
+    versions = se.read_manifest(gen)["versions"]
+    assert versions.pop("repo_worktree") and versions == VERSIONS
+    assert sorted(os.listdir(gen / "bin")) == ["canopy", "canopy-repo-worktree", "claude", "claude-agent-acp", "gog",
+                                               "tsx", "uv", "uvx"]
+    # A runner takes everything but the canopy CLI, which it keeps in step with its own plugin, and
+    # canopy-repo-worktree, which it installs itself.
     assert sorted(os.listdir(gen / "tools")) == sorted(se.RUNNER_TOOLS)
     assert "canopy" not in os.listdir(gen / "tools")
     assert se.audit(gen, uid=os.getuid()) == []
@@ -285,13 +289,50 @@ def test_pinned_playwright_versions_are_read_as_versions_only(se, tmp_path):
     pkg.write_text(json.dumps({"version": "1.59.1"}))
     other = home / ".claude/plugins/data/x/node-deps/h/node_modules/playwright-core/package.json"
     other.parent.mkdir(parents=True)
-    other.write_text(json.dumps({"version": "1.59.1; rm -rf /"}))
+    other.write_text(json.dumps({"version": "1.59.1; touch planted"}))
     secret = tmp_path / "secret"
     secret.write_text("not json")
     planted = home / ".npm/_npx/z/node_modules/playwright-core/package.json"
     planted.parent.mkdir(parents=True)
     planted.symlink_to(secret)
     assert se.pinned_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.59.1"}
+
+
+def _lock(version):
+    return json.dumps({"packages": {"node_modules/playwright-core": {"version": version}}}, indent=2)
+
+
+def _checkout(home, name, path, text):
+    f = home / "work/repos" / name / path
+    f.parent.mkdir(parents=True, exist_ok=True)
+    f.write_text(text)
+
+
+def test_the_browsers_the_checked_out_repos_test_with_are_installed_too(se, tmp_path):
+    """A repo pins its own Playwright, and only the plugins' versions were on the machine: every
+    session that ran that repo's browser tests found none and downloaded one."""
+    home = tmp_path / "home/cu-dimagi"
+    _checkout(home, "ada-1/web", "frontend/package-lock.json", _lock("1.61.0"))
+    _checkout(home, "labs/ada-2", "requirements/dev.txt", "pytest==8\nplaywright==1.63.0\npytest-playwright==0.3.0\n")
+    _checkout(home, "ada-3/tool", "package-lock.json", _lock("1.9.1"))
+    _checkout(home, "ada-4/old", "package-lock.json", _lock("1.8.0"))       # past the newest three
+    _checkout(home, "ada-5/planted", "package-lock.json", _lock("1.70.0; touch planted"))
+    assert se.repo_playwright_versions(str(tmp_path / "home" / "cu-*")) == {"1.63.0", "1.61.0", "1.9.1"}
+
+
+def test_a_repo_s_browsers_are_built_and_a_pin_with_no_release_is_not_a_fault(se, tmp_path, monkeypatch):
+    monkeypatch.setattr(se, "pinned_playwright_versions", lambda: {"1.59.1"})
+    monkeypatch.setattr(se, "repo_playwright_versions", lambda: {"1.61.0", "1.62.9"})
+    asked = []
+
+    def install(prefix, gen, versions, env, **kw):
+        asked.extend(sorted(versions))
+        return ["1.62.9"]
+
+    monkeypatch.setattr(se, "install_browsers", install)
+    status = _build(se, tmp_path, World(se), playwright=None)
+    assert asked == ["1.59.1", "1.61.0", "1.62.9"]
+    assert status["browsers"] == ["1.59.1", "1.61.0"] and status["errors"] == []
 
 
 def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
@@ -317,13 +358,15 @@ def test_browser_system_packages_are_names_root_installs_itself(se, tmp_path):
                           "fonts-liberation", "libatk1.0-0t64"]]
 
 
-def test_a_box_gets_java_with_or_without_browsers_unless_it_is_kept_small(se, tmp_path):
-    """ACE's check that a released CommCare app opens is a Java program."""
+def test_a_box_gets_what_agents_tools_need_with_or_without_browsers_unless_it_is_kept_small(se, tmp_path):
+    """ACE's check that a released CommCare app opens is a Java program; its video skills call ffmpeg.
+    A PDF is read with poppler-utils. `python3 -m pytest` runs an agent repo's tests, which need yaml too."""
     def run(argv, **kw):
         return subprocess.CompletedProcess(argv, 0, "apt-get install -y --no-install-recommends libgbm1\n", "")
     env = {"PATH": "/usr/bin"}
-    assert se.box_packages({}, tmp_path, set(), env, run=run) == {"default-jre-headless"}
-    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == {"default-jre-headless", "libgbm1"}
+    tools = {"bzip2", "default-jre-headless", "ffmpeg", "poppler-utils", "python3-pytest", "python3-yaml"}
+    assert se.box_packages({}, tmp_path, set(), env, run=run) == tools
+    assert se.box_packages({}, tmp_path, {"1.59.1"}, env, run=run) == tools | {"libgbm1"}
     assert se.box_packages({"browsers": False}, tmp_path, set(), env, run=run) == set()
 
 
@@ -521,6 +564,65 @@ def test_a_turn_user_gets_the_shared_tools_and_its_own_home(se, tb, tmp_path, mo
         ["/home/cu-dimagi/x"]
 
 
+def test_a_turn_user_finds_canopy_repo_worktree_and_gets_its_own_checkout(se, tb, tmp_path, monkeypatch):
+    """The command agents' procedures name, run as a turn user has it: found on its PATH, made in its own
+    home. The repo's default branch is not `main`, and its origin is reached by the turn's own git settings."""
+    monkeypatch.setattr(turn_farm, "shared_env_module", lambda: se)
+    assert se.RUNNER_PROGRAM == turn_names.RELAY           # what a turn user already runs
+    monkeypatch.setattr(se, "RUNNER_PROGRAM", str(EC2 / "cloud_runner.py"))
+    prefix = _published(se, tmp_path)
+
+    def git(*args, cwd):
+        return subprocess.run(["git", "-c", "user.email=t@t", "-c", "user.name=t", *args], cwd=cwd, check=True,
+                              capture_output=True, text=True).stdout.strip()
+
+    def commit(text):
+        (origin / "README.md").write_text(text)
+        git("add", "-A", cwd=origin)
+        git("commit", "-qm", text, cwd=origin)
+
+    origin = tmp_path / "github" / "acme" / "tools.git"
+    origin.mkdir(parents=True)
+    git("init", "-q", "-b", "trunk", cwd=origin)
+    commit("v1")
+    home, theirs = tmp_path / "home", "/home/cu-dimagi"
+    home.mkdir()
+    env, _ = tb.shared_overlay(
+        {"PATH": f"{theirs}/.local/bin:/usr/bin:/bin", "WORK_DIR": str(home / "work"), "CANOPY_REPO_OWNER": "acme",
+         "CANOPY_REPO_WORKTREE_KEY": "sess-1", "GIT_CONFIG_COUNT": "1", "GIT_CONFIG_VALUE_0": "https://github.com/",
+         "GIT_CONFIG_KEY_0": f"url.{tmp_path}/github/.insteadOf"}, ["claude"], pathlib.Path(theirs), home, prefix)
+
+    def ask(*args, **more):
+        return subprocess.run(["sh", "-c", 'canopy-repo-worktree "$@"', "sh", *args], env={**env, **more}, cwd=home,
+                              capture_output=True, text=True)
+
+    first = ask("tools")
+    assert first.returncode == 0, first.stderr
+    path = home / "work" / "repos" / "acme.tools" / "sess-1"
+    assert first.stdout == f"{path}\n"
+    assert git("status", "--porcelain", cwd=path) == "" and (path / "README.md").read_text() == "v1"
+    assert path.stat().st_uid == os.getuid() and os.access(path, os.W_OK)
+    commit("v2")
+    assert ask("tools").stdout == first.stdout and (path / "README.md").read_text() == "v2"
+    assert (pathlib.Path(ask("tools", CANOPY_REPO_WORKTREE_KEY="sess-2").stdout.strip()) / "README.md").read_text() == "v2"
+
+    # A repo this turn's login cannot read is refused, though an earlier turn of the agent's cloned it.
+    origin.rename(origin.with_name("private"))
+    for args, more in ((["tools"], {"CANOPY_REPO_WORKTREE_KEY": "sess-3"}), (["nowhere"], {}), (["../x"], {}), ([], {}),
+                       (["tools"], {"CANOPY_REPO_WORKTREE_KEY": ""})):
+        refused = ask(*args, **more)
+        assert refused.returncode != 0 and refused.stdout == "" and refused.stderr.strip(), args
+    assert not path.with_name("sess-3").exists()
+
+
+def test_a_box_whose_tools_are_otherwise_current_builds_to_get_a_changed_command(se, tmp_path, monkeypatch):
+    world = World(se)
+    _build(se, tmp_path, world)
+    monkeypatch.setattr(se, "RUNNER_PROGRAM", "/elsewhere.py")
+    assert _build(se, tmp_path, world)["built"]
+    assert "/elsewhere.py" in (se.current_gen(tmp_path / "shared") / "bin" / "canopy-repo-worktree").read_text()
+
+
 def test_a_runners_newer_canopy_plugin_rebuilds_the_shared_toolchain(tmp_path, monkeypatch):
     """An older CLI refuses to send email, so an hourly rebuild left turn users mute after a release."""
     monkeypatch.setattr(turn_upkeep, "_CANOPY_STEP", {"at": 0.0})
@@ -609,7 +711,41 @@ def test_a_turn_user_sees_the_runners_plugins_through_a_farm_root_owns(tb, tmp_p
     assert farm.stat().st_mtime > 1 and all(d.is_dir() for d in olds)
 
 
-def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tmp_path):
+def test_a_turn_gets_the_plugins_installed_just_before_it(tb, tmp_path):
+    """Its own claim installs an agent's or canopy's newest release: a turn started to try it must have it."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    newer = home / ".claude/plugins/cache/ace/ace/2.0"
+    newer.mkdir()
+    (newer / "plugin.json").write_text("{}")
+    os.utime(home / ".claude/plugins/installed_plugins.json", ns=(1, 1))
+    binds = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
+    assert binds != first and (pathlib.Path(binds[0][0]) / "ace/ace/2.0/plugin.json").exists()
+
+
+def test_a_plugin_installed_while_the_farm_is_made_is_in_it(tb, tmp_path):
+    """The cache is copied before the list of what is installed: an install between the two gave a turn a
+    list naming a version its copy lacked, so it ran without canopy's rails and with no error."""
+    home = _runner_home(tmp_path)
+    runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
+    listed = home / ".claude/plugins/installed_plugins.json"
+    copy, installs = _cp_as_runner([]), ["2.0"]
+
+    def run(argv, **kw):
+        if argv[0] == "cp" and str(listed) in argv and installs:
+            new = home / ".claude/plugins/cache/canopy/canopy" / installs.pop()
+            new.mkdir(parents=True)
+            (new / "plugin.json").write_text("{}")
+            listed.write_text(json.dumps({"version": 2, "plugins": {"canopy@canopy": [{"installPath": str(new)}]}}))
+        return copy(argv, **kw)
+    binds = dict((d, s) for s, d in tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=run))
+    assert not installs
+    assert (pathlib.Path(binds[str(home / ".claude/plugins/cache")]) / "canopy/canopy/2.0/plugin.json").exists()
+
+
+def test_changed_plugins_start_on_the_last_farm_when_the_new_one_is_slow(tb, tmp_path, monkeypatch):
+    monkeypatch.setattr(sys.modules[tb.plugin_share.__module__], "FARM_FRESH_SECONDS", 0.1)
     home = _runner_home(tmp_path)
     runner = {"id": "dimagi", "user": "cu-dimagi", "home": str(home), "uid": os.getuid(), "gid": os.getgid()}
     first = tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=_cp_as_runner([]))
@@ -623,7 +759,7 @@ def test_changed_plugins_start_on_the_last_farm_while_the_new_one_is_made(tb, tm
     def slow(argv, **kw):
         gate.wait(10)
         return subprocess.run(argv, capture_output=True, text=True)
-    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for
+    assert tb.plugin_share(tmp_path / "turns", "dimagi", runner, run=slow) == first   # not waited for any longer
     gate.set()
     for t in __import__("threading").enumerate():
         if t.name == "farm-dimagi":

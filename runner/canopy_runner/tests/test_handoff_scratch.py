@@ -4,6 +4,7 @@ beforehand whether the session could be packed whole (handoff.py `scratch_files`
 Real git and real files, as in test_handoff_clones.py."""
 from __future__ import annotations
 
+import json
 import os
 from pathlib import Path
 
@@ -159,3 +160,62 @@ def test_check_tries_again_when_a_file_changed_under_it(session, monkeypatch):
 
     monkeypatch.setattr(handoff, "capture", flaky)
     assert handoff.check(wt, None) == "" and len(calls) == 3
+
+
+# -- held folders: what an agent put aside to be kept (`~/.<agent>/held/<name>`) ----------------
+
+@pytest.fixture
+def home(tmp_path, monkeypatch):
+    at = tmp_path / "home"
+    at.mkdir()
+    monkeypatch.setattr(clones.Path, "home", classmethod(lambda cls: at))
+    return at
+
+
+def _hold(home, name, data=b"a bundle", agent="ada"):
+    item = home / f".{agent}" / "held" / name
+    item.mkdir(parents=True)
+    (item / "work.bundle").write_bytes(data)
+    return item
+
+
+def _log(tmp_path, *commands, began="2020-01-01T00:00:00Z"):
+    log = tmp_path / "sid.jsonl"
+    rows = [{"timestamp": began}, *({"message": {"content": [{"type": "tool_use", "input": {"command": c}}]}}
+                                    for c in commands)]
+    log.write_text("\n".join(json.dumps(r) for r in rows) + "\n")
+    return log
+
+
+def test_what_the_session_held_travels_and_the_rest_is_only_named(session, origin, tmp_path, home):  # noqa: F811
+    wt, _ = session
+    _hold(home, "ticket-1")
+    _hold(home, "ticket-10")
+    _hold(home, "ticket-1", b"another agent's", agent="hal")
+    log = _log(tmp_path, "cd ~/.ada/held && cp /x/work.bundle ticket-1/")
+    m, target, report = move(wt, origin, tmp_path, session_log=log)
+    assert report["ok"], report
+    assert m["held"] == ["ada/ticket-1"] and m["held_others"] == ["ada/ticket-10", "hal/ticket-1"]
+    assert handoff.own_work(m) and not m.get("clones_left")
+    assert (target / handoff.SCRATCH_DIR / "held/ada/ticket-1/work.bundle").read_bytes() == b"a bundle"
+    assert not (target / handoff.SCRATCH_DIR / "held/hal").exists()
+
+
+def test_held_work_that_was_only_read_is_not_the_sessions(session, tmp_path, home):
+    wt, _ = session
+    _hold(home, "ticket-1")
+    m = handoff.capture(wt, session_log=_log(tmp_path, "ls ~/.ada/held/ticket-1", began="2999-01-01T00:00:00Z"))[1]
+    assert m["held"] == [] and m["held_others"] == ["ada/ticket-1"] and not handoff.own_work(m)
+
+
+@pytest.mark.parametrize("what", ["secret", "no room", "unreadable list"])
+def test_held_work_that_cannot_travel_is_work_left_behind(session, tmp_path, home, monkeypatch, what):
+    wt, _ = session
+    item = _hold(home, "ticket-1", os.urandom(200_000) if what == "no room" else b"x")
+    if what == "secret":
+        (item / ".env").write_text("K=v")
+    if what == "unreadable list":
+        monkeypatch.setattr(clones, "held", lambda log: (_ for _ in ()).throw(OSError("disk")))
+    kw = {"max_bytes": 100_000} if what == "no room" else {}
+    m = handoff.capture(wt, session_log=_log(tmp_path, "tar x -C ~/.ada/held/ticket-1"), **kw)[1]
+    assert m["clones_left"] and handoff.own_work(m)

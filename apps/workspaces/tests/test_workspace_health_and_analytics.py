@@ -23,6 +23,7 @@ from apps.events.models import Activity, SessionUsage
 from apps.harness import initiator as _initiator
 from apps.harness import services
 from apps.harness.models import Turn
+from apps.tokens.models import AgentStoredLoginUse, PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_at as _user
 from tests.fixtures.built_once import built_once
@@ -54,6 +55,22 @@ def _turn(agent, key, user=None):
     turn, _ = services.enqueue_turn(initiator=who, agent=agent, origin=Turn.ORIGIN_API,
                                     idempotency_key=key, prompt="go", enqueued_by=user)
     return turn
+
+
+def test_health_names_the_agents_whose_stored_login_works_from_any_machine(tree, settings):
+    for slug in ("hal", "eva"):
+        login = _user(f"{slug}@dimagi-ai.com")
+        Agent.objects.filter(slug=slug).update(user=login)
+        _, token = PersonalToken.create_for_user(user=login, label="canopy-pat", ttl_days=1)
+        for n in (2, 3):
+            now = timezone.now()
+            AgentStoredLoginUse.objects.create(key=f"{slug}{n}", agent=tree[slug], token=token, day=now.date(),
+                                               method="GET", route="api/me/", first_seen=now, last_seen=now, count=n)
+    settings.CANOPY_STORED_LOGIN_NEEDS_MACHINE = ["eva"]
+    body = _get(tree["ceo"], "/api/workspaces/dimagi/health?setup=false").json()
+    assert body["open_stored_logins"] == [{"slug": "hal", "name": "Hal", "workspace": "connect", "uses_30d": 5}]
+    PersonalToken.objects.update(revoked_at=timezone.now())   # no live stored login opens anything
+    assert _get(tree["ceo"], "/api/workspaces/dimagi/health?setup=false").json()["open_stored_logins"] == []
 
 
 # ---- the vault verdict and the checklist read the same thing --------------------
@@ -185,6 +202,7 @@ def test_an_unknown_kind_is_refused_and_a_tenantless_fact_dropped(tree):
     assert activity.emit(activity.MCP_CALL, workspace="") is None
 
 
+@pytest.mark.guard
 def test_activity_has_one_writer():
     """Every fact goes through `activity.emit`, so every producer stamps the same
     who/where/what/when."""
@@ -264,6 +282,27 @@ def test_an_agents_login_is_not_a_person(tree):
     # Facts recorded before the login was known to be an agent's are fixed by the backfill.
     Activity.objects.update(actor_kind="user")
     assert activity.reclassify() == 1
+
+
+def test_an_unlinked_agent_address_and_a_systems_account_are_not_people(tree, settings):
+    """An account at an agent's address counts as the agent though `Agent.user` is unset, a listed
+    service account as the system; an agent that uses its owner's address hides nobody."""
+    settings.ANALYTICS_SERVICE_ACCOUNTS = ["Sync@dimagi.com"]
+    Agent.objects.create(slug="muse", name="Muse", workspace_id="dimagi", email="Muse@dimagi-ai.com")
+    Agent.objects.create(slug="mine", name="Mine", workspace_id="dimagi", email="ceo@dimagi.com", owner=tree["ceo"])
+    for i, who in enumerate([_user("muse@dimagi-ai.com"), _user("sync@dimagi.com"), tree["ceo"]]):
+        _turn(tree["hal"], f"n{i}", who)
+    want = {"muse@dimagi-ai.com": "agent", "sync@dimagi.com": "system", "ceo@dimagi.com": "user"}
+
+    def kinds():
+        return dict(Activity.objects.filter(kind=activity.TURN_ENQUEUED).values_list("actor__email", "actor_kind"))
+
+    assert kinds() == want
+    body = _get(tree["ceo"], "/api/workspaces/dimagi/analytics?days=7").json()
+    assert [u["email"] for u in body["users"]] == ["ceo@dimagi.com"]
+
+    Activity.objects.update(actor_kind="user")
+    assert activity.reclassify() == 2 and kinds() == want
 
 
 def test_health_counts_projects_open_tasks_and_waits_like_the_agent_pages(tree):
@@ -450,7 +489,7 @@ def test_a_report_is_matched_to_the_turn_that_ran_it_and_replaces_itself(tree):
     turn = _turn(tree["hal"], "r1", tree["builder"])
     Turn.objects.filter(pk=turn.pk).update(session_key="claude-x")
     box = _box(tree)
-    assert usage.record(box, [_report("claude-x", "hal", out=10)]) == {"stored": 1, "matched": 1}
+    assert usage.record(box, [_report("claude-x", "hal", out=10)]) == {"stored": 1, "matched": 1, "unknown": []}
     usage.record(box, [_report("claude-x", "hal", out=12)])  # the session grew: replaced, not added
     row = SessionUsage.objects.get()
     assert (row.workspace_id, row.agent_slug, row.user, row.output_tokens) == ("connect", "hal", tree["builder"], 12)
@@ -460,7 +499,8 @@ def test_a_session_canopy_has_no_record_of_is_not_kept(tree):
     """canopy counts only what a person's machine sent it; it never keeps, lists or
     asks for a session it was not sent."""
     box = _box(tree)
-    assert usage.record(box, [_report("claude-lost", "canopy-web")]) == {"stored": 0, "matched": 0}
+    assert usage.record(box, [_report("claude-lost", "canopy-web")]) == {
+        "stored": 0, "matched": 0, "unknown": ["claude-lost"]}
     assert not SessionUsage.objects.exists()
     box.refresh_from_db()
     assert box.usage_reported_at is not None

@@ -20,6 +20,7 @@ import datetime as dt
 import logging
 import uuid
 
+from canopy_cron import next_slots
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
@@ -52,6 +53,8 @@ def _occurrences(schedule):
     mine = Q(agent_id=schedule.agent_id)
     if schedule_hooks.owns(schedule):
         mine |= Q(chat_session__agent_id=schedule.agent_id)
+    if schedule.kind == AgentSchedule.MAILBOX:   # its turns are no slots (`mailbox_trigger`)
+        return Turn.objects.filter(mine, origin_ref__trigger_id=schedule.id)
     return Turn.objects.filter(mine, origin_ref__schedule_id=schedule.id)
 
 
@@ -92,11 +95,30 @@ def fire_after_of(schedule) -> dt.datetime:
     unbounded backward look would fire a slot that predates the schedule. A
     one-off's anchor is pinned a minute before its instant, so the derived
     cron's earlier-year matches can never be due (schedule_services.one_off_cron).
+
+    A slot before `paused_until` is never owed, during the pause or after it; one
+    on that instant is, hence the microsecond.
     """
     after = schedule.last_slot or schedule.created_at
+    if schedule.paused_until:
+        after = max(after, schedule.paused_until - dt.timedelta(microseconds=1))
     if schedule.run_once_at:
         after = max(after, schedule.run_once_at - dt.timedelta(minutes=1))
     return after
+
+
+def paused_until(schedule, *, now: dt.datetime | None = None) -> dt.datetime | None:
+    """When the schedule's pause ends, or None when it is not in one."""
+    until = schedule.paused_until
+    return until if until and until > (now or timezone.now()) else None
+
+
+def next_runs(schedule, *, count: int = 3) -> list[dt.datetime]:
+    """A repeating schedule's next slots, from the end of its pause when it is in one."""
+    now = timezone.now()
+    until = paused_until(schedule, now=now)
+    return next_slots(schedule.cron, schedule.timezone, count=count,
+                      now=until - dt.timedelta(microseconds=1) if until else now)
 
 
 def _refuse_if_stopped(schedule, *, slot: dt.datetime | None = None) -> None:
@@ -109,8 +131,8 @@ def _refuse_if_stopped(schedule, *, slot: dt.datetime | None = None) -> None:
     if reason is None:
         return
     if slot is not None and (schedule.last_slot is None or slot > schedule.last_slot):
-        schedule.last_slot = slot
-        schedule.save(update_fields=["last_slot", "updated_at"])
+        schedule.last_slot = schedule.excused_slot = slot
+        schedule.save(update_fields=["last_slot", "excused_slot", "updated_at"])
         _record_refusal(schedule, reason, slot=slot)
     raise triggers.TriggerRefused(schedule, reason)
 
@@ -134,6 +156,11 @@ def _job_fields(schedule) -> dict:
     """A job schedule's turn carries the job's name and repo, and no prompt: what the
     command is, only the repo says. Blank for an ordinary schedule."""
     return {"job": schedule.job, "job_repo": schedule.job_repo} if schedule.job else {}
+
+
+def _job_access(schedule) -> dict:
+    """Tells the box to ask canopy for the job's login (`job_access`); it says nothing of what it opens."""
+    return {"job_access": True} if schedule.job and any((schedule.job_access or {}).values()) else {}
 
 
 STILL_RUNNING_NOTE = "the previous run was still going, so this one was not started"
@@ -163,6 +190,21 @@ def _skip_if_running(turn: Turn, was_running: bool) -> Turn:
     return turn
 
 
+#: Said to every scheduled run, after its own prompt. A run that could not do its work and ended like one that did
+#: tells nobody: an abort ends it failed, which its schedule shows and its person hears (`stuck_message._missed_runs`).
+IF_IT_CANNOT_BE_DONE = (
+    "(canopy adds this to every scheduled run.) Nobody is watching this run. If it cannot do what it is for, because a "
+    "login is missing or refused or something it needs is down, do not end it as if it were done: make `canopy turn "
+    "abort --reason \"<what stopped it, in one line>\"` your last step. That tells the person the schedule is for and "
+    "starts a repair. Finding nothing to do is a run that is done.")
+
+
+def _prompt(schedule) -> str:
+    """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
+    command is read from the first one."""
+    return "" if schedule.job else f"{schedule.prompt}\n\n{IF_IT_CANNOT_BE_DONE}"
+
+
 def _turn_routing(schedule) -> str:
     """A job's turn goes only to a cloud box that can run it, whatever the row says."""
     return Turn.CLOUD_ONLY if schedule.job else schedule.routing
@@ -170,6 +212,26 @@ def _turn_routing(schedule) -> str:
 
 class OneOffSlotMismatch(Exception):
     """A runner reported a slot for a one-off schedule other than its one instant."""
+
+
+class SchedulePaused(Exception):
+    """A runner reported a slot from before the schedule's `paused_until`."""
+
+
+def _consume_idle_slot(schedule, slot: dt.datetime, why: str) -> None:
+    """`slot` needs no turn (`schedule_hooks.nothing_to_do`): use it up, and record the result a turn would have
+    given. One row per schedule, counting its idle slots."""
+    from apps.events import services as events  # noqa: PLC0415 — as sole_holdings
+
+    if schedule.last_slot is not None and slot <= schedule.last_slot:
+        return
+    schedule.last_slot = schedule.excused_slot = slot
+    schedule.save(update_fields=["last_slot", "excused_slot", "updated_at"])
+    events.record([{"source": "harness.schedule", "kind": "schedule.nothing_to_do",
+                    "summary": f"{schedule.name} did not start a turn: {why}",
+                    "key": f"schedule:{schedule.pk}:nothing-to-do",
+                    "payload": {"schedule": schedule.pk, "agent": schedule.agent.slug, "slot": slot.isoformat(),
+                                "why": why}}], workspace=schedule.agent.workspace)
 
 
 def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
@@ -189,12 +251,18 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     run there, and the turn comes later, once the lead confirms and the channel
     has been read; without one the check-in queues the turn itself.
 
+    A slot an app knows has nothing to do (`schedule_hooks.nothing_to_do`: a coaching pass with nobody enrolled) is
+    consumed and recorded, and returns (None, False). Run now always starts a turn.
+
     A `finish_first` schedule whose last run is still executing starts nothing: the
     slot is consumed and that run returned (a run past `grace_minutes` is released
     as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
     from .services import enqueue_turn  # services.py imports this module
 
+    if schedule.paused_until and slot < schedule.paused_until:
+        # The clock never gets here (`fire_after_of`); a runner's copy of the schedule can be old.
+        raise SchedulePaused(f"schedule {schedule.id} is paused until {schedule.paused_until.isoformat()}")
     _refuse_if_stopped(schedule, slot=slot)
     if schedule.run_once_at and slot != schedule.run_once_at:
         raise OneOffSlotMismatch(
@@ -204,6 +272,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     if schedule_hooks.owns(schedule):
         _run, created = schedule_hooks.announce(schedule, slot)
         return None, created
+    if not schedule.run_once_at and (why := schedule_hooks.nothing_to_do(schedule)):
+        _consume_idle_slot(schedule, slot, why)
+        return None, False
     if schedule.finish_first and not schedule.run_once_at:
         busy = _occurrences(schedule).filter(status__in=EXECUTING).order_by("-created_at").first()
         if busy is not None:
@@ -221,13 +292,13 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
             idempotency_key=key,
-            prompt="" if schedule.job else schedule.prompt,
+            prompt=_prompt(schedule),
             # `schedule_name` is carried for the emdash session NAME. Without it the
             # runner names a cron turn after the prompt's slash command, so every
             # schedule an agent has reads `c-turn-<disc>` in the sidebar; with it
             # they read `c-weekly-manager-report`, which is what the human called it.
             origin_ref={"schedule_id": schedule.id, "slot": slot.isoformat(),
-                        "schedule_name": schedule.name},
+                        "schedule_name": schedule.name, **_job_access(schedule)},
             routing=_turn_routing(schedule),
             **_job_fields(schedule),
             requested_cli=schedule.cli,
@@ -248,7 +319,12 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     return turn, created
 
 
-def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -> Turn | None:
+def job_press_key(schedule, by_job: Turn) -> str:
+    return f"sched:{schedule.id}:job:{by_job.pk}"
+
+
+def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE, by_job: Turn | None = None
+                     ) -> Turn | None:
     """Manual off-cycle trigger. Supersedes any still-open occurrence first,
     exactly as fire_schedule does — you only ever owe the newest, however it was
     launched. Run now is the designed remediation for an unfinished slot, so it
@@ -262,6 +338,9 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
     time). The manual flag lives in origin_ref rather than in origin because WHO
     fired it is not a different SOURCE: both route as scheduler work, which is
     the point of naming the source.
+
+    `by_job` is the plain job's turn that pressed it (`job_access`): its key makes that one
+    press per run of the job.
 
     `ownership` is what an agent that pressed it declared; unsaid, the occurrence is the
     schedule's agent's own work, as when the clock fires it.
@@ -286,10 +365,11 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
         turn, _created = enqueue_turn(
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
-            idempotency_key=f"sched:{schedule.id}:manual:{uuid.uuid4()}",
-            prompt="" if schedule.job else schedule.prompt,
+            idempotency_key=(job_press_key(schedule, by_job) if by_job is not None
+                             else f"sched:{schedule.id}:manual:{uuid.uuid4()}"),
+            prompt=_prompt(schedule),
             origin_ref={"schedule_id": schedule.id, "manual": True,
-                        "schedule_name": schedule.name},
+                        "schedule_name": schedule.name, **_job_access(schedule)},
             routing=_turn_routing(schedule),
             **_job_fields(schedule),
             requested_cli=schedule.cli,
@@ -297,7 +377,8 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE) -
             ownership=ownership or own(schedule.agent),
             # The schedule's creator is who it is FOR; this is who pressed the
             # button, which is the reason it ran now.
-            provenance_extra={"clicked_by": getattr(clicked_by, "email", "") or ""},
+            provenance_extra={"clicked_by": (f"job {by_job.job}" if by_job is not None
+                                             else getattr(clicked_by, "email", "") or "")},
         )
     return turn
 

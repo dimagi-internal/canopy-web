@@ -5,7 +5,7 @@ stored as `{kind, url}` (`kind` one of `KINDS`; a task's `url` is its page). A t
 `test:<owner>/<repo>:<path>[::<test id>]` (`TEST_FORM`) and stored with a `url` to the file on the repo's default
 branch, the test id after `#`: the test that failed before the fix and passes after it, the proof a fix holds
 (`proven`). An agent marking a finding done must give at least
-one (`AGENT_NEEDS_A_REF`, the status route); a person may omit it. References are added to an already-done finding by
+one (`AGENT_NEEDS_A_REF`, the status route), with how the fix works and what was tried (`proof`); a person may omit it. References are added to an already-done finding by
 the same people (`add`, `POST /api/w/<ws>/brain/outputs/{id}/refs`), which is how a fix found later is recorded. They
 only add: none is ever taken away, and a reference already there is not added twice."""
 from __future__ import annotations
@@ -21,11 +21,12 @@ KINDS = (PR, COMMIT, TASK, TEST, LINK)
 #: The most references a finding keeps.
 MAX_REFS = 10
 MAX_URL = 500
-_PR = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/pull/\d+(?:[/?#].*)?$")
+_PR = re.compile(r"^https://github\.com/(?P<repo>[\w.-]+/[\w.-]+)/pull/(?P<number>\d+)(?:[/?#].*)?$")
 _COMMIT = re.compile(r"^https://github\.com/[\w.-]+/[\w.-]+/commit/[0-9a-f]{7,40}(?:[/?#].*)?$")
-#: How a regression test is named: the repository, the file's path in it, and optionally the test in the file.
+#: How a regression test is named: the repository, the file's path in it, and optionally the test in the file, whose
+#: name may be a sentence (a frontend test's is).
 TEST_FORM = "test:<owner>/<repo>:<path>[::<test id>]"
-_TEST = re.compile(r"^test:(?P<repo>[\w.-]+/[\w.-]+):(?P<path>[\w.@+-]+(?:/[\w.@+-]+)*?)(?:::(?P<id>\S{1,200}))?$")
+_TEST = re.compile(r"^test:(?P<repo>[\w.-]+/[\w.-]+):(?P<path>[\w.@+-]+(?:/[\w.@+-]+)*?)(?:::(?P<id>\S(?:[^\r\n]{0,198}\S)?))?$")
 AGENT_NEEDS_A_REF = ("an agent marking a finding done says what fixed it: give at least one reference in `refs` "
                      "(a pull request or commit URL, a canopy task key, or a regression test as "
                      f"`{TEST_FORM}`)")
@@ -41,6 +42,12 @@ def kind_of(url: str) -> str:
     if _COMMIT.match(url):
         return COMMIT
     return LINK
+
+
+def pull_request(url: str) -> tuple[str, str] | None:
+    """(owner/repo, number) of a pull request's address, or None when it is not one."""
+    m = _PR.match(url)
+    return (m["repo"], m["number"]) if m is not None and ".." not in m["repo"] else None
 
 
 def test_ref(ref: str) -> dict:

@@ -38,6 +38,11 @@ is derived from it (`_lib.sh`): `cloud-ec2-1` → `canopy-cloud-runner` (the liv
 and what every script means with no `--name`), `cloud-ec2-<x>` → `canopy-cloud-runner-<x>`.
 Pass `--stack` to override.
 
+`up.sh`, `wire.sh`, `down.sh` and `fleet.sh` sign in with the workbench token of the person
+running them, so they run in that person's own terminal. In an agent's session they stop before
+they read the token or call anything (`_lib.sh`, `refuse_in_agent_session`); a new script that
+reads that file must do the same (`tests/test_person_token_scripts.py`).
+
 **Replace / rebuild the live box** (the new box takes the old one's slots):
 ```bash
 cd runner/ec2
@@ -110,6 +115,13 @@ replacement that is still alive is never touched — then checks no agent's list
 rules still name it. Secrets stay (they are shared by every runner stack), and so do the
 box's KMS keys: it prints the command that schedules each. It does not back up the disk —
 the runner's `scratch` health check lists git work that exists nowhere else.
+
+**Before it deletes anything** it asks canopy-web which vault values and lent tokens only
+this machine can open (`GET /api/harness/runners/{id}/sole-holdings`), lists them by agent and
+name, and stops. A new box has new keys, so they are gone with this one, with `--keep-runner`
+too. First let another running machine get a copy (route the agents to it as well and wait a few
+minutes), or pass `--accept-loss` and have each one given again. `wire.sh`, when it retires the
+box it replaces, and `fleet.sh down` / `up --remove-tree` stop the same way.
 
 **Which Claude credentials a new box gets: none, until its owner signs it in.** A
 box's tokens and API keys live only in a vault its own device key opens (see
@@ -191,6 +203,7 @@ report of which features work, sent on every heartbeat; the list shows a red/amb
 | `packages.transcripts` | `canopy_transcript` did not import — chat sessions write no durable rows |
 | `packages.inbox` | `canopy_runner` did not import — the box reads no mail; the Gmail doorbell does nothing |
 | `packages.acp` | (`RUNNER_EXECUTOR=acp` only) `canopy_acp` did not import — no stop, turns fall back to `claude -p` |
+| `acp_adapter` | (`RUNNER_EXECUTOR=acp` only) the ACP adapter turns start is not the version the box's code pins (warn; the detail names both), or none is installed (fail) |
 | `bootstrap` | `bootstrap_agents.sh` exited non-zero or did not run |
 | `claude.credentials` | 0 credentials (fail) or 1 (warn: a usage cap stops every agent here) |
 | `claude.version` | `claude --version` does not run |
@@ -230,13 +243,15 @@ auto-updater's, which only `git show`s from it; its hooks refuse commits there (
 from it (`post-checkout`), naming the right command.
 
 **Where turns work on a repo.** Every checkout a turn works in is its own
-worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<repo>.git`),
+worktree of one shared bare clone per repo (`$WORK_DIR/repos/.clones/<owner>.<repo>.git`),
 keyed by the conversation, or by the turn when there is none:
 
 - a project turn (a repo, no agent) starts IN its worktree of that repo;
-- any other turn runs `cd "$(canopy-repo-worktree <repo>)"`, the helper
+- any other turn runs `cd "$(canopy-repo-worktree <repo>)"` (`owner/name`, or a bare name for its agent's own organisation), the helper
   bootstrap installs in `~/.local/bin`, to get its own checkout of a repo that
-  is not its agent's.
+  is not its agent's. A turn run as its agent's own user cannot see that folder: it has the same command from
+  the shared toolchain (`shared_env.py`), which makes the clone and the checkout as that user, with the turn's own
+  GitHub login, under `$WORK_DIR/repos` in that agent's home. `--sweep-home` clears it under the same 7-day rule (§ Disk).
 
 A clean worktree on a detached HEAD is brought forward to origin/main on its next
 use; one with local changes, or on a branch, is left alone.
@@ -412,6 +427,7 @@ per assigned agent and prints pass/fail.
 ./down.sh [--name X] --keep-runner   # recycle: leave the row for wire.sh to swap from
 ./down.sh [--name X] --purge-secrets # also delete the shared secrets — refused while any
                                      # other canopy-cloud-runner* stack still reads them
+./down.sh [--name X] --accept-loss   # go on although only this machine can open some secrets
 ```
 Retiring the row deletes its assignment rows, source rules and workspace-order
 entries server-side (`POST /api/harness/runners/{id}/retire`); `down.sh` then reads
@@ -446,7 +462,7 @@ the live stack, not an edge case.
 ## Disk
 A box fills with plugin versions, package caches and checkouts, so it cleans up after itself:
 - bootstrap step 4b (`prune_caches.py`, every service start and daily self-refresh)
-  keeps each plugin's installed version(s) plus the newest one other and deletes
+  keeps each plugin's installed version(s), the newest one other and any a live session uses, and deletes
   the rest (nothing at all if `installed_plugins.json` is unreadable), cleans npm's
   cache past 500 MB, runs `uv cache prune` and `pre-commit gc`. The sweep's own run
   passes `--idle` (no turn is running), and then a uv cache past 2 GB (`--uv-max-mb`)
@@ -473,7 +489,7 @@ A box fills with plugin versions, package caches and checkouts, so it cleans up 
   re-makes the worktree at the same path, so `--resume` still finds the conversation).
   Under the same 7-day rule it also sweeps the checkouts and scratch agents leave in
   WORK_DIR itself: `WORK_DIR/<name>`, `WORK_DIR/scratch/<name>` and
-  `WORK_DIR/repos/<repo>/<key>` (never `repos/.clones`, `agents`, `attachments`,
+  `WORK_DIR/repos/<owner>.<repo>/<key>` (never `repos/.clones`, `agents`, `attachments`,
   `retired-clones`). Any of these that stays — kept for its git work, or idle less than
   a week — loses its **dependency dirs** once idle 48 h (`DEPS_MAX_AGE_HOURS`, idle
   measured outside them): a `node_modules` beside a `package.json`, a `.venv` beside a
@@ -536,6 +552,18 @@ A box in sensitive-data mode is the only kind canopy routes a sensitive conversa
   is not used. Telemetry, error reporting, non-essential model calls and the canopy
   plugin's fleet auto-update are off. Only confined turns run, each with its own
   permission layer (a turn whose layer cannot be built is not run).
+- **Only models Anthropic serves with zero data retention** (`SENSITIVE_DATA_MODELS`).
+  Anthropic keeps requests to its Covered Models (Opus 5.6, Fable, Mythos) for 30 days
+  unless it has approved the organisation, and the `opus` alias now means Opus 5.6. So
+  the turn names a full model, any other request (an alias too) runs on Opus 5.5, and the settings document's
+  `availableModels` holds Claude Code to the same list. To allow Opus 5.6 once Anthropic
+  approves it, add it to that list.
+- **The key is checked with Anthropic, not only declared**: with each credential probe the
+  box also asks Opus 5.6 one fixed word. A workspace that keeps nothing is refused, and
+  `claude.retention.<key>` is `ok`. An answer is a warning, not a stop: either the
+  workspace has 30-day retention on, which covers **every** model, so the list above does
+  not help, or Anthropic approved Opus 5.6 for this organisation. Someone with the Claude
+  Console has to look.
 - **canopy-web's MCP alone**: `--strict-mcp-config` with a per-turn config holding one
   server, canopy-web at this box's `CANOPY_BASE_URL`, with the turn's caller token as
   its bearer. It is named `plugin_canopy_canopy-web`, so tool names match the canopy
@@ -608,7 +636,8 @@ DNS on loopback (a lookup is itself a way out) and the other runners' proxy port
 included — so a tool that ignores the proxy fails instead of getting out. Root and the
 proxy's user are outside the chain; runners cannot become either. A refused host is
 logged by name (`journalctl -u canopy-egress`), never content. The proxy narrows hosts,
-not paths.
+not paths. The chain is replaced in one load (`iptables-restore`), so a locked runner is never
+without its rules, and a load that is refused leaves the ones there were.
 
 **Who locks a runner — it only ratchets up:**
 

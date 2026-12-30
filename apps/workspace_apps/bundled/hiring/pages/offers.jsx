@@ -8,14 +8,6 @@ const TERMS = ['opening', 'title', 'start_date', 'salary', 'currency', 'pay_peri
 const EDITABLE = ['draft', 'pending_approval', 'approved', 'declined']
 const WITHDRAWABLE = ['draft', 'pending_approval', 'approved', 'sent']
 
-function inputsOf(app, action, fallback) {
-  const a = (app.dataModel && app.dataModel._actions) || {}
-  return (a[action] && a[action].input) || fallback
-}
-function blank(v) { return v == null || v === '' }
-function salaryText(o) {
-  return blank(o.salary) ? '—' : `${o.currency || 'USD'} ${Number(o.salary).toLocaleString('en-US')} / ${o.pay_period || 'year'}`
-}
 function fileId(v) { return v && typeof v === 'object' ? v.id : v }
 
 function Terms({ app, offer, openings, onSave, onCancel, saveLabel }) {
@@ -54,7 +46,7 @@ function NewOffer({ app, candidates, jobs, onCreated, onCancel }) {
   const job = cand ? jobs.find((j) => j.id === cand.job) : null
   useEffect(() => {
     if (!cand || !cand.job) { setOpenings([]); return }
-    app.query('opening', { where: { job: cand.job, status: 'open' }, limit: 100 }).then(setOpenings, () => setOpenings([]))
+    readAll(app, 'opening', { where: { job: cand.job, status: 'open' } }).then(setOpenings, () => setOpenings([]))
   }, [appId])
   if (candidates.length === 0) return <Card title="Make an offer"><Empty>No active candidate is at the Offer stage. Move one there from the pipeline first.</Empty><Button onClick={onCancel}>Back</Button></Card>
   async function save(f) {
@@ -70,7 +62,7 @@ function NewOffer({ app, candidates, jobs, onCreated, onCancel }) {
       <Stack gap={3}>
         <Select label="Candidate (at the Offer stage)" value={appId} onChange={setAppId}
           options={candidates.map((c) => { const j = jobs.find((x) => x.id === c.job); return { value: String(c.id), label: `${c.name}${j ? ` — ${j.title}` : ''}` } })} />
-        {job && !blank(job.pay_min) && <div className="text-xs text-muted-foreground">The job's posted range: {job.pay_currency} {Number(job.pay_min).toLocaleString('en-US')}–{Number(job.pay_max || job.pay_min).toLocaleString('en-US')} per {(job.pay_period || 'YEAR').toLowerCase()}.</div>}
+        {job && !blank(job.pay_min) && <div className="text-xs text-muted-foreground">The job's posted range: {payRange(job, app)}.</div>}
         <Terms key={appId} app={app} offer={base} openings={openings} onSave={save} onCancel={onCancel} saveLabel="Save as draft" />
         {err && <div className="text-sm text-destructive" role="alert">{err}</div>}
       </Stack>
@@ -86,11 +78,12 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
   const [answer, setAnswer] = useState(null)
   const [signed, setSigned] = useState(null)
   const [link, setLink] = useState(null)
+  const [told, setTold] = useState(null)
   const [err, setErr] = useState(null)
-  const loadApprovals = () => app.query('approval', { where: { offer: offer.id, kind: 'Offer' }, limit: 100 }).then(setApprovals, () => setApprovals([]))
+  const loadApprovals = () => readAll(app, 'approval', { where: { offer: offer.id, kind: 'Offer' } }).then(setApprovals, () => setApprovals([]))
   useEffect(() => {
     loadApprovals()
-    if (offer.job) app.query('opening', { where: { job: offer.job }, limit: 100 }).then(setOpenings, () => setOpenings([]))
+    if (offer.job) readAll(app, 'opening', { where: { job: offer.job } }).then(setOpenings, () => setOpenings([]))
   }, [offer.id, offer.updated_at])
 
   async function run(fn) {
@@ -116,7 +109,7 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
         <dl className="grid gap-x-4 gap-y-1 text-sm" style={{ gridTemplateColumns: 'max-content 1fr' }}>
           {[['Candidate', candidate ? <button type="button" className="hover:underline" onClick={() => app.go('candidate', { id: candidate.id })}>{candidate.name}</button> : `#${offer.application}`],
             ['Job', job ? job.title : ''], ['Opening', opening ? opening.opening_id : (offer.opening ? `#${offer.opening}` : 'None chosen')],
-            ['Salary', salaryText(offer)], ['Engagement', offer.employment_type], ['Start date', offer.start_date], ['Other terms', offer.details],
+            ['Salary', salaryText(offer, '/') || '—'], ['Engagement', offer.employment_type], ['Start date', offer.start_date], ['Other terms', offer.details],
             ['Sent', offer.sent_on], ['Answered', (offer.responded_at || '').slice(0, 16).replace('T', ' ')], ["Candidate's note", offer.candidate_note]]
             .filter(([, v]) => !blank(v)).map(([k, v]) => <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="whitespace-pre-wrap">{v}</dd></div>)}
         </dl>
@@ -134,8 +127,11 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
           })}>Ask for approval ({approvals.length})</Button>}
           {s === 'draft' && approvals.length === 0 && <Button confirm="Approve this offer yourself, without approvers? Use this only where your process needs no sign-off."
             onClick={() => run(() => app.act('approve_offer_directly', { record: offer.id }))}>Approve without approvers</Button>}
-          {s === 'approved' && <Button tone="primary" confirm={`Send the offer to ${candidate ? candidate.name : 'the candidate'}? They get an email with a private link to read it and accept or decline.`}
-            onClick={() => run(() => app.act('send_offer', { record: offer.id }))}>Send the offer</Button>}
+          {s === 'approved' && <Button tone="primary" confirm={`Send the offer to ${candidate ? candidate.name : 'the candidate'}? ${app.emailOn === false ? 'Email is off for this app: copy the private link and send it to them yourself.' : 'They get an email with a private link to read it and accept or decline.'}`}
+            onClick={() => run(async () => {
+              const mail = ((await app.act('send_offer', { record: offer.id }))._effects || [])[0]
+              setTold(mail ? `Email to ${mail.to}: ${mail.status}.` : 'No email was written: this candidate is marked do-not-email. Copy their link to send it yourself.')
+            })}>Send the offer</Button>}
           {s === 'sent' && <Button onClick={getLink}>Copy the candidate's link</Button>}
           {s === 'sent' && answer === null && <Button onClick={() => setAnswer({ status: 'accepted', candidate_note: '' })}>Record an answer from email…</Button>}
           {EDITABLE.includes(s) && !editing && <Button onClick={() => setEditing(true)}>Change the offer</Button>}
@@ -143,7 +139,8 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
         </div>
         {s === 'draft' && approvals.length === 0 && <div className="text-xs text-muted-foreground">Add approvers below and ask for approval — the offer can be sent once every approver has approved — or approve it yourself if your process needs no sign-off.</div>}
         {s === 'pending_approval' && <div className="text-sm text-muted-foreground">Waiting on {pending.length} of {approvals.length} approver{approvals.length === 1 ? '' : 's'}. It becomes sendable when the last one approves.</div>}
-        {s === 'approved' && <div className="text-xs text-muted-foreground">Sending emails the candidate a private link (valid 30 days) to read the offer and accept or decline it.</div>}
+        {told && <div className="text-sm" role="status">{told}</div>}
+        {s === 'approved' && <div className="text-xs text-muted-foreground">{app.emailOn === false ? 'Email is off for this app. Sending makes the candidate’s private link (valid 30 days) for you to pass on.' : 'Sending emails the candidate a private link (valid 30 days) to read the offer and accept or decline it.'}</div>}
         {link && <div className="rounded-md border border-border bg-muted p-2 text-xs">
           <div className="mb-1">The candidate's link (works for {link.days} days) — copied if your browser allowed it:</div>
           <code className="break-all">{link.url}</code></div>}
@@ -203,7 +200,7 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
           ]} />
           {['draft', 'pending_approval'].includes(s) && (
             <Form onSubmit={async () => {
-              if (await run(() => app.act('add_approver', { input: { kind: 'Offer', job: offer.job || (candidate && candidate.job), offer: offer.id, approver, summary: `Offer to ${(candidate && candidate.name) || 'the candidate'}: ${offer.title}, ${offer.currency || ''} ${offer.salary ?? '—'} per ${offer.pay_period || 'year'}${offer.start_date ? `, starting ${offer.start_date}` : ''} (${offer.employment_type || 'Employee'}).` } }))) setApprover('')
+              if (await run(() => app.act('add_approver', { input: { kind: 'Offer', job: offer.job || (candidate && candidate.job), offer: offer.id, approver, summary: `Offer to ${(candidate && candidate.name) || 'the candidate'}: ${offer.title}, ${salaryText(offer) || 'no salary set'}${offer.start_date ? `, starting ${offer.start_date}` : ''} (${offer.employment_type || 'Employee'}).` } }))) setApprover('')
             }}>
               <div className="mt-2 flex flex-wrap items-end gap-2">
                 <Input label="Add an approver (email)" type="email" required value={approver} onChange={setApprover} />
@@ -218,19 +215,19 @@ function OfferPanel({ app, offer, candidate, job, onChanged, onClose }) {
 }
 
 function View({ data, app }) {
-  const offers = Array.isArray(data.offers) ? data.offers : []
-  const candidates = Array.isArray(data.applications) ? data.applications : []
-  const jobs = Array.isArray(data.jobs) ? data.jobs : []
+  const offers = useEvery(app, data.offers, 'offer', {})
+  const candidates = useEvery(app, data.applications, 'application', { where: { stage: ['Offer', 'Hired'] } })
+  const jobs = useEvery(app, data.jobs, 'job', {})
   const [selected, setSelected] = useState(app.params.id ? Number(app.params.id) : null)
   const [creating, setCreating] = useState(false)
   const [filter, setFilter] = useState('')
   const [extra, setExtra] = useState({})
 
-  const people = { ...Object.fromEntries(candidates.map((c) => [c.id, c])), ...extra }
-  const missing = [...new Set(offers.map((o) => o.application).filter((id) => id && !people[id]))]
+  const names = { ...Object.fromEntries(candidates.map((c) => [c.id, c])), ...extra }
+  const missing = [...new Set(offers.map((o) => o.application).filter((id) => id && !names[id]))]
   useEffect(() => {
     if (missing.length === 0) return
-    app.query('application', { where: { id: missing.slice(0, 50) }, limit: 50 })
+    byIds(app, 'application', missing)
       .then((rows) => setExtra((x) => ({ ...x, ...Object.fromEntries(rows.map((r) => [r.id, r])) })), () => {})
   }, [missing.join(',')])
 
@@ -257,7 +254,8 @@ function View({ data, app }) {
         <Stat label="Declined" value={declined} />
         <Stat label="Acceptance rate" value={rate == null ? '—' : `${rate}%`} hint="accepted ÷ (accepted + declined)" />
       </Grid>
-      {current && <OfferPanel key={current.id} app={app} offer={current} candidate={people[current.application]} job={jobs.find((j) => j.id === current.job)}
+      <ReadNote lists={[offers, candidates, jobs]} />
+      {current && <OfferPanel key={current.id} app={app} offer={current} candidate={names[current.application]} job={jobs.find((j) => j.id === current.job)}
         onChanged={() => app.refresh()} onClose={() => setSelected(null)} />}
       {selected && !current && offers.length > 0 && <Empty>That offer isn't in the list (it may have been removed).</Empty>}
       <Card title={`Offers (${shown.length})`} actions={<>
@@ -266,11 +264,11 @@ function View({ data, app }) {
       </>}>
         <Table rows={shown} empty={atOffer.length ? `No offers yet — ${atOffer.length} candidate${atOffer.length === 1 ? ' is' : 's are'} at the Offer stage.` : 'No offers yet.'} columns={[
           { key: 'application', label: 'Candidate', render: (o) => (
-            <button type="button" className="font-medium hover:underline" onClick={() => setSelected(o.id)}>{people[o.application] ? people[o.application].name : `#${o.application}`}</button>
+            <button type="button" className="font-medium hover:underline" onClick={() => setSelected(o.id)}>{names[o.application] ? names[o.application].name : `#${o.application}`}</button>
           ) },
           { key: 'title', label: 'Title' },
           { key: 'job', label: 'Job', render: (o) => jobTitle(o.job) },
-          { key: 'salary', label: 'Salary', align: 'right', render: salaryText },
+          { key: 'salary', label: 'Salary', align: 'right', render: (o) => salaryText(o, '/') || '—' },
           { key: 'start_date', label: 'Start' },
           { key: 'status', label: 'Status', render: (o) => <Badge tone={STATUS_TONE[o.status]}>{app.optionLabel('offer', 'status', o.status)}</Badge> },
           { key: 'updated_at', label: 'Updated', render: (o) => (o.updated_at || '').slice(0, 10) },

@@ -10,6 +10,7 @@ import inspect
 import logging
 import re
 
+from django.conf import settings
 from django.core.exceptions import RequestDataTooBig
 from django.db import DataError
 from django.http import Http404, HttpRequest, HttpResponse
@@ -301,7 +302,9 @@ def _on_too_big(request: HttpRequest, exc: RequestDataTooBig) -> HttpResponse:
         type=TYPE_PAYLOAD_TOO_LARGE,
         title="Payload too large",
         status=413,
-        detail="That is too much to send in one request.",
+        detail="That is too much to send in one request: at most "
+               f"{settings.DATA_UPLOAD_MAX_MEMORY_SIZE:,} bytes. An app's files go in batches "
+               "(POST /api/workspace-app-bundles/{workspace}/blobs), each file at most about 1.9 MB.",
         instance=request.path,
     )
     return _problem_response(request, problem)
@@ -420,11 +423,15 @@ from apps.attention.alerts_api import router as alerts_router  # noqa: E402
 from apps.attention.api import router as attention_router  # noqa: E402
 from apps.agents.api_login_requests import router as agent_login_requests_router  # noqa: E402
 from apps.approvals.api_act_as import router as act_as_router  # noqa: E402
+from apps.approvals.api_start_at_once import router as start_at_once_router  # noqa: E402
+from apps.approvals.api_work_requests import router as work_requests_router  # noqa: E402
 from apps.beta_requests.api import router as beta_requests_router  # noqa: E402
 from apps.canopy_sessions.api import me_router as my_sessions_router  # noqa: E402
 from apps.canopy_sessions.api import router as canopy_sessions_router  # noqa: E402
 from apps.canopy_sessions.app_views_api import router as app_views_router  # noqa: E402
 from apps.canopy_sessions.lineage_api import router as session_lineage_router  # noqa: E402
+from apps.canopy_sessions.own_chat_notes_api import router as own_chat_notes_router  # noqa: E402
+from apps.canopy_sessions.pr_watch_api import router as pr_watch_router  # noqa: E402
 from apps.canopy_sessions.secrets_api import router as session_secrets_router  # noqa: E402
 from apps.agent_tasks.api import router as agent_tasks_router  # noqa: E402
 from apps.recipes.api import router as recipes_router  # noqa: E402
@@ -470,6 +477,7 @@ from apps.harness.api import router as harness_router  # noqa: E402
 from apps.harness.api_device_key_requests import router as device_key_requests_router  # noqa: E402
 from apps.harness.api_device_keys import router as device_keys_router  # noqa: E402
 from apps.harness.api_investigations import router as investigations_router  # noqa: E402
+from apps.harness.api_repair_agent import router as repair_agent_router  # noqa: E402
 from apps.harness.api_local_turns import local_turns_router, private_runners_router  # noqa: E402
 from apps.harness.api_project_opt_in import router as project_opt_in_router  # noqa: E402
 from apps.harness.api_runner_invitations import pair_router as runner_pair_by_role_router  # noqa: E402
@@ -490,6 +498,7 @@ from apps.huddles.checkins_api import router as checkins_router  # noqa: E402
 from apps.inbound.api import router as inbound_router  # noqa: E402
 from apps.issues.api import router as issues_router  # noqa: E402
 from apps.mail.api import router as mail_router  # noqa: E402
+from apps.mail.product_mail_api import product_router as product_mail_router, router as product_mail_admin_router  # noqa: E402
 from apps.oauth_server.api import router as oauth_connected_router  # noqa: E402
 from apps.passkeys.api import router as passkeys_router  # noqa: E402
 from apps.passkeys.api_vault import router as vault_keyset_router  # noqa: E402
@@ -510,7 +519,12 @@ from apps.listen.api import runner_router as listen_runner_router  # noqa: E402
 from apps.workspace_apps.api import public_router as public_apps_router  # noqa: E402
 from apps.workspace_apps.api import router as workspace_apps_router  # noqa: E402
 from apps.workspace_apps.api_browser import router as browser_apps_router  # noqa: E402
+from apps.workspace_apps.api_email import router as app_email_router  # noqa: E402
+from apps.workspace_apps.api_email import stop_router as app_email_stop_router  # noqa: E402
 from apps.workspace_apps.api_embed import router as embed_app_router  # noqa: E402
+from apps.harness.api_job_access import job_router as job_access_router  # noqa: E402
+from apps.harness.api_job_access import runner_router as job_access_runner_router  # noqa: E402
+from apps.mail.job_mail_api import router as job_mail_router  # noqa: E402
 from apps.workspace_apps.api_jobs import job_router as app_jobs_router  # noqa: E402
 from apps.workspace_apps.api_jobs import runner_router as app_jobs_runner_router  # noqa: E402
 from apps.slack.api import router as slack_config_router  # noqa: E402
@@ -553,6 +567,8 @@ api.add_router("/events", mcp_audit_router)  # the MCP call log, read where the 
 api.add_router("/events", events_settings_router)
 api.add_router("/inbound", inbound_router)
 api.add_router("/mail", mail_router)
+api.add_router("/mail", product_mail_admin_router)  # which products send their own mail from a domain
+api.add_router("/product", product_mail_router)  # /api/product/v1/mail: a product sends its own automatic mail
 api.add_router("/slack-config", slack_config_router)
 api.add_router("/slack-ingests", slack_ingests_router)
 api.add_router("/storyboards", storyboards_router)
@@ -572,8 +588,12 @@ api.add_router("/ddd", runs_router)
 api.add_router("/shareouts", shareouts_router)
 api.add_router("/dynamic-views", dynamic_views_router)
 api.add_router("", workspace_apps_router)
+api.add_router("", app_email_router)
+api.add_router("/public-apps", app_email_stop_router)
 api.add_router("", public_apps_router)
 api.add_router("", app_jobs_router)
+api.add_router("", job_access_router)
+api.add_router("", job_mail_router)
 api.add_router("", embed_app_router)  # /api/embed/app-token: an app page framed on a host site
 api.add_router("/browser", browser_apps_router)  # the browser extension's panel: apps for a tab
 api.add_router("/local-apps", local_apps_router)
@@ -583,6 +603,7 @@ api.add_router("/listen", listen_router)
 api.add_router("/runner", listen_runner_router)  # /api/runner/listen-sessions/pending, a runner key's read
 api.add_router("/harness/runners", local_apps_runner_router)
 api.add_router("/harness/runners", app_jobs_runner_router)
+api.add_router("/harness/runners", job_access_runner_router)
 api.add_router("/sessions", sessions_router)
 # Agents are workspace-scoped. Mounted flat (single, clean schema); the canonical
 # tenant URL /api/w/{ws}/agents/... is gated + stripped to this flat path by
@@ -663,6 +684,7 @@ api.add_router("/workspaces", team_page_router)  # /{team}/team: one team, its p
 api.add_router("/workspaces", retention_router)  # /{slug}/retention… (workspace settings, served by the retention app)
 api.add_router("/workspaces", admission_rules_router)  # /{slug}/admission-… (served by the admission app)
 api.add_router("/workspaces", workspace_routing_router)  # /{slug}/runner-topology, /runner-order (harness)
+api.add_router("/workspaces", repair_agent_router)  # /{slug}/repair-agent (harness)
 api.add_router("/workspaces", workspace_health_router)  # /{slug}/health…, /agent-topology (agents)
 # Tenant-admin surface, same prefix and shape as members/invites (apps/tokens).
 api.add_router("/workspaces", host_sites_router)
@@ -719,6 +741,8 @@ api.add_router("/huddles", huddles_router)
 api.add_router("/me/attention", attention_router)
 api.add_router("/me/agent-login-requests", agent_login_requests_router)
 api.add_router("/me/act-as-requests", act_as_router)  # an agent acting as its turn's person
+api.add_router("/me/work-requests", work_requests_router)  # an agent asking its person to hand work to another agent
+api.add_router("/me/start-at-once", start_at_once_router)  # which agents may skip that ask while you talk to them
 api.add_router("/me/alerts", alerts_router)
 api.add_router("/engagement", engagement_router)  # what people do with projects + huddles
 # Project check-ins across projects, and their runs (apps/huddles/checkins.py).
@@ -731,6 +755,8 @@ api.add_router("/approvals", approvals_router)
 # the session paths they always had. Mounted first: fixed `/slack/...` paths.
 api.add_router("/canopy-sessions", slack_session_router)
 api.add_router("/canopy-sessions", session_lineage_router)
+api.add_router("/canopy-sessions", pr_watch_router)
+api.add_router("/canopy-sessions", own_chat_notes_router)
 api.add_router("/canopy-sessions", canopy_sessions_router)
 api.add_router("/me", my_sessions_router)
 # MCP Apps: a rendered View's browser plumbing (apps/mcp_apps_host/mcp_apps_views.py).

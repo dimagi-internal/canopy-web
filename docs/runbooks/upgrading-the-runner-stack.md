@@ -43,7 +43,7 @@ Then the usual PR. Tests fail if the mirrored constants and `versions.json` disa
   runner/canopy_acp/tests/test_adapter_contract.py`, under a minute): the real adapter and Claude Code
   against a scripted API, so it needs no sign-in and works in an agent's shell. Run it on the old version
   too: what fails only on the new one is the bump's. `test_live_adapter.py` does the same against the
-  real model, where a signed-in `claude` is available.
+  real model: set `ACP_LIVE=1` where a signed-in `claude` is available.
 - Node / Python: edit `versions.json` by hand, copying each sha256 from the upstream checksum file.
 
 ## How the fleet picks it up
@@ -58,7 +58,9 @@ What canopy works around in Claude Code, and the monthly check that each still a
 
 ## Verifying it
 
-1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path.
+1. **Health**: on canopy-web, the runner's page shows `claude_cli` **ok** with the version and path, and
+   `acp_adapter` **ok** with the adapter's version. Amber names the version it runs beside the one its code pins
+   (`canopy_acp.adapter_status`); one that stays amber raises `runner_check` to the runner's administrators.
 2. **The artifacts probe.** Claude artifacts are on in every full turn (`CLAUDE_CODE_ARTIFACT=1`, set by
    `canopy_acp.AcpAgent` and `cloud_runner._artifact_env`; there is no switch). Start a turn on the runner
    (`canopy agent dispatch --slug <agent> --runner <box> --managed --no-task`) that asks it to call

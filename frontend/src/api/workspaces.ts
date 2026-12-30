@@ -2,7 +2,7 @@
 // plus the members/invites admin surface (Task 4) and the pre-auth invite
 // preview + accept calls the /invite/:token page drives (Task 5).
 import { apiV2 } from './client.v2'
-import { ensureOk } from './problem'
+import { ensureOk, unwrap } from './problem'
 import type { components } from './generated'
 
 export type WorkspaceOut = components['schemas']['WorkspaceOut']
@@ -215,13 +215,13 @@ export async function setMemberRole(slug: string, userId: number, role: MemberRo
   return res.data as unknown as MemberOut
 }
 
-/** Put an app member in one app at an app role (adds the app, or changes their role in it). */
-export async function setAppMemberApp(slug: string, userId: number, appKey: string, appRole: string): Promise<MemberOut> {
+/** Put an app member in one app at exactly these app roles (adds the app, or replaces the roles they had in it). */
+export async function setAppMemberApp(slug: string, userId: number, appKey: string, appRoles: string[]): Promise<MemberOut> {
   const res = await apiV2.PUT('/api/workspaces/{slug}/members/{user_id}/apps/{app_key}', {
     params: { path: { slug, user_id: userId, app_key: appKey } },
-    body: { app_role: appRole },
+    body: { app_roles: appRoles, app_role: '' },
   })
-  ensureOk(res, 'Failed to change their app role')
+  ensureOk(res, 'Failed to change their app roles')
   return res.data as unknown as MemberOut
 }
 
@@ -242,9 +242,9 @@ export async function listInvites(slug: string): Promise<InviteOut[]> {
   return res.data as unknown as InviteOut[]
 }
 
-/** An app member's invite names its apps, `{ "<app key>": "<app role>" }`; any other role names none. */
+/** An app member's invite names its apps, `{ "<app key>": app role or roles }`; any other role names none. */
 export async function createInvite(
-  slug: string, email: string, role: InviteRole, apps?: Record<string, string>,
+  slug: string, email: string, role: InviteRole, apps?: Record<string, string | string[]>,
 ): Promise<InviteOut> {
   const res = await apiV2.POST('/api/workspaces/{slug}/invites/', {
     params: { path: { slug } },
@@ -458,6 +458,20 @@ export async function getWorkspaceHealth(slug: string, opts: { setup?: boolean }
   })
   ensureOk(res, 'Failed to load workspace health')
   return res.data as unknown as WorkspaceHealthOut
+}
+
+export type RepairAgentOut = components['schemas']['RepairAgentOut']
+
+/** Which agent looks into failed work in this workspace's organisation (`agent` null: none is named). */
+export async function getRepairAgent(slug: string): Promise<RepairAgentOut> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/repair-agent', { params: { path: { slug } } })
+  return unwrap(res, 'Failed to load who looks into failed work') as RepairAgentOut
+}
+
+/** Name it, or '' for none: an admin of the organisation's top workspace. */
+export async function setRepairAgent(slug: string, agent: string): Promise<RepairAgentOut> {
+  const res = await apiV2.PUT('/api/workspaces/{slug}/repair-agent', { params: { path: { slug } }, body: { agent } })
+  return unwrap(res, 'Failed to change who looks into failed work') as RepairAgentOut
 }
 
 /** The checklist and vault state of some of the tree's agents (at most 25). */

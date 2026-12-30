@@ -397,7 +397,7 @@ def test_bcc_goes_on_the_envelope_never_the_headers_and_counts_against_the_cap(w
         content_type="application/json")
     assert r.status_code == 200 and r.json()["bcc"] == ["secret@x.org"]
     assert seen["to"] == ["t@x.org", "secret@x.org"] and b"secret@x.org" not in seen["raw"]
-    assert agent_mail._sent_today(w.d) == 2
+    assert agent_mail.sent_today(w.d) == 2
 
 
 def test_an_attachment_goes_out_and_stays_with_the_sent_message(w, monkeypatch):

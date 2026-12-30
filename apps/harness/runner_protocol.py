@@ -124,6 +124,7 @@ def heartbeat(runner: Runner, payload: HeartbeatIn, *, device_key: bool = False)
                         if data_mode_trusted(runner, device_key=device_key) else ""),
         health=payload.health.model_dump() if payload.health is not None else None,
         mailboxes_readable=payload.mailboxes_readable,
+        mailboxes_unreadable=payload.mailboxes_unreadable,
         agents_unprepared=payload.agents_unprepared,
     )
 
@@ -167,13 +168,25 @@ def _record_loaded_plugins(turn: Turn, raw) -> None:
         turn.loaded_plugins = clean
 
 
+def _claim_of(payload: TurnFinishIn) -> dict:
+    return {"claimed_at": payload.claimed_at} if payload.claimed_at is not None else {}
+
+
+def _refuse_other_claim(turn: Turn, payload: TurnFinishIn) -> None:
+    if payload.claimed_at is not None and turn.claimed_at != payload.claimed_at:
+        raise ProtocolError(409, "Turn not finishable", detail="this finish is for an earlier claim of the turn")
+
+
 def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     """Finish a turn the calling runner claimed — THE call both channels make.
 
-    Refuses a status a runner may not report (422) and a turn it never claimed
-    (409); an already-terminal turn is an idempotent no-op."""
+    Refuses a status a runner may not report (422), a turn it never claimed (409) and a
+    finish for another claim than the one the turn is on (409, `payload.claimed_at`: the
+    turn was queued again and claimed again, so this report is about a run that is over).
+    A runner drops a finish answered 409. An already-terminal turn is an idempotent no-op."""
     if payload.status not in RUNNER_FINISH_STATUSES:
         raise ProtocolError(422, "Invalid finish", detail="finish status must be done|failed|cancelled")
+    _refuse_other_claim(turn, payload)
     status, note = payload.status, payload.result_note
     if payload.capped_attempt and payload.status == Turn.FAILED:
         # Before anything below is recorded on the turn: what this delivery would write
@@ -198,8 +211,9 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     # a no-op, and this is the only moment the runner tells us which emdash session
     # the turn drove. Never blank an existing value — the first report wins.
     if payload.session_key and not turn.session_key:
-        turn.session_key = payload.session_key[:200]
-        turn.save(update_fields=["session_key"])
+        key = payload.session_key[:200]
+        if Turn.objects.filter(pk=turn.pk, session_key="", **_claim_of(payload)).update(session_key=key):
+            turn.session_key = key
     # Before the terminal check and before finishing, for the same reason as the
     # session key: the finish is the runner's one report of its own timings, and the
     # reply push that finishing starts reads them.
@@ -214,7 +228,11 @@ def finish(turn: Turn, payload: TurnFinishIn) -> Turn:
     # requeue — a SUCCESSFUL finish that legitimately lands on QUEUED). Only the
     # executing case can produce the second, so that is what tells them apart.
     was_executing = turn.status in routing.EXECUTING
-    result = services.finish_turn(turn, status=status, result_note=note)
+    result = services.finish_turn(turn, status=status, result_note=note, claimed_at=payload.claimed_at)
+    if not (result.status == Turn.QUEUED and was_executing):
+        # The turn may have moved to another claim since it was read above; the writes were
+        # guarded on this one, so say that nothing was done. (Queued: this finish did that.)
+        _refuse_other_claim(result, payload)
     if result.status not in Turn.TERMINAL and not was_executing:
         raise ProtocolError(409, "Turn not finishable", detail=f"status={result.status}")
     return result

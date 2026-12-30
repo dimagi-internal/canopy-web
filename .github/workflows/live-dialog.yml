@@ -1,0 +1,77 @@
+name: Real question dialog (nightly)
+
+# Claude Code draws the question dialog the laptop runner reads and answers, and redraws
+# it without notice; the captured screens in the other tests cannot see that. This installs
+# its newest release, which the fleet takes 48 hours later (runner/ec2/shared_env.py), and
+# has the runner's own driver answer a real one (runner/canopy_runner/tests/test_live_dialog.py).
+# The model is a script on localhost: no account, no secret.
+#
+# It keeps ONE issue (label `live-dialog`) while it fails.
+
+on:
+  schedule:
+    - cron: "20 5 * * *"   # 05:20 UTC daily
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  issues: write   # the tracking issue, via `gh issue` with GITHUB_TOKEN
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  dialog:
+    name: Answer a real question dialog
+    runs-on: ubuntu-latest
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+
+      - name: Install uv
+        uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
+        with:
+          enable-cache: true
+
+      - uses: actions/setup-node@8fccf151e3ba8038c300f83b40c8fd1e94f9c5ce # v7.2.0
+        with:
+          node-version: '24'
+
+      - name: Install tmux and the newest Claude Code
+        run: |
+          command -v tmux || { sudo apt-get update -q && sudo apt-get install -yq tmux; }
+          npm i -g @anthropic-ai/claude-code@latest
+          claude --version | tee /tmp/claude-version
+
+      - name: Have the runner answer it
+        working-directory: runner/canopy_runner
+        env:
+          CANOPY_LIVE_DIALOG: "1"
+        run: |
+          set -o pipefail
+          uv run --with pytest python -m pytest tests/test_live_dialog.py -q -rfE 2>&1 | tee /tmp/pytest.log
+
+      - name: Keep the one issue true
+        if: always() && github.ref_name == github.event.repository.default_branch
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
+          RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
+          OUTCOME: ${{ job.status }}
+        run: |
+          : > /tmp/issue.md
+          if [ "$OUTCOME" != success ]; then
+            {
+              echo "The runner could not answer a question dialog drawn by Claude Code $(cat /tmp/claude-version 2>/dev/null || echo '(not installed)'): $RUN_URL"
+              echo
+              echo "If it is the dialog that changed, answers people give on the web stop being sent once runners take that version."
+              echo "The run's log holds the screen. Fix \`runner/canopy_runner/canopy_runner/menu.py\`; until that is out,"
+              echo "\`claude_code.hold\` in \`runner/packaging/versions.json\` keeps cloud machines on a version that works."
+              echo
+              echo '```'
+              grep -E '^(FAILED|ERROR) ' /tmp/pytest.log 2>/dev/null | cut -c1-300 || echo "The tests never ran: a setup step failed."
+              echo '```'
+            } > /tmp/issue.md
+          fi
+          bash scripts/ci_keep_issue.sh live-dialog "The runner cannot answer Claude Code's question dialog" /tmp/issue.md

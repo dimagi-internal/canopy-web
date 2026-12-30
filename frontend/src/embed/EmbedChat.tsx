@@ -120,22 +120,32 @@ export function EmbedChat({
   // kit's `sendOverHttp`, which keeps their draft local and raises the same
   // pending row and "waiting for a reply" a member's send does. The page
   // snapshot rides the first message, as it does for a member.
+  const post = useCallback(
+    (text: string, clientId: string, signal?: AbortSignal) => client.rest.json(`${sessionBase(isContact, sessionId)}/send`, {
+      method: 'POST',
+      body: JSON.stringify({ text, client_id: clientId }),
+      signal,
+    }),
+    [client, sessionId, isContact],
+  )
+  // The send that took the snapshot: the kit sends it again if canopy was away, and it goes whole.
+  const withContext = useRef<{ clientId: string; context: string } | null>(null)
   const sendOverHttp = useCallback(
-    (typed: string, clientId: string) => {
-      const context = takePageContext(link, contextPreamble)
-      const body = context ? `${typed}\n\n${context}` : typed
-      return client.rest.json(`${sessionBase(isContact, sessionId)}/send`, {
-        method: 'POST',
-        body: JSON.stringify({ text: body, client_id: clientId }),
-      })
+    (typed: string, clientId: string, signal: AbortSignal) => {
+      const taken = takePageContext(link, contextPreamble)
+      if (taken) withContext.current = { clientId, context: taken }
+      const context = withContext.current?.clientId === clientId ? withContext.current.context : null
+      return post(context ? `${typed}\n\n${context}` : typed, clientId, signal)
     },
-    [client, sessionId, contextPreamble, isContact, link],
+    [post, contextPreamble, link],
   )
   // Unknown (null) until the session is read: memory's switches wait for it.
   const [sensitive, setSensitive] = useState<boolean | null>(null)
   const socket = useSessionSocket({
     sessionId, wsUrl, onUnknownEvent, protocol: 'ag-ui',
     sendOverHttp: isContact ? sendOverHttp : undefined,
+    // A member's send that got no receipt (a deploy, a dead socket), under the same client_id.
+    resendOverHttp: isContact ? undefined : post,
     // A private conversation's draft stays in this frame until it is sent (and until
     // the panel knows, it is treated as one).
     localDrafts: sensitive !== false,
@@ -315,6 +325,7 @@ export function EmbedChat({
           onSend={isContact ? onContactSend : onSend}
           onStop={isContact ? () => undefined : socket.stopChat}
           onUnqueue={isContact ? undefined : socket.unqueueChat}
+          onTakeBack={socket.takeBackChat}
           // `socket.awaitingReply` on BOTH paths: `sending` for a contact
           // would track the HTTP request and clear the instant the POST returned
           // — an indicator for ~200ms, then silence for the actual wait. `noteLocalSend` raises it and only a stream

@@ -82,9 +82,12 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   turn runs as, or the one that dispatched it (`lineage_api._managed_child_of`) — and the report is
   a turn in the parent, accountable to the person behind the dispatching turn
   (`lineage_api.report_person`), so the parent's agent says it wherever the parent lives (its
-  Slack thread, via `slack.relay`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
-  knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`).
-  When its agent closes out a turn (`POST /api/agents/{slug}/turns/`) without having reported back
+  Slack thread, via `slack.relay`). That person did not write it: every report names the agent that did
+  (`Initiator.written_by`, stored in `Turn.origin_ref`, written by the server alone), so it is shown, exported and
+  announced to a running turn as automatic, from that agent. The turn runs with that person's access, but nothing in it is their presence or their yes (`act_as.attended_by`, `dispatch_approval.check`). A final report stamps `Session.reported_back_at`; the result of a managed agent task is one. The child
+  knows it must: the caller envelope's `managed_child` block (`caller_context._managed_child`), read
+  from the turn's own declaration until its runner has made the session, so its first turn is told too.
+  When a turn its agent closed out (`POST /api/agents/{slug}/turns/`) ends without a report back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
 * **A live turn with no session linked yet is told so**: its own agent gets a 409 saying to try again
@@ -94,6 +97,12 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
+  `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
+  question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a
+  `final` sent meanwhile reaches the parent as "not finished". No sweep closes the session until then. So that it
+  cannot wait unseen, the person behind it finds it in their attention list (`attention_blocked.py`) after an
+  hour, or at once when the managing conversation is closed, and it comes back up every two days.
 * **A `blocked` report moves the wait to the parent.** The child reads `working`, not your move, while that
   parent is open and unfinished (`session_state.prime_asked_parent`, `feed.ASKED_PARENT`), so one question
   reaches the person once. /ide and the supervisor fold a chain of managed sessions under its top one
@@ -114,9 +123,15 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   names the calling session from the plugin's provenance headers (`child_signals.caller_session`), keeps
   a record on the child (`child_signals.SIDE_SENDS_KEY`) that the idle message names, and answers the
   sender with a `note` saying its parent heard nothing (`child_signals.side_send_note`).
+* **Two sessions of one agent that are not parent and child** (two dispatched for one person, say) pass each other
+  what they need with a note the person reads and passes on, which starts nothing there and is not a report
+  ([access-sessions-and-people.md](access-sessions-and-people.md) § Notes between an agent's own chats).
 * **The parent's envelope says where each child stands**: `managed_children`
   (`caller_context._managed_children`, `child_signals.state_of`), and the `managing` situation offers
   `answer_menu` and `close_session` beside every prompt (`harness.situations`).
+* **A child its managing agent cannot open** (work handed to an agent of a workspace it is not in,
+  `approvals.kinds.agent_work_request`) is canopy's to close. Its reports, canopy's messages about it and the envelope
+  say so (`apps/canopy_sessions/out_of_reach.py`), and the agent's own close is answered `out_of_reach`, not 404.
 * **A failed child tells its parent, once** (`apps/canopy_sessions/child_failed.py`). When a
   `managed` child's turn ends `failed` or `lost`, its open parent gets one message as a turn there:
   which child and how it ended, never its words. It is canopy's own message, accountable to the person
@@ -181,12 +196,22 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
   no one may read it, so a hand-off (which makes its person a participant) would open it, and the run
   archives it itself when it ends (`apps/brain/runs.py::finish`).
+* **A person's email closes once it is answered** (`staleness.answered_mail_q`, `close_policy.judge_answered_mail`):
+  they have the reply in their inbox, so the session holds nothing for them. The same settle archives it when its newest
+  turn was mail, ran in auto mode, ended done and said `finished` (`set_handback`), nothing is still at work under it,
+  no newer mail waits on the thread, no person has written in the session itself, and its last words ask nothing. Anything else stays open and leaves the
+  list a day after its last turn (`staleness.CLOUD_CHAT_IDLE`). New mail on the thread reopens it, and so may
+  a person; one reopened by hand is left alone until a turn has run in it.
+* **An email turn has two sessions, and ran in one**: `Turn.chat_session` is its thread's anchor (`harness.mail_anchor`),
+  `Turn.canopy_session` the work session its runner made. Read `Turn.home_session`, never one of the two by hand
+  (`tests/test_turn_home_session.py`).
 * **A session set to close when finished is judged by its work, not its words** (`Session.close_when_finished`,
   `apps/canopy_sessions/close_policy.py`). Three explicit settings: true, false (neither the settle nor the long-quiet
   close ever archives it), null (the rule above). It is not auto mode, and an attended or manual session can have it.
   The same settle closes one only when all of these hold: its last turn ended done with nothing running, queued or
   waiting; no session it started is still open; no person wrote in it since it was set (setting it again starts that
-  afresh); its agent said `finished` (`set_handback`) in that turn; and its work succeeded. `asks` hands it to the
+  afresh); its agent said `finished` in that turn
+  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`); and its work succeeded. `asks` hands it to the
   person who started it. Nothing said never closes it, and words that ask are still handed over.
   **Who sets it**: any starter (`close_when_finished` on the session and turn creates; a turn's is taken by the session
   its runner makes, `close_policy.adopt_from_turn`), then anyone who may write in it

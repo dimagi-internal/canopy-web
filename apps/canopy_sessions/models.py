@@ -154,6 +154,9 @@ class Session(models.Model):
     #: `lineage_api.report_back`). A managed child that reported back after its last turn
     #: started is done, not orphaned (`reaper.orphans`, `reaper.reap`).
     reported_back_at = models.DateTimeField(null=True, blank=True)
+    #: When it last told its parent it is blocked. It waits for an answer until somebody writes in
+    #: it or its agent reports the decision (`blocked.py`); until then no sweep closes it.
+    blocked_at = models.DateTimeField(null=True, blank=True)
     #: What the agent said when it last handed the conversation back (`feed.attention`'s
     #: qualifier): `asks` (it needs an answer or a decision) or `finished` (it reports the
     #: work done), "" when it said nothing. Set by the agent itself (`POST /handback`), never
@@ -815,6 +818,13 @@ class RunnerBinding(models.Model):
     # (record, block) after subtracting the offset. 0 = never transferred, which
     # is every session that predates this and the overwhelming majority after.
     index_offset = models.PositiveIntegerField(default=0)
+    # Where each transcript this binding has shipped is held, so one the session
+    # comes BACK to is recognised instead of stored again:
+    # `{transcript id: {"segments": [[first ordinal, offset], ...], "next": ordinal}}`.
+    # A segment holds the ordinals from its first one up to the next segment's;
+    # `next` is the first ordinal not held when the binding last left it. Written
+    # only by `transcript_ingest` (`_leave_transcript`, `_adopt_transcript`).
+    transcript_epochs = models.JSONField(default=dict, blank=True, db_default={})
     # Transfer provenance — WHICH box this conversation came from and when. Kept
     # because after a transfer the binding's `runner` is the new box and nothing
     # else records that the session ran somewhere else first; a reader trying to
@@ -1127,12 +1137,18 @@ class TransferRequest(models.Model):
     and the operator can pull one back, without either reaching onto the other's
     machine unasked. A requester who already administers the target needs nobody's
     yes, and their request is recorded already approved — an audit row, not a gate.
+
+    `after_turn` is a move that needs nobody's yes, asked for while a turn was still
+    running (an agent asked to move the conversation it is answering in): it is made
+    the moment no turn runs (`transfer_requests.after_turn`).
     """
 
-    PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED = (
-        "pending", "approved", "declined", "cancelled", "expired",
+    PENDING, AFTER_TURN, APPROVED, DECLINED, CANCELLED, EXPIRED = (
+        "pending", "after_turn", "approved", "declined", "cancelled", "expired",
     )
-    STATUS_CHOICES = [(s, s) for s in (PENDING, APPROVED, DECLINED, CANCELLED, EXPIRED)]
+    #: Not decided yet: waiting for a yes, or for the running turn to end.
+    OPEN = (PENDING, AFTER_TURN)
+    STATUS_CHOICES = [(s, s) for s in (PENDING, AFTER_TURN, APPROVED, DECLINED, CANCELLED, EXPIRED)]
 
     id = models.UUIDField(primary_key=True, default=uuid.uuid4, editable=False)
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="transfer_requests")
@@ -1171,8 +1187,8 @@ class TransferRequest(models.Model):
             # One open request per session: two pending moves to different boxes
             # would let whichever approver answers second silently undo the first.
             models.UniqueConstraint(
-                fields=["session"], condition=models.Q(status="pending"),
-                name="one_pending_transfer_request_per_session",
+                fields=["session"], condition=models.Q(status__in=["pending", "after_turn"]),
+                name="one_open_transfer_request_per_session",
             ),
         ]
 
@@ -1263,6 +1279,11 @@ class SessionHandoff(models.Model):
     # enqueued when someone writes in the session (`handoff.wake`, which ends `quiet`).
     quiet = models.BooleanField(default=False, db_default=False)
     parked_at = models.DateTimeField(null=True, blank=True)
+    # The conversation was already closed when its machine left, and may hold work nobody pushed
+    # (`closed_work.py`). It stays closed; `work_of` is the person who is told.
+    closed_session = models.BooleanField(default=False, db_default=False)
+    work_of = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                related_name="+")
     # The target was told it has the conversation (a resumed transcript), not a summary.
     resume_planned = models.BooleanField(default=False)
 
@@ -1465,3 +1486,79 @@ class SessionSweepSwitch(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"sweep:{self.name}:{'on' if self.enabled else 'off'}"
+
+
+class PullRequestWatch(models.Model):
+    """A conversation waiting for a pull request, or its deploy (`pr_watches.py`). canopy starts its next turn once,
+    when the wait ends: `ended_at` and `outcome` say when and how, `woke` which turn, and `not_woken` why there was
+    none. Set only by the agent's own running turn."""
+
+    MERGED, DEPLOYED = "merged", "deployed"
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="pull_request_watches")
+    #: The turn that set it, and whose authority the woken turn has: never more than a schedule set in that turn.
+    turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    accountable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
+                                    related_name="+")
+    repo = models.CharField(max_length=200)  # owner/name, lower case
+    number = models.PositiveIntegerField()
+    #: The branch it merges into, "" when GitHub could not be read; its deploys run on it.
+    base = models.CharField(max_length=255, blank=True, default="")
+    until = models.CharField(max_length=8, default=MERGED)
+    #: The deploy workflow's file name, for `until=deployed`.
+    workflow = models.CharField(max_length=100, blank=True, default="")
+    #: When GitHub says it merged, once seen. A deploy that started later carries it.
+    merged_at = models.DateTimeField(null=True, blank=True)
+    in_queue = models.BooleanField(default=False)
+    created_at = models.DateTimeField(auto_now_add=True)
+    expires_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+    outcome = models.CharField(max_length=16, blank=True, default="")
+    woke = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    not_woken = models.CharField(max_length=300, blank=True, default="")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["session", "repo", "number"], name="pr_watch_one_live",
+                                               condition=models.Q(ended_at__isnull=True))]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"pr-watch:{self.repo}#{self.number}:{self.outcome or 'live'}"
+
+    @classmethod
+    def live_in_session(cls):
+        """Under a Session queryset: it is waiting for a pull request."""
+        return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
+
+
+class OwnChatNote(models.Model):
+    """A note one chat of an agent leaves in another chat of the same agent with the same person, once that person has
+    read it and passed it on (`own_chat_notes.py`, the only writer and reader). Never a `Message` and never a `Turn`: nothing that asks what a
+    person wrote, asked or approved reads this table, and it starts nothing."""
+
+    #: The chat it was left in, and the one it came from.
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="own_chat_notes")
+    from_session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="own_chat_notes_left")
+    from_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: The one person both chats answered to when it was left. Asked again when it is shown.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: Scrubbed of secrets before it is stored, never changed after, and emptied when the note is closed.
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: The approval request it was put to the person in (`approvals.ApprovalRequest`, an app above this one).
+    approval_id = models.PositiveBigIntegerField(null=True, blank=True)
+    #: The person's yes to exactly this text. Without both, and with `closed_at`, it is never delivered.
+    approved_at = models.DateTimeField(null=True, blank=True)
+    approved_sha256 = models.CharField(max_length=64, blank=True, default="")
+    #: Declined, withdrawn, expired, or refused at the yes.
+    closed_at = models.DateTimeField(null=True, blank=True)
+    #: When the recipient's agent was first given it, and in which turn.
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["session", "created_at"], name="own_chat_note_to_idx"),
+                   models.Index(fields=["from_session", "created_at"], name="own_chat_note_from_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"own-chat-note:{self.from_session_id}->{self.session_id}"

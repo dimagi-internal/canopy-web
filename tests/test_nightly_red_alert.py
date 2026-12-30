@@ -1,0 +1,135 @@
+"""A scheduled check on main that keeps failing reaches the agent that keeps canopy running."""
+from __future__ import annotations
+
+from datetime import timedelta
+
+import pytest
+import requests
+import yaml
+from django.core import mail
+from django.core.cache import cache
+from django.utils import timezone
+
+from apps.agents.models import Agent
+from apps.attention import alerts
+from apps.attention.models import Alert
+from apps.harness import alert_work
+from apps.harness.alerts import nightly_red as src
+from apps.harness.models import RepairAgent, Turn
+from apps.products.models import Product
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests._source import ROOT
+from tests.fixtures.repair_agent import looks_into_failures
+
+CONTRACT = "contract-nightly.yml"
+
+
+@pytest.fixture
+def github(monkeypatch):
+    """What GitHub answers: `runs[workflow]` is its conclusions, newest first; None is GitHub not answering."""
+    state = {"runs": {}, "asked": 0}
+
+    class _Answer:
+        def __init__(self, workflow):
+            self.workflow = workflow
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"workflow_runs": [
+                {"name": f"The {self.workflow} checks", "conclusion": c, "html_url": f"https://github.com/run/{i}"}
+                for i, c in enumerate(state["runs"].get(self.workflow, ["success"] * 3))]}
+
+    def get(workflow):
+        state["asked"] += 1
+        if state["runs"] is None:
+            raise requests.ConnectionError("no route")
+        return _Answer(workflow)
+
+    monkeypatch.setattr(src, "_raw_get", get)
+    monkeypatch.setattr(alerts, "SOURCES", ["apps.harness.alerts.nightly_red"])
+    monkeypatch.setattr(alerts, "send_to_user", lambda *a, **k: pytest.fail("nobody is told"))
+    return state
+
+
+@pytest.fixture
+def keeper(db, django_user_model, settings):
+    """The fleet's debugger, whose own login is a member of its workspace."""
+    owner = django_user_model.objects.create_user(username="o", email="o@dimagi.com", password="x")
+    own = django_user_model.objects.create_user(username="fixer", email="fixer@dimagi-ai.com", password="x")
+    ws = Workspace.objects.create(slug="dimagi", display_name="Dimagi", created_by=owner)
+    WorkspaceMembership.objects.create(workspace=ws, user=owner, role=WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.create(workspace=ws, user=own, role=WorkspaceMembership.EDITOR)
+    Product.objects.create(slug="canopy", name="canopy", workspace=ws, built_in=True)
+    return looks_into_failures(Agent.objects.create(slug="fixer", name="Fixer", email=own.email, workspace=ws, owner=owner, user=own))
+
+
+def _later(**ago):
+    """The tick that comes `ago` later, once GitHub is due to be asked again."""
+    cache.clear()
+    now = timezone.now() + timedelta(**ago)
+    alerts.tick(now)
+    return now
+
+
+def test_three_red_nights_start_the_agents_work_and_tell_no_person(github, keeper):
+    github["runs"][CONTRACT] = ["failure", "failure", "success"]
+    _later()
+    assert not Alert.objects.exists()                       # two nights is not yet a pattern
+
+    github["runs"][CONTRACT] = ["timed_out", "failure", "failure"]
+    _later()
+    a = Alert.objects.get()
+    assert a.handler_agent == keeper and a.handler_user is None and a.workspace_id == "dimagi"
+    assert a.title == "The contract-nightly.yml checks: its last 3 scheduled runs failed"
+    assert "contract-nightly.yml" in a.details and "https://github.com/run/0" in a.details
+
+    _later(hours=3)
+    turn = Turn.objects.get()
+    assert turn.agent == keeper and turn.initiator_via == alert_work.VIA and f"alert {a.pk}" in turn.prompt
+    assert mail.outbox == []
+
+    github["runs"][CONTRACT] = ["success", "timed_out", "failure"]
+    _later(hours=4)
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
+
+
+def test_a_workflow_with_fewer_runs_than_that_is_left_alone(github, keeper):
+    github["runs"][CONTRACT] = ["failure", "failure"]
+    assert src.reconcile(timezone.now()) == []
+
+
+def test_the_agent_and_the_admins_can_open_or_dismiss_it_and_others_cannot(github, keeper, django_user_model):
+    github["runs"][CONTRACT] = ["failure"] * 3
+    _later()
+    a = Alert.objects.get()
+    plain_member = django_user_model.objects.create_user(username="m", email="m@dimagi.com", password="x")
+    WorkspaceMembership.objects.create(workspace_id="dimagi", user=plain_member, role=WorkspaceMembership.EDITOR)
+    for who, offered in ((keeper.user, ["open", "dismiss"]), (keeper.owner, ["open", "dismiss"]), (plain_member, [])):
+        assert [x.id for x in src.actions(a, who)] == offered
+
+
+def test_github_not_answering_closes_nothing_and_is_not_asked_every_minute(github, keeper):
+    github["runs"][CONTRACT] = ["failure"] * 3
+    _later()
+    github["runs"] = None
+    _later()
+    assert Alert.objects.get().status == Alert.OPEN
+    asked = github["asked"]
+    alerts.tick(timezone.now())
+    assert github["asked"] == asked
+
+
+def test_with_nobody_to_give_it_to_github_is_not_asked(github, keeper):
+    RepairAgent.objects.all().delete()
+    assert src.reconcile(timezone.now()) == [] and github["asked"] == 0
+
+
+@pytest.mark.guard
+def test_every_scheduled_workflow_is_watched():
+    scheduled = {f.name for f in (ROOT / ".github/workflows").glob("*.yml")
+                 # YAML reads the key `on` as true.
+                 if "schedule" in (yaml.safe_load(f.read_text()).get(True) or {})}
+    assert set(src.WORKFLOWS) == scheduled, "a workflow with a `schedule:` belongs in nightly_red.WORKFLOWS"

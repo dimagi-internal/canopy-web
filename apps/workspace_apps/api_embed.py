@@ -34,10 +34,9 @@ from apps.embedding.audit import record as audit
 from apps.embedding.rate_limit import MintRateLimitError, check_mint_limit
 from apps.tokens.models import DelegatedToken, EmbedAuditLog
 
-from . import access
+from . import access, services
 from .api import _installation
 from .models import LIVE
-from . import services
 
 router = Router(auth=session_auth, tags=["embed"])
 

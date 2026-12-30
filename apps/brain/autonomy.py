@@ -10,8 +10,9 @@ decides the level (`level`), in both directions, unless a workspace's owners cho
 A level says how readily a finding is worked with nobody asked: how lately it happened, in how many sessions, how sure
 learning still is. It is never a number of fixes: an operator works everything its level offers. The bolder levels offer
 findings learning is no longer sure of, so an operator checks that the problem is still there before fixing it. Whatever the
-level, only a finding that is low stakes, needs nobody's choice, was not held back by its run and has not faded is offered
-(`may_fix`). High stakes (who
+level, only a finding that needs nobody's choice, was not held back by its run and has not faded is offered (`may_fix`), and
+only a low-stakes one or one whose fix just makes something stricter (`judgment.stricter` says what it then refuses, hides,
+narrows or records). Any other high stakes (who
 may see or do what, consent, money, messages to people) is a person's at every level, and `STOPPED` stands whatever was
 chosen: when more fixes fail than hold, more of them is not the answer. This starts nothing: an operator reads it and works
 what it lists.
@@ -21,7 +22,7 @@ sooner how the newest fixes are doing; it earns nothing."""
 from __future__ import annotations
 
 import datetime as dt
-from collections import defaultdict
+from collections import Counter, defaultdict
 from dataclasses import dataclass
 
 from django.utils import timezone
@@ -29,14 +30,14 @@ from django.utils import timezone
 from apps.events import activity
 from apps.events.models import Activity, Event
 
-from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review
+from . import bounds, budget, facts, findings, happened, judgment, needs, opinions, pace, review, runs
 from .knowledge.consolidate import GRACE
 from .models import SYSTEM, BrainOutput
 
 RECENT_DAYS = 90
 #: How soon a fix is worth a first look: most problems that come back do so within this many days.
 EARLY_DAYS = 5
-#: The only stakes a fix nobody asked for may have.
+#: The stakes a fix nobody asked for may have; higher ones only when it is just stricter (`_safe`).
 LOW_STAKES = "low"
 #: Stop when even the upper end of the interval is under this: more fixes fail than hold.
 STOP_UNDER = 0.5
@@ -78,6 +79,31 @@ def started_today(slugs, now=None) -> int:
 
 def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[int, int]:
     """(held, judged) over the recent fixes in the workspaces `slugs` that have had `days` to fail."""
+    got = judged(slugs, now, days)
+    return sum(held for *_, held in got), len(got)
+
+
+def last_said(out: BrainOutput, at: dt.datetime, held: bool) -> str | None:
+    """What the last check made after `at` that agrees with `held` said it was ("" when it said nothing); None when
+    there was no such check."""
+    checks = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("at")
+              and bool(s.get("held")) == held and dt.datetime.fromisoformat(s["at"]) > at]
+    return (checks[-1].get("because") or "") if checks else None
+
+
+def reasons(slugs, now=None) -> list[dict]:
+    """The fixes `fixes_judged` counts, by whether each held and what the last check that agrees said (`judgment.MISSED`,
+    `HELD`). It explains the count and is no part of it."""
+    said = Counter()
+    for out, at, held in judged(slugs, now, opinions.WATCH_DAYS):
+        because = last_said(out, at, held)
+        said[held, "unchecked" if because is None else because or "not_said"] += 1
+    return [{"held": held, "because": why, "fixes": n} for (held, why), n in
+            sorted(said.items(), key=lambda x: (x[0][0], -x[1], x[0][1]))]
+
+
+def judged(slugs, now, days: int) -> list[tuple[BrainOutput, dt.datetime, bool]]:
+    """(the finding, when it was marked done, whether that fix held) per judged fix."""
     now = now or timezone.now()
     history: dict[int, list] = defaultdict(list)
     for kind, at, meta in (Activity.objects.filter(
@@ -90,7 +116,7 @@ def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[i
         if o.fix_refs}
     reach = findings.breadth(outs.values())
     back = opinions.returned([o for o in outs.values() if o.status == findings.DONE])
-    held = judged = 0
+    got = []
     for pk, events in history.items():
         if pk not in outs or reach[pk]["sessions"] < 2:
             continue
@@ -100,9 +126,8 @@ def fixes_judged(slugs, now=None, *, days: int = opinions.WATCH_DAYS) -> tuple[i
             undone = next((then for k, then in events[i + 1:] if k == activity.BRAIN_FINDING_REOPENED), None)
             if undone is not None and undone <= at + GRACE:
                 continue
-            judged += 1
-            held += undone is None and outs[pk].status == findings.DONE and pk not in back
-    return held, judged
+            got.append((outs[pk], at, undone is None and outs[pk].status == findings.DONE and pk not in back))
+    return got
 
 
 def level(held: int, judged: int) -> Level:
@@ -120,12 +145,28 @@ def in_force(earned: Level, setting) -> Level:
     return next((lv for lv in LEVELS if lv.name == setting.level), earned)
 
 
+def _safe(out: BrainOutput) -> bool:
+    """Whether a wrong fix of `out` could at worst refuse too much: low stakes, or high ones with a fix that is only stricter."""
+    j = out.judgment or {}
+    return j.get("stakes") == LOW_STAKES or bool(str(j.get("stricter") or "").strip())
+
+
+def _runs_of(o: BrainOutput) -> set[int]:
+    seen = o.sightings if isinstance(o.sightings, list) else []
+    return {r for r in (o.run_id, *(s.get("run") for s in seen if isinstance(s, dict))) if isinstance(r, int)}
+
+
 def may_fix(rows, at: Level, now=None) -> list[BrainOutput]:
     """Of `rows`, the findings an operator at this level may fix with nobody asked, best first (`review.score`)."""
     now = now or timezone.now()
     rows = [o for o in rows if o.kind == findings.FINDING and o.status == findings.OPEN
             and o.state == BrainOutput.ACTIVE and o.capability.purpose_class == SYSTEM
-            and (o.judgment or {}).get("stakes") == LOW_STAKES]
+            and _safe(o)]
+    # A learning run fixes what it routed `act` before it ends (canopy's brain-learn): until then it is taken, by the run
+    # that emitted it or by one that saw it again since.
+    taken = {o.pk: _runs_of(o) for o in rows if (o.judgment or {}).get("route") == judgment.ACT}
+    at_work = runs.at_work(set().union(*taken.values()), now)
+    rows = [o for o in rows if not taken.get(o.pk, set()) & at_work]
     if not rows or at is STOPPED:
         return []
     happened_at, reach, memo = happened.times(rows), findings.breadth(rows), {}

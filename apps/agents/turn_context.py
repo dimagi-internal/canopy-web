@@ -175,6 +175,8 @@ class Profile:
     doc: object | None = None
     #: The turn holds an agent task: the profile also reads it and answers it, and starts from its prompt.
     agent_task: bool = False
+    #: A read-mode turn that may open and search its chat's files (`session_context.opens_chat_files`).
+    chat_search: bool = False
     _agent: object = field(default=None, compare=False, repr=False)
 
     @cached_property
@@ -191,7 +193,8 @@ class Profile:
             # What the envelope already gives a stamp that no longer resolves (`caller_context._profile`).
             return {"name": self.name, "description": "", "entry": None, "tools": [], "bash": [],
                     "read_paths": [], "write_paths": []}
-        return profiles_mod.profile(self._agent, self.name)
+        found = profiles_mod.profile(self._agent, self.name)
+        return profiles_mod.with_chat_search(found) if self.chat_search and found is not None else found
 
     def _read(self, key):
         return (self._definition or {}).get(key)
@@ -204,6 +207,11 @@ class Profile:
     write_paths = property(lambda self: self._read("write_paths"))
     data = property(lambda self: self._read("data"))
     default_profile_version = property(lambda self: self._read("default_profile_version"))
+
+    @property
+    def opens_chat_files(self) -> bool:
+        """The files go with the search: an agent's own read mode that does not list it opens none."""
+        return self.chat_search and profiles_mod.SEARCH_RULE in (self.bash or [])
 
     def as_envelope(self) -> dict | None:
         """The profile as the runner and its guard read it, None for the whole agent."""
@@ -562,6 +570,7 @@ def _profile_of(agent, name: str, session_ctx) -> Profile:
                    site=_site_of(agent, name, session_ctx) if kind == HOST_SITE else None,
                    app=app_entries.stamp_of(agent.workspace_id, app) if app else None,
                    doc=session_ctx.doc_comment if kind == DOC_COMMENT else None,
+                   chat_search=kind == READ_MODE and session_ctx.opens_chat_files,
                    # Never a sensitive turn's: its profile may hold only what cannot carry its data away.
                    agent_task=(session_ctx.agent_task and not session_ctx.sensitive
                                and kind in (READ_MODE, HOST_SITE, APP_ENTRY)))

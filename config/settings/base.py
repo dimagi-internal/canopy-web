@@ -903,6 +903,10 @@ CANOPY_VAULT_READ_BURST_LIMIT = env.int("CANOPY_VAULT_READ_BURST_LIMIT", default
 # Empty = off.
 CANOPY_STORED_LOGIN_NEEDS_MACHINE = env.list("CANOPY_STORED_LOGIN_NEEDS_MACHINE", default=[])
 
+# Accounts that belong to a connected system, not a person or an agent: Pulse and Analytics
+# never count them as active people (apps/events/activity.py).
+ANALYTICS_SERVICE_ACCOUNTS = env.list("ANALYTICS_SERVICE_ACCOUNTS", default=["gshub-integration@dimagi.com"])
+
 # --- Content retention (apps/retention) ---
 # OFF. When true, the off-request clock purges chat, turn and shared-transcript
 # content past its RetentionRule's keep_days, at most hourly. Off means nothing
@@ -949,15 +953,14 @@ SESSION_SETTLE_TICK_S = env.int("SESSION_SETTLE_TICK_S", default=900)
 
 # --- Auto-debug: a failed turn starts a debugger turn (apps/harness/auto_debug.py) ---
 # ON by default: a turn that ends FAILED immediately
-# enqueues a turn to the agent named by CANOPY_AUTO_DEBUG_AGENT (the fleet
-# conductor) to investigate, learn and fix. Set CANOPY_AUTO_DEBUG=false to stop
-# it outright; with no agent of that slug it does nothing either. The caps are
-# fleet-wide, over rolling windows, and count only auto-debug turns: past them a
+# enqueues a turn to the agent that turn's organisation named (`harness.RepairAgent`,
+# on its Health page) to investigate and fix. Set CANOPY_AUTO_DEBUG=false to stop
+# it outright; an organisation that named none gets nothing. The caps are
+# per organisation, over rolling windows, and count only auto-debug turns: past them a
 # failure is recorded HELD instead of starting a turn, and rides along in the
 # next turn the caps allow. LOST (lease expired) turns are opt-in separately —
 # a laptop closing its lid is not a bug, and it would be the noisiest source.
 CANOPY_AUTO_DEBUG = env.bool("CANOPY_AUTO_DEBUG", default=True)
-CANOPY_AUTO_DEBUG_AGENT = env("CANOPY_AUTO_DEBUG_AGENT", default="ada")
 CANOPY_AUTO_DEBUG_MAX_PER_HOUR = env.int("CANOPY_AUTO_DEBUG_MAX_PER_HOUR", default=3)
 CANOPY_AUTO_DEBUG_MAX_PER_DAY = env.int("CANOPY_AUTO_DEBUG_MAX_PER_DAY", default=10)
 # A task nobody answered goes back to its agent (apps/agents/services/stale_waits.py).
@@ -1025,8 +1028,138 @@ CANOPY_AWS_ROLE_SUMMARIES = env.json("CANOPY_AWS_ROLE_SUMMARIES", default={
                       "roles. AWS refuses only the guardrails: no org, SSO or IAM-user changes, no edits to the "
                       "access roles, no audit tampering, no deleting the production database or its backups, no "
                       "sharing snapshots, nothing on the canopy runner fleet, and spending limits.",
-    "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read everything labs-read reads. "
+    "labs-config": "Create and update labs app secrets named labs-jj-app-*, and read labs' metadata, metrics and scrubbed "
+                   "logs: not the raw logs, S3 objects and task definitions labs-read reads. "
                    "It never reads a secret value, deletes no secret and changes no IAM.",
+})
+# What each role can NEVER do, whatever a request's reason says: read by the approver (each `what`), and asked of the
+# actions a request names (`aws_grants.refused`), so one that could not work is refused before a person is asked.
+# A `denies` line is an action (`except` some) on anything, only `on` names like these, or on all but them (the role
+# may take it `only_on` those); it copies a Deny, or
+# something the role is never allowed, from the role's own policy in connect-labs infra/ (labs-agent-readwrite.yml,
+# labs-agent-config.yml, labs-observe-readonly.yml). Change it with them, and list only what AWS ALWAYS refuses: a
+# line that is too wide refuses an honest request. Running code on the production database is not here:
+# labs-readwrite may, in an emergency labs' own tools do not cover (canopy agent-core/gating-baseline.json).
+_AWS_ADMIN = "a person does it with their own AWS administrator sign-in"
+_AWS_RUN = ["ecs:ExecuteCommand", "ecs:RunTask", "ecs:StartTask", "ssm:StartSession", "ssm:SendCommand"]
+_AWS_RUN_INSTEAD = ("use labs' own tools; for an emergency they do not cover, labs-readwrite may run commands in labs "
+                    "(never on a runner machine)")
+_AWS_IDENTITY = ["organizations:*", "sso:*", "identitystore:*"]
+#: What changes something, in services where no such verb is a read (`logs:StartQuery` is one, so logs is not here).
+_AWS_WRITE = ("Add", "Allocate", "Associate", "Attach", "Authorize", "Cancel", "Change", "Continue", "Copy", "Create", "Delete",
+              "Deregister", "Detach", "Disable", "Disassociate", "Enable", "Execute", "Failover", "Import", "Invoke",
+              "Modify", "Promote", "Publish", "Purge", "Put", "Reboot", "Register", "Release", "Remove", "Replace", "Replicate",
+              "Reset", "Restore", "Resume", "Revoke", "Rotate", "Run", "Send", "Set", "Start", "Stop", "Tag", "Terminate", "Untag", "Update")
+
+
+def _aws_writes(*but: str) -> list[str]:
+    services = ("autoscaling", "budgets", "cloudformation", "dynamodb", "ec2", "ecs", "elasticloadbalancing", "events", "iam",
+                "lambda", "rds", "route53", "s3", "secretsmanager", "sns", "sqs", "ssm")
+    return [*(f"{service}:{verb}*" for service in services if service not in but for verb in _AWS_WRITE),
+            *(f"{service}:{verb}*" for service in ("logs", "kms") for verb in ("Create", "Delete", "Put", "Schedule"))]
+
+
+_AWS_READ_NEVER = [
+    {"what": "read a secret's value, decrypt with a KMS key or sign in to a database",
+     "instead": "an app reads its own secrets when it starts; labs-config sets one without reading it",
+     "denies": [{"actions": ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue", "kms:Decrypt",
+                             "kms:GenerateDataKey*", "rds-db:connect"]}]},
+    {"what": "run a command or a task anywhere", "instead": _AWS_RUN_INSTEAD, "denies": [{"actions": _AWS_RUN}]},
+    {"what": "change anything", "instead": "ask for labs-config (app secrets) or labs-readwrite (the rest)",
+     "denies": [{"actions": _aws_writes()}]},
+]
+CANOPY_AWS_ROLE_NEVER = env.json("CANOPY_AWS_ROLE_NEVER", default={
+    "labs-read": _AWS_READ_NEVER,
+    "labs-observe": _AWS_READ_NEVER,
+    "labs-readwrite": [
+        {"what": "run a command on, or change, a canopy runner machine, or touch the runners' groups, roles, stacks, "
+                 "keys or boot secrets",
+         "instead": "canopy-web itself resizes a fleet or replaces a machine for the fleet's owner, and what runners "
+                    "run ships with a canopy-web deploy; for anything else a person uses their own AWS sign-in",
+         "denies": [
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"],
+              "actions": ["ssm:SendCommand", "ssm:StartSession", "ssm:ResumeSession", "ec2-instance-connect:SendSSHPublicKey",
+                          "ec2-instance-connect:SendSerialConsoleSSHPublicKey", "ec2:ModifyInstanceAttribute",
+                          "ec2:ModifyInstanceMetadataOptions", "ec2:StartInstances", "ec2:StopInstances",
+                          "ec2:RebootInstances", "ec2:TerminateInstances", "ec2:AssociateIamInstanceProfile",
+                          "ec2:ReplaceIamInstanceProfileAssociation", "ec2:DisassociateIamInstanceProfile",
+                          "ec2:AttachVolume", "ec2:DetachVolume", "ec2:CreateImage", "ec2:CreateSnapshots",
+                          "ec2:CreateTags", "ec2:DeleteTags"]},
+             {"on": ["canopy-fleet-*"], "actions": ["autoscaling:*"],
+              "except": ["autoscaling:Describe*", "autoscaling:Get*"]},
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["cloudformation:*"],
+              "except": ["cloudformation:Describe*", "cloudformation:Get*", "cloudformation:List*",
+                         "cloudformation:Detect*", "cloudformation:ValidateTemplate",
+                         "cloudformation:EstimateTemplateCost"]},
+             {"on": ["canopy-fleet-*", "canopy-cloud-runner*"], "actions": ["iam:*"],
+              "except": ["iam:Get*", "iam:List*", "iam:Generate*", "iam:Simulate*", "iam:*InstanceProfile*"]},
+             {"on": ["canopy-runner-ecdh/*"], "actions": ["kms:*"], "except": ["kms:List*", "kms:CreateKey"]},
+             {"on": ["canopy/cloud-runner/*"], "actions": ["secretsmanager:*"],
+              "except": ["secretsmanager:Describe*", "secretsmanager:List*", "secretsmanager:GetResourcePolicy", "secretsmanager:GetRandomPassword",
+                         "secretsmanager:BatchGetSecretValue", "secretsmanager:Stop*",
+                         "secretsmanager:ValidateResourcePolicy"]}]},
+        {"what": "change AWS Organizations, the account, Identity Center, IAM users, access keys or sign-in "
+                 "providers, or the roles that give access to labs",
+         "instead": _AWS_ADMIN,
+         "denies": [
+             {"actions": [*_AWS_IDENTITY, "account:*", "sso-directory:*", "iam:CreateUser", "iam:CreateAccessKey",
+                          "iam:UpdateAccessKey", "iam:CreateLoginProfile", "iam:UpdateLoginProfile",
+                          "iam:CreateServiceSpecificCredential", "iam:UploadSSHPublicKey",
+                          "iam:UploadSigningCertificate", "iam:AddUserToGroup", "iam:AttachUserPolicy",
+                          "iam:PutUserPolicy", "iam:CreateSAMLProvider", "iam:UpdateSAMLProvider",
+                          "iam:CreateOpenIDConnectProvider"]},
+             {"on": ["labs-jj-agent-*", "labs-jj-observe-readonly", "canopy-web-task-role"], "actions": ["iam:*"],
+              "except": ["iam:Get*", "iam:List*", "iam:PassRole", "iam:Generate*", "iam:Simulate*",
+                         "iam:*InstanceProfile*"]}]},
+        {"what": "stop or change the audit trail", "instead": _AWS_ADMIN,
+         "denies": [{"actions": ["cloudtrail:StopLogging", "cloudtrail:DeleteTrail", "cloudtrail:UpdateTrail",
+                                 "cloudtrail:PutEventSelectors", "cloudtrail:PutInsightSelectors"]}]},
+        {"what": "delete the production database, its backups or a snapshot an agent did not make, or share or export "
+                 "a snapshot",
+         "instead": _AWS_ADMIN,
+         "denies": [{"on": ["labs-jj-postgres"], "actions": ["rds:DeleteDBInstance"]},
+                    {"only_on": ["labs-jj-agent-*"], "actions": ["rds:DeleteDBSnapshot"]},
+                    {"actions": ["rds:DeleteDBCluster", "rds:DeleteDBClusterSnapshot", "rds:DeleteGlobalCluster",
+                                 "rds:DeleteDBInstanceAutomatedBackup", "rds:ModifyDBSnapshotAttribute",
+                                 "rds:ModifyDBClusterSnapshotAttribute", "rds:StartExportTask"]}]},
+        {"what": "work outside us-east-1, start GPU or specialty machines, use Bedrock beyond embeddings, buy "
+                 "reservations or subscriptions, or raise a quota",
+         "instead": _AWS_ADMIN,
+         "denies": [{"actions": ["sagemaker:*", "gamelift:*", "braket:*", "deadline:*", "elasticmapreduce:*",
+                                 "emr-serverless:*", "emr-containers:*", "redshift:*", "redshift-serverless:*",
+                                 "savingsplans:CreateSavingsPlan", "ec2:PurchaseReservedInstancesOffering",
+                                 "ec2:PurchaseHostReservation", "ec2:PurchaseCapacityBlock", "ec2:AllocateHosts",
+                                 "ec2:CreateCapacityReservation", "rds:PurchaseReservedDBInstancesOffering",
+                                 "aws-marketplace:Subscribe", "route53domains:RegisterDomain",
+                                 "servicequotas:RequestServiceQuotaIncrease"]}]},
+        {"what": "change a budget or cost alert, or the stack that holds them", "instead": _AWS_ADMIN,
+         "denies": [{"actions": ["budgets:ModifyBudget", "budgets:UpdateBudgetAction", "budgets:DeleteBudgetAction",
+                                 "ce:UpdateAnomalyMonitor", "ce:DeleteAnomalyMonitor", "ce:UpdateAnomalySubscription",
+                                 "ce:DeleteAnomalySubscription"]},
+                    {"on": ["labs-jj-cost-guardrails", "labs-jj-cost-guardrails/*"],
+                     "actions": ["cloudformation:DeleteStack", "cloudformation:UpdateStack",
+                                 "cloudformation:CreateChangeSet", "cloudformation:ExecuteChangeSet"]}]},
+    ],
+    "labs-config": [
+        {"what": "read a secret's value", "instead": "an app reads its own secrets when it starts",
+         "denies": [{"actions": ["secretsmanager:GetSecretValue", "secretsmanager:BatchGetSecretValue"]}]},
+        {"what": "delete or rotate a secret, change who may read one, or write one not named labs-jj-app-*",
+         "instead": "ask for labs-readwrite",
+         "denies": [{"actions": ["secretsmanager:DeleteSecret", "secretsmanager:RotateSecret",
+                                 "secretsmanager:PutResourcePolicy", "secretsmanager:DeleteResourcePolicy",
+                                 "secretsmanager:UntagResource", "secretsmanager:RestoreSecret",
+                                 "secretsmanager:UpdateSecretVersionStage", "secretsmanager:ReplicateSecret*"]},
+                    {"only_on": ["labs-jj-app-*"],
+                     "actions": ["secretsmanager:CreateSecret", "secretsmanager:PutSecretValue",
+                                 "secretsmanager:UpdateSecret", "secretsmanager:TagResource"]}]},
+        {"what": "change IAM, AWS Organizations or Identity Center",
+         "instead": "ask for labs-readwrite for an app's own IAM role; the rest a person does with their own AWS "
+                    "administrator sign-in",
+         "denies": [{"actions": [*_AWS_IDENTITY, "iam:*"]}]},
+        {"what": "run a command or a task anywhere", "instead": _AWS_RUN_INSTEAD, "denies": [{"actions": _AWS_RUN}]},
+        {"what": "change anything but app secrets", "instead": "ask for labs-readwrite",
+         "denies": [{"actions": _aws_writes("secretsmanager")}]},
+    ],
 })
 # Fenced roles: name -> the agents that get the role with no approval. A listed role goes to
 # the agents named, and to any other agent only while it holds a grant a person approved with a
@@ -1045,15 +1178,15 @@ CANOPY_AWS_ROLE_AGENTS = env.json("CANOPY_AWS_ROLE_AGENTS", default={
 # so a custodial request or vend for one is refused here rather than failing at AWS.
 CANOPY_AWS_SEALED_ONLY_ROLES = env.list("CANOPY_AWS_SEALED_ONLY_ROLES", default=["labs-readwrite", "labs-config"])
 # AWS roles an app's approved job may use (apps/workspace_apps/jobs.py): name -> its ARN, the ONE app
-# (`<workspace>/<key>`), repo and job it is for, and the line the approver reads. Never vended to an
+# (`<workspace>/<key>`), repo (`owner/name`) and job it is for, and the line the approver reads. Never vended to an
 # agent, and never without a live approval. Each role's trust policy names canopy-web's task role.
 CANOPY_APP_JOB_AWS_ROLES = env.json("CANOPY_APP_JOB_AWS_ROLES", default={
-    "ci-burst": {"arn": "arn:aws:iam::858923557655:role/ci-burst", "app": "dimagi/github-ci", "repo": "canopy-web",
-                 "job": "ci-burst",
+    "ci-burst": {"arn": "arn:aws:iam::858923557655:role/ci-burst", "app": "dimagi/github-ci",
+                 "repo": "dimagi-internal/canopy-web", "job": "ci-burst",
                  "summary": "Start single-use CI machines of four small sizes from one fixed template, only in their "
                             "own network, which reaches nothing else in AWS."},
     "ci-burst-destroy": {"arn": "arn:aws:iam::858923557655:role/ci-burst-destroy", "app": "dimagi/github-ci",
-                         "repo": "canopy-web", "job": "ci-burst",
+                         "repo": "dimagi-internal/canopy-web", "job": "ci-burst",
                          "summary": "List machines, and destroy the ones a CI burst started. Nothing else."},
 })
 CANOPY_AWS_STS_REGION = env("CANOPY_AWS_STS_REGION", default="us-east-1")
@@ -1093,9 +1226,16 @@ MAIL_RESERVED_DOMAINS = env.list(
 # domain; dimagi.ai is the one canopy hosts their mailboxes on.
 AGENT_LOGIN_DOMAINS = env.list("AGENT_LOGIN_DOMAINS", default=["dimagi-ai.com", "dimagi.ai"])
 DEFAULT_FROM_EMAIL = env("DEFAULT_FROM_EMAIL", default="Canopy <noreply@localhost>")
+# Email that workspace apps send (apps/workspace_apps/app_email/): off unless this is on, and even then an app
+# sends nothing until its workspace's admin turns it on. Sent through canopy's own configuration set, whose
+# bounces and complaints reach /api/mail/ses/events/.
+WORKSPACE_APPS_SEND_EMAIL = env.bool("WORKSPACE_APPS_SEND_EMAIL", default=False)
+WORKSPACE_APPS_FROM_ADDRESS = env("WORKSPACE_APPS_FROM_ADDRESS", default="apps@canopy.dimagi.com")
+WORKSPACE_APPS_SES_CONFIGURATION_SET = env("WORKSPACE_APPS_SES_CONFIGURATION_SET", default=MAIL_CONFIGURATION_SET)
 # Who is emailed when someone sends suggested edits on a review (apps/reviews/notify.py).
 # ACE runs the DDD loops that post these reviews, so it reads them for now; the person
-# who sent the suggestions is cc'd. Comma-separated to widen it without a deploy of code.
+# who sent the suggestions is cc'd. Only those with a login in the review's own organisation are
+# mailed; a review of any other goes to its owner. Comma-separated to widen it without a deploy of code.
 REVIEW_SUGGESTION_NOTIFY_TO = env.list("REVIEW_SUGGESTION_NOTIFY_TO", default=["ace@dimagi-ai.com"])
 # Who reads access requests from the public site's request-access form
 # (apps/beta_requests). Empty = record them without mailing anyone.
@@ -1109,11 +1249,6 @@ LOCAL_APPS_REQUIRE_APPROVAL = env.bool("LOCAL_APPS_REQUIRE_APPROVAL", default=Fa
 # the fleet (Ada) can pull the brake the moment something looks wrong; RELEASING stays
 # superuser-only, so an agent can stop the fleet but never restart it.
 CANOPY_FLEET_HOLDERS = env.list("CANOPY_FLEET_HOLDERS", default=["ada@dimagi-ai.com"])
-# The agent offered to people as a coach that reviews their sessions
-# (apps/contacts/session_reviewers.py): a checkbox on the first-run screen and a
-# switch on /people/me, shown only where this agent is in a workspace the person is
-# in or may ask to join. Blank = no coach is offered anywhere.
-COACHING_AGENT_SLUG = env("COACHING_AGENT_SLUG", default="trellis")
 # The agents that coach today, comma-separated: each gets a `CoachingRole` in its own workspace when
 # the coaching tables are first filled (migration 0072). After that, who coaches is data
 # (`/api/workspaces/{slug}/coaches/`), never this setting.
@@ -1196,6 +1331,13 @@ LOGGING = {
         # subscription pruned). Low volume, and the only way to answer "am I
         # getting notifications?" from the logs rather than from someone's phone.
         "apps.push": {
+            "handlers": ["console"],
+            "level": "INFO",
+            "propagate": False,
+        },
+        # Token reports at INFO: one line per report, with the ids of the sessions
+        # canopy did not know. The only trace of tokens that were not kept.
+        "apps.harness.usage": {
             "handlers": ["console"],
             "level": "INFO",
             "propagate": False,

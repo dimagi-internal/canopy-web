@@ -8,9 +8,11 @@ shows "❌ ace could not finish this on <runner>." and that is the
 whole response: the failure sits in a `failed` row until a human happens to
 look. A board task would wait for somebody's turn to read the board, which is
 the same delay with an extra hop. So the moment a
-turn ends FAILED, canopy enqueues a turn to the fleet's debugger agent
-(`settings.CANOPY_AUTO_DEBUG_AGENT`, `ada` — the conductor) whose prompt is
-`/ada:debug-failure --investigation <id>` plus every fact it needs.
+turn ends FAILED, canopy enqueues a turn to the DEBUGGER: the agent that
+organisation's admin named for it (`repair_agent`). Its prompt has every fact it
+needs, after the agent's own `debug-failure` command when it has one. An
+organisation that named nobody gets nothing, and its Health page says so. A
+failure, its investigation and its alert never leave the organisation it is in.
 
 A hook that starts turns when turns fail is a feedback loop, so most of this
 module is the brakes. Each one, and the incident class it stops:
@@ -55,8 +57,8 @@ canopy-web, silent. Then exactly one of:
 * A recurrence on a runner that RUNS the fix (or where canopy cannot tell, or
   with no fix commit named) is the fix not holding: the same alert reopens, the
   debugger's again the first time, then assigned to its owner.
-* FLEET-WIDE CAPS. At most CANOPY_AUTO_DEBUG_MAX_PER_HOUR / _PER_DAY debug turns
-  over rolling windows, counted from the turns themselves. Over the cap a
+* CAPS PER ORGANISATION, so a storm in one never silences another. At most
+  CANOPY_AUTO_DEBUG_MAX_PER_HOUR / _PER_DAY debug turns over rolling windows, counted from the turns themselves. Over the cap a
   failure starts nothing: its investigation is `held` and a warn event is
   logged. There is deliberately NO "breaker tripped" turn — that turn would be
   the cap's own overflow. Instead the next debug turn the caps allow lists every
@@ -67,8 +69,8 @@ canopy-web, silent. Then exactly one of:
 * SKIPPED OUTRIGHT: readiness drills (their own report is the answer), a human's
   stop or a delivery collision the human resolved (not a fault), a message held
   back because the session is on a dialog the sender can answer, turns outside
-  the debugger's workspace tree (the evidence would cross a tenant), the kill
-  switch, and a fleet with no debugger agent.
+  the debugger's workspace tree (a team is closed to it), the kill switch, and an
+  organisation that named no debugger.
 
 A turn can also end DONE and not have done its job, and then the app that owns the job
 says so: `on_turn_troubled` (a learning run that could not read what it was served,
@@ -98,7 +100,7 @@ from apps.attention import alerts, plain
 from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
-from . import investigation_subjects, login_refusal
+from . import investigation_subjects, login_refusal, repair_agent
 from . import runners as harness_runners
 from . import turn_access
 from .models import FailureInvestigation, Runner, RunnerDrill, Turn
@@ -132,12 +134,24 @@ MAX_DEBUG_TURNS = 2
 #: The `kind` prefix of a learning run's own report of trouble (`apps/brain/health.py`).
 LEARNING_RUN = "learning-run:"
 ASK_MAX = 300
+#: What an agent says about what its fix leaves behind, in every prompt that offers a resolve.
+STILL_BROKEN_WORDS = (
+    "Merge your fix and put it live before you resolve: a `pr` needs `merged` true. Always give `still_broken`: \"\", or "
+    "what is still wrong for someone after the fix and what they must do about it (work that was lost and nobody will "
+    "redo, a message still unanswered, a step only a person can do), in one line of everyday words, with "
+    "`still_broken_with`, their email (default: your own owner). They get it as their own alert.")
 #: How an agent words a hand-off, in every prompt that offers one.
 HAND_OFF_WORDS = (
     "Their email and the page it opens say only these two things, to someone who has not seen any of this. "
     "`ask` is ONLY what they must do, one or two short sentences starting with the verb. `found` is the rest, in a "
     "few short sentences: what happened, what it affects and since when, what you are not sure of, and what "
     "to do if the ask does not settle it. Write names in full.")
+#: When a person's part is only a yes: a button, never a message for them to pass on (`plain.refuse_relay`).
+ONLY_A_YES = (
+    "If all you need is their yes (your work needs a person behind it, or a decision), do not hand it off: file an "
+    "approval request (MCP `file_approval`, kind `agent.run_turns`, your own slug, `for_email` them) whose prompt says "
+    "in plain words what you will do and ends by resolving this investigation. They press Approve, in Slack or on "
+    "their phone, and it runs in their name. Leave the investigation open; this conversation hears what they decided.")
 FOUND_MAX = 1200
 #: What a person's "Mark resolved" on the alert records when nothing was fixed. It
 #: carries the open hand-off ask after it (`resolve_from_alert`), so a recurrence can
@@ -233,17 +247,20 @@ def _note_for(turn: Turn) -> str:
     return turn.result_note or "(no result note)"
 
 
+def _schedule_fault_key(turn: Turn, note: str) -> str:
+    """One fault per schedule whose run said it could not be done: each day's run words the same thing anew."""
+    schedule = (turn.origin_ref or {}).get("schedule_id") if turn.origin == Turn.ORIGIN_CANOPY_SCHEDULER else None
+    return f"scheduled-run-not-done:{schedule}" if schedule and login_refusal.gave_up(note) else ""
+
+
 def stopped_by_a_person(turn: Turn) -> bool:
     """Did `turn` end because a person stopped it, or it waited on one? Not a fault."""
     return bool(_HUMAN_NOTES.search(_note_for(turn)))
 
 
-def debugger_agent():
-    """The agent debug turns go to, or None (then nothing happens)."""
-    slug = getattr(settings, "CANOPY_AUTO_DEBUG_AGENT", "") or ""
-    if not slug:
-        return None
-    return Agent.objects.filter(slug=slug).select_related("workspace").first()
+def debugger_for(workspace_slug: str | None) -> Agent | None:
+    """The agent that looks into failures of `workspace_slug`'s organisation, or None (then nothing happens)."""
+    return repair_agent.for_workspace(workspace_slug)
 
 
 def _in_tree(workspace_slug: str | None, root_slug: str | None) -> bool:
@@ -277,17 +294,33 @@ def on_turn_troubled(turn: Turn, *, kind: str, note: str) -> FailureInvestigatio
     three ways is still one thing to fix. `note` reaches the debugger and the alert's
     readers, so the caller passes nothing a conversation said. Returns the investigation it
     was recorded on, None when none is kept for this turn. Never raises."""
+    return on_turn_troubles(turn, [(kind, note)])[0]
+
+
+def on_turn_troubles(turn: Turn, faults: list[tuple[str, str]]) -> list[FailureInvestigation | None]:
+    """`on_turn_troubled` for a turn with several separate faults, each `(kind, note)`: an investigation for each,
+    in their order, and at most one debug turn for all of them."""
     try:
         with transaction.atomic():
             if not getattr(settings, "CANOPY_AUTO_DEBUG", False):
-                return None
+                return [None] * len(faults)
             if is_debug_turn(turn):
                 _debugger_failed(turn)   # it never starts another
-                return None
-            return _investigate(turn, note, status="troubled", normalized=kind)
+                return [None] * len(faults)
+            found = [_record(turn, note, status="troubled", normalized=kind) for kind, note in faults]
+            due = [inv for inv, wants_turn in found if wants_turn]
+            for rider in due[1:]:   # held, so the first one's turn carries them (`_trigger`)
+                rider.status = FailureInvestigation.HELD
+                rider.save(update_fields=["status", "updated_at"])
+                sync_alert(rider)
+            if due:
+                _start(due[0], turn)
+                for rider in due[1:]:
+                    rider.refresh_from_db()
+            return [inv for inv, _ in found]
     except Exception:  # noqa: BLE001
         logger.exception("auto-debug: could not handle the trouble of turn %s", turn.pk)
-    return None
+    return [None] * len(faults)
 
 
 def _on_turn_failed(turn: Turn) -> None:
@@ -325,37 +358,49 @@ def _on_turn_failed(turn: Turn) -> None:
     _investigate(turn, note, status=turn.status)
 
 
-def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") -> FailureInvestigation | None:
-    """Record `note` against its investigation (its fingerprint is `normalized`, else the
-    note with everything incidental taken out), and start a debug turn when one is due."""
+def _investigate(turn: Turn, note: str, *, status: str) -> None:
+    """Record `note` against its investigation, and start a debug turn when one is due."""
+    inv, wants_turn = _record(turn, note, status=status)
+    if wants_turn:
+        _start(inv, turn)
+
+
+def _start(inv: FailureInvestigation, turn: Turn) -> None:
+    _trigger(inv, turn, debugger_for(inv.workspace_id), timezone.now(), alert=sync_alert(inv))
+    sync_alert(inv)
+
+
+def _record(turn: Turn, note: str, *, status: str, normalized: str = "") -> tuple[FailureInvestigation | None, bool]:
+    """`note`'s investigation (its fingerprint is `normalized`, else the note with everything incidental taken out)
+    with this occurrence on it, and whether a debug turn is due; (None, False) when none is kept for this turn."""
     from . import runner_requirements as rr
 
     if rr.requirements_of(turn):
         # A conversation that must stay on sensitive-data runners: its note can quote what the
-        # turn read, and the debugger runs wherever ada does. Never re-processed.
-        return None
+        # turn read, and the debugger runs wherever its agent does. Never re-processed.
+        return None, False
     if turn_access.on_personal_project(turn):
         # The same reason: its note can quote the project, and neither the debugger nor
         # the people an investigation's alert reaches may read it.
-        return None
-    debugger = debugger_agent()
+        return None, False
+    debugger = debugger_for(turn.tenant_slug)
     if debugger is None:
-        return None
+        return None, False
     if not _in_tree(turn.tenant_slug, debugger.workspace_id):
-        return None
+        return None, False
 
     agent_slug = _agent_of(turn)
     runner = _runner_name(turn)
     known = {runner: "<runner>", turn.session_key: "<session>", agent_slug: "<agent>"}
-    normalized = (normalized or login_refusal.fault_key(note, agent_slug)
+    normalized = (normalized or login_refusal.fault_key(note, agent_slug) or _schedule_fault_key(turn, note)
                   or normalize_note(note, known=known))
     fp = fingerprint(status, normalized)
     now = timezone.now()
 
     inv, created = FailureInvestigation.objects.select_for_update().get_or_create(
-        fingerprint=fp,
+        workspace_id=debugger.workspace_id, fingerprint=fp,
         defaults=dict(
-            workspace_id=debugger.workspace_id, normalized_note=normalized,
+            normalized_note=normalized,
             sample_note=note, first_seen=now, last_seen=now, occurrences=1,
             turn_ids=[str(turn.pk)], agents=[agent_slug] if agent_slug else [],
             runners=[runner] if runner else [],
@@ -381,18 +426,15 @@ def _investigate(turn: Turn, note: str, *, status: str, normalized: str = "") ->
     inv.save()
     # Alert first: the failure is an alert the moment it is recorded — the
     # debugger's, so silent — and the debug turn that alert starts names it.
-    alert = sync_alert(inv)
-    if wants_turn:
-        _trigger(inv, turn, debugger, now, alert=alert)
-        sync_alert(inv)
-    return inv
+    sync_alert(inv)
+    return inv, wants_turn
 
 
 def _many_faults(inv) -> bool:
-    """Does `inv` hold every fault of a class, not one? A learning run names only the class of its trouble (`tool`,
-    `read`), so the next one is most likely something else: no sign that the last fix failed, and nothing a person
-    was asked before answers it."""
-    return inv.normalized_note.startswith(LEARNING_RUN)
+    """Does `inv` hold every fault of a class, not one? What canopy itself saw of a learning run's trouble names only
+    a class (`learning-run:reading`), so the next one is most likely something else: no sign that the last fix failed,
+    and nothing a person was asked before answers it. A fault the run described (`learning-run:tool: …`) is one."""
+    return inv.normalized_note.startswith(LEARNING_RUN) and ": " not in inv.normalized_note
 
 
 def _needed(inv) -> str:
@@ -407,7 +449,7 @@ def _debugger_may_retry(inv) -> bool:
     is the debugger's own fix not holding, with a debug turn left to spend on it: a resolve by a person, or one that
     rested on something a person did (`_needed`), goes back to a person."""
     return _many_faults(inv) or (
-        inv.triggers < MAX_DEBUG_TURNS and _is_debugger(inv.resolved_by) and not _needed(inv))
+        inv.triggers < MAX_DEBUG_TURNS and _is_debugger(inv) and not _needed(inv))
 
 
 def _recurred_after_fix(inv, runner, debugger, agent_slug: str = "") -> bool:
@@ -537,14 +579,15 @@ def _carried_ids(turn: Turn) -> list[int]:
 # ---- the brakes ------------------------------------------------------------------
 
 
-def debug_turns():
-    """Every debug turn, fleet-wide. Matched on the initiator, which only canopy
+def debug_turns(organisation: str | None = None):
+    """Every debug turn, or those of one `organisation`'s agents. Matched on the initiator, which only canopy
     sets (`initiator.system`) — never on the key prefix or `origin_ref`, which
     any poster chooses: a member of another workspace keying turns
     `auto-debug:…` would otherwise spend the cap and silence failure handling."""
     from . import initiator as who
 
-    return Turn.objects.filter(initiator_kind=who.SYSTEM, initiator_via=VIA)
+    turns = Turn.objects.filter(initiator_kind=who.SYSTEM, initiator_via=VIA)
+    return turns if organisation is None else turns.filter(agent__workspace_id=organisation)
 
 
 def is_debug_turn(turn: Turn) -> bool:
@@ -553,17 +596,17 @@ def is_debug_turn(turn: Turn) -> bool:
     return turn.initiator_kind == who.SYSTEM and turn.initiator_via in (VIA, PRODUCT_VIA)
 
 
-def debug_turns_since(cutoff: dt.datetime) -> int:
-    return debug_turns().filter(created_at__gte=cutoff).count()
+def debug_turns_since(cutoff: dt.datetime, organisation: str) -> int:
+    return debug_turns(organisation).filter(created_at__gte=cutoff).count()
 
 
-def cap_blocks(now: dt.datetime) -> str:
-    """Which cap stops a debug turn right now ("" when none does)."""
+def cap_blocks(now: dt.datetime, organisation: str) -> str:
+    """Which cap stops a debug turn of `organisation` right now ("" when none does)."""
     per_hour = int(getattr(settings, "CANOPY_AUTO_DEBUG_MAX_PER_HOUR", 3))
     per_day = int(getattr(settings, "CANOPY_AUTO_DEBUG_MAX_PER_DAY", 10))
-    if debug_turns_since(now - dt.timedelta(hours=1)) >= per_hour:
+    if debug_turns_since(now - dt.timedelta(hours=1), organisation) >= per_hour:
         return f"{per_hour} per hour"
-    if debug_turns_since(now - dt.timedelta(days=1)) >= per_day:
+    if debug_turns_since(now - dt.timedelta(days=1), organisation) >= per_day:
         return f"{per_day} per day"
     return ""
 
@@ -581,10 +624,10 @@ def _trigger(inv: FailureInvestigation, turn: Turn, debugger, now, *, alert=None
     from . import initiator as who
     from .services import enqueue_turn
 
-    # Serialize triggers fleet-wide on the debugger's row, so two failures
+    # Serialize an organisation's triggers on its debugger's row, so two failures
     # finishing at once cannot both read "2 of 3 this hour" and make it 4.
     Agent.objects.select_for_update().filter(pk=debugger.pk).first()
-    blocked = cap_blocks(now)
+    blocked = cap_blocks(now, inv.workspace_id)
     if not blocked and _recently_debugged(inv, now):
         blocked = f"one debug turn per failure per {int(REPEAT_WINDOW.total_seconds() // 60)} minutes"
     if blocked:
@@ -883,9 +926,11 @@ def runner_has_fix(runner, inv) -> bool | None:
 def _runners_hit(inv) -> list:
     """The live (not retired) runners this failure hit, by the names it recorded."""
     out = []
+    tree = {inv.workspace_id} | wsvc.descendant_slugs({inv.workspace_id})
     for name in inv.runners or []:
-        runner = (Runner.objects.filter(name=name).exclude(status=Runner.RETIRED)
-                  .order_by("-last_heartbeat_at").first())
+        named = Runner.objects.filter(name=name).exclude(status=Runner.RETIRED).order_by("-last_heartbeat_at")
+        # A name is not unique: another organisation's runner of this name is not the one it hit.
+        runner = named.filter(workspace_id__in=tree).first() or named.first()
         if runner is not None:
             out.append(runner)
     return out
@@ -960,6 +1005,31 @@ def session_title(inv: FailureInvestigation, turn: Turn) -> str:
     return f"Investigate #{inv.pk}: {who} {reason or 'failed'}"
 
 
+def _under_way(turn: Turn) -> list[str]:
+    """What the debugger already has running on the code a failed turn points to: canopy's own, and the failed
+    turn's agent's. Ids, times and pull request numbers only, and only the debugger's own work."""
+    from apps.agents.credentials.delegations import agent_repo  # noqa: PLC0415 — cycle: delegations -> harness
+    from apps.canopy_sessions import work_under_way  # noqa: PLC0415 — cycle: canopy_sessions -> harness
+    from apps.products.models import Product  # noqa: PLC0415 — cycle: products -> this
+
+    debugger = debugger_for(turn.tenant_slug)
+    if debugger is None:
+        return []
+    canopy, agent = Product.own(), turn.acting_agent
+    repos = [*(canopy.repos if canopy is not None else []), agent_repo(agent) if agent is not None else ""]
+    return work_under_way.prompt_lines(debugger, repos)
+
+
+def _opening(inv: FailureInvestigation) -> str:
+    """The debugger's own `debug-failure` command when it has one. Any agent may be named, and a command
+    it lacks would be refused, so for another it is a sentence: the prompt says the rest."""
+    agent = debugger_for(inv.workspace_id)
+    if agent is not None and agent.skills.filter(name="debug-failure").exists():
+        return f"/{agent.slug}:debug-failure --investigation {inv.pk}"
+    return (f"Look into failure investigation {inv.pk}. You are the agent this organisation named to look into its "
+            "failed work.")
+
+
 def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=None) -> str:
     """Self-contained: the debugger must not need to look anything up to start.
 
@@ -983,7 +1053,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
     why_not = ("a chat turn: the chat ACL returns 404 to you by design" if turn.chat_session_id
                else "what decides the cause is below")
     lines = [
-        f"/{settings.CANOPY_AUTO_DEBUG_AGENT}:debug-failure --investigation {inv.pk}",
+        _opening(inv),
         "",
         ("A fleet turn ended normally but did not do its job, " if troubled else "A fleet turn failed unexpectedly, ")
         + "and canopy started this turn on its own (auto-debug) so you can investigate, learn and fix it.",
@@ -1051,6 +1121,7 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
             sample = _SPACE.sub(" ", r.sample_note or "")[:300]
             lines.append(f"- investigation {r.pk} [{why}] {r.occurrences}x, last seen "
                          f"{iso(r.last_seen)}: {sample}")
+    lines += _under_way(turn)
     lines += [
         "",
         "Finish each investigation with exactly one of:",
@@ -1061,13 +1132,14 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
         "tells nobody. With a fix commit some runner does not run yet, the alert "
         "stays open quietly as 'fix pending deploy' and closes itself once every "
         "runner it hit runs the fix; until then a recurrence on a runner without "
-        "the fix only counts.",
+        "the fix only counts. Several with one cause: one call, naming the others in `also`. "
+        f"{STILL_BROKEN_WORDS}",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off "
         "(MCP `hand_off_failure_investigation`) with `ask`, `found` and `to`, the "
         "email of the person who can do it. A problem with the machine itself (a sign-in, "
         "a restart, a missing checkout) goes to the failing runner's owner "
         "(`owner_email` in `list_runners`), never to someone else to pass on. Default: "
-        f"your own owner. {HAND_OFF_WORDS} "
+        f"your own owner. {HAND_OFF_WORDS} {ONLY_A_YES} "
         "That is the one notification; the alert stays "
         "open with them. When they say they made the fix, check it against live "
         "state and resolve it yourself, saying in `note` what you checked: do not "
@@ -1086,14 +1158,15 @@ def render_prompt(inv: FailureInvestigation, turn: Turn, riders=(), *, alert=Non
 # ---- resolving -------------------------------------------------------------------
 
 
-def _is_debugger(user) -> bool:
-    debugger = debugger_agent()
-    return debugger is not None and debugger.is_own_login(user)
+def _is_debugger(inv) -> bool:
+    """Was `inv` last resolved by the agent that looks into this organisation's failures?"""
+    debugger = debugger_for(inv.workspace_id)
+    return debugger is not None and debugger.is_own_login(inv.resolved_by)
 
 
 def investigator(inv: FailureInvestigation):
-    """The agent that has `inv` while no person does: a product's responsible agent, else the fleet's debugger."""
-    return inv.agent if inv.is_product else debugger_agent()
+    """The agent that has `inv` while no person does: a product's responsible agent, else the organisation's debugger."""
+    return inv.agent if inv.is_product else debugger_for(inv.workspace_id)
 
 
 def is_investigator(inv: FailureInvestigation, user) -> bool:
@@ -1119,12 +1192,12 @@ def resolve(inv: FailureInvestigation, *, note: str, by=None, fix_commit: str = 
     some runner it hit does not run yet, leaves it open and quiet as
     `pending_deploy` until the fix is live (`close_live_fixes`).
 
-    A row with a person (`escalated`) may be closed by the debugger too, once it
+    A row with a person (`escalated`) may be closed by the agent on it too, once it
     has checked that the person's fix is in place: the system cleans up after
     itself rather than leaving the person a click. Handing off is `hand_off`,
-    never a resolve. So a repeat still says what was needed, the debugger's note on such a
+    never a resolve. So a repeat still says what was needed, an agent's note on such a
     row carries the hand-off's ask (`It needed: …`), which `_came_back_ask` repeats."""
-    if inv.status == FailureInvestigation.ESCALATED and is_investigator(inv, by):
+    if inv.status == FailureInvestigation.ESCALATED and by is not None and Agent.objects.filter(user=by).exists():
         ask = _asked_of_person(inv.ask)
         if ask and "It needed:" not in note:
             note = f"{note.rstrip()} It needed: {ask}"
@@ -1175,6 +1248,7 @@ def hand_off(inv: FailureInvestigation, *, ask: str, found: str = "", to=None, b
         raise ValueError("there is no one to hand it to: name `to`")
     if by is not None and Agent.objects.filter(user=by).exists():
         plain.refuse_jargon(f"{ask}\n{found}")  # an agent wrote it: for the person, not for whoever builds canopy
+        plain.refuse_relay(ask, investigator(inv))
     with_person(inv, person, ask, found)
     inv.save()
     sync_alert(inv, by=by)
@@ -1214,7 +1288,7 @@ def can_handle(user, workspace_slug: str) -> bool:
         return False
     if perms.can(user, workspace_slug, perms.LOGS_READ):
         return True
-    debugger = debugger_agent()
+    debugger = debugger_for(workspace_slug)
     if debugger is None or debugger.workspace_id != workspace_slug:
         return False
     if wsvc.member_role(user, workspace_slug) is None:

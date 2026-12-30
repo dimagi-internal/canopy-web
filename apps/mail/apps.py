@@ -35,17 +35,19 @@ class MailConfig(AppConfig):
 
         # Every agent gets <slug>@<domain> where a domain says so: kept in sync as agents
         # are created and moved and workspaces re-parented (auto_addresses.py).
-        from django.db.models.signals import post_save
+        from django.db.models.signals import post_save, pre_delete
 
         from apps.agents.models import Agent
         from apps.workspaces.models import Workspace
 
-        from . import auto_addresses, storage
+        from . import auto_addresses, storage, threads
+        from .models import MailRoute
 
         post_save.connect(auto_addresses.on_agent_saved, sender=Agent,
                           dispatch_uid="mail.agent_addresses.agent")
         post_save.connect(auto_addresses.on_workspace_saved, sender=Workspace,
                           dispatch_uid="mail.agent_addresses.workspace")
+        pre_delete.connect(threads.on_route_removed, sender=MailRoute, dispatch_uid="mail.route_removed")
         login_gate.register_verified_domain_owner(domains.verified_domain_owner)
 
         # A confined email turn's caller token reads and answers its own thread (caller_thread.py);

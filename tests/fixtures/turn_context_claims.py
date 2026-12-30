@@ -21,7 +21,7 @@ from tests.fixtures.runners import online_runner
 
 from .turn_context import make_world
 
-CONFINING = {"signed_in": True, "profiles": 3, "envelope": 2}
+CONFINING = {"signed_in": True, "profiles": 5, "envelope": 2}
 PROMPT = "SEEDEDPROMPTMARKER what are the KC metrics"
 FACT = "SEEDEDPERSONFACT leads the KC metrics"
 VAULT_VALUE = "zk1:SEEDEDVAULTVALUE"

@@ -1326,8 +1326,8 @@ class TurnRun:
         # skipped it, so a screenshot sent from the web never reached a desktop
         # session: the agent got the words and nothing else, and could not tell.
         # Imported here: execute imports this module lazily, and vice versa.
-        from .execute import fetch_attachments, prompt_with_attachments
-        prompt = prompt_with_attachments(prompt, *fetch_attachments(self.client, self.rid, self.turn))
+        from .execute import prompt_with_files
+        prompt = prompt_with_files(self.client, self.rid, self.turn, prompt)
         envelope = caller.write_caller_file(self.turn)
         return caller.with_caller_flag(prompt, envelope) if not self.chat else prompt
 
@@ -1584,7 +1584,7 @@ class TurnRun:
         complete = chunk[: chunk.rfind(b"\n") + 1] if chunk else b""
         if not complete:
             return offset
-        lines = [ln for ln in complete.decode(errors="replace").splitlines() if ln.strip()]
+        lines = [ln for ln in complete.decode(errors="replace").split("\n") if ln.strip()]
         for batch in batches(lines):
             self.client.post_transcript(self.id, batch, batch_id=uuid.uuid4().hex)
         if not events:

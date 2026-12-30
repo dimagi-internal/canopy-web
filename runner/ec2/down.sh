@@ -9,6 +9,9 @@
 #   ./down.sh --keep-runner            # RECYCLE: leave the row for wire.sh to swap onto the new box
 #   ./down.sh --purge-secrets          # also delete the shared secrets (refused while another
 #                                      # runner stack still reads them)
+#
+# Before it deletes anything it asks canopy-web which vault values and lent tokens only this
+# machine can open: they are gone with its keys. Any, and it stops; --accept-loss goes on.
 set -euo pipefail
 cd "$(dirname "$0")"
 # shellcheck source=_lib.sh
@@ -24,6 +27,7 @@ STACK_ARG=""
 RUNNER_ID=""
 PURGE=0
 KEEP_RUNNER=0
+ACCEPT_LOSS=0
 STALE_SECONDS=90   # a box heartbeats every 20s; silent this long = gone
 
 usage() {
@@ -39,6 +43,8 @@ usage: ./down.sh [options]
                          (Retiring first would delete the rows wire.sh has to copy.)
   --purge-secrets        also delete the canopy/cloud-runner/* secrets. They are SHARED by
                          every runner stack, so this is refused while any other runner stack exists.
+  --accept-loss          go on although some secrets can be opened by this machine alone (they are
+                         listed; each has to be given again), or canopy-web could not be asked
   --base-url <url>       canopy-web (default https://canopy.dimagi.com)
   -h, --help             this
 USAGE
@@ -51,6 +57,7 @@ while [[ $# -gt 0 ]]; do
     --runner-id) RUNNER_ID="$2"; shift 2 ;;
     --keep-runner) KEEP_RUNNER=1; shift ;;
     --purge-secrets) PURGE=1; shift ;;
+    --accept-loss) ACCEPT_LOSS=1; shift ;;
     --base-url) BASE_URL="${2%/}"; shift 2 ;;
     -h|--help) usage; exit 0 ;;
     *) echo "unknown arg: $1" >&2; usage; exit 1 ;;
@@ -58,6 +65,8 @@ while [[ $# -gt 0 ]]; do
 done
 
 runner_name_ok "$NAME" || { echo "!! invalid runner name '$NAME'" >&2; exit 1; }
+[[ -z "$RUNNER_ID" ]] || runner_uuid --runner-id "$RUNNER_ID"
+refuse_in_agent_session down.sh
 STACK="${STACK_ARG:-${STACK:-}}"   # settled below, once canopy-web can be asked
 
 TMP="$(mktemp -d)"
@@ -181,6 +190,48 @@ if [[ "$PURGE" == "1" ]]; then
   fi
 fi
 
+# ── the secrets that go with it ──────────────────────────────────────────────────
+# Asked before anything is deleted, --keep-runner too: a recycled box has new keys. The rows
+# are the ones retired below, plus any of them still heartbeating (this box is, until it goes).
+stop_unless_accepted() {  # <why>
+  [[ "$ACCEPT_LOSS" == "1" ]] && { echo "   --accept-loss: going on."; return 0; }
+  echo "!! $1 Nothing was changed." >&2
+  echo "   Give each one again after, or first let another running machine of the agent get a copy" >&2
+  echo "   (route the agent to it as well and wait a few minutes). Or pass --accept-loss." >&2
+  exit 1
+}
+if [[ -z "$CANOPY_TOKEN" ]]; then
+  stop_unless_accepted "no canopy-web token at $TOKEN_FILE, so which secrets only this machine can open is unknown."
+else
+  runners_json > "$TMP/before.json" || { echo "   Nothing was changed." >&2; exit 1; }
+  ASK="$(NAME="$NAME" RID="$RUNNER_ID" STACK="$STACK" python3 - "$TMP/before.json" <<'PY'
+import json, os, sys
+E = os.environ
+ids = [E["RID"]] if E["RID"] else []
+for r in json.load(open(sys.argv[1])):
+    machine = r.get("machine") or ""
+    named = not E["RID"] and not machine and E["NAME"] in (r.get("name"), r.get("paired_as"))
+    if r.get("kind") == "cloud" and r.get("status") != "retired" and (machine == E["STACK"] or named):
+        ids.append(r["id"])
+ids = list(dict.fromkeys(ids))
+if ids:
+    print(ids[0] + "/sole-holdings?machine=true" + "".join("&also=" + i for i in ids[1:]))
+PY
+)"
+  if [[ -n "$ASK" ]]; then
+    RC=0; LOST="$(api GET "/api/harness/runners/${ASK}" | lost_with_it)" || RC=$?
+    if [[ "$RC" == "1" ]]; then
+      echo ">> only this machine can open these, and they are lost when it goes:"
+      echo "$LOST"
+      stop_unless_accepted "some secrets can be opened by this machine alone."
+    elif [[ "$RC" != "0" ]]; then
+      stop_unless_accepted "canopy-web did not say which secrets only this machine can open."
+    fi
+  elif "${AWS[@]}" cloudformation describe-stacks --stack-name "$STACK" >/dev/null 2>&1; then
+    stop_unless_accepted "canopy-web lists no runner on $STACK, so which secrets only this machine can open is unknown."
+  fi
+fi
+
 # ── 1. the stack ─────────────────────────────────────────────────────────────────
 # The stacks beside it first: the observe grant (a policy on the runner's role, which
 # CloudFormation cannot delete while it is attached), then the ECDH key stack (up.sh
@@ -258,7 +309,8 @@ PY
   if [[ -s "$TMP/retire.txt" ]]; then
     while IFS= read -r rid; do
       [[ -n "$rid" ]] || continue
-      api POST "/api/harness/runners/${rid}/retire" > "$TMP/retire-out.json"
+      # The box is gone and the loss was settled above: nothing left to refuse for.
+      api POST "/api/harness/runners/${rid}/retire?accept_loss=true" > "$TMP/retire-out.json"
       python3 -c "
 import json, sys
 r = json.load(open('$TMP/retire-out.json'))

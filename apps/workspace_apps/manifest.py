@@ -21,8 +21,11 @@ An app declares what it is, and can do nothing it did not declare:
   A member page may say ``"layout": "full"``: drawn at the whole viewport with no canopy header
   (the frame scrolls itself, so its ``position: fixed`` is the viewport's), or ``"chrome": "collapsible"``:
   canopy's top bar and the app's header fold away as the person scrolls down (`_chrome`).
+* ``shared`` — code every JSX page and slot fill of the app may use by name (helpers, components):
+  one string, declared once, versioned and reviewed with the app. Its public pages get it too.
 * ``settings`` — the knobs a workspace sets without code (careers intro, email
-  wording). ``fixtures`` seed a draft's test copy; ``scenarios`` are the
+  wording). ``fixtures`` seed a draft's test copy, and ``samples`` are the made-up answers it gives
+  where the live app asks Salesforce, Google, the AI model or the project's tasks (`samples.py`); ``scenarios`` are the
   plain-language checks a version must pass before it is published.
 * ``links`` — a private page for ONE record, opened from a signed link the app
   emails (a candidate picking an interview time, answering an offer). The
@@ -33,7 +36,9 @@ An app declares what it is, and can do nothing it did not declare:
   deleted, so personal data does not outlive its purpose.
 
 An action may also guard on the record's state (``when``), on who the record
-names (``actor_field``: only the approver approves), take ``params`` that are
+names (``actor_field``: only the approver approves), on what the record offers
+(``offered``: a link holder picks one of the interview times on it, `services.is_offered`),
+take ``params`` that are
 used but never stored (the wording of one email), and declare ``then`` steps —
 records the platform writes after it (a stage-change log row; a job opening once
 no approval is pending). A field may be readable by one role only (``read``): a
@@ -42,7 +47,7 @@ candidate's voluntary demographic answers, an offer's salary.
 Also declared here: ``bulk`` (one non-create action over up to ``MAX_BULK`` records
 in `services.py`, each handled alone), collection ``read_also`` (more roles that may
 read it whole), collection ``scope`` (record-level access, `scope.py`), effect
-``delay_param`` (hold an email back N hours; `AppScheduledEmail`, sent by a tick),
+``delay_param`` (hold an email back N hours),
 ``then`` ``link_back``, ``public.feed`` (JobPosting JSON-LD and an XML feed from
 public fields only) and ``setup`` (a maintainer's first-run checklist, at most 12
 steps). A workspace's own actions (overlay ``add_action``) may not declare ``then``
@@ -103,9 +108,11 @@ from typing import Any
 from apps.connections import declarations
 from apps.dynamic_views import catalog as dv_catalog
 from apps.dynamic_views import services as dv_services
+from apps.harness import job_repos
 from apps.workspaces import permissions as perms
 
-from . import browser, bundles, scope
+from . import browser, bundles, relative_dates, samples, scope
+from .app_email.checks import SHORTENERS
 
 IDENT = re.compile(r"^[a-z][a-z0-9_]{0,39}$")
 SLUG = re.compile(r"^[a-z][a-z0-9-]{0,38}[a-z0-9]$|^[a-z]$")
@@ -114,6 +121,8 @@ _RAW_FORM = re.compile(r"<form[\s>]")
 _MODAL = re.compile(r"\b(?:window\.)?(?:confirm|alert|prompt)\s*\(\s*[`'\"]")
 #: canopy's own page of every app (`/w/<ws>/apps/<key>/customize`).
 RESERVED_SLUGS = ("customize",)
+_DEFINES_PAGE = re.compile(r"^(?:async\s+)?function\s+(?:View|Fill)\s*\(|^(?:const|let|var)\s+(?:View|Fill)\s*=", re.M)
+_MODULE = re.compile(r"^\s*(?:import\s*[\w{*'\"]|export\s)", re.M)
 _DEFINES_FILL = re.compile(r"\bfunction\s+Fill\s*\(|\b(?:const|let|var)\s+Fill\s*=")
 
 BUILTIN_ROLES = ("member", "public", "link")
@@ -130,8 +139,13 @@ EFFECT_TYPES = ("email",)
 
 MAX_COLLECTIONS = 24
 MAX_FIELDS = 60
-MAX_ACTIONS = 80
+MAX_ACTIONS = 150
 MAX_PAGES = 30
+#: One JSX page's code. Measured in a browser: the frame compiles 500 kB in under a second of a mid-range
+#: phone's time (about 0.75 s, a slow phone 1.1 s), once each time the page opens. A slot fill keeps a view's limit.
+MAX_PAGE_CODE_BYTES = 500_000
+#: Past this the publisher is told (`page_warnings`), long before a version is refused.
+WARN_PAGE_CODE_BYTES = 250_000
 MAX_THEN = 5
 MAX_LINK_DAYS = 60
 MAX_FILE_MB = 10
@@ -139,6 +153,8 @@ MAX_FILE_MB = 10
 DEFAULT_JSON_KB, MAX_JSON_KB = 64, 256
 DEFAULT_PUBLIC_PER_HOUR = 10
 MAX_AI_PURPOSE = 300
+#: One version's release notes.
+MAX_CHANGELOG = 5000
 #: `host_events`: how many an app declares, what a name looks like, and the most a payload schema may be.
 MAX_HOST_EVENTS = 10
 HOST_EVENT_NAME = re.compile(r"^[a-z][a-z0-9-]{0,40}$")
@@ -149,19 +165,30 @@ def _fail(where: str, why: str):
     raise ValueError(f"{where}: {why}")
 
 
-def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
-    """Page (`function View`) or slot-fill (`function Fill`) code: the sandbox's rules."""
-    if fill:
-        code = code or ""
-        if not code.strip() or len(code.encode()) > dv_services.MAX_CODE_BYTES:
-            _fail(where, "a slot fill is JSX defining `function Fill(props)`, under 200 kB")
-        if not _DEFINES_FILL.search(code):
-            _fail(where, "a slot fill must define `function Fill(props)`")
-    else:
-        try:
-            code = dv_services.validate_code(code)
-        except ValueError as exc:
-            _fail(where, str(exc))
+def _words(where: str, value, most: int) -> str:
+    """Text somebody wrote, refused when it is over `most` characters: cutting it would lose words unseen."""
+    text = str(value or "")
+    if len(text) > most:
+        _fail(where, f"is {len(text):,} characters; at most {most:,}. Shorten it")
+    return text
+
+
+def check_shared_code(code) -> str:
+    """The app's shared code: what its JSX pages may use by name. The sandbox rules of a page."""
+    if not isinstance(code, str):
+        _fail("shared", "must be the code itself, a string")
+    if len(code.encode()) > dv_services.MAX_CODE_BYTES:
+        _fail("shared", f"is larger than {dv_services.MAX_CODE_BYTES // 1000} kB")
+    if _DEFINES_PAGE.search(code):
+        _fail("shared", "is not a page: it may not define `View` or `Fill`")
+    if _MODULE.search(code):
+        _fail("shared", "is not a module: declare functions and constants, with no `import` or `export`")
+    _check_sandbox("shared", code)
+    return code
+
+
+def _check_sandbox(where: str, code: str) -> None:
+    """Calls the sandbox silently ignores, refused before a person clicks one."""
     if _MODAL.search(code):
         _fail(where, "use the kit's <Button confirm=\"…\"> (or show the message on the page), not "
                      "confirm()/alert()/prompt(): the sandbox has no allow-modals, so confirm() returns false "
@@ -169,7 +196,50 @@ def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
     if _RAW_FORM.search(code):
         _fail(where, "use the kit's <Form onSubmit>, not <form>: the sandbox has no allow-forms, "
                      "so a <form> never submits — its button would silently do nothing")
+
+
+def check_page_code(where: str, code: str, *, fill: bool = False) -> str:
+    """Page (`function View`) or slot-fill (`function Fill`) code: the sandbox's rules."""
+    if fill:
+        code = code or ""
+        if not code.strip() or len(code.encode()) > dv_services.MAX_CODE_BYTES:
+            _fail(where, "a slot fill is JSX defining `function Fill(props)`, at most "
+                         f"{dv_services.MAX_CODE_BYTES:,} bytes")
+        if not _DEFINES_FILL.search(code):
+            _fail(where, "a slot fill must define `function Fill(props)`")
+    else:
+        try:
+            code = dv_services.validate_code(code, max_bytes=MAX_PAGE_CODE_BYTES, instead=(
+                "Split it into pages, or make it a bundle page (\"kind\": \"bundle\"); don't shorten the code to fit"))
+        except ValueError as exc:
+            _fail(where, str(exc))
+    _check_sandbox(where, code)
     return code
+
+
+_DECLARED = re.compile(r"\b(?:function|const|let|var|class)\s+([A-Za-z_$][\w$]*)")
+
+
+def looks_shortened(code: str) -> bool:
+    """Was this code shortened by a tool: nearly every name it declares is one or two characters. Judged only
+    with enough names to tell; a few short ones (`i`, `el`) are how people write."""
+    names = set(_DECLARED.findall(code))
+    return len(names) >= 40 and sum(len(n) <= 2 for n in names) >= 0.7 * len(names)
+
+
+def page_warnings(m: dict) -> list[str]:
+    """What the person publishing `m` should hear about its pages' code. Nothing here refuses it."""
+    out = []
+    for p in m.get("pages") or []:
+        code = p.get("code") or ""
+        size = len(code.encode())
+        if size > WARN_PAGE_CODE_BYTES:
+            out.append(f"page '{p['slug']}' is {size:,} bytes of code; at {MAX_PAGE_CODE_BYTES:,} it is refused. "
+                       "Split it into pages, or make it a bundle page, before then")
+        if looks_shortened(code):
+            out.append(f"page '{p['slug']}': its code looks shortened (its names are one or two letters). Publish it "
+                       "as it was written: people review the published copy, and changes are made to it")
+    return out
 
 
 def _validate_roles(raw) -> dict:
@@ -187,7 +257,7 @@ def _validate_roles(raw) -> dict:
         if cap is not None and cap not in perms.MINIMUM_ROLE:
             _fail(f"roles.{name}.capability", f"must be one of: {', '.join(sorted(perms.MINIMUM_ROLE))}, "
                                                 "or omitted for a role given only by grant")
-        out[name] = {"capability": cap, "description": str(spec.get("description") or "")[:300],
+        out[name] = {"capability": cap, "description": _words(f"roles.{name}.description", spec.get("description"), 300),
                      "origin": spec.get("origin", "template")}
     return out
 
@@ -202,7 +272,7 @@ def _validate_field(where: str, spec, collections: set[str], roles: set[str] | N
                            "origin": spec.get("origin", "template")}
     for text in ("label", "help"):
         if spec.get(text):
-            out[text] = str(spec[text])[:300]
+            out[text] = _words(f"{where}.{text}", spec[text], 300)
     if spec.get("hidden"):
         out["hidden"] = True
     if spec.get("read") is not None:
@@ -245,7 +315,7 @@ def _validate_field(where: str, spec, collections: set[str], roles: set[str] | N
         if not isinstance(labels, dict) or any(k not in options for k in labels):
             _fail(f"{where}.option_labels", "must map options to labels")
         if labels:
-            out["option_labels"] = {k: str(v)[:120] for k, v in labels.items()}
+            out["option_labels"] = {k: _words(f"{where}.option_labels.{k}", v, 120) for k, v in labels.items()}
     if ftype == "ref":
         target = spec.get("collection")
         if target not in collections:
@@ -314,7 +384,7 @@ def _validate_collections(raw, roles: set[str]) -> dict:
         if read not in roles or read == "public":
             _fail(f"{where}.read", "must name a role of this app (not 'public' — use the public projection)")
         entry = {"fields": fields, "read": read, "title_field": spec.get("title_field") or next(iter(fields)),
-                 "label": str(spec.get("label") or name)[:120], "origin": spec.get("origin", "template")}
+                 "label": _words(f"{where}.label", spec.get("label") or name, 120), "origin": spec.get("origin", "template")}
         also = spec.get("read_also") or []
         if not isinstance(also, list) or any(r not in roles or r in BUILTIN_ROLES for r in also):
             _fail(f"{where}.read_also", "must list roles of this app that may also read it")
@@ -369,7 +439,8 @@ def _validate_collections(raw, roles: set[str]) -> dict:
     return out
 
 
-def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict, links: dict) -> dict:
+def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict, links: dict,
+                     collections: dict) -> dict:
     """An email the platform sends after the action: to an address ON the record
     (or one hop through a ref, or a param), worded by settings or by params the
     person wrote for this one send, optionally carrying a calendar invite and a
@@ -407,7 +478,7 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
         out["enabled_setting"] = gate
     when = raw.get("when")
     if when is not None:
-        out["when"] = _validate_where(f"{where}.when", when, fields)
+        out["when"] = _validate_email_when(f"{where}.when", when, fields, collections)
     ics = raw.get("ics")
     if ics is not None:
         if not isinstance(ics, dict):
@@ -419,8 +490,14 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
             _fail(f"{where}.ics.date_field", "must be a date field")
         if ics.get("duration_field") is not None and ics["duration_field"] not in fields:
             _fail(f"{where}.ics.duration_field", "must name a field of the collection")
-        out["ics"] = {k: ics[k] for k in ("date_field", "time_field", "duration_field", "location_field")
-                      if ics.get(k)}
+        if ics.get("location_field") is not None and ics["location_field"] not in fields:
+            _fail(f"{where}.ics.location_field", "must name a field of the collection")
+        if ics.get("timezone_field") is not None and fields.get(ics["timezone_field"], {}).get("type") not in ("text", "enum"):
+            _fail(f"{where}.ics.timezone_field", "must name a text field holding a zone name (Europe/London)")
+        out["ics"] = {k: ics[k] for k in ("date_field", "time_field", "duration_field", "location_field",
+                                          "timezone_field") if ics.get(k)}
+        if ics.get("cancel"):  # takes the event off the calendar it was put on
+            out["ics"]["cancel"] = True
     if raw.get("link") is not None:
         if raw["link"] not in links:
             _fail(f"{where}.link", "must name a link of this app")
@@ -437,7 +514,48 @@ def _validate_effect(where: str, raw, fields: dict, settings: dict, params: dict
             if not isinstance(raw[k], str) or not raw[k].strip() or len(raw[k]) > 80:
                 _fail(f"{where}.{k}", "must be a short text (at most 80 characters)")
             out[k] = raw[k].strip()
+    if raw.get("why") is not None:
+        if not isinstance(raw["why"], str) or not raw["why"].strip() or len(raw["why"]) > 200:
+            _fail(f"{where}.why", "must say why the person gets it, in at most 200 characters (“you applied for a job”)")
+        out["why"] = raw["why"].strip()
+    if raw.get("reminder"):  # the same words may go to the same person again, once it is not a double click
+        out["reminder"] = True
     return out
+
+
+def _validate_email_when(where: str, raw, fields: dict, collections: dict) -> dict:
+    """A `when` whose keys may also be one ref away: `{"application.do_not_email": false}`."""
+    if not isinstance(raw, dict):
+        return _validate_where(where, raw, fields)
+    near = {k: v for k, v in raw.items() if "." not in str(k)}
+    out = _validate_where(where, near, fields) if near or not raw else {}
+    for k, v in raw.items():
+        head, dot, tail = str(k).partition(".")
+        if not dot:
+            continue
+        if fields.get(head, {}).get("type") != "ref":
+            _fail(f"{where}.{k}", "'ref.field' must start with a ref field of the collection")
+        other = collections[fields[head]["collection"]]["fields"]
+        out[k] = _validate_where(f"{where}.{head}", {tail: v}, other)[tail]
+    return out
+
+
+_HOST = re.compile(r"^(?:[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?\.)+[a-z]{2,63}$")
+
+
+def _validate_email(raw) -> dict | None:
+    """`email: {hosts: [...]}`: the sites this app's emails may link to besides canopy's own private links."""
+    if raw is None:
+        return None
+    if not isinstance(raw, dict) or set(raw) - {"hosts"}:
+        _fail("email", "must be {hosts: [...]}")
+    hosts = raw.get("hosts") or []
+    if not isinstance(hosts, list) or len(hosts) > 20:
+        _fail("email.hosts", "must be a list of at most 20 host names")
+    for h in hosts:
+        if not isinstance(h, str) or not _HOST.match(h) or h in SHORTENERS:
+            _fail("email.hosts", f"'{h}' is not a host name an email may link to (example.org; no link shorteners)")
+    return {"hosts": sorted(set(hosts))}
 
 
 def _validate_params(where: str, raw) -> dict:
@@ -530,6 +648,24 @@ def _validate_then(where: str, raw, coll: str, collections: dict, params: dict) 
     return out
 
 
+def _validate_offered(where: str, raw, op: str, inputs: list, fields: dict) -> dict:
+    """`{"field": "slot_options", "inputs": ["date", "time"]}`: the caller's inputs must be one of the lines the
+    record already holds in `field` (`services.is_offered`)."""
+    if not isinstance(raw, dict) or set(raw) != {"field", "inputs"}:
+        _fail(where, "must be {field, inputs}: the record's list of choices, one per line, and the inputs that pick one")
+    if op != "update":
+        _fail(where, "checks what the existing record offers, so only an update takes one")
+    if not isinstance(raw["field"], str) or fields.get(raw["field"], {}).get("type") != "longtext":
+        _fail(f"{where}.field", "must name a longtext field of the collection, one choice per line")
+    if raw["field"] in inputs:
+        _fail(f"{where}.field", "is also an input: the caller would write the list they choose from")
+    picks = raw["inputs"]
+    if not isinstance(picks, list) or not picks or any(p not in inputs or fields[p]["type"] not in ("text", "date")
+                                                       for p in picks):
+        _fail(f"{where}.inputs", "must list text or date inputs of the action, in the order a line gives them")
+    return {"field": raw["field"], "inputs": list(picks)}
+
+
 def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, links: dict) -> dict:
     if raw in (None, ""):
         return {}
@@ -611,10 +747,12 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
         if actor_field is not None:
             if op == "create" or actor_field not in fields or fields[actor_field]["type"] not in ("email", "text"):
                 _fail(f"{where}.actor_field", "must name an email field of the record (update/delete only)")
+        offered = _validate_offered(f"{where}.offered", spec["offered"], op, inputs, fields) \
+            if spec.get("offered") is not None else None
         effects_raw = spec.get("effects") or []
         if not isinstance(effects_raw, list) or len(effects_raw) > 5:
             _fail(f"{where}.effects", "must be a list of at most 5")
-        effects = [_validate_effect(f"{where}.effects[{i}]", e, fields, settings, params, links)
+        effects = [_validate_effect(f"{where}.effects[{i}]", e, fields, settings, params, links, collections)
                    for i, e in enumerate(effects_raw)]
         if role in ("public", "link") and any("enabled_setting" not in e for e in effects):
             _fail(f"{where}.effects", "a public or link action's email must be switchable by a bool setting "
@@ -622,7 +760,7 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
         if role in ("public", "link") and any("to_param" in e for e in effects):
             _fail(f"{where}.effects", "a public or link action emails only an address on the record")
         entry = {"role": role, "op": op, "collection": coll, "input": list(inputs), "set": dict(sets),
-                 "refs": norm_refs, "label": str(spec.get("label") or name)[:120], "effects": effects,
+                 "refs": norm_refs, "label": _words(f"{where}.label", spec.get("label") or name, 120), "effects": effects,
                  "enabled": bool(spec.get("enabled", True)), "origin": spec.get("origin", "template"),
                  "params": params, "then": _validate_then(f"{where}.then", spec.get("then"), coll, collections,
                                                           params),
@@ -633,6 +771,8 @@ def _validate_actions(raw, roles: set[str], collections: dict, settings: dict, l
             entry["job"] = spec["job"]
         if when is not None:
             entry["when"] = _validate_where(f"{where}.when", when, fields, lists=True)
+        if offered is not None:
+            entry["offered"] = offered
         if actor_field is not None:
             entry["actor_field"] = actor_field
             # A role that may act on any record regardless (an admin standing in for an approver).
@@ -719,7 +859,7 @@ def _validate_links(raw, collections: dict) -> dict:
         if not isinstance(page, str) or not SLUG.match(page):
             _fail(f"{where}.page", "must name the link page (audience 'link') the holder opens")
         out[name] = {"collection": coll, "fields": list(lfields), "actions": list(acts), "days": days, "page": page,
-                     "label": str(spec.get("label") or name)[:120]}
+                     "label": _words(f"{where}.label", spec.get("label") or name, 120)}
     return out
 
 
@@ -741,7 +881,8 @@ def _validate_retention(raw, collections: dict, settings: dict) -> list:
         if coll not in collections:
             _fail(f"{where}.collection", "must name a collection of this app")
         fields = collections[coll]["fields"]
-        entry: dict[str, Any] = {"name": r["name"], "collection": coll, "label": str(r.get("label") or r["name"])[:200],
+        entry: dict[str, Any] = {"name": r["name"], "collection": coll,
+                                 "label": _words(f"{where}.label", r.get("label") or r["name"], 200),
                                  "where": _validate_where(f"{where}.where", r.get("where"), fields, lists=True)}
         if r.get("after_setting") is not None:
             s = settings.get(r["after_setting"])
@@ -972,7 +1113,7 @@ def _validate_pages(raw, roles: set[str], collections: dict, links: dict | None 
             _fail(f"{where}.fills", "may only fill declared slots")
         norm_fills = {s: [{"key": f["key"], "code": check_page_code(f"{where}.fills.{s}", f.get("code"), fill=True)}
                           for f in fl] for s, fl in fills.items()}
-        out.append({"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience,
+        out.append({"slug": slug, "title": _words(f"{where}.title", spec.get("title") or slug, 120), "audience": audience,
                     "role": role, "nav": bool(spec.get("nav", True)), "code": code, "sources": sources,
                     "slots": list(slots), "fills": norm_fills, "origin": spec.get("origin", "template"),
                     "forked": bool(spec.get("forked", False)), **_layout(where, spec, audience),
@@ -996,7 +1137,7 @@ def _bundle_page(where: str, spec: dict, slug: str, audience: str, role: str, bu
         if spec.get(k):
             _fail(f"{where}.{k}", "a bundle page is its files: it has no code, slots or sources "
                                   "(it reads through app.query)")
-    return {"slug": slug, "title": str(spec.get("title") or slug)[:120], "audience": audience, "role": role,
+    return {"slug": slug, "title": _words(f"{where}.title", spec.get("title") or slug, 120), "audience": audience, "role": role,
             "nav": bool(spec.get("nav", True)), "kind": "bundle", "entry": entry, "code": "", "sources": [],
             "slots": [], "fills": {}, "origin": spec.get("origin", "template"), "forked": False,
             **_layout(where, spec, audience), **_chrome(where, spec, audience)}
@@ -1016,7 +1157,7 @@ def _validate_settings(raw) -> dict:
         if t not in SETTING_TYPES:
             _fail(f"{where}.type", f"must be one of: {', '.join(SETTING_TYPES)}")
         value = spec.get("value", spec.get("default"))
-        out[key] = {"type": t, "label": str(spec.get("label") or key)[:120], "help": str(spec.get("help") or "")[:300],
+        out[key] = {"type": t, "label": _words(f"{where}.label", spec.get("label") or key, 120), "help": _words(f"{where}.help", spec.get("help"), 300),
                     "default": spec.get("default"), "value": coerce_setting(where, t, value)}
     return out
 
@@ -1051,6 +1192,10 @@ def _validate_fixtures(raw, collections: dict) -> dict:
     for c, rows in raw.items():
         if not isinstance(rows, list) or len(rows) > 200 or not all(isinstance(r, dict) for r in rows):
             _fail(f"fixtures.{c}", "must be a list of at most 200 objects")
+        fields = collections[c]["fields"]
+        for i, row in enumerate(rows):
+            for k, v in row.items():
+                relative_dates.check(f"fixtures.{c}[{i}].{k}", v, date_only=fields.get(k, {}).get("type") == "date")
     return raw
 
 
@@ -1069,6 +1214,7 @@ def _validate_scenarios(raw, roles: set[str], actions: dict, collections: dict) 
         steps = sc.get("steps")
         if not isinstance(steps, list) or not steps:
             _fail(f"{where}.steps", "must be a non-empty list")
+        relative_dates.check(f"{where}.steps", steps)
         for j, st in enumerate(steps):
             sw = f"{where}.steps[{j}]"
             if not isinstance(st, dict):
@@ -1084,7 +1230,7 @@ def _validate_scenarios(raw, roles: set[str], actions: dict, collections: dict) 
                     _fail(f"{sw}.expect", "must name a collection")
             else:
                 _fail(sw, "is an {act, as?, input, record?, save?} or an {expect: {collection, where?, count}}")
-        out.append({"name": str(sc["name"])[:200], "steps": steps, "origin": sc.get("origin", "template")})
+        out.append({"name": _words(f"{where}.name", sc["name"], 200), "steps": steps, "origin": sc.get("origin", "template")})
     return out
 
 
@@ -1105,21 +1251,22 @@ def _validate_listing(raw) -> dict:
     if not isinstance(highlights, list) or len(highlights) > 12 or any(
             not isinstance(h, dict) or not h.get("title") for h in highlights):
         _fail("listing.highlights", "must be a list of at most 12 {title, body}")
-    out["highlights"] = [{"title": str(h["title"])[:120], "body": str(h.get("body") or "")[:600]} for h in highlights]
+    out["highlights"] = [{"title": _words("listing.highlights.title", h["title"], 120),
+                          "body": _words("listing.highlights.body", h.get("body"), 600)} for h in highlights]
     shots = raw.get("screenshots") or []
     if not isinstance(shots, list) or len(shots) > 12:
         _fail("listing.screenshots", "must be a list of at most 12 {file, caption}")
     for i, sh in enumerate(shots):
         if not isinstance(sh, dict) or not _SHOT.match(str(sh.get("file") or "")):
             _fail(f"listing.screenshots[{i}].file", "must be screenshots/<name>.png|jpg|webp")
-    out["screenshots"] = [{"file": sh["file"], "caption": str(sh.get("caption") or "")[:300]} for sh in shots]
+    out["screenshots"] = [{"file": sh["file"], "caption": _words("listing.screenshots.caption", sh.get("caption"), 300)} for sh in shots]
     return out
 
 
 #: What marks a setup step done: a setting changed from its default, an app
 #: role given to someone by name, at least `min` live records, the public pages
-#: switched on, or the person ticking it.
-SETUP_CHECKS = ("setting", "role_granted", "records", "public", "manual")
+#: switched on, the app's email switched on, or the person ticking it.
+SETUP_CHECKS = ("setting", "role_granted", "records", "public", "email", "manual")
 
 
 def _validate_setup(raw, settings: dict, roles: set[str], collections: dict, pages: list[dict]) -> list[dict]:
@@ -1152,12 +1299,13 @@ def _validate_setup(raw, settings: dict, roles: set[str], collections: dict, pag
             if not isinstance(arg.get("min", 1), int):
                 _fail(f"{where}.check.records.min", "must be a whole number")
             arg = {"collection": arg["collection"], "min": max(1, arg.get("min") or 1)}
-        if kind in ("public", "manual"):
+        if kind in ("public", "email", "manual"):
             arg = True
         go = s.get("go")
         if go is not None and go != "customize" and go not in slugs:
             _fail(f"{where}.go", "must be a member page of the app, or 'customize'")
-        out.append({"id": s["id"], "title": str(s["title"]).strip()[:120], "body": str(s.get("body") or "")[:600],
+        out.append({"id": s["id"], "title": _words(f"{where}.title", str(s["title"]).strip(), 120),
+                    "body": _words(f"{where}.body", s.get("body"), 600),
                     "check": {kind: arg}, "go": go})
     return out
 
@@ -1215,7 +1363,7 @@ def _validate_tasks(raw, roles: set[str], settings: dict) -> dict | None:
         if do == "create" and "title" not in fields:
             _fail(f"{where}.fields", "a create takes the task's title")
         out[name] = {"role": spec["role"], "do": do, "fields": list(fields),
-                     "label": str(spec.get("label") or name)[:120]}
+                     "label": _words(f"{where}.label", spec.get("label") or name, 120)}
     return {"project_setting": key, "read": raw["read"], "actions": out}
 
 
@@ -1244,9 +1392,8 @@ def _validate_ai(raw) -> dict | None:
     return {"purpose": purpose}
 
 
-#: A plain job's name in a repo's `.canopy/jobs.yaml`, and a repo's bare name.
+#: A plain job's name in a repo's `.canopy/jobs.yaml`. Its repo's shape is `harness.job_repos`'s.
 _JOB = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-_REPO = re.compile(r"[A-Za-z0-9][A-Za-z0-9._-]{0,99}")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_JOB_HOURS = 8
 _JOB_KEYS = {"agent", "repo", "job", "collection", "role", "hours_field", "max_hours", "vault_project", "aws", "running",
@@ -1273,9 +1420,11 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
             _fail(where, "must be an object, under an identifier")
         if set(spec) - _JOB_KEYS:
             _fail(where, f"unknown: {', '.join(sorted(set(spec) - _JOB_KEYS))}")
-        for k, rx, words in (("agent", KEY, "an agent's slug"), ("job", _JOB, "a job's name in the repo's .canopy/jobs.yaml"),
-                             ("repo", _REPO, "a repo's bare name")):
-            if not isinstance(spec.get(k), str) or not rx.fullmatch(spec[k]):
+        for k, ok, words in (("agent", KEY.fullmatch, "an agent's slug"),
+                             ("job", _JOB.fullmatch, "a job's name in the repo's .canopy/jobs.yaml"),
+                             ("repo", job_repos.is_shape, "a GitHub repo: owner/name, or the name of one of the "
+                                                          "agent's own organisation")):
+            if not isinstance(spec.get(k), str) or not ok(spec[k]):
                 _fail(f"{where}.{k}", f"must be {words}")
         coll = spec.get("collection")
         if coll not in collections:
@@ -1359,7 +1508,8 @@ def _validate_host_events(raw) -> list | None:
             _fail(f"{where}.label", "say in a few words what the event does (shown to an admin)")
         if not description:
             _fail(f"{where}.description", "say what the page sends and when")
-        item = {"name": name, "label": label[:120], "description": description[:1000]}
+        item = {"name": name, "label": _words(f"{where}.label", label, 120),
+                "description": _words(f"{where}.description", description, 1000)}
         schema = e.get("payload_schema")
         if schema is not None:
             if not isinstance(schema, dict):
@@ -1436,7 +1586,7 @@ def _validate_encrypted(collections: dict, actions: dict, links: dict, retention
         spec = collections[a["collection"]]
         if a["role"] not in (spec["read"], *(spec.get("read_also") or [])):
             _fail(f"{where}.role", "writes an encrypted collection, so its role must be one that reads it (they hold the key)")
-        for k in ("set", "when", "then", "effects", "actor_field", "job", "params"):
+        for k in ("set", "when", "offered", "then", "effects", "actor_field", "job", "params"):
             if a.get(k):
                 _fail(f"{where}.{k}", "runs on the server, which cannot read an encrypted record")
     for i, r in enumerate(retention):
@@ -1461,6 +1611,26 @@ def refuse_new_dunder_fields(m: dict, *earlier: dict) -> None:
     for c, f in sorted(_field_names(m) - known):
         if "__" in f:
             _fail(f"collections.{c}.fields.{f}", "a field's name may not hold '__' (two underscores in a row)")
+
+
+#: Given with their default, these are left out of the stored manifest: written down, but not ignored.
+_DEFAULTS = {"layout": "page", "chrome": "fixed", "kind": "jsx"}
+
+
+def ignored(raw, kept, where: str = "") -> list[str]:
+    """What `validate` dropped from `raw` without a word, as paths: a misspelt key does nothing, and nothing says so."""
+    if isinstance(raw, list) and isinstance(kept, list) and len(raw) == len(kept):
+        return [x for i, (a, b) in enumerate(zip(raw, kept, strict=True)) for x in ignored(a, b, f"{where}[{i}]")]
+    if not isinstance(raw, dict) or not isinstance(kept, dict):
+        return []
+    out = []
+    for k, v in raw.items():
+        at = f"{where}.{k}" if where else str(k)
+        if k in kept:
+            out += ignored(v, kept[k], at)
+        elif v not in (None, "", False, [], {}) and _DEFAULTS.get(k) != v and at != "bundle":
+            out.append(at)
+    return out
 
 
 def validate(raw) -> dict:
@@ -1497,9 +1667,13 @@ def validate(raw) -> dict:
         feed = (c.get("public") or {}).get("feed")
         if feed and not any(p["slug"] == feed["page"] and p["audience"] == "public" for p in pages):
             _fail(f"collections.{cname}.public.feed.page", f"'{feed['page']}' must be a public page")
+    changelog = str(raw.get("changelog") or "")
+    if len(changelog) > MAX_CHANGELOG:
+        _fail("changelog", f"is {len(changelog):,} characters; at most {MAX_CHANGELOG:,}. Say only what this version "
+                           "changes: every earlier version keeps its own notes")
     out = {
-        "key": key, "name": name[:120], "description": str(raw.get("description") or "")[:2000],
-        "version": str(raw.get("version") or "")[:40], "changelog": str(raw.get("changelog") or "")[:5000],
+        "key": key, "name": _words("name", name, 120), "description": _words("description", raw.get("description"), 2000),
+        "version": _words("version", raw.get("version"), 40), "changelog": changelog,
         "roles": roles, "settings": settings, "collections": collections, "actions": actions, "pages": pages,
         "links": links, "connections": _validate_connections(raw.get("connections")),
         "retention": _validate_retention(raw.get("retention"), collections, settings),
@@ -1508,13 +1682,21 @@ def validate(raw) -> dict:
         "fixtures": _validate_fixtures(raw.get("fixtures"), collections),
         "scenarios": _validate_scenarios(raw.get("scenarios"), names, actions, collections),
     }
-    if tasks is not None:  # only when declared, so an app without it keeps its exact shape
+    if raw.get("shared"):  # only when declared, so an app without it keeps its exact shape
+        out["shared"] = check_shared_code(raw["shared"])
+    if tasks is not None:  # likewise
         out["tasks"] = tasks
     if bundle is not None:  # likewise
         out["bundle"] = bundle
     ai = _validate_ai(raw.get("ai"))
     if ai is not None:  # likewise
         out["ai"] = ai
+    email = _validate_email(raw.get("email"))
+    if email is not None:  # likewise
+        out["email"] = email
+    made_up = samples.validate(raw.get("samples"), connections=out["connections"], ai=ai, tasks=tasks)
+    if made_up is not None:  # likewise
+        out["samples"] = made_up
     menu = _validate_menu(raw.get("menu"), pages)
     if menu is not None:  # likewise
         out["menu"] = menu

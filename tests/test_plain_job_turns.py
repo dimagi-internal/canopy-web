@@ -18,7 +18,7 @@ from django.db import IntegrityError, transaction
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.harness import claim, schedule_turns, triggers
+from apps.harness import claim, routing_orders, schedule_turns, triggers
 from apps.harness import initiator as _initiator
 from apps.harness import schedule_services as ss
 from apps.harness import services as harness
@@ -33,6 +33,8 @@ from tests.fixtures.runners import online_runner
 pytestmark = pytest.mark.django_db(transaction=True)
 
 _BY_CANOPY = _initiator.system(via="test")
+#: What a box that runs jobs says of itself.
+JOBS = {"jobs": True, "job_repo_owner": True}
 SLOT = dt.datetime(2026, 11, 4, 9, tzinfo=dt.UTC)
 WINDOW = dt.timedelta(minutes=schedule_turns.LATE_SLOT_WINDOW_MINUTES)
 
@@ -43,7 +45,8 @@ def w():
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user,
                                   access_request_domains=[])
     wsvc.ensure_member(ws, user, WorkspaceMembership.OWNER)
-    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=user)
+    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=user,
+                                 repo_url="https://github.com/acme/hal")
     return {"user": user, "ws": ws, "agent": agent}
 
 
@@ -57,7 +60,7 @@ def _box(w, name, *, kind=Runner.CLOUD, caps=None, directed=False):
 
 def _job_schedule(w, name="nightly", **kw):
     fields = dict(agent=w["agent"], name=name, prompt="", cron="0 9 * * *", job="nightly-sync",
-                  job_repo="hal-jobs", routing=Turn.CLOUD_ONLY, grace_minutes=125,
+                  job_repo="acme/hal-jobs", routing=Turn.CLOUD_ONLY, grace_minutes=125,
                   created_by=w["user"])
     fields.update(kw)
     return AgentSchedule.objects.create(**fields)
@@ -89,28 +92,39 @@ def _ordinary_turn(w, key="o1", routing=Turn.ANY):
     ("-lead", "hal-jobs", "name"),                 # must start alphanumeric
     ("a" * 65, "hal-jobs", "name"),                # too long
     ("has space", "hal-jobs", "name"),
-    ("nightly", "owner/repo", "repo"),             # a bare name, never a path or URL
+    ("nightly", "a/b/c", "repo"),                  # a name or owner/name, never a path or URL
+    ("nightly", "https://github.com/a/b", "repo"),
+    ("nightly", "github.com/a/b", "repo"),
+    ("nightly", "me:token@a/b", "repo"),
+    ("nightly", "git@github.com:a/b", "repo"),
+    ("nightly", "canopy:41", "repo"),              # a stored agent's draft, which no schedule names
+    ("nightly", "canopy:41/b", "repo"),
+    ("nightly", "a/..", "repo"),
+    ("nightly", "a/b..c", "repo"),
+    ("nightly", "a/b.git", "repo"),
+    ("nightly", "/b", "repo"),
+    ("nightly", "a/", "repo"),
     ("nightly", "..", "repo"),
     ("nightly", ".", "repo"),
     ("nightly", "", "repo"),                       # one without the other
     ("", "hal-jobs", "name"),
     ("nightly", "x" * 101, "repo"),
 ])
-def test_job_schedule_validation(job, repo, why):
+def test_job_schedule_validation(w, job, repo, why):
     with pytest.raises(ss.InvalidSchedule):
-        ss.validate_job(job, repo)
+        ss.validate_job(job, repo, w["agent"])
 
 
-def test_job_schedule_validation_accepts_and_blank_pair_is_no_job():
-    assert ss.validate_job("nightly-sync_2", "Hal.jobs_x-1") == ("nightly-sync_2", "Hal.jobs_x-1")
-    assert ss.validate_job("", "") == ("", "")
+def test_job_schedule_validation_accepts_and_blank_pair_is_no_job(w):
+    assert ss.validate_job("nightly-sync_2", "Hal.jobs_x-1", w["agent"]) == ("nightly-sync_2", "acme/Hal.jobs_x-1")
+    assert ss.validate_job("", "", w["agent"]) == ("", "")
 
 
 def test_a_job_schedule_needs_no_prompt_and_is_forced_cloud_only(w):
     made = ss.create_schedule(w["user"], "hal", {
         "name": "sync", "prompt": "", "cron": "0 9 * * *", "job": "nightly-sync",
         "job_repo": "hal-jobs", "routing": "prefer_local", "grace_minutes": 10})
-    assert (made.job, made.job_repo, made.prompt) == ("nightly-sync", "hal-jobs", "")
+    assert (made.job, made.job_repo, made.prompt) == ("nightly-sync", "acme/hal-jobs", "")
     assert made.routing == Turn.CLOUD_ONLY
     assert made.grace_minutes >= 125
     # A longer grace the person chose is kept.
@@ -119,7 +133,32 @@ def test_a_job_schedule_needs_no_prompt_and_is_forced_cloud_only(w):
         "grace_minutes": 300})
     assert kept.grace_minutes == 300
     out = ss.serialize_schedule(made)
-    assert out["job"] == "nightly-sync" and out["job_repo"] == "hal-jobs"
+    assert out["job"] == "nightly-sync" and out["job_repo"] == "acme/hal-jobs"
+
+
+def test_a_bare_name_is_a_repo_of_the_agents_own_organisation(w):
+    def make(name, repo):
+        return ss.create_schedule(w["user"], "hal", {"name": name, "cron": "0 9 * * *", "job": "sync", "job_repo": repo})
+
+    bare = make("a", "tools")
+    assert bare.job_repo == "acme/tools"
+    assert make("b", "other-org/tools").job_repo == "other-org/tools"
+    # What is stored is the full name, so an agent whose repo moves keeps its jobs' repos.
+    Agent.objects.filter(pk=w["agent"].pk).update(repo_url="https://github.com/elsewhere/hal")
+    assert ss.update_schedule(w["user"], "hal", bare.pk, {"name": "renamed"}).job_repo == "acme/tools"
+    # An agent with no GitHub repo has no organisation to assume: it is asked for.
+    Agent.objects.filter(pk=w["agent"].pk).update(repo_url="", source=Agent.STORED)
+    with pytest.raises(ss.InvalidSchedule, match="owner/tools"):
+        make("c", "tools")
+    assert make("d", "acme/tools").job_repo == "acme/tools"
+
+
+def test_an_older_box_is_never_handed_an_owner_it_cannot_read(w):
+    turn = _job_turn(w)
+    old = _box(w, "old", caps={"jobs": True, "definition_checks": True})
+    new = _box(w, "new", caps=JOBS)
+    assert "too old" in routing_orders.job_refusal(old, turn)
+    assert routing_orders.job_refusal(new, turn) is None
 
 
 def test_an_ordinary_schedule_still_needs_a_prompt(w):
@@ -156,7 +195,7 @@ def test_a_chat_session_turn_cannot_be_a_job(w):
                                      title="t")
     with pytest.raises(IntegrityError), transaction.atomic():
         Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_API, idempotency_key="s",
-                            idempotency_scope="x", job="nightly-sync", job_repo="hal-jobs")
+                            idempotency_scope="x", job="nightly-sync", job_repo="acme/hal-jobs")
 
 
 # --- the turn --------------------------------------------------------------------------
@@ -166,14 +205,14 @@ def test_fire_copies_job_and_forces_cloud_only(w):
     sched = _job_schedule(w, routing=Turn.ANY)       # whatever it said, the turn is cloud-only
     turn, created = schedule_turns.fire_schedule(sched, SLOT)
     assert created
-    assert (turn.job, turn.job_repo) == ("nightly-sync", "hal-jobs")
+    assert (turn.job, turn.job_repo) == ("nightly-sync", "acme/hal-jobs")
     assert turn.routing == Turn.CLOUD_ONLY
     assert turn.prompt == ""
 
 
 def test_run_now_copies_job(w):
     turn = schedule_turns.run_schedule_now(_job_schedule(w, routing=Turn.PREFER_LOCAL))
-    assert (turn.job, turn.job_repo) == ("nightly-sync", "hal-jobs")
+    assert (turn.job, turn.job_repo) == ("nightly-sync", "acme/hal-jobs")
     assert turn.routing == Turn.CLOUD_ONLY and turn.prompt == ""
 
 
@@ -236,7 +275,7 @@ def test_directed_old_box_with_a_pin_never_claims_a_job(w):
 
 def test_a_cloud_only_turn_without_a_job_also_needs_the_capability(w):
     old = _box(w, "old-cloud")
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     laptop = _box(w, "laptop", kind=Runner.EMDASH)
     turn = _ordinary_turn(w, routing=Turn.CLOUD_ONLY)
     assert claim.claim_next_turn(old) is None
@@ -247,7 +286,7 @@ def test_a_cloud_only_turn_without_a_job_also_needs_the_capability(w):
 def test_a_sensitive_data_box_never_claims_a_job(w):
     from apps.harness import runner_requirements as rr
 
-    box = _box(w, "sensitive", caps={"jobs": True})
+    box = _box(w, "sensitive", caps=JOBS)
     turn = _job_turn(w)
     # Whatever it reports, a box in force as a sensitive-data runner takes no job.
     import unittest.mock as mock
@@ -258,22 +297,22 @@ def test_a_sensitive_data_box_never_claims_a_job(w):
 
 
 def test_capable_box_claims_it(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     turn = _job_turn(w)
     got = claim.claim_next_turn(new)
     assert got == turn and got.status == Turn.CLAIMED and got.claimed_by == new
 
 
 def test_capable_box_claims_a_pinned_job(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     turn = _job_turn(w)
     Turn.objects.filter(pk=turn.pk).update(pinned_runner=new)
     assert claim.claim_next_turn(new) == turn
 
 
 def test_one_job_at_a_time_per_box(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
-    other = _box(w, "other-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
+    other = _box(w, "other-cloud", caps=JOBS)
     first = _job_turn(w, "a")
     second = _job_turn(w, "b")
     assert claim.claim_next_turn(new) == first
@@ -295,9 +334,9 @@ def _on_machine(runner, machine):
 def test_one_job_at_a_time_per_machine_not_per_runner(w):
     """Runners on one box share `canopy-job`, so the rule is the machine's: the second runner
     must not claim a job only for the broker to fail it with a review."""
-    one = _on_machine(_box(w, "box-1", caps={"jobs": True}), "role/i-1")
-    two = _on_machine(_box(w, "box-2", caps={"jobs": True}), "role/i-1")
-    elsewhere = _on_machine(_box(w, "fleet-member", caps={"jobs": True}), "role/i-2")
+    one = _on_machine(_box(w, "box-1", caps=JOBS), "role/i-1")
+    two = _on_machine(_box(w, "box-2", caps=JOBS), "role/i-1")
+    elsewhere = _on_machine(_box(w, "fleet-member", caps=JOBS), "role/i-2")
     first = _job_turn(w, "a")
     second = _job_turn(w, "b")
     assert claim.claim_next_turn(one) == first
@@ -311,8 +350,8 @@ def test_one_job_at_a_time_per_machine_not_per_runner(w):
 
 def test_a_runner_with_no_machine_id_answers_only_for_itself(w):
     """"" means "not known", not "the same machine": two of them are not one box."""
-    one = _box(w, "unknown-1", caps={"jobs": True})
-    two = _box(w, "unknown-2", caps={"jobs": True})
+    one = _box(w, "unknown-1", caps=JOBS)
+    two = _box(w, "unknown-2", caps=JOBS)
     first = _job_turn(w, "a")
     second = _job_turn(w, "b")
     assert (one.machine_id, two.machine_id) == ("", "")
@@ -322,7 +361,7 @@ def test_a_runner_with_no_machine_id_answers_only_for_itself(w):
 
 
 def test_a_box_running_a_job_still_takes_ordinary_turns(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     job = _job_turn(w)
     assert claim.claim_next_turn(new) == job
     ordinary = _ordinary_turn(w)
@@ -331,7 +370,7 @@ def test_a_box_running_a_job_still_takes_ordinary_turns(w):
 
 def test_ordinary_turns_unchanged(w):
     old = _box(w, "old-cloud")
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     laptop = _box(w, "laptop", kind=Runner.EMDASH)
     t1 = _ordinary_turn(w, "o1", routing=Turn.ANY)
     assert claim.claim_next_turn(old) == t1
@@ -356,7 +395,7 @@ def test_the_websocket_channel_asks_the_same_claim(w):
 
 
 def test_failed_job_not_requeued(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     job = _job_turn(w)
     got = claim.claim_next_turn(new)
     done = harness.finish_turn(got, status=Turn.FAILED, result_note="exit 3")
@@ -374,10 +413,10 @@ def test_failed_job_not_requeued(w):
 
 
 def test_claim_payload_has_name_and_repo_only(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     _job_turn(w)
     payload = claim_payload(claim.claim_next_turn(new))
-    assert payload["job"] == "nightly-sync" and payload["job_repo"] == "hal-jobs"
+    assert payload["job"] == "nightly-sync" and payload["job_repo"] == "acme/hal-jobs"
     assert payload["prompt"] == "" and payload["routing"] == Turn.CLOUD_ONLY
 
     banned = {"run", "command", "cmd", "argv", "args", "script", "exec", "shell", "timeout_minutes"}
@@ -397,7 +436,7 @@ def test_claim_payload_has_name_and_repo_only(w):
 
 
 def test_an_ordinary_claim_payload_carries_blank_job_fields(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     _ordinary_turn(w)
     payload = claim_payload(claim.claim_next_turn(new))
     assert payload["job"] == "" and payload["job_repo"] == ""
@@ -420,7 +459,7 @@ def test_unclaimable_job_listed(w):
 
 
 def test_a_capable_box_makes_the_job_not_unclaimable(w):
-    _box(w, "new-cloud", caps={"jobs": True})
+    _box(w, "new-cloud", caps=JOBS)
     turn = _job_turn(w)
     Turn.objects.filter(pk=turn.pk).update(
         created_at=timezone.now() - claim.UNCLAIMABLE_GRACE - dt.timedelta(seconds=5))
@@ -431,7 +470,7 @@ def test_a_capable_box_makes_the_job_not_unclaimable(w):
 def test_a_job_lost_with_its_box_is_not_run_again(w):
     from apps.harness import fleets
 
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     _job_turn(w)
     claimed = claim.claim_next_turn(new)
     assert fleets.requeue_lost(Turn.objects.get(pk=claimed.pk)) is False
@@ -505,7 +544,7 @@ def _job_nag(sched):
 
 
 def test_a_failed_job_raises_a_review_with_no_rerun_and_the_last_lines(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w)
     schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
@@ -528,7 +567,7 @@ def test_a_failed_job_raises_a_review_with_no_rerun_and_the_last_lines(w):
 def test_a_lost_job_and_a_grace_released_job_raise_a_review(w):
     from apps.harness import turn_close
 
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w)
     schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
@@ -596,7 +635,7 @@ def test_an_outage_keeps_one_open_review_per_schedule(w):
 
 
 def test_a_failure_during_an_open_review_opens_no_second_one(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w)
     schedule_turns.fire_schedule(sched, SLOT)
     schedule_turns.skip_late_scheduled_turns(now=_past_the_window())
@@ -631,7 +670,7 @@ def test_a_late_skipped_ordinary_slot_still_raises_nothing(w):
 
 
 def test_a_grace_released_jobs_note_is_not_called_its_output(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w)
     schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
@@ -643,7 +682,7 @@ def test_a_grace_released_jobs_note_is_not_called_its_output(w):
 
 
 def test_a_job_that_opts_out_of_the_inbox_raises_no_review(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w, notify=[])
     schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
@@ -657,7 +696,7 @@ def test_a_failing_job_starts_no_debugger_turn(w, settings):
     from apps.harness import auto_debug
 
     settings.CANOPY_AUTO_DEBUG = True
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     _job_turn(w)
     got = claim.claim_next_turn(new)
     with mock.patch.object(auto_debug, "_note_for", return_value="exit 3") as looked:
@@ -685,7 +724,7 @@ def test_a_lost_or_missed_job_starts_no_debugger_turn_with_lost_on(w, settings, 
 
     settings.CANOPY_AUTO_DEBUG = True
     settings.CANOPY_AUTO_DEBUG_LOST = True
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     _job_turn(w)
     got = claim.claim_next_turn(new)
     with mock.patch.object(auto_debug, "_note_for", return_value="box gone") as looked:
@@ -703,7 +742,7 @@ def test_a_lost_or_missed_job_starts_no_debugger_turn_with_lost_on(w, settings, 
 
 
 def test_a_new_slot_never_supersedes_a_running_job(w):
-    new = _box(w, "new-cloud", caps={"jobs": True})
+    new = _box(w, "new-cloud", caps=JOBS)
     sched = _job_schedule(w)
     first, _ = schedule_turns.fire_schedule(sched, SLOT)
     Turn.objects.update(created_at=timezone.now() - dt.timedelta(minutes=5))
@@ -731,7 +770,7 @@ def test_a_new_slot_never_supersedes_a_running_job(w):
 
 
 def test_a_signed_out_box_still_takes_a_job_but_no_prompt_turn(w):
-    box = _box(w, "no-login", caps={"jobs": True, "clis": {
+    box = _box(w, "no-login", caps={**JOBS, "clis": {
         "claude-code": {"signed_in": False, "profiles": 0, "envelope": 0}}})
     ordinary = _ordinary_turn(w)
     assert claim.claim_next_turn(box) is None
@@ -747,7 +786,7 @@ def test_a_signed_out_box_still_takes_a_job_but_no_prompt_turn(w):
 
 
 def test_the_unclaimable_reason_does_not_blame_pairing(w):
-    capable = _box(w, "elsewhere", caps={"jobs": True})
+    capable = _box(w, "elsewhere", caps=JOBS)
     RunnerAssignment.objects.filter(runner=capable).delete()      # off the agent's list
     turn = _job_turn(w)
     Turn.objects.filter(pk=turn.pk).update(
@@ -779,7 +818,7 @@ def test_a_person_cannot_patch_jobs_onto_a_box(w, client):
     old.refresh_from_db()
     assert "jobs" not in old.capabilities
     # Nor can a person take it away from a box that said it.
-    capable = _box(w, "new-cloud", caps={"jobs": True})
+    capable = _box(w, "new-cloud", caps=JOBS)
     assert _patch(client, capable, {"sessions": True}).status_code == 200
     capable.refresh_from_db()
     assert capable.capabilities["jobs"] is True

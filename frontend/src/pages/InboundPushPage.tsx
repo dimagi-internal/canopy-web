@@ -354,7 +354,7 @@ export function InboundPushPage(): JSX.Element | null {
               <span className="text-muted-foreground">Address</span>
               <Input
                 value={newAddress}
-                placeholder="eva@dimagi-ai.com"
+                placeholder="agent@example.org"
                 onChange={(e) => setNewAddress(e.target.value)}
               />
             </label>

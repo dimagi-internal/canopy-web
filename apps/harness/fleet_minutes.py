@@ -42,8 +42,9 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
     rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
     row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
     leaving = fleet_replacements.emptying(fleet)
-    idle = row is not None and row.reason == fleet_replacements.Row.IDLE
+    idle = row is not None and row.reason in (fleet_replacements.Row.IDLE, fleet_replacements.Row.UNJOINED)
     spare = fleet_replacements.spare(view) if not view.starving and row is None else ""
+    unready = fleet_replacements.kept_by(view) if row is None and not spare and want <= desired else ""
     if want > desired:
         decision = RunnerFleetMinute.GROW
         why = (f"{len(starving)} turn(s) waited with no machine to take them" if starving else
@@ -61,6 +62,8 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
                    "every machine's processors are busy, for a moment so far")
         elif spare:
             why = f"could do without {spare}: it goes if that lasts"
+        elif unready:
+            why = f"a machine it does not need stays, because no other is ready to take over: {unready}"
         elif len(machines) <= fleet.min_members:
             why = "the fewest machines the fleet may run"
         else:
@@ -71,6 +74,7 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
     return RunnerFleetMinute.objects.create(
         fleet=fleet, at=now, decision=decision, why=why[:300], did=did[:20],
         desired=max(want, desired), in_service=len(machines), coming=coming,
+        unready=unready[:300],
         with_room=sum(r.has for r in rooms.values()), spare=bool(spare),
         turns=sum(r.turns for r in rooms.values()),
         queued=max((view.facts[r.pk].queued for rs in view.machines.values() for r in rs), default=0),
@@ -87,6 +91,17 @@ def spare_throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -
     """Could the fleet have done without a machine in every minute of the last `span`? False
     when the record does not reach back that far, or has a hole."""
     return _throughout(fleet, now, span, "spare", bool)
+
+
+def unready_since(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -> tuple[dt.datetime, str] | None:
+    """(since when, why) a machine has been kept only because an organisation is not ready on any other, once that has
+    lasted `span` without a break; None before that. `why` is the last minute's."""
+    if not _throughout(fleet, now, span, "unready", bool):
+        return None
+    before = fleet.minutes.filter(at__lte=now, unready="").order_by("-at").values_list("at", flat=True).first()
+    kept = fleet.minutes.filter(at__lte=now).exclude(unready="")
+    kept = (kept.filter(at__gt=before) if before is not None else kept).order_by("at")
+    return kept.first().at, kept.last().unready
 
 
 def busy_throughout(fleet: RunnerFleet, now: dt.datetime, span: dt.timedelta) -> bool:

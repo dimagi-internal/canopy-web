@@ -72,8 +72,22 @@ the workspace's live overlay is carried onto it (refused if any op no longer fit
 scenarios must pass, and it goes live as a new `AppTemplateVersion` plus a new `AppVersion`
 (`origin` `release`), so rollback reaches every earlier one. This is how an app's
 `connections` and `browser` change after install: overlays never reach them. Refused while a
-draft is open, for a version string already used, and for canopy's own templates (theirs
+draft is open, for a version string already used, for release notes over
+`manifest.MAX_CHANGELOG`, and for canopy's own templates (theirs
 arrive as updates). Nothing is kept when it is refused.
+
+**Trying it first** is the normal way (`POST …/draft` with `manifest`, `services.start_release_draft`): the
+same version opens as a draft with a test copy, its scenarios run, and what it would reach is listed
+(`review.template_change.risks`: the composed new manifest against the live one, the same judgement as a
+direct release). Its `AppTemplateVersion` is stored `pending`, which the store, installs and updates skip
+(`services.released_versions`); publishing releases that same row, and discarding or uninstalling deletes
+it. Publishing names the draft's `digest` (its template manifest and overlay), so a draft replaced or
+changed since somebody tried it is a 409. Sending a manifest again replaces the open draft with a NEW one,
+never one of the workspace's own changes. The Customize page takes a manifest file or an app's folder
+(`frontend/src/workspaceApps/versionFiles.ts`).
+
+**A trial app nobody needs** leaves the store with `DELETE /api/workspace-app-store/{ws}/detail`
+(`services.remove_listing`): an admin, the workspace's own template, installed nowhere, its key repeated.
 
 ## The manifest (`manifest.py`)
 
@@ -82,7 +96,7 @@ permission** via `permissions.can`, or grant-only; no workspace role is named, p
 `tests/test_roles_named_only_in_workspaces.py`), `collections`, `actions` (the ONLY
 writes), `pages`, `settings`, `fixtures`, `scenarios`, `links`, `retention`, and the
 guards on actions (`when` is a 409 on a record in the wrong state, `actor_field`,
-`params`, `then`, `bulk`) and on fields (`read`: absent from queries, history, emails and
+`offered`: the inputs must be one of the lines the record offers in a field, `params`, `then`, `bulk`) and on fields (`read`: absent from queries, history, emails and
 links). A field's name is one key of the record's data, never a lookup path: queries alias
 it (`services._data_keys`), and a NEW field may not hold `__` (`manifest.refuse_new_dunder_fields`,
 asked at install, release and draft changes, never on re-validation, so a field an app
@@ -109,6 +123,23 @@ click; `canopy.host.available` is false on canopy itself. Adding one is an admin
 
 Do not let a workspace declare what acts beyond the caller: overlay `add_action` refuses
 `then` and link actions (`overlay.py`, `add_action` branch); only a template declares them.
+
+## Shared code (the manifest's `shared`)
+
+What an app's JSX pages have in common (helpers, components) is one string in its manifest, `shared`, at most the size
+of a page. It is part of the template version, so it is released, rolled back and reviewed with the pages that use it;
+a workspace's changes and forks use it and cannot change it.
+
+- **By name, by scope.** `frame/compile.ts` evaluates the page in a function inside the shared code's, inside the
+  kit's: a page sees every name of both, and its own declaration of a name wins without touching the others' use of
+  it. So a name added to the kit or to `shared` cannot break a page that already declares it.
+- **Delivered once** with the app (`InstallationOut.shared`, `PublicAppOut`, `LinkPageOut`), not per page. Public and
+  link pages get it, so it holds nothing private, and a template update that changes it is a reach change when the app
+  has such pages (`template_diff.changes`), as a change to the page itself is.
+- **Refused** (`manifest.check_shared_code`): a `View` or `Fill` of its own, `import`/`export`, and what the sandbox
+  ignores (`<form>`, `confirm()`).
+- Each page load and each slot fill evaluates its own copy: state kept in it is not shared between them.
+- A bundled app keeps it in `shared.jsx` beside `manifest.json`. A bundle page has its own files instead.
 
 ## Bundle pages (`apps/workspace_apps/bundles.py`)
 
@@ -148,6 +179,11 @@ uploaded with the version. The module docstring holds the rules; the ones to kee
 - **`canopy.pdf.text` runs in the bundle's sandbox**, the reader a JSX page has. The client imports it from
   canopy's build on the first call (`bundles.PDF_ENTRY`), and the document's `script-src` names that entry's
   files one by one, never `/assets/` whole.
+- **canopy's look is one attribute.** A document whose `<html>` says `data-canopy-theme` is served with a link to
+  canopy's stylesheet (`bundles.THEME_ENTRY`, built from the same tokens, font and control rules the app uses) ahead
+  of its own, and its `style-src` and `font-src` name those files alone. Everything in it that styles an element is in
+  a cascade layer, so the page's CSS wins. It follows canopy's releases, which is the point: a bundle never carries a
+  copy of the palette. `canopy.connection.prompt(error, into)` is the matching connect-your-account box.
 - **Moving between pages** is `canopy.open(page, params, {newTab})`, by slug or by a bundle path
   (`"kanban/kanban.html?id=5"` opens the page whose `entry` that is, with `id` as a param); a click on a
   link to another file of the bundle does the same, any other link leaves through `canopy.navigate`.
@@ -176,7 +212,7 @@ for a JSX page's `canopy` prop and a bundle's `window.canopy`:
 | `canopy.open(url)` (also `canopy.openExternal(url)`) → Promise | `frameOut.ts::externalUrl` (https, no credentials); a live click on the frame; opened `noopener,noreferrer` (in the extension's panel, through `canopy.browser`'s gate) |
 | `canopy.reload()` | `DynamicViewFrame.tsx` (`reload`): a bundle page is drawn again in a fresh frame. A page must never reload or navigate its own frame: canopy treats a second load of a frame as a replaced document and stops answering it |
 | `canopy.open(page, params, {newTab})`, `app.go(page, params, {newTab})` | the page is the app's; a new tab only from a live click, else this tab |
-| `canopy.page.setParams(params)` → Promise | `frameOut.ts::cleanParams` (≤ `MAX_PARAMS`, never `draft`); the host rewrites its own address (`WorkspaceAppPage.tsx`, `history.replaceState` keeping the router's state), so nothing reloads and the frame stays; `app.params` follows. The panel has no address bar |
+| `canopy.page.setParams(params)` → Promise | `frameOut.ts::cleanParams` (≤ `MAX_PARAMS`, never `draft` or `practice`); the host rewrites its own address (`WorkspaceAppPage.tsx`, `history.replaceState` keeping the router's state), so nothing reloads and the frame stays; `app.params` follows. The panel has no address bar |
 | `canopy.clipboard.write(text)` → Promise | a live click (or a believed gesture, below); ≤ `MAX_CLIPBOARD_CHARS` |
 | `canopy.download(name, mime, data)` → Promise | `frameOut.ts::checkDownload`: a plain file name, a type that never renders as a document (HTML, SVG, XML and script are saved as bytes, since the blob has canopy's origin), ≤ `MAX_DOWNLOAD_BYTES`; a click or a believed gesture |
 
@@ -279,8 +315,8 @@ allowlist (`TASK_FIELDS`: title, notes, due, priority, labels; a create also rec
   dynamic view's task actions), comment through `task_actions.act`; reopen and patch are field
   writes; create files with no agent assignee (a person assignee must hold the `read` role); spawn
   copies a template. Status moves only through done and reopen.
-- **Live work only.** A draft's test copy has no tasks: the routes refuse `?draft` (409), the page
-  host refuses there too, and a scenario names only the app's own actions.
+- **Live work only.** A draft's test copy has none of the project's tasks: the routes refuse `?draft` (409), its
+  pages get the manifest's made-up ones (`samples.tasks`), changed in the tab's memory only, and a scenario names only the app's own actions.
 - **An agent for a person.** `tasks.act_task(..., on_behalf_by_agent=)` runs as the asker's own app
   role and records "<agent> for <person>" (`TaskEvent.by_user` and `by_agent`). Its caller verifies
   the asker.
@@ -289,7 +325,43 @@ Pages call `app.tasks.query(filters)` and `app.tasks.act(name, {key, input})`; `
 says what exists (the data model's `_tasks`). A row is `tasks.task_out`; a query's rows also carry
 `done_by` (who last moved a done task to done, a person named over the agent acting for them) and
 `comments` (the newest `ROW_COMMENTS`, oldest first), read for the whole page in two queries
-(`tasks.annotate_activity`). An action's response leaves them null / empty.
+(`tasks.annotate_activity`). Reads page like a collection's (`paging.by_due`): `next`, given back as `after`. An action's response leaves them null / empty.
+
+## Creating many records in one call (`services.create_many`)
+
+`app.createMany(action, inputs)` in a page, `POST …/actions/{action}/create-many` over REST: any member create action, up
+to `MAX_BULK` rows, in one transaction. Each row runs through `services.act`, so roles, checks, limits and history are
+those of one create; one refused row undoes the rest and the error names it. An action that sends email or starts a job
+is refused, as are a visitor's and a link's. For an encrypted collection the page seals each row first (`sealedCalls.ts`).
+
+## Reading more than one page (`paging.py`)
+
+Every read of records or tasks says when it was cut. The body stays a plain list; whether more match, where the next
+page starts and how many match (when asked) travel beside it: headers over REST (`answer_headers`), properties on the
+array in a page, fields beside the rows for an agent and an MCP tool. The next page starts at the last row's sort value
+and id, never at a row number, so records added or deleted meanwhile shift nothing; by `created_at` each record is seen
+once. A filter list above `MAX_LIST` values is refused, not cut, and an empty one matches nothing. `where` also takes a
+range (`gt`, `gte`, `lt`, `lte`) on a number, a date or a record's own times. Tasks say `more` but have no next page: narrow
+the read instead. What an encrypted collection can do of this is in [`app-encryption.md`](app-encryption.md).
+
+There is no index on a record's fields: a match or an order on one reads the app's records of that collection, which
+stays well under a tenth of a second at 20,000 small ones. Reads by `created_at` use an index.
+
+## How the live pages are doing (`page_health.py`)
+
+canopy counts, for each page, version and day, how often it was opened and in how many of those openings each error
+happened (`AppPageTotal`): the error's type and its line in the page's code. Never who, the message, the stack or a
+record. The app's settings screen shows the totals to its maintainers and admins (`GET …/{key}/page-health`).
+
+The page is sandboxed code reporting on itself, so nothing it says is believed. The frame sends a type and a line
+(`frame/faults.ts`; `bundle_client.js` for a bundle page); the canopy page around it lets only known types and a plain
+number leave the browser (`pageReport.ts`), and the server checks them again, against the app's own pages and versions.
+An app with encrypted collections keeps no line: a page that can read them could spell something out in numbers. A line
+in a minified bundle says little; build with line breaks kept.
+
+Only live pages count, never a draft's test copy, a practice, a visitor preview or a private link's page. When a new version makes a
+page fail (`page_health.failing`), whoever maintains the app is told once for that version, or its workspace's admins
+when nobody does (`alerts_failing.py`).
 
 ## Jobs: work outside canopy, started from an app (`jobs.py`)
 
@@ -305,7 +377,7 @@ adds or changes a job is an admin's to publish.
   reads the approved values, and an edit before the yes makes it fail. One run of a job is open at a time.
 - **What the yes unlocks**, for the one turn running that run, on the machine holding it: the **locked vaults**
   (`Vault.approved_jobs_only`, [vault.md](vault.md) § Workspace vaults) attached to the project in `vault_project`, and
-  AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job; an app cannot
+  AWS roles by name. `settings.CANOPY_APP_JOB_AWS_ROLES` binds each role to one app and one repo's job (`owner/name`; a manifest's bare `repo` is one of its agent's own organisation, written out in `spec`); an app cannot
   name its way to another's, and each role's own trust policy names canopy-web's task role.
 - **It ends twice.** Roles in `aws.while_approved` stop at the approved time (AWS's shortest session is 15 minutes, so the
   last keys can outlast it by up to that). The vaults and `aws.until_done`, which should only be able to clean up, last until the
@@ -334,13 +406,24 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 ## The life cycle (`services.py`, routes in `api.py`)
 
 1. **Draft** starts as the live app with a **test copy** seeded from `fixtures`: never
-   live data, nothing is emailed, the maintainer holds every app role.
+   live data, nothing is emailed, the maintainer holds every app role. Its pages may be code nobody
+   approved, so they reach nothing real: no connected account, AI model, task or live canopy read
+   (`AppFrame.tsx`, `api.py::_live_only`). What they would ask is answered by the manifest's **`samples`**,
+   made-up answers the template declares (`apps/workspace_apps/samples.py`: shape, limits, matching): a connected account and the
+   tasks in the browser, behind the same declared-call and click rules as live
+   (`frontend/src/workspaceApps/sampleAnswers.ts`), AI on the server (`ai.test_copy_answer`). No sample fits: a
+   sentence naming the one to add. A date in made-up data may count from the day the copy was made (`$today+14`,
+   `relative_dates.py`), so it does not go stale.
 2. **Change** into the same draft by an agent the maintainer lets onto THIS draft
    (`AppVersion.helpers`: read the guide, add/remove ops, open the test copy, run checks;
    never publish, discard, roll back or start a draft; publishing or discarding ends
    the access), by the person's own MCP client (`get_workspace_app_guide` →
    `start_workspace_app_draft` → `add_workspace_app_change` → `check_workspace_app_draft`,
    under the person's own rights), or by the page's own forms.
+   The guide is whole by default (every rule, every page's code: 380,000 characters for Hiring).
+   `brief=true` gives the rules every change needs and the app without code, sample records or
+   check steps; `page=<slug>` one page whole; `topic=<name>` one part of the rules (`guide.topics`:
+   each paragraph of `CONTRACT` that opens with a heading in capitals). Agents are pointed at brief.
 3. **Check**: the scenarios run on a scratch copy; the workspace can add its own.
 4. **Publish** (`services.publish`) is refused while anything is quarantined or a check
    fails. A change to what the public sees or who can do what needs a workspace admin:
@@ -349,15 +432,35 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
 5. **Restore** (`services.rollback`): an earlier version becomes live again as a new
    version; overlays only add, so it reads today's records. Judged like a publish.
 
-A template update is taken as a draft (`upgrade=true`), then the same steps.
+**Practice mode** (`practice.py`, `?practice=<id>`) needs no draft: anyone who may open the app gets the live version on
+made-up records of their own, in a third kind of space (`practice-<id>`), one per person and app. They act with their
+own roles; a maintainer has them all. Like a test copy it sends no email, starts no job, and answers connections, AI and
+tasks from `samples`; it makes no private link. Leaving, starting again or `practice.HOURS` deletes it, files included.
+It is offered when the app declares `fixtures` or `samples`, and always to a maintainer.
+
+A template update is taken as a draft (`upgrade=true`), and so is a whole new version (`manifest`), then the same steps.
 
 ## Reused, not rebuilt
 
 - **Access**: every route declares `@gate`.
+- **A limit refuses; it never shortens** (`manifest._words`, `services.checked_note`, `overlay.new_op`): the message gives
+  the size, the limit and what to do. Every compose validates the stored definition again, so before lowering
+  a limit check that what is stored fits it. A member's uploads are counted per person (an office shares one
+  address), a visitor's per address. A delayed email over `MAX_DELAY_HOURS` is refused before anything is written.
+  A bundle file is sent as base64 in one request, so about 1.9 MB is the most one can be.
 - **Pages**: the dynamic-view sandbox (`apps/dynamic_views/frame.py`: opaque origin,
   `connect-src 'none'`, no `allow-forms`), compiler, kit and protocol. An app page gets an
   `app` prop; a plain view still refuses writes. A bundle page is the same protocol from
   its own files (§ Bundle pages).
+- **A page's code has its own limit** (`manifest.MAX_PAGE_CODE_BYTES`, 500,000 bytes; views and slot fills keep
+  `dynamic_views.services.MAX_CODE_BYTES`). The frame compiles it on the reader's device each time the page
+  opens: 500 kB took 0.7 to 0.8 s at a mid-range phone's speed and 1.1 to 1.2 s at a slow one's (Chromium's
+  page-thread time, slowed 4 and 6 times). Past `WARN_PAGE_CODE_BYTES`, and for code whose names were
+  shortened, the publisher gets `warnings` (`manifest.page_warnings`); neither refuses.
+- **The browser gets the open page's code only**: `GET …/{key}?code=<slug>` sends that page's and marks the
+  rest `code_left_out`; `useOpenPage` fetches another when it is opened. A page from a newer version never
+  joins the app opened before it: the whole app is replaced, so an encrypted app asks about the version
+  first. Without `code` the answer is whole, as agents and the Customize page read it.
 - **Seeing a page as an agent**: an agent QAs an app page it builds by opening
   `/w/<ws>/apps/<key>/<page>` in a headless browser that sends `Authorization: Bearer
   <its own PAT>` on every request (Playwright `extraHTTPHeaders`, gstack `browse` headers);
@@ -371,16 +474,17 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
   limit (`services._rate_limit`). Files use the chat-attachment bucket.
 - **Agents**: changes go through canopy's own chat and MCP tools; canopy-web holds no
   model key.
-- **Email**: sent only when `WORKSPACE_APPS_SEND_EMAIL` is on (off by default); scheduled
-  and retention ticks are registered in `apps.py`.
+- **Email**: an action writes stored rows and one sender sends them later, once. Off for every app until a
+  workspace admin reads its messages and turns it on. [`app-email.md`](app-email.md).
+- **Retention**: a run takes each rule's `services.RETENTION_BATCH` oldest due records; the preview counts all of them.
 
 ## Security, said plainly
 
 - A **visitor** reads only public projections of enabled, public apps, creates only
   through public actions (declared, typed, size-limited inputs; refs only to allowed
   records; files only for a public form's file field; rate-limited) and gets back `{id}`.
-- An **app member** of the workspace (`access.md` § App members) holds, in the app their scope names, exactly that app
-  role plus `public` (`access.roles_for`), and reaches only the routes that use an app (`_installation(guest_ok=True)`:
+- An **app member** of the workspace (`access.md` § App members) holds, in the app their scope names, exactly those app
+  roles plus `public` (`access.roles_for`), and reaches only the routes that use an app (`_installation(guest_ok=True)`:
   read it, query, act, history, files, the declared project's tasks), never its drafts, setup, grants or any other
   app; everything else is the stranger's 404. Uninstalling an app takes it out of every app member's scope and every
   outstanding app-member invite first (`workspaces.services.forget_app`; one left with no app is removed or revoked),
@@ -388,10 +492,10 @@ A template update is taken as a draft (`upgrade=true`), then the same steps.
 - **An agent in the app.** A live member page is the page canopy's panel is on (`AppFrame` → `pagePanel`): the panel
   offers the agents with an entry for the app and holds the conversations it starts in it; such an agent reaches the
   app only through `app_query` / `app_act` / `app_tasks_query` / `app_tasks_act`, as the person asking
-  (`agent_host.py`, [host-sites.md](host-sites.md) § App entries). An app member's scope may name only a role the app declares (never `maintainer`, `member`, `public`;
+  (`agent_host.py`, [host-sites.md](host-sites.md) § App entries). An app member's scope may name only roles the app declares (never `maintainer`, `member`, `public`;
   `access.app_member_roles`, which `InstallationOut.app_member_roles` shows a maintainer), given by someone who may
   maintain the app (`access.validate_guest_apps`). A role the app later stops declaring opens nothing
-  (`access.guest_role_for`) until it is declared again.
+  (`access.guest_roles_for`) until it is declared again.
 - **Test copies** are separate spaces of records; nothing in one reaches live or sends email.
 - **On a host site** (`/embed/app`), a member page is drawn as the visitor with a token that reaches only
   that app's own use routes (`delegation.reaches_app`), exchanged from the site's chat token for a person

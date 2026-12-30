@@ -112,7 +112,7 @@ def test_whoever_has_the_whole_agent_is_refused_before_anything_is_written(w, wh
 def test_only_canopys_own_chat_refuses():
     from apps.canopy_sessions.send_paths import SEND_PATHS
 
-    assert {name for name, path in SEND_PATHS.items() if path.own_chat} == {"rest", "socket", "app_view"}
+    assert {name for name, path in SEND_PATHS.items() if path.own_chat} == {"rest", "socket", "app_view", "approved"}
 
 
 def test_the_caller_still_writes_in_it_and_stays_confined(w):

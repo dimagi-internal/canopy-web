@@ -335,11 +335,11 @@ _lost_jwk = {"kty": "EC", "crv": "P-256", "x": _b64u(32), "y": _b64u(32)}
 vault_sessions = {}
 for _name in [_n + ("" if _r == 0 else f"-r{_r}") for _r in range(SEEDED_ATTEMPTS)
               for _n in ("vault-lost", "vault-noprf", "vault-prf", "vault-conversation", "vault-wrong",
-                         "app-key-first", "app-key-second")]:
+                         "app-key-first", "app-key-second", "app-practice")]:
     _person, _ = User.objects.get_or_create(username=f"e2e-{_name}", defaults={"email": f"e2e-{_name}@dimagi.com"})
     if ws is not None:
-        # app-encryption.spec.ts: its first person installs the app and gives its role out.
-        wsvc.ensure_member(ws, _person, *(["admin"] if _name.startswith("app-key-first") else []))
+        # app-encryption.spec.ts: these install the app (the first person of one gives its role out).
+        wsvc.ensure_member(ws, _person, *(["admin"] if _name.startswith(("app-key-first", "app-practice")) else []))
     # A database kept from an earlier run: start each of them over.
     Passkey.objects.filter(user=_person).delete()
     SessionKeyWrap.objects.filter(user=_person).delete()

@@ -16,6 +16,7 @@ from apps.workspaces import permissions as perms
 
 from . import access, encrypted_records, services
 from . import tasks as app_tasks
+from .app_email.outbox import NeedsConfirmation
 from .models import AppInstallation
 
 LIVE = services.LIVE
@@ -117,33 +118,40 @@ class Host:
                 "tasks": tasks}
 
     def query(self, workspace: str, key: str, user, *, collection: str, where: dict | None, order: str,
-              limit: int) -> list[dict]:
+              limit: int, after: str = "", count: bool = False) -> dict:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
         if where is not None and not isinstance(where, dict):
-            raise ValueError("where is an object of field equalities")
+            raise ValueError("where is an object of fields to match")
         _refuse_encrypted(inst, collection)
-        return _call(services.query, inst, roles=roles, collection=collection, where=where or {},
+        page = _call(services.read_page, inst, roles=roles, collection=collection, where=where or {},
                      order=order or "-created_at", limit=max(1, min(int(limit or 50), MAX_ROWS)), space=LIVE,
-                     user=user)
+                     user=user, after=after, count=count)
+        return {"records": page.rows, "more": page.more, **({"next": page.next} if page.next else {}),
+                **({"count": page.count} if page.count is not None else {})}
 
     def act(self, workspace: str, key: str, user, agent, *, action: str, record: int | None,
             input: dict | None, params: dict | None) -> dict:
         inst = _inst(workspace, key)
         roles = _roles(inst, user)
         _refuse_encrypted(inst, (inst.manifest["actions"].get(action) or {}).get("collection", ""))
-        return _call(services.act, inst, roles=roles, action=action, record_id=record, input=input or {},
-                     user=user, space=LIVE, params=params, acting_agent=agent)
+        try:
+            return _call(services.act, inst, roles=roles, action=action, record_id=record, input=input or {},
+                         user=user, space=LIVE, params=params, acting_agent=agent)
+        except NeedsConfirmation as exc:
+            raise app_entries.Refused("this sends an email the person must read first: they run it themselves in "
+                                      "the app, where canopy shows them who gets it and what it says") from exc
 
     def tasks_query(self, workspace: str, key: str, user, *, status: str = "", category: str = "",
                     due_after: str = "", due_before: str = "", template: str = "", recurring: str = "",
-                    q: str = "", limit: int = 100) -> list[dict]:
+                    q: str = "", limit: int = 100, after: str = "") -> dict:
         inst = _inst(workspace, key)
         if recurring not in ("", "true", "false"):
             raise ValueError("recurring is true or false")
-        return _call(app_tasks.query, inst, user, status=status, category=category,
+        page = _call(app_tasks.query, inst, user, status=status, category=category,
                      due_after=_date(due_after, "due_after"), due_before=_date(due_before, "due_before"),
-                     template=template, recurring=recurring, q=q, limit=limit)
+                     template=template, recurring=recurring, q=q, limit=limit, after=after)
+        return {"tasks": page.rows, "more": page.more, **({"next": page.next} if page.next else {})}
 
     def tasks_act(self, workspace: str, key: str, user, agent, *, name: str, task: str | None,
                   input: dict | None) -> dict:

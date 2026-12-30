@@ -121,6 +121,11 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   send stays listed for `send.DONE_LANDING_GRACE` while no person's line has been stored
   since it was sent, so a reconnect always finds it in the queued list or in
   `send.ended_sends`.
+- **A send that finds canopy away is kept and goes by itself.** With no receipt the page resends over HTTP under the same
+  `client_id`, whose key makes a repeat the same turn. When nothing answers (a deploy, a dropped line) the row says so, and
+  it is tried again on every reconnect and on a timer, in order, for `HOLD_SEND_MS`; a try with no answer in
+  `ANSWER_TIMEOUT_MS` counts as nothing answered. canopy's own refusal ends it, and so does the person's Remove
+  (`canopy-ui` `useSendReceipts.ts`).
 - **The echo of your line is matched by its `client_id`.** The stored row keeps the
   send's nonce and the live `chat.user_message` carries it; the sender's page matches
   exactly, falling back to words only for a line with no nonce and only against a line
@@ -151,12 +156,26 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   The runner speaks as its owner, who often cannot read a teammate's chat; the claim is
   what entitles the box to the chat's sent files. A file that failed to download is
   named in the prompt, so the agent never answers as if it had seen it.
+- **A read-mode chat's agent opens only the files the claim names** (`chat_files`, decided by
+  `apps/canopy_sessions/chat_files.py`): sent in that chat by the member the turn is for, signed in and
+  typing in canopy's own chat, on a runner whose guard is new enough (`GUARD_VERSION`); never a contact's,
+  Slack's, email's or a host site's. The cloud runner
+  puts them in a folder of that turn outside the checkout, names it in the guard profile's
+  `attachment_dirs`, and deletes it when the turn ends, adopted or not (`canopy_runner.chat_files.hand_over`,
+  `cloud_runner._confined_files`). Any other file is named to the agent as withheld, and so is every file of a
+  confined turn on a laptop (`execute.prompt_with_files`).
 - **A pasted file is typed into the message where it was pasted, as `[Image #N]`**
   (`[File #N]` for a non-image; `SendBox`), N being its place among the staged files,
   which is the server's order (`Attachment` by `created_at`), so the host uploads one
   file at a time. Each runner saves file N as `<turn>/N-<name>` and its trailing note
   leads each path with the placeholder (`execute.attachment_lines`, mirrored in
   `cloud_runner._attachment_lines`).
+- **A file the words name and the send does not carry is said, never silent.** The composer keeps a
+  chat's files and uploads while the page is open (`useAttachments`), holds a message naming a file
+  whose upload failed, and says when one named is not attached. The runner tells the agent, in the
+  same message, which named files did not come (`_files_not_sent`, mirrored in
+  `execute.files_not_sent`, taken off again by `authorship._NO_FILE_NOTE`), and a REST send's
+  `note` tells its sender (`api_lifecycle._missing_files`).
 - **Authorship is matched server-side, never carried on the wire.** The prompt reaches
   the agent exactly as typed (the agent learns who is asking from the caller envelope).
   `transcript_ingest.persist_transcript_rows` links a transcript row to the earliest of
@@ -242,7 +261,9 @@ The turn stays `failed`, and what happens next is decided in one place
 
 1. **Canopy picks it up once.** A person's chat gets one new turn that carries on
    (`carry_on.after_cut_off`): same asker, same access, and told to check what its last step
-   did before repeating anything. Until it is queued the session reads "picking up where it
+   did before repeating anything. A run cut off by the Claude usage limit part way counts too: it
+   goes on once its machine is back from the limit, or at once on another its owner runs
+   (`cap_pause.py`). Until it is queued the session reads "picking up where it
    stopped". Mail, Slack, managed children, private conversations, lost turns and anything a
    person stopped are not resumed.
 2. **Otherwise it is the person's move**, "stopped partway: send a message to continue". The

@@ -767,6 +767,11 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
         await self.send_json({"event": "session.join_requests",
                               "data": {"requests": message.get("requests") or []}})
 
+    async def session_move(self, message):
+        """What the chat says about moving to another machine changed: read the session's `move` again
+        (it differs per reader, so the frame carries nothing)."""
+        await self.send_json({"event": "session.move", "data": {}})
+
     async def session_page_action(self, message):
         """The agent is asking the attached page to do something.
 

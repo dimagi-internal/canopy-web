@@ -7,6 +7,7 @@ import type { MachineDetailOut, MachineOut, MachineTurnOut } from '@/api/machine
 import { MachinePage } from './MachinePage'
 import { MachinesPage } from './MachinesPage'
 import { chartPoints, lanes, machineState, memoryTop, rangeOf, recorded, size } from './machineWords'
+import type * as HarnessApi from '@/api/harness'
 import type * as MachinesApi from '@/api/machines'
 import type * as WorkspaceAppsApi from '@/api/workspaceApps'
 import { partial } from '@/testing/partial'
@@ -15,7 +16,12 @@ const api = vi.hoisted(() => ({ listMachines: vi.fn<typeof MachinesApi.listMachi
 vi.mock(import('@/api/machines'), () => api)
 const apps = vi.hoisted(() => ({ listInstalledApps: vi.fn<typeof WorkspaceAppsApi.listInstalledApps>() }))
 vi.mock(import('@/api/workspaceApps'), () => apps)
-beforeEach(() => { apps.listInstalledApps.mockResolvedValue([]) })
+const harness = vi.hoisted(() => ({ getSoleHoldings: vi.fn<typeof HarnessApi.getSoleHoldings>() }))
+vi.mock(import('@/api/harness'), () => harness)
+beforeEach(() => {
+  apps.listInstalledApps.mockResolvedValue([])
+  harness.getSoleHoldings.mockReset().mockResolvedValue({ holdings: [], hidden: 0 })
+})
 afterEach(() => cleanup())
 
 const T0 = Date.parse('2026-12-22T10:00:00Z')
@@ -128,12 +134,13 @@ describe('the pages', () => {
   })
 
   it('says which agents and sessions fill the disk, and names no private one', async () => {
-    const agent = (name: string, mb: number, change: number | null) => ({ agent: name, mb, sessions_mb: mb - 1024, caches_mb: 1024, other_mb: 0, change_mb: change })
+    const agent = (name: string, mb: number, change: number | null) => ({ agent: name, mb, sessions_mb: mb - 1024, caches_mb: 1024, temp_mb: 512, other_mb: 0, change_mb: change })
     const session = { workspace: 'dimagi', title: 'Video render', agent: 'ada', mb: 9 * 1024, change_mb: 8 * 1024 }
     api.getMachine.mockResolvedValue({
       since: iso(0), until: iso(120), step_seconds: 60, machine: machine(), turns_cut: false, turns: [], outside_turns: [],
       disk: {
-        measured_at: iso(90), compared_to: iso(0), partial: false, used_mb: 40 * 1024, shared_mb: 4 * 1024, rest_mb: 9 * 1024,
+        measured_at: iso(90), compared_to: iso(0), partial: false, used_mb: 40 * 1024, shared_mb: 4 * 1024,
+        other_runners_mb: 3 * 1024, rest_mb: 9 * 1024,
         agents: [agent('ada', 20 * 1024, 12 * 1024), ...Array.from({ length: 9 }, (_, i) => agent(`a${i}`, 2048, 0))],
         sessions: [{ ...session, session_id: 's1' }, { ...session, session_id: null, workspace: '', title: '', agent: '' }],
         session_count: 84, folders: [{ name: '/tmp', mb: 1024 }], step_seconds: 3600, lines: ['ada'],
@@ -142,7 +149,8 @@ describe('the pages', () => {
     })
     show('/w/dimagi/machines/i-1')
     const agents = await screen.findByTestId('disk-agents')
-    expect(agents.textContent).toContain('ada20.0 GB+12.0 GB19.0 GB1.0 GB0 MB')
+    expect(agents.textContent).toContain('ada20.0 GB+12.0 GB19.0 GB1.0 GB512 MB0 MB')
+    expect(agents.textContent).toContain('Other runners on this machine3.0 GB')
     expect(agents.textContent).toContain('In use40.0 GB')
     expect(agents.textContent).not.toContain('a8')
     fireEvent.click(screen.getByRole('button', { name: 'Show all 10 agents' }))
@@ -172,5 +180,18 @@ describe('the pages', () => {
     fireEvent.click(screen.getByTestId('machine-turns').querySelector('tbody tr')!.lastElementChild!)
     expect(screen.getByTestId('turn-facts').textContent).toContain('ace-gdrive 171 MB')
     expect(screen.getByTestId('turn-facts').textContent).toContain('1 plugin server, 166 MB')
+  })
+
+  it('names what only this machine can open, asking as the first runner its reader administers', async () => {
+    api.getMachine.mockResolvedValue({
+      since: iso(0), until: iso(60), step_seconds: 60, turns_cut: false, turns: [], outside_turns: [],
+      machine: machine({ runners: ['gone', 'r1', 'r2'].map((id, i) => (
+        { ...machine().runners[0], id, name: id, status: i ? 'online' : 'retired' })) }),
+    })
+    harness.getSoleHoldings.mockRejectedValueOnce(new Error('404')).mockResolvedValueOnce({
+      holdings: [{ agents: ['echo'], vault: '', name: 'github-token', lent: true, lent_by: 'jj@dimagi.com' }], hidden: 0 })
+    show('/w/dimagi/machines/i-1')
+    expect((await screen.findByTestId('sole-holdings')).textContent).toBe('echo: github-token (lent by jj@dimagi.com)')
+    expect(harness.getSoleHoldings.mock.calls).toEqual([['r1'], ['r2']])
   })
 })

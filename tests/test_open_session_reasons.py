@@ -87,6 +87,10 @@ def _fleet():
         pending_question={"question": "Proceed?", "options": [{"label": "Yes"}]},
     )
 
+    waits = _recorded(agent, cloud, "blocked", seen_ago=dt.timedelta(days=1))
+    _driven(cloud, agent, "blocked", Turn.DONE, mode="auto")
+    Session.objects.filter(pk=waits.pk).update(blocked_at=timezone.now())
+
     _recorded(agent, cloud, "manual_turn", seen_ago=dt.timedelta(days=1))
     _driven(cloud, agent, "manual_turn", Turn.DONE, mode="manual", origin=Turn.ORIGIN_EMAIL)
 
@@ -127,7 +131,7 @@ def test_the_runner_breakdown_sums_to_its_open_count():
 
     cloud_row = rows[cloud.name]
     assert {k: v["count"] for k, v in cloud_row["open_sessions_by_reason"].items()} == {
-        "dialog_up": 1, "manual_turn": 1, "no_turn_found": 1, "person_joined": 1, "person_started": 1,
+        "blocked": 1, "dialog_up": 1, "manual_turn": 1, "no_turn_found": 1, "person_joined": 1, "person_started": 1,
         "transferring": 1, "turn_running": 1,
     }
     assert rows[laptop.name]["open_sessions_by_reason"]["reported_recently"]["count"] == 1

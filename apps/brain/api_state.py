@@ -1,4 +1,4 @@
-"""`GET /api/brain/state`, `/state/links`, `/state/runs`, `/scorecard`: the brain as it stands, for the `/brain` page.
+"""`GET /api/brain/state`, `/state/links`, `/state/runs`, `/scorecard`, `/lately`: the brain as it stands, for the `/brain` page.
 
 The person as themselves, or an admin agent's own login in its own turn pinned to a workspace it and the person
 its turn answers to manage (`actor.of`, the management rule: never an OAuth, delegated, act-as or caller token, a
@@ -16,8 +16,8 @@ from apps.api.errors import TYPE_FORBIDDEN, ProblemError, refusals
 from apps.api.route_gates import gate
 
 from . import actor as actor_mod
-from . import person, scope, scorecard, state
-from .schemas import BrainLinkPageOut, BrainRunPageOut, BrainScorecardOut, BrainStateOut
+from . import lately, outputs, person, scope, scorecard, state
+from .schemas import BrainLatelyOut, BrainLinkPageOut, BrainRunPageOut, BrainScorecardOut, BrainStateOut
 
 router = Router(auth=session_auth, tags=["brain"])
 
@@ -75,3 +75,18 @@ def brain_scorecard(request: HttpRequest) -> dict:
     acting = actor if actor.is_agent else None
     return scorecard.scorecard(user, pin, scope.of_request(request), as_person=acting is None and person.is_person(
         request), acting=acting)
+
+
+@router.get("/brain/lately", response={200: BrainLatelyOut, **refusals(403, 422)},
+            summary="How learning went over the last hours: read, fixed, undone, and what it took")
+@gate("self")  # runs you may see, and findings you may read (outputs.visible_to), never wider
+def brain_lately(request: HttpRequest, hours: int = 24) -> dict:
+    """The one read for "how was last night": the runs that started in the last `hours` (at most 336), what they read and
+    raised, how long they took and how much of that was after reading, and their tokens, with how many runs no machine
+    reported any for; then the findings that became done, those taken up and unfinished, and the fixes that did not hold,
+    each with what the check saw. For this workspace and the ones below it."""
+    actor = actor_mod.of(request)
+    user, _pin = _viewer(request)
+    acting = actor if actor.is_agent else None
+    rows = outputs.visible_to(user, as_person=acting is None and person.is_person(request), acting=acting)
+    return lately.lately(user, scope.of_request(request), rows, hours=hours)

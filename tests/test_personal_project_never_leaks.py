@@ -217,6 +217,9 @@ QUERY_ALLOWLIST = {
     ("apps/workspace_apps/jobs.py", "_vaults"): "resolves the handle an app's job names to its locked vaults; the approver sees the vaults' secret names, and nothing of the project is shown",
     ("apps/brain/knowledge/project.py", "_origins"): "projects every project's record into the graph; each fact rests on the project and is read only by project_read_q (knowledge.visibility), and its name only through read.names",
     ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
+    ("apps/harness/same_work.py", "_held"): "asks which keys the caller's own prompt names are real tasks; the answer repeats a key only from a turn turn_access lets them read",
+    ("apps/harness/same_work.py", "_keys_of"):
+        "the key of a task a turn already names by its number; never its words",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
     ("apps/brain/attention.py", "asked"): "reads only who leads the project a question is about, to compare with the reader; the question itself is shown only from outputs.visible_to and findings.acts_for",
@@ -228,6 +231,9 @@ QUERY_ALLOWLIST = {
     ("apps/brain/emit.py", "_emit_link"): "rules on a workspace project of the source's own workspace and refuses a personal one; metadata only",
     ("apps/brain/learning_reads.py", "area"): "reads only the workspace of the project a run is about, to say where the run reads; nothing of the project is shown",
     ("apps/brain/api_manage.py", "add_learning_target"): "a workspace manager aims a learner at a workspace-visible project of their workspace, never a personal one",
+    ("apps/brain/api_admin.py", "_about_project"): "asks may_read_project on the row, and refuses in the words of one that is not there",
+    ("apps/brain/to_task.py", "lists_of"): "workspace-visible projects of findings already shown by outputs.visible_to; says only whether one may go on its list",
+    ("apps/brain/to_task.py", "taken_back"): "takes learned words off the tasks findings became; shows nothing",
     ("apps/brain/api_project.py", "_project"): "workspace-visible projects only, and asks may_read_project on the row; answers counts and settings",
     ("apps/brain/api_project.py", "set_project_learning_audience"): "writes one setting of the project _project already gated",
     ("apps/brain/elsewhere.py", "is_elsewhere"): "only which workspaces the tasks a session named are in, to stop learning from it; nothing of a task is shown",

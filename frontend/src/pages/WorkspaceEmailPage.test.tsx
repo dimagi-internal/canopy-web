@@ -37,6 +37,7 @@ vi.mock(import('@/api/mail'), async (orig) => ({
   shareMailDomain: vi.fn<typeof MailApi.shareMailDomain>(async () => domain),
   updateMailDomain: vi.fn<typeof MailApi.updateMailDomain>(async () => domain),
   refreshMailDomain: vi.fn<typeof MailApi.refreshMailDomain>(async () => domain),
+  listProductMail: vi.fn<typeof MailApi.listProductMail>(async () => ({ most: 100, items: [] })),
   fetchInboundLog: vi.fn<typeof MailApi.fetchInboundLog>(async () => partial({ retention_days: 30, items: [
     { id: 1, recipient: 'jjackson@marshellis.com', original_from: 'a@x.org', subject: 'Hello', outcome: 'dropped:spam',
       verdicts: { spam: 'FAIL' }, created_at: '2026-11-02T20:00:00Z' }] })),

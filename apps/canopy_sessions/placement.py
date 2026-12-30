@@ -57,6 +57,8 @@ def _placeable_runner(session: Session, runner_id, *, cli: str = ""):
     # a routed one: administering the box does not carry a repo to another workspace.
     elif session.project and not runner.project_assigned_to(session.project, session.workspace_id):
         return None
+    elif runner.project_repo_refusal(session.project) is not None:
+        return None
     return runner
 
 
@@ -83,6 +85,8 @@ def _placement_refused(session: Session, runner_id, default: str, *, cli: str = 
                 and not runner.project_assigned_to(session.project, session.workspace_id)):
             return ValueError(f"{session.project} on {runner.name} is not assigned to "
                               f"{session.workspace_id}; its owner sets that in Settings → Runners")
+        if not session.agent_id and (why := runner.project_repo_refusal(session.project)):
+            return ValueError(why)
         reqs = rr.requirements_of_session(session)
         return ValueError(f"this conversation requires a {rr.describe(reqs)} runner")
     return ValueError(default)
@@ -327,7 +331,7 @@ def cli_switch_refusal(session: Session, cli: str) -> str | None:
 
 def transfer_session(*, session: Session, placement: str, brief: str = "", user=None,
                      initiator=None, cli: str = "", cut_off: bool = False, cut_off_turn=None,
-                     mover=None, quiet: bool = False):
+                     mover=None, quiet: bool = False, closed: bool = False):
     """Move a live session onto another runner, carrying its history AND its work.
 
     What a transfer has to do, which pinning a turn alone does NOT:
@@ -364,6 +368,9 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     `quiet`: nobody asked for the move, so an idle session's agent is not woken by it.
     Its work is held on canopy-web and goes in when someone next writes (`handoff._park`).
 
+    `closed`: the session is closed and stays so; only its work is saved, off a machine that is
+    leaving (`closed_work.py`). Always quiet: no agent starts in a closed session.
+
     `placement` is a runner UUID (resolved through the same `_placeable_runner`
     gate `send_message` uses, so a foreign or non-session-capable box is refused
     rather than left pinned-and-unclaimable forever).
@@ -381,7 +388,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
     target = _placeable_runner(session, placement, cli=to_cli)
     if target is None:
         raise _placement_refused(session, placement, "unknown runner for transfer", cli=to_cli)
-    if session.status != Session.ACTIVE:
+    if session.status != Session.ACTIVE and not closed:
         raise ValueError("cannot transfer an archived session")
     if reason := busy_reason(session):
         raise RuntimeError(reason)
@@ -402,7 +409,7 @@ def transfer_session(*, session: Session, placement: str, brief: str = "", user=
         h = handoff.begin(session=session, binding=binding, source=source, target=target,
                           brief=brief, user=user,
                           initiator=_initiator(initiator, user, "transfer"), to_cli=to_cli,
-                          cut_off=cut_off, cut_off_turn=cut_off_turn, quiet=quiet)
+                          cut_off=cut_off, cut_off_turn=cut_off_turn, quiet=quiet, closed=closed)
 
         binding.runner = target
         binding.transferred_from = source

@@ -5,7 +5,7 @@ import uuid
 from datetime import datetime
 from typing import Annotated, Any, Literal
 
-from pydantic import AliasChoices, Field, field_validator, model_validator
+from pydantic import AliasChoices, BeforeValidator, Field, field_validator, model_validator
 
 from apps.agents.models import AgentTask
 from apps.agents.work import DEFAULT_STATUS_NAMES, LABEL_COLORS, VIEW_FILTERS
@@ -17,6 +17,12 @@ from .agents import AgentDetailOut
 
 
 # ---- projects and tasks ----
+#: A task's status as a caller sends it: one of the six, or a name `AgentTask.STATUS_SAID` knows. Anything
+#: else is a 422 that lists the six.
+TaskStatusIn = Annotated[Literal["suggested", "backlog", "todo", "in_progress", "done", "declined"],
+                         BeforeValidator(lambda v: AgentTask.STATUS_SAID.get(v, v) if isinstance(v, str) else v)]
+
+
 class AgentTaskLink(StrictModel):
     label: str = Field(min_length=1, max_length=200)
     url: str = Field(min_length=1, max_length=500)
@@ -581,8 +587,7 @@ class AgentTaskIn(StrictModel):
     #: Leave it empty rather than paraphrase.
     human_why: list[HumanWhyIn] = Field(default_factory=list, max_length=20)
     next_action: str = Field(default="", max_length=300)
-    #: suggested · backlog · todo · in_progress · done · declined.
-    status: str = "suggested"  # normalized server-side
+    status: TaskStatusIn = "suggested"
     #: Who does it: a member's email, or an agent's slug (`agent:<slug>`).
     #: Omitted: the agent whose route filed it (nobody, on the workspace route).
     assignee: str | None = Field(default=None, max_length=254)
@@ -784,7 +789,8 @@ class AgentTaskPatch(StrictModel):
     #: REPLACES the list (send every quote you want kept); `[]` clears it.
     human_why: list[HumanWhyIn] | None = Field(default=None, max_length=20)
     next_action: str | None = Field(default=None, max_length=300)
-    status: str | None = None
+    #: Null is as leaving it out.
+    status: TaskStatusIn | None = None
     owner: str | None = Field(default=None, max_length=120)
     assigned: str | None = Field(default=None, max_length=120)
     confidence: str | None = Field(default=None, max_length=10)
@@ -1360,7 +1366,7 @@ class ProjectUpdateOut(StrictModel):
     #: on_track · at_risk · off_track.
     health: str
     body: str
-    #: draft (an agent's, waiting for a person) · published.
+    #: draft (an agent's, waiting for a person) · published · superseded (its author's newer draft replaced it).
     status: str
     author_email: str | None = None
     author_agent: str | None = Field(default=None, validation_alias=AliasChoices("author_agent_slug", "author_agent"))
@@ -1384,6 +1390,9 @@ class ProjectUpdateIn(StrictModel):
     draft: bool = False
     #: The check-in run it reports on, if any.
     checkin_run: int | None = None
+    #: Your own open drafts this one stands in for: they are retired (`superseded`). Name one
+    #: only when this update holds everything still worth saying in it.
+    replaces: list[int] = Field(default_factory=list, max_length=50)
 
 
 class ProjectUpdatePublishIn(StrictModel):

@@ -24,9 +24,11 @@ from __future__ import annotations
 
 import datetime as dt
 import json
+from datetime import timedelta
 from typing import Any, Literal
 
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.http import HttpRequest, HttpResponse
 from ninja import Body, File, Form, Router, Status
 from ninja.errors import HttpError
@@ -38,7 +40,7 @@ from apps.agents.models import Agent, AgentGrant
 from apps.agents.route_refusals import zk_problem
 from apps.agents.schemas import ZkEnableIn, ZkRotateIn, ZkValuesIn, ZkWrapsIn
 from apps.api.auth import session_auth
-from apps.api.errors import TYPE_RATE_LIMIT, ProblemError
+from apps.api.errors import TYPE_CONFIRM_EMAIL, TYPE_RATE_LIMIT, ProblemError
 from apps.api.route_gates import gate
 from apps.connections import declarations
 from apps.embedding.audit import client_ip
@@ -48,14 +50,20 @@ from apps.workspaces import services as wsvc
 from apps.workspaces import teams
 from apps.workspaces.models import Workspace
 
-from . import access, bundles, encrypted_records, guide, services
+from . import access, bundles, encrypted_records, guide, page_health, paging, relative_dates, services
 from . import ai as app_ai
+from . import manifest as mf
+from . import practice as app_practice
 from . import tasks as app_tasks
+from .app_email import control as email_control
+from .app_email import outbox
 from .models import LIVE, AppInstallation, AppRoleGrant, AppVersion
 from .schemas import (
     ActionIn,
     AiCompleteIn,
     AppAgentOut,
+    AppCheckIn,
+    AppCheckOut,
     AppResealIn,
     AppResealOut,
     AppToResealOut,
@@ -63,8 +71,11 @@ from .schemas import (
     BulkActionIn,
     BundleBlobOut,
     BundleBlobsIn,
+    CreateManyIn,
     DraftIn,
     DraftInfoOut,
+    PracticeIn,
+    PracticeOut,
     DraftOut,
     FileOut,
     GrantIn,
@@ -72,15 +83,18 @@ from .schemas import (
     GuideOut,
     HelperIn,
     HelperOut,
-    InstallIn,
     InstallationOut,
     InstallationPatch,
     InstallationSummaryOut,
+    InstallIn,
     LinkOut,
     LinkPageOut,
     MaintainerIn,
     MaintainerOut,
+    PageHealthOut,
     PageOut,
+    PageReportIn,
+    PageReportOut,
     PublicAppOut,
     ReleaseIn,
     RollbackIn,
@@ -155,8 +169,13 @@ def _require_maintain(request: HttpRequest, inst: AppInstallation) -> None:
         raise HttpError(403, "changing this app needs its maintainer role, or the workspace's admin")
 
 
-def _space(request: HttpRequest, inst: AppInstallation, draft: int | None) -> str:
-    """`?draft=<id>` → that draft's test copy, for a maintainer; else live."""
+def _space(request: HttpRequest, inst: AppInstallation, draft: int | None, practice: int | None = None) -> str:
+    """`?draft=<id>` → that draft's test copy, for a maintainer; `?practice=<id>` → the caller's own practice;
+    else live."""
+    if draft and practice:
+        raise HttpError(422, "send `draft` or `practice`, not both")
+    if practice:
+        return app_practice.find(inst, request.user, practice).space
     if not draft:
         return LIVE
     v = inst.versions.filter(pk=draft, status=AppVersion.DRAFT).first()
@@ -171,14 +190,34 @@ def _roles(request: HttpRequest, inst: AppInstallation, space: str, manifest: di
     """The caller's app roles. In a draft's TEST COPY — reached only by a
     maintainer (`_space`), over sample records only — the maintainer holds every
     role of the app, so the person testing a change can try it as a recruiter,
-    an interviewer and a member alike before anyone else sees it."""
-    if space != LIVE:
+    an interviewer and a member alike before anyone else sees it. In PRACTICE a maintainer
+    does too, and everyone else has the roles they have live."""
+    if space != LIVE and not (app_practice.is_practice(space) and not access.may_maintain(request.user, inst)):
         return {"public", "member", access.MAINTAINER, *(manifest.get("roles") or {})}
     return access.roles_for(request.user, inst, manifest)
 
 
 def _refusal(exc: services.Refused) -> HttpError:
     return HttpError(exc.status, str(exc))
+
+
+def _confirm_email(exc: outbox.NeedsConfirmation, inst: AppInstallation, user, action: str, ids: list,
+                   payload: ActionIn | BulkActionIn) -> ProblemError:
+    """409: nothing was done yet. canopy (never the app's page) shows the person who this emails and what it says;
+    running it again with `confirm_email` set to the token is their yes."""
+    if hasattr(user, "agent_identity"):  # it would be told the way to say yes, and nobody would have seen it
+        return ProblemError(403, "A person has to confirm this email", detail="a person has to see who this emails and "
+                            "what it says before it goes: ask them to run it in the app", type_=TYPE_CONFIRM_EMAIL)
+    live = [m for m in exc.messages if m["state"] != "refused"]
+    first = live[0]
+    return ProblemError(
+        409, "Confirm this email", type_=TYPE_CONFIRM_EMAIL,
+        detail=f"this writes {len(live)} email{'s' if len(live) != 1 else ''}: confirm who gets "
+               f"{'them' if len(live) != 1 else 'it'} and what it says",
+        extras={"token": outbox.confirm_token(inst, user, action, ids, payload.input, payload.params),
+                "count": len(live), "to": [m["to"] for m in live], "name": first["name"],
+                "sample": {"to": first["to"], "subject": first["subject"], "body": first["body"]},
+                "held": sum(m["state"] == "held" for m in live)})
 
 
 def _schema(m: dict) -> dict:
@@ -230,21 +269,46 @@ def _out(request: HttpRequest, inst: AppInstallation, space: str = LIVE) -> Inst
     roles = _roles(request, inst, space, m)
     maintain = access.may_maintain(request.user, inst)
     pages = access.visible_pages(m, roles)
-    draft = None
-    if space != LIVE:
+    draft = practice = None
+    if app_practice.is_practice(space):
+        p = app_practice.find(inst, request.user, int(space.rpartition("-")[2]))
+        practice = PracticeOut(id=p.pk, empty=p.empty, ends_at=p.created_at + timedelta(hours=app_practice.HOURS))
+    elif space != LIVE:
         v = services.draft_for_space(inst, space)
         draft = DraftInfoOut(id=v.pk, number=v.number, origin=v.origin, template_version=v.template_version.version,
                              space=space)
+    sealed = [c for c in sorted(encrypted_records.collections(m)) if services.may_read(m["collections"][c], roles)]
     return InstallationOut(**_summary(inst), my_roles=sorted(roles), may_maintain=maintain,
                            may_manage=access.may_manage(request.user, inst.workspace_id),
-                           pages=[_page_out(m, p) for p in pages], menu=m.get("menu"),
+                           pages=[_page_out(m, p) for p in pages], shared=m.get("shared", ""), menu=m.get("menu"),
                            data_model=_schema(m), settings=_settings(m),
                            draft=draft, connections=m.get("connections") or [],
                            manifest=m if maintain else None, agents=_offered_agents(inst, maintain),
                            host_events=m.get("host_events") or [],
+                           samples=None if space == LIVE else services.samples_for(inst, space, m),
+                           practice=practice,
+                           may_practice=maintain or bool(m.get("fixtures") or m.get("samples")),
+                           # An encrypted collection's made-up records stay in the page of a test copy, as real ones do.
+                           page_records=None if space == LIVE else {
+                               c: [] if practice and practice.empty else relative_dates.resolve(
+                                   (m.get("fixtures") or {}).get(c) or [], services.copy_day(inst, space))
+                               for c in sealed},
                            app_member_roles=access.app_member_roles(m) if maintain else [],
-                           needs_key=space == LIVE and any(services.may_read(m["collections"][c], roles)
-                                                           for c in encrypted_records.collections(m)))
+                           email_on=space == LIVE and email_control.off(inst) is None,
+                           needs_key=space == LIVE and bool(sealed))
+
+
+def _with_one_pages_code(app: InstallationOut, slug: str) -> InstallationOut:
+    """`app` with the code of the page its address opens at `slug` alone, and no manifest. That page is the one
+    named, else the first in the menu, else the first; public pages are among them only in a test copy, as
+    `WorkspaceAppPage` draws them. A bundle page has no code here to leave out."""
+    tabs = [p for p in app.pages if p.audience == "member"] + [p for p in app.pages if app.draft and p.audience == "public"]
+    opened = next((p for p in tabs if p.slug == slug), None) or next((p for p in tabs if p.nav), None) or next(iter(tabs), None)
+    for p in app.pages:
+        if p is not opened and p.kind != "bundle":
+            p.code, p.fills, p.code_left_out = "", {}, True
+    app.manifest = None
+    return app
 
 
 def _offered_agents(inst: AppInstallation, maintain: bool) -> list[AppAgentOut]:
@@ -289,6 +353,9 @@ def _email(u) -> str | None:
 # --- the store and installing -------------------------------------------------------------
 
 
+TOO_MANY_UPLOADS = f"At most {services.UPLOADS_PER_HOUR} uploads an hour. Try again later."
+
+
 @router.get("/workspace-app-store/{workspace}/", response=list[StoreAppOut],
             summary="The app store: apps this workspace can install")
 @gate("member")
@@ -308,6 +375,25 @@ def get_app_store_detail(request: HttpRequest, workspace: str, template: str) ->
         return StoreAppDetailOut(**services.store_detail(workspace, template))
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
+
+
+@router.delete("/workspace-app-store/{workspace}/detail", response={204: None},
+               summary="Remove one of the workspace's own apps from its store: only one installed nowhere")
+@gate("integrations", setting=True)
+def remove_app_store_entry(request: HttpRequest, workspace: str, template: str, confirm: str = ""):
+    """For a trial app nobody needs: deletes `template` (`<workspace>/<key>`) and every version of it, for good.
+    409 while it is installed (uninstall it first) and for canopy's own apps. `confirm` repeats the key."""
+    _member_or_404(request, workspace)
+    _require_manage(request, workspace)
+    try:
+        services.remove_listing(workspace, template, confirm=confirm)
+    except LookupError as exc:
+        raise HttpError(404, str(exc)) from exc
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    return Status(204, None)
 
 
 @router.get("/workspace-app-store/{workspace}/screenshot", response={200: None},
@@ -342,7 +428,7 @@ def list_workspace_apps(request: HttpRequest, workspace: str) -> list[Installati
 @gate("integrations", setting=True)
 def install_workspace_app(request: HttpRequest, workspace: str, payload: InstallIn) -> Status:
     """`template` installs one from the store (`list_app_store`); `manifest`
-    installs one you wrote. Either way it starts enabled and NOT public.
+    installs one you wrote. Either way it starts NOT public, and enabled unless `enabled` is false.
 
     `files` carries a manifest's bundle pages (`"kind": "bundle"`, `"entry": "<file>.html"`): a list
     of `{path, content_base64 | text | sha256}`, at most 10 MB in all. Files over one request's size
@@ -352,12 +438,14 @@ def install_workspace_app(request: HttpRequest, workspace: str, payload: Install
     files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files else None
     try:
         inst = services.install(workspace_id=workspace, user=request.user, template=payload.template,
-                                manifest=payload.manifest, files=files)
+                                manifest=payload.manifest, files=files, enabled=payload.enabled)
     except LookupError as exc:
         raise HttpError(404, str(exc)) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _out(request, inst))
+    out = _out(request, inst)
+    out.warnings = mf.page_warnings(inst.manifest) if payload.manifest else []
+    return Status(201, out)
 
 
 @router.post("/workspace-app-bundles/{workspace}/blobs", response={201: list[BundleBlobOut]},
@@ -379,14 +467,38 @@ def upload_workspace_app_bundle_blobs(request: HttpRequest, workspace: str, payl
     return Status(201, [BundleBlobOut(**b) for b in out])
 
 
+@router.post("/workspace-app-checks/{workspace}", response=AppCheckOut,
+             summary="Check an app's manifest as publishing it would, keeping nothing")
+@gate("member", kind="request", viewer_write="an app's maintainer may be a viewer granted the role by name")
+def check_workspace_app_version(request: HttpRequest, workspace: str, payload: AppCheckIn) -> AppCheckOut:
+    """Runs the whole release of `manifest` (validation, what it changes about who sees and does what, its
+    scenarios) and undoes it. `ok: false` carries the refusal in `problem`. For whoever could publish it: the
+    app's maintainers, and for an app not installed yet, those who manage the workspace's apps."""
+    _member_or_404(request, workspace)
+    key = payload.manifest.get("key")
+    inst = AppInstallation.objects.filter(workspace_id=workspace, key=key if isinstance(key, str) else "").first()
+    if inst is not None:
+        _require_maintain(request, inst)
+    else:
+        _require_manage(request, workspace)
+    files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+    return AppCheckOut(**services.check_version(workspace_id=workspace, user=request.user,
+                                                manifest=payload.manifest, files=files))
+
+
 @router.get("/workspace-apps/{workspace}/{key}", response=InstallationOut,
             summary="One installed app: its pages for you, your roles, its fields and settings")
 @gate("member", "app-guest")
-def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None) -> InstallationOut:
-    """`draft=<id>` describes that draft's test copy instead (maintainers)."""
+def get_workspace_app(request: HttpRequest, workspace: str, key: str, draft: int | None = None,
+                      practice: int | None = None, code: str | None = None) -> InstallationOut:
+    """`draft=<id>` describes that draft's test copy instead (maintainers). `code=<page slug>` sends
+    only that page's code (the app's first page's, when it names none of yours) and leaves the
+    manifest out: every other page is listed with `code_left_out`. Without it, everything is sent; a tool's
+    answer too long to arrive leaves every page's code and the manifest out, and says so."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        return _out(request, inst, _space(request, inst, draft))
+        app = _out(request, inst, _space(request, inst, draft, practice))
+        return app if code is None else _with_one_pages_code(app, code)
     except services.Refused as exc:
         raise _refusal(exc) from exc
 
@@ -414,7 +526,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
     # Its app members and outstanding app-member invites lose it first: a later app under the same
     # key must not open to anyone who was in this one.
     wsvc.forget_app(workspace=inst.workspace, app_key=inst.key, by=request.user)
-    inst.delete()
+    services.uninstall(inst)
     return Status(204, None)
 
 
@@ -424,7 +536,7 @@ def uninstall_workspace_app(request: HttpRequest, workspace: str, key: str):
 def _draft_out(v: AppVersion) -> DraftOut:
     return DraftOut(id=v.pk, number=v.number, origin=v.origin, template_version=v.template_version.version,
                     note=v.note, space=v.space, created_by=_email(v.created_by), created_at=v.created_at,
-                    review=services.review(v))
+                    review=services.review(v), digest=services.digest(v))
 
 
 def _open_draft(request: HttpRequest, workspace: str, key: str, *,
@@ -444,15 +556,31 @@ def _open_draft(request: HttpRequest, workspace: str, key: str, *,
 @router.get("/workspace-apps/{workspace}/{key}/guide", response=GuideOut,
             summary="How to change this app for a person: the operations, and the app as it is now")
 @gate("member")
-def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str) -> GuideOut:
-    """Read this before adding changes. `manifest` is the open draft's composed
-    manifest if there is one, else the live one."""
+def get_workspace_app_guide(request: HttpRequest, workspace: str, key: str, brief: bool = False,
+                            page: str = "", topic: str = "") -> GuideOut:
+    """Read this before adding changes. Start with `brief=true`: the rules every change needs and the
+    app without its pages' code. Then `page=<slug>` for the one page you will change, and
+    `topic=<name>` for a part `topics` lists. With none of them you get every rule and every page's
+    code, up to 400,000 characters. `manifest` is the open draft's composed manifest if there is one,
+    else the live one."""
     inst = _installation(request, workspace, key, enabled=False)
     v = services.open_draft(inst)
     if not (v is not None and access.is_helper(request.user, v)):
         _require_maintain(request, inst)
     m = services.effective(v)[0] if v else inst.manifest
-    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=v.pk if v else None)
+    draft, parts = v.pk if v else None, guide.topics()
+    if page or topic:
+        one, beside = guide.one_page(m, page)
+        if page and one is None:
+            raise HttpError(404, f"no page '{page}'; this app has: {', '.join(p['slug'] for p in m['pages'])}")
+        if topic and topic.upper() not in parts:
+            raise HttpError(404, f"no topic '{topic}'; there are: {', '.join(parts)}")
+        return GuideOut(contract=parts[topic.upper()] if topic else "", manifest=guide.summary(m) if brief else beside,
+                        draft=draft, left_out="Only what you named. " + guide.LEFT_OUT, topics=list(parts), page=one)
+    if brief:
+        return GuideOut(contract=guide.brief_contract(), manifest=guide.summary(m), draft=draft,
+                        left_out=guide.LEFT_OUT, topics=list(parts))
+    return GuideOut(contract=guide.CONTRACT, manifest=m, draft=draft, topics=list(parts))
 
 
 @router.get("/workspace-apps/{workspace}/{key}/versions", response=list[VersionOut],
@@ -479,18 +607,35 @@ def get_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> D
 
 
 @router.post("/workspace-apps/{workspace}/{key}/draft", response={201: DraftOut},
-             summary="Start a draft (a change, or the template's update) with its own test copy")
+             summary="Start a draft (a change, the template's update, or a whole new version) with its own test copy")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
 def start_workspace_app_draft(request: HttpRequest, workspace: str, key: str, payload: DraftIn) -> Status:
     """The draft starts as the live app. Its test copy holds the template's sample
     records — never live data — and sends nothing. `upgrade=true` puts the same
-    changes over the newest template version."""
+    changes over the newest template version.
+
+    `manifest` (with `files` for its bundle pages) opens a whole new version of your workspace's own
+    app, in the shape installing takes: try it on its test copy, then publish it exactly as tried
+    (`publish_workspace_app_draft` with the draft's `digest`). Sent again, it replaces that draft with a
+    new one. 409 while a draft of the app's own changes is open or the version string is taken; 422 for a
+    manifest that does not validate."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
+    if payload.manifest is not None and payload.upgrade:
+        raise HttpError(422, "send `upgrade` or `manifest`, not both")
+    if payload.files is not None and payload.manifest is None:
+        raise HttpError(422, "`files` come with a `manifest`")
     try:
-        v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
+        if payload.manifest is not None:
+            files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
+            v = services.start_release_draft(inst, manifest=payload.manifest, user=request.user, note=payload.note,
+                                             files=files)
+        else:
+            v = services.start_draft(inst, user=request.user, upgrade=payload.upgrade, note=payload.note)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
     return Status(201, _draft_out(v))
 
 
@@ -614,14 +759,16 @@ def add_workspace_app_helper(request: HttpRequest, workspace: str, key: str, pay
 @router.post("/workspace-apps/{workspace}/{key}/draft/publish", response=InstallationOut,
              summary="Publish the draft: it becomes the live app")
 @gate("member", kind="content", viewer_write="an app's maintainer may be a viewer granted the role by name")
-def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str) -> InstallationOut:
+def publish_workspace_app_draft(request: HttpRequest, workspace: str, key: str,
+                                digest: str = "") -> InstallationOut:
     """Refused while a change is set aside or a check fails. A change to what the
     public sees or who can do what needs a workspace admin, or a maintainer an admin
-    allowed to change this app's permissions."""
+    allowed to change this app's permissions. `digest` (from the draft) says which draft you
+    tried: 409 if it was changed or replaced since. Required for a whole new version."""
     inst, v = _open_draft(request, workspace, key)
     try:
         services.publish(v, user=request.user, may_approve_risk=access.may_widen(request.user, inst),
-                         authority=access.authority(request.user, inst))
+                         authority=access.authority(request.user, inst), tried=digest)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     inst.refresh_from_db()
@@ -657,19 +804,23 @@ def publish_workspace_app_version(request: HttpRequest, workspace: str, key: str
     maintainers and admins. A version that changes who can see or do what (403 names
     each change) needs a workspace admin, or a maintainer at the `permissions` level;
     409 while a draft is open, a check fails or the version string is taken; 422 for
-    a manifest that does not validate."""
+    a manifest that does not validate. It goes live at once: to look at it first, send the
+    same manifest to `start_workspace_app_draft`."""
     inst = _installation(request, workspace, key, enabled=False)
     _require_maintain(request, inst)
     try:
         files = [f.model_dump(exclude_none=True) for f in payload.files] if payload.files is not None else None
-        v = services.release(inst, manifest=payload.manifest, user=request.user, note=payload.note, files=files,
+        v = services.release(inst, manifest=payload.manifest, user=request.user,
+                             note=services.checked_note(payload.note), files=files,
                              may_widen=access.may_widen(request.user, inst),
                              authority=access.authority(request.user, inst))
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
-    return Status(201, _version_out(v))
+    out = _version_out(v)
+    out.warnings = mf.page_warnings(v.template_version.manifest)
+    return Status(201, out)
 
 
 # --- maintainers: who may publish new versions of one app --------------------------------------
@@ -749,23 +900,34 @@ def remove_workspace_app_maintainer(request: HttpRequest, workspace: str, key: s
 @router.get("/workspace-apps/{workspace}/{key}/query", response=list[dict],
             summary="Read records of one of an app's collections")
 @gate("member", "app-guest")
-def query_workspace_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                        order: str = "-created_at", limit: int = 100, draft: int | None = None,
-                        as_public: bool = False) -> list[dict]:
-    """`where` is a JSON object of field equalities (plus `id`). Needs the
+def query_workspace_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                        where: str = "", order: str = "-created_at", limit: int = 100, draft: int | None = None,
+                        practice: int | None = None,
+                        as_public: bool = False, after: str = "", count: bool = False) -> list[dict]:
+    """At most `limit` records (2,000 at most), saying beside them whether more match: `more`, and
+    `next`, which as `after` (same `where` and `order`) reads the next page. `count=true` adds the total as
+    `count`. (Over REST: the headers `X-Canopy-More`, `X-Canopy-Next`, `X-Canopy-Count`.)
+
+    `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field;
+    an empty one matches nothing), or a range on a number, a date, `created_at` or `updated_at`:
+    `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+    An encrypted collection matches only on `id` and its own times. Needs the
     collection's `read` role. `as_public` reads as a visitor would (a maintainer
     previewing a public page in a draft)."""
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         m = services.manifest_for(inst, space)
-        return services.query(inst, roles=_roles(request, inst, space, m), collection=collection,
-                              where=_where(where), order=order, limit=limit, space=space, manifest=m,
-                              public=as_public, user=request.user)
+        app_practice.refuse_encrypted(space, m, collection)
+        page = services.read_page(inst, roles=_roles(request, inst, space, m), collection=collection,
+                                  where=_where(where), order=order, limit=limit, space=space, manifest=m,
+                                  public=as_public, user=request.user, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/actions/{action}", response=dict,
@@ -773,47 +935,93 @@ def query_workspace_app(request: HttpRequest, workspace: str, key: str, collecti
 @gate("member", "app-guest", kind="content",
       viewer_write="an app action declares its own role; services.act refuses a caller without it")
 def act_workspace_app(request: HttpRequest, workspace: str, key: str, action: str, payload: ActionIn,
-                      draft: int | None = None, as_public: bool = False) -> dict:
+                      draft: int | None = None,
+                      practice: int | None = None, as_public: bool = False) -> dict:
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         m = services.manifest_for(inst, space)
+        app_practice.refuse_encrypted(space, m, (m["actions"].get(action) or {}).get("collection") or "")
         roles = {"public"} if as_public else _roles(request, inst, space, m)
         if as_public and space == LIVE:
             raise HttpError(422, "as_public is for previewing a draft; use the public page for the live app")
-        return services.act(inst, roles=roles, action=action, record_id=payload.record, input=payload.input,
-                            user=request.user, client_ip=client_ip(request), space=space, manifest=m,
-                            public=as_public, params=payload.params)
+        ids = [payload.record]
+        asks = outbox.Asks(outbox.confirmed(payload.confirm_email, inst, request.user, action, ids, payload.input,
+                                            payload.params))
+        try:
+            with transaction.atomic():
+                out = services.act(inst, roles=roles, action=action, record_id=payload.record, input=payload.input,
+                                   user=request.user, client_ip=client_ip(request), space=space, manifest=m,
+                                   public=as_public, params=payload.params, asks=asks)
+                asks.settle()
+                return out
+        except outbox.NeedsConfirmation as exc:
+            raise _confirm_email(exc, inst, request.user, action, ids, payload) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
 
 
-def _live_only(draft: int | None) -> None:
-    if draft:
+@router.post("/workspace-apps/{workspace}/{key}/practice", response={201: PracticeOut},
+             summary="Practise on the app: its live version on made-up records of your own")
+@gate("member", "app-guest", kind="content",
+      viewer_write="made-up records only the caller reads, deleted when they leave; nothing live is touched")
+def start_workspace_app_practice(request: HttpRequest, workspace: str, key: str, payload: PracticeIn) -> Status:
+    """Pass its `id` as `?practice=` to read, act and upload there. It sends no email, asks no connected account, AI
+    model or task (the manifest's `samples` answer), and only you see it. `empty` starts with no made-up records.
+    Starting again ends the one you had; it ends by itself after 12 hours. Encrypted collections are not here: a
+    page keeps their practice records in the browser."""
+    inst = _installation(request, workspace, key, guest_ok=True)
+    p = app_practice.start(inst, request.user, empty=payload.empty)
+    return Status(201, PracticeOut(id=p.pk, empty=p.empty, ends_at=p.created_at + timedelta(hours=app_practice.HOURS)))
+
+
+@router.delete("/workspace-apps/{workspace}/{key}/practice/{practice_id}", response={204: None},
+               summary="Leave a practice: everything in it is deleted")
+@gate("member", "app-guest", kind="content",
+      viewer_write="deletes only the caller's own made-up records")
+def end_workspace_app_practice(request: HttpRequest, workspace: str, key: str, practice_id: int):
+    inst = _installation(request, workspace, key, guest_ok=True)
+    try:
+        app_practice.end(app_practice.find(inst, request.user, practice_id))
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    return Status(204, None)
+
+
+def _live_only(draft: int | None, practice: int | None) -> None:
+    if draft or practice:
         raise HttpError(409, "a draft's test copy has no tasks: the app's tasks are live work, never sample records")
 
 
 @router.get("/workspace-apps/{workspace}/{key}/tasks", response=list[dict],
             summary="Read the tasks of the one project an app declares")
 @gate("member", "app-guest")
-def query_workspace_app_tasks(request: HttpRequest, workspace: str, key: str, status: str = "",
-                              category: str = "", due_after: dt.date | None = None,
+def query_workspace_app_tasks(request: HttpRequest, response: HttpResponse, workspace: str, key: str,
+                              status: str = "", category: str = "", due_after: dt.date | None = None,
                               due_before: dt.date | None = None, template: str = "",
                               recurring: Literal["", "true", "false"] = "", q: str = "", limit: int = 100,
-                              draft: int | None = None) -> list[dict]:
+                              after: str = "", draft: int | None = None,
+                              practice: int | None = None) -> list[dict]:
     """The tasks of the project the app is bound to, that you may read, for a holder of the
     app's task `read` role. `status`, `category`: comma lists. `recurring=true` keeps the
-    recurring templates; `template` (a key) keeps one template's instances. 404 when the app
+    recurring templates; `template` (a key) keeps one template's instances. At most `limit` tasks (200 at
+    most), by due date with undated ones last, saying beside them whether `more` match, and `next`, which as
+    `after` (same filters) reads the next page (over REST: the headers `X-Canopy-More`, `X-Canopy-Next`). 404 when the app
     declares no tasks or its project is not there; 409 in a draft."""
     inst = _installation(request, workspace, key, guest_ok=True)
-    _live_only(draft)
+    _live_only(draft, practice)
     try:
-        return app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
-                               due_before=due_before, template=template, recurring=recurring, q=q, limit=limit)
+        page = app_tasks.query(inst, request.user, status=status, category=category, due_after=due_after,
+                               due_before=due_before, template=template, recurring=recurring, q=q, limit=limit,
+                               after=after)
     except services.Refused as exc:
         raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @router.post("/workspace-apps/{workspace}/{key}/tasks/actions/{name}", response={200: dict, 201: dict},
@@ -821,13 +1029,14 @@ def query_workspace_app_tasks(request: HttpRequest, workspace: str, key: str, st
 @gate("member", "app-guest", kind="content",
       viewer_write="the app's task declaration names the role; holding it is the admin's consent for that project")
 def act_workspace_app_task(request: HttpRequest, workspace: str, key: str, name: str, payload: TaskActionIn,
-                           draft: int | None = None) -> Status:
+                           draft: int | None = None,
+                           practice: int | None = None) -> Status:
     """Create, finish, reopen, comment on, make this period's instance of, or change the
     declared fields of a task in the app's project, as the declaration allows. Never starts an
     agent's turn. 201 when a task was made. 404 for a task outside the project or an action
     not declared; 403 without the action's role; 409 in a draft or on a task in the wrong state."""
     inst = _installation(request, workspace, key, guest_ok=True)
-    _live_only(draft)
+    _live_only(draft, practice)
     try:
         out, made = app_tasks.act_task(inst, request.user, name, payload.key, payload.input)
     except services.Refused as exc:
@@ -842,15 +1051,20 @@ def act_workspace_app_task(request: HttpRequest, workspace: str, key: str, name:
 @gate("member", kind="action",
       viewer_write="a model call writes nothing; it is the app's declared use, logged per viewer and rate-limited")
 def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, payload: AiCompleteIn,
-                              draft: int | None = None) -> dict:
+                              draft: int | None = None,
+                              practice: int | None = None) -> dict:
     """`canopy.ai.complete` from a member page: the app's manifest must declare `ai`. `model` is
     an alias (`fast`, `smart`), never a model id. Answers `{text, content, stop_reason, model,
     usage}` (plus `json` when `json_schema` was asked). 403 without the declaration, 429 over
-    the per-viewer limit, 502/503 when the model fails or AI is off."""
+    the per-viewer limit, 502/503 when the model fails or AI is off. In a draft's test copy the answer
+    is the app's own made-up one (its manifest's `samples.ai`), never the model's: 409 when none fits."""
     inst = _installation(request, workspace, key)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         m = services.manifest_for(inst, space)
+        if space != LIVE:
+            return app_ai.test_copy_answer(payload.model_dump(by_alias=True), manifest=m,
+                                           made_up=services.samples_for(inst, space, m))
         return app_ai.complete(inst, request.user, payload.model_dump(by_alias=True), space=space, manifest=m)
     except app_ai.Refused as exc:
         raise HttpError(exc.status, str(exc)) from exc
@@ -864,10 +1078,11 @@ def ai_complete_workspace_app(request: HttpRequest, workspace: str, key: str, pa
             summary="Every action that wrote one record, newest first")
 @gate("member", "app-guest")
 def workspace_app_record_history(request: HttpRequest, workspace: str, key: str, record_id: int,
-                                 draft: int | None = None) -> list[dict]:
+                                 draft: int | None = None,
+                                 practice: int | None = None) -> list[dict]:
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         return services.history(inst, roles=_roles(request, inst, space, services.manifest_for(inst, space)),
                                 record_id=record_id, space=space, user=request.user)
     except services.Refused as exc:
@@ -888,10 +1103,11 @@ def _file_field(m: dict, collection: str, field: str, *, public: bool) -> dict:
              summary="Upload a file for a file field (then pass its id to an action)")
 @gate("member", "app-guest", kind="content", viewer_write="the action that uses the file checks the role; an unused upload is swept")
 def upload_workspace_app_file(request: HttpRequest, workspace: str, key: str, collection: Form[str],
-                              field: Form[str], file: File[UploadedFile], draft: int | None = None) -> Status:
+                              field: Form[str], file: File[UploadedFile], draft: int | None = None,
+                              practice: int | None = None) -> Status:
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         spec = _file_field(services.manifest_for(inst, space), collection, field, public=False)
         f = services.upload(inst, space=space, name=file.name, content_type=file.content_type, body=file.read(),
                             label=request.user.email, client_ip=client_ip(request), accept=spec["accept"],
@@ -899,7 +1115,7 @@ def upload_workspace_app_file(request: HttpRequest, workspace: str, key: str, co
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, FileOut(id=f.pk, name=f.name, size=f.size, content_type=f.content_type))
@@ -909,10 +1125,11 @@ def upload_workspace_app_file(request: HttpRequest, workspace: str, key: str, co
             summary="Download a file a record you can read points at")
 @gate("member", "app-guest")
 def download_workspace_app_file(request: HttpRequest, workspace: str, key: str, file_id: int,
-                                draft: int | None = None):
+                                draft: int | None = None,
+                                practice: int | None = None):
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         f = services.readable_file(inst, roles=_roles(request, inst, space, services.manifest_for(inst, space)),
                                    file_id=file_id, space=space, user=request.user)
     except services.Refused as exc:
@@ -1110,18 +1327,69 @@ def delete_workspace_app_grant(request: HttpRequest, workspace: str, key: str, g
 @gate("member", "app-guest", kind="content",
       viewer_write="an app action declares its own role; services.act refuses a caller without it")
 def bulk_act_workspace_app(request: HttpRequest, workspace: str, key: str, action: str, payload: BulkActionIn,
-                           draft: int | None = None) -> dict:
+                           draft: int | None = None,
+                           practice: int | None = None) -> dict:
     inst = _installation(request, workspace, key, guest_ok=True)
     try:
-        space = _space(request, inst, draft)
+        space = _space(request, inst, draft, practice)
         m = services.manifest_for(inst, space)
+        app_practice.refuse_encrypted(space, m, (m["actions"].get(action) or {}).get("collection") or "")
+        ids = list(payload.records)
         return services.act_bulk(inst, roles=_roles(request, inst, space, m), action=action,
-                                 record_ids=payload.records, input=payload.input, params=payload.params,
-                                 user=request.user, space=space, manifest=m)
+                                 record_ids=ids, input=payload.input, params=payload.params,
+                                 user=request.user, space=space, manifest=m,
+                                 confirmed=outbox.confirmed(payload.confirm_email, inst, request.user, action, ids,
+                                                            payload.input, payload.params))
+    except outbox.NeedsConfirmation as exc:
+        raise _confirm_email(exc, inst, request.user, action, list(payload.records), payload) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+
+
+@router.post("/workspace-apps/{workspace}/{key}/actions/{action}/create-many", response=list[dict],
+             summary="Create up to 200 records with one of an app's create actions, all or none")
+@gate("member", "app-guest", kind="content",
+      viewer_write="an app action declares its own role; services.act refuses a caller without it")
+def create_many_workspace_app(request: HttpRequest, workspace: str, key: str, action: str, payload: CreateManyIn,
+                              draft: int | None = None,
+                              practice: int | None = None) -> list[dict]:
+    """`inputs` holds one action input per record (1 to 200). Each is checked and recorded in the history as if created
+    alone; if one is refused none is saved, and the error names its row, counted from 1. An action that sends email or
+    starts a job is refused: call it once per record. Answers the new records in the order given."""
+    inst = _installation(request, workspace, key, guest_ok=True)
+    try:
+        space = _space(request, inst, draft, practice)
+        m = services.manifest_for(inst, space)
+        app_practice.refuse_encrypted(space, m, (m["actions"].get(action) or {}).get("collection") or "")
+        return services.create_many(inst, roles=_roles(request, inst, space, m), action=action, inputs=payload.inputs,
+                                    params=payload.params, user=request.user, space=space, manifest=m)
+    except services.Refused as exc:
+        raise _refusal(exc) from exc
+    except ValueError as exc:
+        raise HttpError(422, str(exc)) from exc
+
+
+@router.post("/workspace-apps/{workspace}/{key}/opened", response=PageReportOut,
+             summary="Count one opening of an app's page, or one error in it (the page's own canopy screen sends this)")
+@gate("member", "app-guest", kind="telemetry",
+      viewer_write="adds one to a total with nobody's name on it; changes nothing the app holds")
+def report_workspace_app_page(request: HttpRequest, workspace: str, key: str, payload: PageReportIn) -> dict:
+    inst = _installation(request, workspace, key, guest_ok=True)
+    return {"recorded": page_health.record(inst, **payload.dict(), who=str(request.user.pk))}
+
+
+@router.get("/workspace-apps/{workspace}/{key}/page-health", response=PageHealthOut,
+            summary="How an app's live pages are doing: openings and errors, as totals (maintainers)")
+@gate("member")
+def get_workspace_app_page_health(request: HttpRequest, workspace: str, key: str) -> dict:
+    """The last 30 days: how often each page was opened, and each error by type, line in the page's code and version,
+    with the number of openings it happened in. For maintainers and admins. Never who, what the error said, or any
+    record. An app with encrypted collections has no lines."""
+    inst = _installation(request, workspace, key, enabled=False)
+    _require_maintain(request, inst)
+    return page_health.summary(inst)
 
 
 @router.post("/workspace-apps/{workspace}/{key}/links/{link}/{record_id}", response=LinkOut,
@@ -1130,8 +1398,11 @@ def bulk_act_workspace_app(request: HttpRequest, workspace: str, key: str, actio
       step_up="the link opens only the fields the link declares on one record the caller can already read, "
               "and its actions are the link's own — it grants nothing the caller's session doesn't")
 def make_workspace_app_link(request: HttpRequest, workspace: str, key: str, link: str, record_id: int,
-                            draft: int | None = None) -> LinkOut:
+                            draft: int | None = None,
+                            practice: int | None = None) -> LinkOut:
     inst = _installation(request, workspace, key)
+    if practice:
+        raise HttpError(409, "a private link opens a real record, so practice makes none")
     space = _space(request, inst, draft)
     m = services.manifest_for(inst, space)
     spec = (m.get("links") or {}).get(link)
@@ -1217,22 +1488,26 @@ def get_public_app(request: HttpRequest, workspace: str, key: str) -> PublicAppO
     m = inst.manifest
     return PublicAppOut(key=inst.key, name=inst.name, workspace=ws.slug, workspace_name=ws.display_name,
                         pages=[PageOut(**p) for p in m["pages"] if p["audience"] == "public"],
-                        data_model=_public_schema(m), settings=_settings(m))
+                        shared=m.get("shared", ""), data_model=_public_schema(m), settings=_settings(m))
 
 
 @public_router.get("/public-apps/{workspace}/{key}/query", response=list[dict], auth=None,
                    summary="Read an app collection's public projection (anonymous)")
 @gate("anonymous")
-def query_public_app(request: HttpRequest, workspace: str, key: str, collection: str, where: str = "",
-                     order: str = "-created_at", limit: int = 100) -> list[dict]:
+def query_public_app(request: HttpRequest, response: HttpResponse, workspace: str, key: str, collection: str,
+                     where: str = "", order: str = "-created_at", limit: int = 100, after: str = "",
+                     count: bool = False) -> list[dict]:
+    """Paged and matched as `query_workspace_app` is, within the public projection."""
     inst = _public(workspace, key)
     try:
-        return services.query(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
-                              limit=limit, public=True)
+        page = services.read_page(inst, roles={"public"}, collection=collection, where=_where(where), order=order,
+                                  limit=limit, public=True, after=after, count=count)
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
+    paging.answer_headers(response, page)
+    return page.rows
 
 
 @public_router.post("/public-apps/{workspace}/{key}/actions/{action}", response=dict, auth=None,
@@ -1265,13 +1540,21 @@ def upload_public_app_file(request: HttpRequest, workspace: str, key: str, colle
         f = services.upload(inst, space=LIVE, name=file.name, content_type=file.content_type, body=file.read(),
                             label="", client_ip=client_ip(request), accept=spec["accept"], max_mb=spec["max_mb"])
     except services.TooManyRequests as exc:
-        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail="Too many uploads.") from exc
+        raise ProblemError(429, "Too many requests", type_=TYPE_RATE_LIMIT, detail=TOO_MANY_UPLOADS) from exc
     except services.Refused as exc:
         raise _refusal(exc) from exc
     except ValueError as exc:
         raise HttpError(422, str(exc)) from exc
     return Status(201, FileOut(id=f.pk, name=f.name, size=f.size, content_type=f.content_type))
 
+
+@public_router.post("/public-apps/{workspace}/{key}/opened", response=PageReportOut, auth=None,
+                    summary="Count one opening of a public page, or one error in it (anonymous, rate-limited)")
+@gate("anonymous", kind="telemetry")
+def report_public_app_page(request: HttpRequest, workspace: str, key: str, payload: PageReportIn) -> dict:
+    inst = _public(workspace, key)
+    return {"recorded": page_health.record(inst, **{**payload.dict(), "version": None}, who=client_ip(request) or "",
+                                           public=True)}
 
 
 @public_router.get("/public-apps/{workspace}/{key}/feed/{collection}.json", response=list[dict], auth=None,
@@ -1323,6 +1606,7 @@ def get_link_page(request: HttpRequest, workspace: str, key: str, token: str) ->
     ws: Workspace = inst.workspace
     return LinkPageOut(key=inst.key, name=inst.name, workspace=ws.slug, workspace_name=ws.display_name,
                        link=view["link"], label=view["label"], record=view["record"], page=PageOut(**view["page"]),
+                       shared=link["manifest"].get("shared", ""),
                        actions=view["actions"], data_model=view["data_model"], settings=_settings(link["manifest"]),
                        draft=view["draft"])
 

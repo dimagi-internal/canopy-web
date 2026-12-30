@@ -41,7 +41,7 @@ from apps.agents.models import Agent, AgentProject, AgentTask, TaskEvent
 from apps.agents.services import recurrence
 from apps.workspaces import services as wsvc
 
-from . import access
+from . import access, paging
 from .models import AppInstallation
 from .services import Refused
 
@@ -95,16 +95,19 @@ def task_out(t: AgentTask) -> dict:
 
 
 def query(inst: AppInstallation, user, *, status: str = "", category: str = "", due_after=None, due_before=None,
-          template: str = "", recurring: str = "", q: str = "", limit: int = 100) -> list[dict]:
-    """The bound project's tasks the caller may read, for a holder of the declaration's `read` role."""
+          template: str = "", recurring: str = "", q: str = "", limit: int = 100, after: str = "") -> paging.Page:
+    """The bound project's tasks the caller may read, for a holder of the declaration's `read` role: at most
+    `MAX_QUERY`, saying whether more match and where the next page starts (`paging.by_due`)."""
     decl, project = _scope(inst, user)
     if decl["read"] not in access.roles_for(user, inst):
         raise Refused(f"reading this app's tasks needs the '{decl['read']}' role")
     qs = task_services.filter_tasks(work.task_rows(_tasks_q(inst, project, user)), user=user, status=status,
                                     category=category, due_after=due_after, due_before=due_before, q=q,
                                     recurring=recurring, template=template)
-    rows = recurrence.annotate_last_done(qs.order_by("due", "rank", "id")[:max(1, min(int(limit), MAX_QUERY))])
-    return [task_out(t) for t in annotate_activity(rows)]
+    limit = max(1, min(int(limit), MAX_QUERY))
+    rows, following = paging.by_due(qs, limit=limit, after=after)
+    return paging.Page(rows=[task_out(t) for t in annotate_activity(recurrence.annotate_last_done(rows))],
+                       more=following is not None, next=following)
 
 
 def _name(user=None, agent=None, fallback: str = "") -> str | None:

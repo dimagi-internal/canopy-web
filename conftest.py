@@ -24,6 +24,7 @@ from __future__ import annotations
 import asyncio
 import gc
 import socket
+import sys
 import time
 
 import pytest
@@ -301,9 +302,13 @@ def _runner_owners_use_canopy_everywhere():
 
 
 @pytest.fixture(autouse=True)
-def _explicit_opt_in(request):
+def _explicit_opt_in(request, monkeypatch):
+    """Without the mark a cloud box can also fetch any repo it is given; whose repo each one is
+    (`Runner.project_repo_refusal`) is part of the opt-in, and tested with it."""
     global _runner_owners_opt_in
     _runner_owners_opt_in = not request.node.get_closest_marker("explicit_opt_in")
+    if _runner_owners_opt_in and (models := sys.modules.get("apps.harness.models")) is not None:
+        monkeypatch.setattr(models.Runner, "project_repo_refusal", lambda self, project: None)
     yield
     _runner_owners_opt_in = True
 
@@ -359,6 +364,37 @@ def _no_live_canopy_release(_for_the_whole_run):
         status_code = 404
 
     _for_the_whole_run.setattr(canopy_release, "_raw_get", lambda url: _NotFound())
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_public_github(_for_the_whole_run):
+    """No test reaches GitHub for a pull request (apps/common/github_public.py). Here nothing is public (404);
+    the tests that read one patch `_raw_get` themselves."""
+    from apps.common import github_public
+
+    class _NotFound:
+        status_code = 404
+
+    _for_the_whole_run.setattr(github_public, "_raw_get", lambda path, params: _NotFound())
+
+
+@pytest.fixture(autouse=True, scope="session")
+def _no_live_scheduled_runs(_for_the_whole_run):
+    """No test reaches GitHub for how canopy-web's scheduled workflows went
+    (apps/harness/alerts/nightly_red.py), which the alert clock asks. Here none has run."""
+    try:
+        from apps.harness.alerts import nightly_red
+    except Exception:
+        return
+
+    class _NoRuns:
+        def raise_for_status(self):
+            return None
+
+        def json(self):
+            return {"workflow_runs": []}
+
+    _for_the_whole_run.setattr(nightly_red, "_raw_get", lambda workflow: _NoRuns())
 
 
 @pytest.fixture(autouse=True, scope="session")
@@ -501,6 +537,13 @@ def pytest_configure(config):
         from tests._outside import Watch
 
         config.pluginmanager.register(Watch(), "outside-readers")
+    # A fresh clone has no git hooks: the first test run in one brings the repository's own.
+    try:
+        from scripts import pre_push
+    except ImportError:  # a suite with a `scripts` of its own (runner/*)
+        return
+    if not hasattr(config, "workerinput") and pre_push.install():
+        print("canopy-web: put scripts/pre_push.py before each `git push` of this clone (its .git/hooks/pre-push)")
 
 
 def pytest_ignore_collect(collection_path, config):

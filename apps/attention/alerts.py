@@ -2,7 +2,7 @@
 framework's half of an alert's lifecycle (raise / reconcile / dismiss / act).
 
 A SOURCE is a module in the app that owns the subject (`apps/<app>/alerts.py`),
-registered in `SOURCES` by dotted path — like `sources.REGISTRY` — so this
+registered in `SOURCES` by dotted path (a product app adds its own with `register`) — like `sources.REGISTRY` — so this
 framework app never imports a product app. A source module exposes:
 
 - `KIND: str` — the `Alert.kind` it owns.
@@ -65,6 +65,7 @@ logger = logging.getLogger(__name__)
 SOURCES: list[str] = [
     "apps.harness.alerts.runner_credential",
     "apps.harness.alerts.turn_failure",
+    "apps.harness.alerts.left_over",
     "apps.harness.alerts.stuck_message",
     "apps.harness.alerts.stalled_turn",
     "apps.harness.alerts.team_turn",
@@ -76,11 +77,15 @@ SOURCES: list[str] = [
     "apps.harness.alerts.runner_check",
     "apps.harness.alerts.runner_fleet",
     "apps.harness.alerts.agent_routing",
+    "apps.harness.alerts.out_of_usage",
     "apps.harness.alerts.project_opt_in",
     "apps.harness.alerts.trigger",
+    "apps.harness.alerts.mailbox_waiting",
+    "apps.harness.alerts.nightly_red",
     "apps.harness.alerts.reply_latency",
     "apps.canopy_sessions.alerts_handoff",
     "apps.agents.alerts_agent_token",
+    "apps.agents.alerts_google_sign_in",
     "apps.agents.alerts_vault_key",
     "apps.agents.alerts_vault_read",
     "apps.agents.alerts_vault_grant",
@@ -90,6 +95,12 @@ SOURCES: list[str] = [
     "apps.brain.alerts_run_health",
     "apps.approvals.alerts_approval",
 ]
+
+
+def register(path: str) -> None:
+    """A product app's own source, added from its `AppConfig.ready`: this module may not name a product app."""
+    if path not in SOURCES:
+        SOURCES.append(path)
 
 
 #: `HANDLER`'s values.

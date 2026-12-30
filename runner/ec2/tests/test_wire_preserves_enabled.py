@@ -71,8 +71,11 @@ retired = set(filter(None, (STATE / "retired").read_text().splitlines()))
 
 if url.endswith("/api/harness/runners/"):
     print(json.dumps(json.loads((STATE / "runners.json").read_text())))
-elif url.endswith("/retire"):
-    rid = url.rstrip("/").split("/")[-2]
+elif "/sole-holdings" in url:
+    lost = STATE / "lost.json"
+    print(lost.read_text() if lost.exists() else json.dumps({{"holdings": [], "hidden": 0}}))
+elif url.split("?")[0].endswith("/retire"):
+    rid = url.split("?")[0].split("/")[-2]
     with (STATE / "retired").open("a") as fh:
         fh.write(rid + chr(10))
     print("{{}}")
@@ -97,9 +100,9 @@ else:
     return state
 
 
-def _run_wire(tmp: pathlib.Path, state_dir: pathlib.Path) -> subprocess.CompletedProcess:
+def _run_wire(tmp: pathlib.Path, state_dir: pathlib.Path, *args: str) -> subprocess.CompletedProcess:
     home = tmp / "home"
-    (home / ".claude" / "canopy").mkdir(parents=True)
+    (home / ".claude" / "canopy").mkdir(parents=True, exist_ok=True)
     (home / ".claude" / "canopy" / "workbench-token").write_text("t0ken\n")
     # `aws` must SUCCEED: the claude token is fetched under `set -e` with no
     # fallback, so a failing stub kills the script before step 4 is ever reached.
@@ -107,7 +110,7 @@ def _run_wire(tmp: pathlib.Path, state_dir: pathlib.Path) -> subprocess.Complete
     aws.write_text("#!/bin/sh\necho fake-token\n")
     aws.chmod(0o755)
     return subprocess.run(
-        ["bash", str(SCRIPT), "--probe-minutes", "0", "--runner-id", NEW],
+        ["bash", str(SCRIPT), "--probe-minutes", "0", "--runner-id", NEW, *args],
         capture_output=True, text=True, timeout=120,
         env={"PATH": f"{tmp / 'bin'}:/usr/bin:/bin", "HOME": str(home),
              "CLAUDE_TOKEN": "x"},
@@ -140,3 +143,17 @@ def test_rebuild_keeps_the_predecessors_position(tmp_path):
     _run_wire(tmp_path, state)
     rows = json.loads((state / "put.json").read_text())["runners"]
     assert [r["runner_id"] for r in rows] == [LAPTOP, NEW]
+
+
+def test_what_only_the_predecessor_can_open_stops_the_swap_until_accepted(tmp_path):
+    """Retiring it loses the tokens people lent its agents: refused before anything moves."""
+    state = _fake_curl(tmp_path, cloud_enabled=True)
+    (state / "lost.json").write_text(json.dumps({"hidden": 0, "holdings": [
+        {"agents": ["echo"], "vault": "", "name": "github-token", "lent": True, "lent_by": "jj@dimagi.com"}]}))
+    res = _run_wire(tmp_path, state)
+    assert res.returncode != 0 and "--accept-loss" in res.stderr, res.stdout + res.stderr
+    assert "echo: github-token" in res.stdout
+    assert not (state / "retired").read_text() and not (state / "put.json").exists()
+    res = _run_wire(tmp_path, state, "--accept-loss")
+    assert (state / "retired").read_text().split() == [OLD], res.stdout + res.stderr
+    assert (state / "put.json").exists()

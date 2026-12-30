@@ -234,6 +234,15 @@ def test_a_learning_runs_own_turn_may_manage_nothing(w, name):
     assert "learning run" in r.json()["title"]
 
 
+def test_a_learning_run_is_told_why_it_may_not_open_a_finding(w):
+    """The same words for a finding there is and one there is not; the agent's ordinary turn opens it."""
+    url, token = "/api/w/connect/brain/outputs/{}", _run_login(w)
+    there, missing = (Client().get(url.format(pk), **bearer_headers(token)) for pk in (w["finding"].pk, 987654))
+    assert there.status_code == missing.status_code == 403, (there.content[:300], missing.content[:300])
+    assert there.json()["detail"] == missing.json()["detail"] and "open_findings" in there.json()["detail"]
+    assert Client().get(url.format(w["finding"].pk), **bearer_headers(_login(w))).status_code == 200
+
+
 @pytest.mark.parametrize("name", ROUTE_NAMES)
 def test_an_agents_stored_token_is_refused(w, name):
     r = _call(w, name, pat_token(w["cee"].user))
@@ -245,6 +254,96 @@ def test_an_agent_with_no_person_behind_its_turn_manages_nothing(w):
     r = _call(w, "set_learning_reads", token)
     assert r.status_code == 403
     assert b"No person answers for this turn" in r.content     # told what to change, never who
+
+
+def test_a_turn_nobody_answers_for_is_told_why_it_sees_no_findings(w):
+    """The list and one finding say the reason and who can fix it, whether or not there is such a finding."""
+    token = _login(w, kind="agent", via="dispatch", assurance="internal")
+    url = "/api/w/connect/brain/outputs/"
+    for tail in ("", "?status=open", "?status=recheck", "?subject_type=system", str(w["finding"].pk), "987654"):
+        r = Client().get(url + tail, **bearer_headers(token))
+        assert r.status_code == 403, (tail, r.status_code, r.content[:300])
+        assert "No person answers for this turn" in r.json()["title"] and "owner or admin" in r.json()["detail"]
+
+
+def test_a_turn_nobody_answers_for_still_reads_what_its_login_may(w):
+    """Only a turn that could see NOTHING is refused: a filter that matches none of what it reads is an empty list."""
+    project = AgentProject.objects.create(agent=w["cee"], ext_id="P1", name="Supply", handle="supply")
+    learner = BrainCapability.objects.get(slug="project-learning")
+    out = BrainOutput.objects.create(capability=learner, kind="finding", workspace=w["connect"],
+                                     subject_type="project", subject=str(project.pk), title="a project finding")
+    headers = bearer_headers(_login(w, kind="agent", via="dispatch", assurance="internal"))
+    url = "/api/w/connect/brain/outputs/"
+    assert [o["id"] for o in Client().get(url, **headers).json()] == [out.pk]
+    assert Client().get(url + str(out.pk), **headers).status_code == 200
+    r = Client().get(url + "?subject_type=system", **headers)
+    assert r.status_code == 200 and r.json() == []
+
+
+@pytest.mark.parametrize("word", ["fixed", "Open", "active", "open,accepted"])
+def test_an_unknown_status_word_is_refused_with_the_words_there_are(w, word):
+    r = Client().get("/api/w/connect/brain/outputs/", {"status": word}, **bearer_headers(_login(w)))
+    assert r.status_code == 422, (r.status_code, r.content[:300])
+    for known in ("open", "accepted", "dismissed", "done", "duplicate", "live", "closed", "recheck"):
+        assert known in r.json()["detail"]
+        assert Client().get("/api/w/connect/brain/outputs/", {"status": known},
+                            **bearer_headers(_login(w))).status_code == 200
+
+
+def _stored(w, agent):
+    return pat_token(w[agent].user)
+
+
+@pytest.mark.parametrize("who,says", [
+    (_run_login, "learning run"),
+    (lambda w: _stored(w, "cee"), "stored token"),
+    (lambda w: _login(w, by="connect_editor"), "the person this turn answers to"),
+    (lambda w: _login(w, "dee"), "dee's own login"),
+])
+def test_an_agent_that_could_see_nothing_is_told_why(w, who, says):
+    headers = bearer_headers(who(w))
+    url = "/api/w/connect/brain/outputs/"
+    for tail in ("", "?status=open", "?subject_type=system", str(w["finding"].pk), "987654"):
+        r = Client().get(url + tail, **headers)
+        assert r.status_code == 403, (tail, r.status_code, r.content[:300])
+        assert says in r.json()["title"] + r.json()["detail"], r.json()
+        assert "@" not in r.content.decode(), "told what to change, never who"
+
+
+def test_those_agents_still_read_what_their_login_may(w):
+    project = AgentProject.objects.create(agent=w["cee"], ext_id="P1", name="Supply", handle="supply")
+    learner = BrainCapability.objects.get(slug="project-learning")
+    out = BrainOutput.objects.create(capability=learner, kind="finding", workspace=w["connect"],
+                                     subject_type="project", subject=str(project.pk), title="a project finding")
+    for token in (_stored(w, "cee"), _login(w, by="connect_editor"), _run_login(w)):
+        r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token))
+        assert r.status_code == 200 and [o["id"] for o in r.json()] == [out.pk]
+
+
+def test_an_empty_list_stays_one_where_there_is_nothing_and_for_a_person(w):
+    """An admin agent where nothing was learned, and a person who may see none, are not refused."""
+    BrainOutput.objects.all().delete()
+    for token in (_login(w), pat_token(w["bob"])):
+        r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token))
+        assert r.status_code == 200 and r.json() == []
+
+
+def test_an_unknown_subject_type_is_refused_with_the_ones_there_are(w):
+    headers = bearer_headers(_login(w))
+    for word in ("workspace", "System", "projects"):
+        r = Client().get("/api/w/connect/brain/outputs/", {"subject_type": word}, **headers)
+        assert r.status_code == 422, (word, r.content[:300])
+        assert all(known in r.json()["detail"] for known in ("person", "project", "group", "agent", "system"))
+    for known in ("person", "project", "group", "agent", "system"):
+        assert Client().get("/api/w/connect/brain/outputs/", {"subject_type": known}, **headers).status_code == 200
+
+
+def test_every_subject_a_learner_is_registered_with_may_be_asked_for():
+    from apps.brain.models import SUBJECT_TYPES
+
+    registry.ensure_builtin()
+    registry.ensure_learners()
+    assert set(BrainCapability.objects.values_list("subject_type", flat=True)) <= set(SUBJECT_TYPES)
 
 
 def test_a_held_laptop_session_manages_between_the_persons_messages(w):
@@ -266,7 +365,7 @@ def test_a_held_laptop_session_manages_between_the_persons_messages(w):
     assert [o["may_request_fix"] for o in r.json()] == [False]                  # asking for a fix is the person's own
     assert _call(w, "set_learning_reads", token).status_code == 200
     RunnerBinding.objects.filter(session=conv).update(runner=None)
-    assert Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token)).json() == []
+    assert Client().get("/api/w/connect/brain/outputs/", **bearer_headers(token)).status_code == 403
     assert _call(w, "set_learning_reads", token).status_code == 403
 
 
@@ -325,9 +424,9 @@ def test_the_system_findings_list_opens_to_the_admin_agent(w):
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w)))
     assert [(o["title"], o["may_set_status"]) for o in r.json()] == [("connect finding", True)]
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w, agent="dee")))
-    assert r.json() == []
+    assert r.status_code == 403 and "connect finding" not in r.content.decode()
     r = Client().get("/api/w/connect/brain/outputs/", **bearer_headers(_login(w, by="connect_editor")))
-    assert r.json() == []
+    assert r.status_code == 403 and "connect finding" not in r.content.decode()
 
 
 def test_a_system_learner_narrowed_to_canopy_admins_is_not_listed_to_the_admin_agent(w):
@@ -382,7 +481,7 @@ def test_an_agent_working_for_a_projects_lead_sets_a_project_findings_status(pw)
     r = Client().post(path, {"status": "done"}, content_type=J, **bearer_headers(token))
     assert r.status_code == 422 and "reference" in r.json()["detail"]        # an agent says what fixed it
     pr = "https://github.com/acme/relay/pull/7"
-    r = Client().post(path, {"status": "done", "refs": [pr]}, content_type=J, **bearer_headers(token))
+    r = Client().post(path, {"status": "done", "refs": [pr], **PROOF}, content_type=J, **bearer_headers(token))
     assert r.status_code == 200, r.content
     assert r.json()["fix_refs"] == [{"kind": "pr", "url": pr}]
     out.refresh_from_db()
@@ -525,6 +624,65 @@ def test_opt_in_refuses_a_non_admin_a_learning_run_a_stranger_and_reach_beyond_w
 
 # ---- what fixed it, and who started it --------------------------------------------------------------------------
 
+PROOF = {"how": "prevents", "checked": "Sent the same relay again on the live site: it arrived once, as it should."}
+
+
+def test_an_agent_says_how_a_fix_works_and_what_it_tried_before_a_finding_is_done(w, monkeypatch):
+    from apps.common import github_public  # noqa: PLC0415
+    from apps.events import activity  # noqa: PLC0415
+
+    path, token = f"/api/w/connect/brain/outputs/{w['finding'].pk}/status", _login(w)
+    pr = "https://github.com/a/b/pull/2"
+    changed = {"files": []}
+    monkeypatch.setattr(github_public, "pull_request_files", lambda repo, number: changed["files"])
+
+    def done(**body):
+        r = Client().post(path, {"status": "done", "refs": [pr], **body}, content_type=J, **bearer_headers(token))
+        return r.status_code, r.json()
+
+    code, said = done()
+    assert code == 422 and "`how`" in said["detail"] and "accepted" in said["detail"]
+    code, said = done(how="prevents", checked="It merged.")
+    assert code == 422 and "repeated" in said["detail"]
+    assert done(how="advice", checked=PROOF["checked"])[0] == 422
+    changed["files"] = [{"filename": "skills/review/SKILL.md", "additions": 9}, {"filename": "VERSION", "additions": 1}]
+    code, said = done(**PROOF)
+    assert code == 422 and "only documents" in said["detail"]                # a rule prevents nothing
+    w["finding"].refresh_from_db()
+    assert w["finding"].status != "done" and w["finding"].fix_proof == {}
+    changed["files"].append({"filename": "hooks/links.py", "additions": 40})
+    code, said = done(**PROOF)
+    assert code == 200 and said["fix_proof"] == PROOF
+    assert _facts(activity.BRAIN_FINDING_DONE)[-1]["how"] == "prevents"
+    # Fixed another way later: the earlier fix's proof is not this one's, and a person need not give any.
+    c = Client()
+    c.force_login(w["connect_admin"])
+    assert c.post(path, {"status": "open"}, content_type=J).status_code == 200
+    assert c.post(path, {"status": "accepted", **PROOF}, content_type=J).status_code == 422
+    assert c.post(path, {"status": "done"}, content_type=J).json()["fix_proof"] is None
+
+
+@pytest.mark.parametrize(("files", "words"), [
+    ([{"filename": "a/README.md", "additions": 3}], True),
+    ([{"filename": "pyproject.toml", "additions": 1}], False),                          # a release alone says nothing
+    ([{"filename": "a.md", "additions": 3}, {"filename": "pyproject.toml", "additions": 12}], False),
+    ([{"filename": "a.md", "additions": 1}] * 100, False),                              # there may be more of them
+    (None, False)])                                                                     # GitHub shows it to nobody
+def test_a_fix_is_only_words_when_every_file_it_changed_can_be_seen_to_be(monkeypatch, files, words):
+    from apps.brain import proof  # noqa: PLC0415
+    from apps.common import github_public  # noqa: PLC0415
+
+    def read(repo, number):
+        if files is None:
+            raise github_public.NotPublic("no")
+        return files
+    monkeypatch.setattr(github_public, "pull_request_files", read)
+    pr = {"kind": "pr", "url": "https://github.com/a/b/pull/2"}
+    assert proof.only_words([pr]) is words
+    assert proof.only_words([pr, {"kind": "test", "url": "https://github.com/a/b/blob/HEAD/tests/t.py"}]) is False
+    assert proof.only_words([]) is False
+
+
 def _facts(kind):
     from apps.events.models import Activity  # noqa: PLC0415 — only these tests read the fact log
 
@@ -540,7 +698,7 @@ def test_a_finding_done_says_what_fixed_it_and_how_the_change_was_started(w):
                          **bearer_headers(asked)).status_code == 422
     assert Client().post(path, {"status": "accepted", "refs": ["https://github.com/a/b/pull/1"]}, content_type=J,
                          **bearer_headers(asked)).status_code == 422      # references go with done
-    r = Client().post(path, {"status": "done", "refs": ["https://github.com/a/b/commit/abcdef1"]}, content_type=J,
+    r = Client().post(path, {"status": "done", "refs": ["https://github.com/a/b/commit/abcdef1"], **PROOF}, content_type=J,
                       **bearer_headers(asked))
     assert r.status_code == 200, r.content
     assert r.json()["fix_refs"] == [{"kind": "commit", "url": "https://github.com/a/b/commit/abcdef1"}]
@@ -552,7 +710,7 @@ def test_a_finding_done_says_what_fixed_it_and_how_the_change_was_started(w):
                                            subject_type="system", subject="connect", title="another")
     scheduled = _login(w, kind="system", via="schedule", assurance="internal")
     r = Client().post(f"/api/w/connect/brain/outputs/{findings_.pk}/status",
-                      {"status": "done", "refs": ["https://github.com/a/b/pull/2"]}, content_type=J,
+                      {"status": "done", "refs": ["https://github.com/a/b/pull/2"], **PROOF}, content_type=J,
                       **bearer_headers(scheduled))
     assert r.status_code == 200, r.content
     assert [m["initiative"] for m in _facts(activity.BRAIN_FINDING_DONE)] == ["asked", "unprompted"]

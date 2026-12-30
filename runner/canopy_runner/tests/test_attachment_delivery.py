@@ -95,6 +95,16 @@ def test_the_prompt_is_untouched_when_there_are_no_attachments():
     assert execute.prompt_with_attachments("plain", []) == "plain"
 
 
+def test_a_file_the_message_names_and_did_not_bring_is_said_not_to_have_come(tmp_path):
+    """An upload that failed or never finished leaves only "[Image #1]" in the words."""
+    told = execute.prompt_with_attachments("[Image #1] what is this?", [])
+    assert told.startswith("[Image #1] what is this?\n\n[canopy] No file came with this message for [Image #1].")
+    came = execute.prompt_with_attachments("[Image #1] or [Image #2]", [tmp_path / "1-image.png"])
+    assert "No file came with this message for [Image #2]." in came
+    # One that failed to download is said once, by the note that is about it.
+    assert "No file came" not in execute.prompt_with_attachments("[Image #1]", [], ["1-image.png"])
+
+
 def test_only_files_that_actually_arrived_are_cited():
     """The prompt must never name a file that failed to download — the agent
     would try to read it and derail on a missing path."""
@@ -148,3 +158,20 @@ def test_a_placeholder_in_the_message_labels_its_file():
     assert "- /tmp/t/1-image.png\n- [Image #2] /tmp/t/2-image.png" in out
     assert "marks where the user placed" in out
     assert "marks where" not in execute.prompt_with_attachments("no placeholder", paths)
+
+
+def test_a_confined_session_is_never_told_to_read_a_file_its_guard_refuses():
+    client = _Client()
+    turn = {**_turn([{"id": "a1", "filename": "visits.csv"}]), "caller_context": {
+        "profile": "confined", "capability": {"name": "read", "tools": ["Read"], "read_paths": ["{cwd}/**"]}}}
+    out = execute.prompt_with_files(client, "r1", turn, "look at [File #1]")
+    assert client.fetched == [] and "Read tool" not in out
+    assert out.startswith("look at [File #1]\n\n1 attached file was not given to you: visits.csv.")
+    assert "No file came" not in out
+    assert execute.prompt_with_files(client, "r1", {**turn, "origin_ref": {}}, "hi") == "hi"
+
+
+def test_any_other_session_gets_its_files_as_before():
+    client = _Client()
+    out = execute.prompt_with_files(client, "r1", _turn([{"id": "a1", "filename": "shot.png"}]), "look")
+    assert client.fetched == [("r1", "t1", "a1")] and "with the Read tool" in out

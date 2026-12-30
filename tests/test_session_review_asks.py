@@ -21,6 +21,7 @@ from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions import access, audience, coaching, placement
 from apps.canopy_sessions.models import (
     CoachingOptIn,
+    CoachingRole,
     Message,
     RunnerBinding,
     Session,
@@ -61,8 +62,7 @@ def _chat(ws, who, title="a chat", messages=2, text="line {i}"):
 
 
 @pytest.fixture
-def w(settings):
-    settings.COACHING_AGENT_SLUG = "trellis"
+def w():
     ws = a_workspace()
     owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     wsvc.ensure_member(ws, owner, WorkspaceMembership.OWNER)
@@ -74,6 +74,7 @@ def w(settings):
     wsvc.ensure_member(ws, login, WorkspaceMembership.EDITOR)
     trellis = Agent.objects.create(slug="trellis", name="Trellis", workspace=ws, owner=owner, user=login)
     # As on the live agent: a line lets people drive the agent, which makes the profile's narrowing real.
+    CoachingRole.objects.create(workspace=ws, agent=trellis)
     for name in ("lili", "bo"):
         AgentGrant.objects.create(agent=trellis, kind=G.PERSON, user=people[name], role="editor")
     box = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=owner, workspace=ws,
@@ -361,7 +362,7 @@ def test_it_touches_nothing_a_grant_reads(w):
     assert coaching.is_coached(w["lili"].pk) is False
     assert coaching.full_upload_session_ids(box) == set()
     assert list(session_reviewers.live(w["lili"])) == []
-    assert session_reviewers.coach_offer(w["lili"], {w["ws"].slug})["on"] is False
+    assert [o["on"] for o in session_reviewers.coach_offers(w["lili"], {w["ws"].slug})] == [False]
     assert audience._coaches(w["mine"]) == {}
     assert access.review_grantors(w["trellis"].user).count() == 0
     mine = _person(w["lili"]).get("/api/people/me/session-reviewers/").json()
@@ -496,12 +497,47 @@ def test_a_session_canopy_holds_no_messages_of_says_so_plainly(w):
     assert offer["available"] is True and "from message 448" in offer["note"]
 
 
-def test_only_the_coach_is_offered(w, settings):
-    settings.COACHING_AGENT_SLUG = ""
+def test_only_a_designated_coach_is_offered(w):
+    CoachingRole.objects.update(revoked_at=timezone.now())
     assert _person(w["lili"]).get(_url(w["mine"])).json() == {"offer": None}
-    assert _press(w).status_code == 404
-    settings.COACHING_AGENT_SLUG = "hal"
-    assert _person(w["lili"]).get(_url(w["mine"])).json() == {"offer": None}
+    assert _press(w).status_code == 404 and not SessionReviewAsk.objects.exists()
+
+
+def _another_coach(w, workspace, slug):
+    login = User.objects.create_user(f"{slug}-login", f"{slug}@x.org", "pw")
+    wsvc.ensure_member(workspace, login, WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug=slug, name=slug.title(), workspace=workspace, owner=w["owner"], user=login)
+    AgentGrant.objects.create(agent=agent, kind=G.PERSON, user=w["lili"], role="editor")
+    CoachingRole.objects.create(workspace=workspace, agent=agent)
+    return agent
+
+
+def test_each_session_is_offered_its_own_workspaces_coach_and_no_other_organisations(w):
+    acme = a_workspace("acme")
+    wsvc.ensure_member(acme, w["lili"], WorkspaceMembership.EDITOR)
+    theirs = _chat(acme, w["lili"], "at acme")
+    c = _person(w["lili"])
+    assert c.get(_url(theirs)).json() == {"offer": None}                   # acme has no coach: not Trellis
+    fixer = _another_coach(w, acme, "fixer")
+    assert c.get(_url(theirs)).json()["offer"]["agent"] == "fixer"
+    assert c.get(_url(w["mine"])).json()["offer"]["agent"] == "trellis"
+    assert c.post(_url(w["mine"]) + "?agent=fixer").status_code == 404     # nor by naming it
+    assert c.post(_url(theirs)).status_code == 200
+    assert SessionReviewAsk.objects.get().agent == fixer
+
+
+def test_with_several_coaches_the_first_is_offered_and_another_can_be_chosen(w):
+    hal = _another_coach(w, w["ws"], "hal")
+    c = _person(w["lili"])
+    offer = c.get(_url(w["mine"])).json()["offer"]
+    assert (offer["agent"], offer["others"]) == ("trellis", [{"agent": "hal", "name": "Hal"}])
+    assert not SessionReviewAsk.objects.exists()                           # an offer grants nothing
+    assert c.post(_url(w["mine"]) + "?agent=hal").json()["offer"]["ask"]
+    assert SessionReviewAsk.objects.get().agent == hal
+    # The one asked stays shown, and can be withdrawn, after it stops coaching.
+    CoachingRole.objects.filter(agent=hal).update(revoked_at=timezone.now())
+    assert c.get(_url(w["mine"])).json()["offer"]["agent"] == "hal"
+    assert c.delete(_url(w["mine"])).json()["offer"]["agent"] == "trellis"
 
 
 def test_the_envelope_names_the_session_only_while_the_ask_is_live_and_only_to_her(w):

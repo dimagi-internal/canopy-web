@@ -160,7 +160,7 @@ def _remove(runner_ids=None) -> dict[str, int]:
     machine = machine_logins.revoke_for_runners(runner_ids)
     if machine:
         done["machine_logins"] = machine
-    waiting = TransferRequest.objects.filter(status=TransferRequest.PENDING)
+    waiting = TransferRequest.objects.filter(status__in=TransferRequest.OPEN)
     waiting = (waiting.filter(to_runner__status=Runner.RETIRED) if runner_ids is None
                else waiting.filter(to_runner_id__in=list(runner_ids)))
     cancelled = waiting.update(status=TransferRequest.CANCELLED)

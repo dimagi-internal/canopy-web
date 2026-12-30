@@ -103,10 +103,11 @@ def _last_row():
                     .values("turn_index")[:1])
 
 
-def window_start(run: BrainRun, now=None):
-    """The oldest last activity a run reads (None: no window, for a run with no target)."""
+def window_start(run: BrainRun):
+    """The oldest last activity a run reads (None: no window, for a run with no target). Counted back from the run's
+    start, not from now: a session due when it began stays due while it reads."""
     days = budget.lookback_days(run.target) if run.target_id else None
-    return (now or timezone.now()) - dt.timedelta(days=days) if days else None
+    return (run.created_at or timezone.now()) - dt.timedelta(days=days) if days else None
 
 
 def projects_read(run: BrainRun) -> list[AgentProject]:
@@ -292,7 +293,7 @@ def _brief(run: BrainRun, session, room: int):
     chars = sum(map(sent_size, messages))
     if not messages or chars > room:
         return None
-    return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None)
+    return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None, messages[-1]["index"])
 
 
 def _directives(source: BrainSource, cls: str) -> list[str]:
@@ -449,6 +450,16 @@ def _set_aside(run: BrainRun, source: int) -> tuple[bool, int | None]:
     return row.page_index is not None or unproven, reached
 
 
+def _not_due(run: BrainRun, source: int) -> str:
+    """Why `source` is not due, when the cause is that it was read: nothing is lost, so the run skips it."""
+    said = f"source {source} is not due for this run"
+    if BrainRunRead.objects.filter(run=run, source_id=source).exists():
+        return f"{said}: this run has read it to its end"
+    if _clean_reads(run).filter(source_id=source).exists():
+        return f"{said}: another run of this learner has read it, so nothing is lost; skip it"
+    return said
+
+
 def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_id: str = "",
               index: int | None = None, source: int | None = None) -> dict:
     """Serve the next sources due (best first: `ordered`), or the one due source named by `source` (`NotDueError`
@@ -490,7 +501,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
         due = candidates(run)
         page = list(due.filter(pk=wanted).select_related("session")[:1])
         if not page:
-            raise NotDueError(f"source {wanted} is not due for this run")
+            raise NotDueError(_not_due(run, wanted))
         page[0]._triage = next((v for v in verdicts(run, due) if v.source == wanted), None)
     else:
         page = ordered(run, limit)
@@ -500,14 +511,14 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
             start = index if index is not None else resume_after(source)
             room = MAX_CHARS - used
             got = transcript_read.read(source.session, view=view, scrub=True, after=start, max_chars=room,
-                                       shape=digest, measure=sent_size)
+                                       shape=digest, measure=sent_size, skip_repeats=True)
             if not got.messages and start is None and view == transcript_read.OPENING:
                 got = _brief(run, source.session, room) or got
             if served and (got.truncated or got.chars > room):
                 page = page[:i]                         # the call is full: this one and the rest come next call
                 break
             used += got.chars
-            through = got.next_after if got.truncated else (got.messages[-1]["index"] if got.messages
+            through = got.next_after if got.truncated else (got.through if got.through is not None
                                                                     else start if start is not None else -1)
             verdict = getattr(source, "_triage", None)
             row, _ = BrainRunRead.objects.get_or_create(
@@ -521,7 +532,7 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                            "title": redact.redact_text(source.session.title or "")[0],
                            "started_at": source.session.created_at, "messages": got.messages,
                            "truncated": got.truncated, "next_index": got.next_after,
-                           "read_before": start if index is None else None,
+                           "read_before": start if index is None else None, "repeats": got.repeats,
                            "triage": ({"score": verdict.score, "reason": verdict.reason} if verdict is not None
                                       else None),
                            "projects": tied_to(run, source), "provenance": provenance.of(source.session),

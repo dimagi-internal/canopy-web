@@ -20,7 +20,7 @@ class BrainConfig(AppConfig):
         ticks.register("brain.disclosure", _disclosure, 60 * 60)
         # The shadow auto-decider says what it would decide for each open finding, and changes nothing (`autodecide`).
         ticks.register("brain.autodecide.shadow", _shadow, 60 * 60)
-        # Each week's random audits are drawn once per target (`audits.draw`; a later call that week draws nothing).
+        # Each week's round of random audits is drawn once per workspace (`audits.draw`; a later call draws nothing).
         ticks.register("brain.audits.draw", _draw_audits, 6 * 60 * 60)
         # The knowledge graph follows its origins (outputs, projects, HCP entries); only an origin that changed is
         # written. Then the consolidation pass proposes merges and contradictions for a person to decide.
@@ -33,6 +33,12 @@ class BrainConfig(AppConfig):
         from . import fix_done  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         close_policy.register(fix_done.WORK, fix_done.outcome)
+        # A dispatch may name the finding its agent is sent to fix.
+        from apps.harness import sent_to_fix  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        from . import fixer  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        sent_to_fix.register("finding", fixer.sender)
         # A person's record of what was read of their words, and of what they agreed to, outlives the event log's
         # pruning: the disclosure summary is recomputed from the reads, and the cascade asks who ever agreed.
         from apps.events import services as events  # noqa: PLC0415 — ready(): wiring after the app registry is loaded

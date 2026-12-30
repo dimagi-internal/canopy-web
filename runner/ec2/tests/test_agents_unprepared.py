@@ -193,3 +193,37 @@ def test_an_installed_agent_whose_clone_is_gone_is_cloned_again_at_start(cloud_r
     assert moved > 10**9                                          # so turns get a new copy of the plugins
     cloud_runner._github_readiness()
     assert len(seen) == 1 and known.stat().st_mtime_ns == moved
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_an_agent_whose_own_plugin_is_missing_is_prepared_before_its_turn(cloud_runner, tmp_path, monkeypatch, stored):
+    """Its clone was there and its plugin was not: its turns ran with none of its skills."""
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path))
+    monkeypatch.setattr(cloud_runner, "_is_stored_clone", lambda clone: stored)
+    _clone(tmp_path, "muse")
+    (tmp_path / "muse" / ".claude-plugin").mkdir()
+    (tmp_path / "muse" / ".claude-plugin" / "plugin.json").write_text('{"name": "muse"}')
+    have, prepared = ["canopy@canopy", "muse-two@muse-two"], []
+    monkeypatch.setattr(cloud_runner, "_installed_plugins", lambda: have)
+    monkeypatch.setattr(cloud_runner, "_LAZY_BOOTSTRAPPER", lambda s, env=None: prepared.append(s))
+    cloud_runner._ensure_agent_clone("muse", stored=stored)
+    cloud_runner._ensure_agent_clone("muse", stored=stored)         # still missing: not at every turn
+    assert prepared == ["muse"]
+    cloud_runner._OWN_PLUGIN_TRIED.clear()
+    have.append("muse@muse")
+    cloud_runner._ensure_agent_clone("muse", stored=stored)
+    assert prepared == ["muse"]
+
+
+def test_an_agents_first_clone_has_its_whole_history(cloud_runner, tmp_path, monkeypatch):
+    """Agents compare with older versions of their repo, which a clone cut off at one commit cannot show."""
+    ran = []
+
+    class Done:
+        returncode, stdout, stderr = 0, "", ""
+
+    monkeypatch.setattr(cloud_runner, "AGENT_ROOT", str(tmp_path / "agents"))
+    monkeypatch.setattr(cloud_runner.subprocess, "run", lambda argv, **k: ran.append(argv) or Done())
+    cloud_runner._clone_agent_repo("fizzy", {cloud_runner.AGENT_REPO_ENV: "example/fizzy", "GH_TOKEN": "lent"})
+    [argv] = [a for a in ran if "clone" in a]
+    assert not [a for a in argv if a.startswith(("--depth", "--shallow", "--filter", "--single-branch"))]

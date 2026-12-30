@@ -37,6 +37,7 @@ from . import (
     status_feed,
     transcript_ingest,
     transcript_read,
+    transfer_requests,
 )
 from . import join_requests, seen
 from .schemas import (
@@ -74,6 +75,7 @@ from .session_row import (
     mark_transferable,
     mark_people_in,
     mark_started_by_you,
+    started_by,
     mark_writable,
     prime_agents,
     prime_runners,
@@ -111,7 +113,8 @@ def list_sessions(
     `pr` (a PR it created or asked to merge — N, owner/name#N or a URL),
     `since` / `until` (last activity in [since, until)), `runner` (the runner it
     is on, by id or name — `?runner=<name>&state=active` is every open session on
-    a box, what `POST /transfer-all` moves), `of_user` (one person's own sessions,
+    a box, what `POST /transfer-all` moves; on a box that stopped responding, what its
+    last report named), `of_user` (one person's own sessions,
     by canopy user id: the chats they started and the runner sessions on their own
     boxes — how a coach lists the sessions of someone who let it review them),
     `slack_channel` (a Slack channel id: the sessions that live in it — how an agent
@@ -409,6 +412,7 @@ def _session_detail(request: HttpRequest, session_id: uuid.UUID, *, full: bool, 
     data["subagents"] = [] if brain_only else serializers.session_subagents(session)
     data["turn_status"] = None if brain_only else status_feed.status_for_session(session)
     data["delayed"] = None if brain_only else feed.move_of(feed.facts_for(session, request.user)).get("delayed")
+    data["move"] = None if brain_only else transfer_requests.shown_in_chat(session, request.user)
     data["my_role"] = access.role_for(request.user, session, brain=True)
     data["can_add_people"] = access.can_add_people(request.user, session)
     data["audience"] = audience.summary(session, request.user)
@@ -493,9 +497,12 @@ def get_session_info(request: HttpRequest, session_id: uuid.UUID):
             "parent_turn__claimed_by",
         ).order_by("-created_at")[:SESSION_INFO_TURNS]
     )
-    turn_access.redact(turns, request.user)
+    first = list(turns_qs.select_related("agent", "initiator_user", "initiator_contact").order_by("created_at")[:1])
+    # Redacted as the rows are: whom an agent asked for is hidden with the turn's words.
+    turn_access.redact([*turns, *first], request.user)
     return {
         "session": session_out(session, viewer=request.user),
+        "started_by": started_by(session, first[0] if first else None),
         "metadata": {k: v for k, v in (session.metadata or {}).items() if k in INFO_METADATA_KEYS},
         "contact": str(session.contact) if session.contact_id else None,
         "updated_at": session.updated_at,

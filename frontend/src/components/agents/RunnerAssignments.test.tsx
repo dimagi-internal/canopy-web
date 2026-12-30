@@ -42,6 +42,7 @@ function runner(id: string, overrides: Partial<AgentRunnerOut> = {}): AgentRunne
     ready: true,
     enabled: true,
     cannot_run: '',
+    warning: '',
     ...overrides,
   }
 }
@@ -99,6 +100,17 @@ describe('RunnerAssignments', () => {
 
     expect((await screen.findByTestId('runner-cannot-run-b')).textContent).toContain(why)
     expect(screen.queryByTestId('runner-cannot-run-a')).toBeNull()
+  })
+
+  it('says what fails on a runner that lacks the agent\'s Google sign-in', async () => {
+    const warning = "b does not have Echo's Google sign-in"
+    getAgentRunners.mockResolvedValue([runner('a', { rank: 1 }), runner('b', { rank: 2, warning })])
+    listRunners.mockResolvedValue([fleetRunner('a'), fleetRunner('b')])
+
+    render(<RunnerAssignments agentSlug="echo" />)
+
+    expect((await screen.findByTestId('runner-warning-b')).textContent).toContain(warning)
+    expect(screen.queryByTestId('runner-warning-a')).toBeNull()
   })
 
   it('renders chips in rank order', async () => {

@@ -6,9 +6,11 @@ import json
 
 import pytest
 from django.test import Client
+from django.utils import timezone
 
 from apps.agents import api_aws
 from apps.agents.models import Agent
+from apps.events import services as events
 from apps.events.models import Event
 from apps.mcp.api_tools import EXCLUDED
 from apps.workspaces.models import WorkspaceMembership as M
@@ -80,6 +82,16 @@ def test_agent_own_login_gets_credential_process_json_stamped_with_the_agent(ten
     ev = Event.objects.get(kind="agent.aws.issued")
     assert ev.payload["agent"] == "hal" and ev.payload["role"] == "labs-observe"
     assert "secret" not in json.dumps(ev.payload) and "tok" not in json.dumps(ev.payload)
+
+
+def test_every_issue_is_a_row_of_its_own_and_none_is_pruned(tenancy, sts):
+    for _ in range(3):
+        assert _post(pat_client(tenancy["bot"])).status_code == 200
+    rows = Event.objects.filter(kind="agent.aws.issued")
+    assert [r.count for r in rows] == [1, 1, 1]
+    rows.update(last_seen_at=timezone.now() - dt.timedelta(days=400))
+    assert events.prune(older_than=dt.timedelta(days=30)) == 0
+    assert rows.count() == 3
 
 
 def test_an_editor_token_may_ask_too(tenancy, sts):

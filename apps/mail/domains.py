@@ -16,7 +16,7 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.workspaces import services as wsvc
 
-from . import dns, ses
+from . import dns, ses, threads
 from .models import MailDomain, MailDomainShare, MailRoute
 
 _DOMAIN_RE = re.compile(
@@ -346,6 +346,14 @@ def route_is_live(route: MailRoute) -> bool:
     return route.workspace_id == route.domain.workspace_id or share_for(route.domain, route.workspace) is not None
 
 
+def check_local_part(local: str) -> None:
+    """Refuse what cannot stand before the @, and the address forwarded mail goes out from."""
+    if len(local) > _LOCAL_MAX or not _LOCAL_RE.match(local):
+        raise DomainError(422, "that is not a valid address before the @")
+    if local == settings.MAIL_FORWARDER_LOCAL_PART:
+        raise DomainError(422, f"{local}@ is reserved for forwarded mail")
+
+
 def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: str = "",
                forward_to_user_id: int | None = None, enabled: bool = True,
                workspace=None, keep_copy: bool | None = None) -> MailRoute:
@@ -358,10 +366,7 @@ def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: st
     if not owner and not may_use(domain, workspace):
         raise DomainError(404, "no such domain")
     local = (local_part or "").strip().lower()
-    if len(local) > _LOCAL_MAX or not _LOCAL_RE.match(local):
-        raise DomainError(422, "that is not a valid address before the @")
-    if local == settings.MAIL_FORWARDER_LOCAL_PART:
-        raise DomainError(422, f"{local}@ is reserved for forwarded mail")
+    check_local_part(local)
     if not owner and (local in _OWNER_ONLY or local == settings.MAIL_DMARC_LOCAL_PART):
         raise DomainError(422, f"{local}@ on a shared domain is kept for the domain's own workspace")
     held = MailRoute.objects.filter(domain=domain, local_part=local).first()
@@ -391,6 +396,8 @@ def save_route(domain: MailDomain, *, local_part: str, kind: str, agent_slug: st
         defaults["keep_copy"] = True  # a new forward keeps a copy unless someone says not to
     try:
         with transaction.atomic():
+            if held is not None and held.agent != agent:
+                threads.keep_holder(held)
             route, _ = MailRoute.objects.update_or_create(
                 domain=domain, local_part=local, workspace=workspace, defaults=defaults)
     except IntegrityError:  # another workspace took it between the check and the write
@@ -527,6 +534,11 @@ class MailboxProvider:
 
     def addresses(self, agent) -> list[dict]:
         return agent_addresses(agent)
+
+    def hosted_addresses(self, agent) -> set[str]:
+        routes = (MailRoute.objects.filter(agent=agent, kind=MailRoute.AGENT, enabled=True, workspace=agent.workspace_id)
+                  .exclude(local_part=MailRoute.CATCH_ALL).select_related("domain", "workspace"))
+        return {r.address.lower() for r in routes if route_is_live(r)}
 
     def reply(self, agent, *, thread_id: str, to: str, subject: str = "", body: str) -> str:
         """Reply on one of `agent`'s canopy-hosted threads from the thread's own address

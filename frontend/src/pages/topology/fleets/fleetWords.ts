@@ -35,6 +35,7 @@ export function isOpen(r: RunnerFleetReplacementOut): boolean {
 export function whyReplaced(r: RunnerFleetReplacementOut): string {
   if (r.reason === 'age') return 'Reached its age limit'
   if (r.reason === 'idle') return 'No longer needed'
+  if (r.reason === 'unjoined') return 'Never finished starting'
   return r.asked_by_email ? `Asked by ${r.asked_by_email}` : 'Asked for'
 }
 
@@ -50,6 +51,15 @@ export function sessionWords(r: RunnerFleetReplacementOut): string {
   }
   if (r.closed) parts.push(`${r.closed} closed as finished`)
   if (r.refused) parts.push(`${r.refused} could not move at first`)
+  const found = r.closed_looked_at
+  const looked = found ? (found.nothing ?? 0) + (found.saved ?? 0) + (found.only_there ?? 0) : 0
+  if (found && looked) {
+    const held = [
+      found.saved ? `the work of ${found.saved} saved` : '',
+      found.only_there ? `${found.only_there} held work that could not be copied` : '',
+    ].filter(Boolean)
+    parts.push(`${looked} closed before looked at (${held.join(', ') || 'no unsaved work'})`)
+  }
   return parts.join(', ') || 'None open'
 }
 
@@ -77,7 +87,7 @@ export function resultWords(r: RunnerFleetReplacementOut): string {
 export type Said = { label: string; tone: StatusTone; detail: string }
 
 export function machineSaid(m: RunnerFleetMachineOut, r: RunnerFleetReplacementOut | undefined): Said {
-  const removing = r?.reason === 'idle'
+  const removing = r?.reason === 'idle' || r?.reason === 'unjoined'
   if (r && m.state === 'draining') {
     return { label: removing ? 'Being removed' : 'Being replaced', tone: r.problem ? 'warning' : 'info', detail: sentence(r.note) }
   }
@@ -99,6 +109,13 @@ export function waitingOnYou(fleet: RunnerFleetOut, replacements: RunnerFleetRep
   const rows = []
   if (fleet.group_problem) {
     rows.push({ key: 'group', title: 'No machine can be replaced yet', body: `${sentence(fleet.group_problem)}.` })
+  }
+  if (fleet.unready) {
+    rows.push({
+      key: 'unready', title: 'A machine the fleet does not need is still running',
+      body: `No other machine is ready to take over from it: ${fleet.unready.trim().replace(/\.$/, '')}.`
+        + (fleet.unready_since ? ` Since ${new Date(fleet.unready_since).toLocaleString()}.` : ''),
+    })
   }
   for (const r of replacements.filter((x) => isOpen(x) && x.problem && x.problem !== fleet.group_problem)) {
     rows.push({

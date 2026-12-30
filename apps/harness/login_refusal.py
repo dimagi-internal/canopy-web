@@ -16,6 +16,19 @@ _REFUSED = re.compile(r"failed on the agent's credentials: (?P<error>.+)", re.S)
 _GOOGLE = re.compile(r"\bgoogleapis\.com\b|\bgoogle refused\b|\bgog (?:auth|login)\b", re.I)
 
 
+#: How `turn_abort.abort_note` starts, and where the reason begins.
+ABORTED = "Aborted by canopy: the turn could not do its work"
+
+
+def aborted(note: str) -> bool:
+    return (note or "").startswith(ABORTED)
+
+
+def gave_up(note: str) -> str:
+    """The reason the agent itself gave for aborting its turn; "" when it did not, or when a tool's own error did."""
+    return "" if not aborted(note) or _REFUSED.search(note) else note.removeprefix(ABORTED).partition(". ")[2].strip()
+
+
 def google_login_refused(note: str) -> bool:
     m = _REFUSED.search(note or "")
     return bool(m and _GOOGLE.search(m.group("error")))

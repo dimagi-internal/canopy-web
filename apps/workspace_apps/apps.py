@@ -12,17 +12,26 @@ class WorkspaceAppsConfig(AppConfig):
     def ready(self) -> None:
         # Apps' own retention rules (a candidate's data past its keep date), twice a day.
         ticks.register("workspace_apps.retention", _retention, 12 * 60 * 60)
-        # Emails an action held back (a rejection sent the next day), every ten minutes.
-        ticks.register("workspace_apps.scheduled_email", _scheduled_email, 10 * 60)
+        ticks.register("workspace_apps.practice", _practice, 60 * 60)
+        # The one sender of apps' emails, and its housekeeping.
+        ticks.register("workspace_apps.email", _email, 30)
+        ticks.register("workspace_apps.email_tidy", _email_tidy, 6 * 60 * 60)
         from apps.connections import declarations  # noqa: PLC0415 — the registry of what a screen is
 
         declarations.register_surface("app", _connection_surface)
         declarations.register_share_target("app", _connection_share_target)
-        from django.db.models.signals import post_delete  # noqa: PLC0415 — beside what it hears
+        from apps.mail import reputation  # noqa: PLC0415 — the registry of who hears a sent email's events
 
-        from .models import AppInstallation  # noqa: PLC0415 — models: the app registry is not ready at module load
+        reputation.register_sender(_email_event)
+        from django.db.models.signals import post_delete, pre_delete  # noqa: PLC0415 — beside what it hears
+
+        from . import practice  # noqa: PLC0415 — models: the app registry is not ready at module load
+        from .models import AppInstallation, AppPractice, AppRecord  # noqa: PLC0415 — models: as above
 
         post_delete.connect(_app_removed, sender=AppInstallation, dispatch_uid="workspace_apps.connection_shares")
+        pre_delete.connect(_app_going, sender=AppInstallation, dispatch_uid="workspace_apps.app_email_app")
+        pre_delete.connect(_record_going, sender=AppRecord, dispatch_uid="workspace_apps.app_email")
+        pre_delete.connect(practice.clear, sender=AppPractice, dispatch_uid="workspace_apps.practice")
         from apps.workspaces import guests  # noqa: PLC0415 — the registry of what a guest may be in for
 
         from .access import describe_guest_apps, validate_guest_apps  # noqa: PLC0415 — models: registry not ready at load
@@ -42,6 +51,9 @@ class WorkspaceAppsConfig(AppConfig):
         from . import jobs_kind  # noqa: PLC0415 — needs the app registry ready
 
         jobs_kind.register_vaults()
+        from apps.attention import alerts  # noqa: PLC0415 — models: registry not ready at load
+
+        alerts.register("apps.workspace_apps.alerts_failing")
         ticks.register("workspace_apps.jobs", _jobs, 15)
 
 
@@ -82,9 +94,8 @@ def _jobs() -> None:
 
 
 def _retention() -> None:
-    from .services import retention_sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
-
     from .bundles import sweep_unused_blobs  # noqa: PLC0415 — as above
+    from .services import retention_sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     try:
         retention_sweep()
@@ -94,12 +105,56 @@ def _retention() -> None:
         sweep_unused_blobs()
     except Exception:  # noqa: BLE001 — likewise
         logging.getLogger(__name__).exception("workspace apps: bundle blob sweep failed")
-
-
-def _scheduled_email() -> None:
-    from .services import send_scheduled  # noqa: PLC0415 — models: the app registry is not ready at module load
+    from .page_health import forget  # noqa: PLC0415 — as above
 
     try:
-        send_scheduled()
+        forget()
+    except Exception:  # noqa: BLE001 — likewise
+        logging.getLogger(__name__).exception("workspace apps: page totals sweep failed")
+
+
+def _practice() -> None:
+    from .practice import sweep  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    try:
+        sweep()
+    except Exception:  # noqa: BLE001 — a failed sweep must not stop the clock's other jobs
+        logging.getLogger(__name__).exception("workspace apps: practice sweep failed")
+
+
+def _record_going(sender, instance, **kwargs):
+    """A record's emails go with it: what waits is never sent, and nothing keeps who they were to."""
+    from .app_email import outbox  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    outbox.forget(instance.emails.filter(erased_at__isnull=True))
+
+
+def _app_going(sender, instance, **kwargs):
+    from .app_email import control  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    control.removed(instance)
+
+
+def _email_event(event: dict) -> bool:
+    from .app_email import sender  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    return sender.event(event)
+
+
+def _email() -> None:
+    from .app_email import sender  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    try:
+        sender.tick()
     except Exception:  # noqa: BLE001 — a failed run must not stop the clock's other jobs
-        logging.getLogger(__name__).exception("workspace apps: scheduled emails failed")
+        logging.getLogger(__name__).exception("workspace apps: sending email failed")
+
+
+def _email_tidy() -> None:
+    from .app_email import notices, sender  # noqa: PLC0415 — as above
+
+    for job in (sender.tidy, notices.summaries):
+        try:
+            job()
+        except Exception:  # noqa: BLE001 — likewise
+            logging.getLogger(__name__).exception("workspace apps: %s failed", job.__name__)

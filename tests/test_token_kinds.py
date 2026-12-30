@@ -46,6 +46,7 @@ def _credential_read(node) -> bool:
     return "auth_method" in text or "'type'" in text or "credential_type" in text
 
 
+@pytest.mark.guard
 def test_no_check_compares_a_credential_against_a_kind_written_out():
     """`auth_method == "caller_token"` is the shape this replaced: each one a
     separate decision about a kind. Ask the table (`kinds.speaks_for_a_turn`,

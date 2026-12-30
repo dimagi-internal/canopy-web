@@ -106,8 +106,10 @@ export interface CallContext {
   declared: readonly DeclaredConnection[] | undefined
   /** False on every surface but a signed-in member's. */
   canConnect: boolean
-  /** An app draft's test copy: never calls. */
+  /** An app draft's test copy: it calls nothing real, only `samples`. */
   draft?: boolean
+  /** What answers a test copy's calls instead of canopy-web (`workspaceApps/sampleAnswers.ts`). */
+  samples?: ConnectionClient
 }
 
 /** How long the same GET is answered from the last one's answer (see the header). */
@@ -149,7 +151,7 @@ export function pageClickedFrame(
 
 export const NEEDS_CLICK = 'This needs a click.'
 
-const matches = (line: DeclaredLine, method: string, path: string) => {
+export const matches = (line: DeclaredLine, method: string, path: string) => {
   if (line.method !== method) return false
   const want = String(line.path).split('/')
   // A query's next page is covered by the query (the server's `Rule.declared_as`).
@@ -329,7 +331,7 @@ export class ConnectionCalls {
   /** Whether this surface may call at all: the same answer for a call and for `begin`. */
   private usableSurface(): Surface {
     const ctx = this.context()
-    if (ctx.draft) throw new Error("A draft can't use connections. Publish it first.")
+    if (ctx.draft && !ctx.samples) throw new Error("A draft can't use connections. Publish it first.")
     if (!ctx.canConnect) throw new Error("A public page can't use connections.")
     if (!ctx.surface) throw new Error('Save this view to use connections.')
     return ctx.surface
@@ -422,7 +424,7 @@ export class ConnectionCalls {
   private open(surface: Surface, key: string): Promise<Lease> {
     const ctl = new AbortController()
     this.inflight.add(ctl)
-    const promise = this.client
+    const promise = (this.context().samples ?? this.client)
       .openOperation(surface, ctl.signal)
       .then((op) => {
         const at = this.now()
@@ -471,6 +473,9 @@ export class ConnectionCalls {
    * behind the person's choice (`browser_not_chosen`: they switched to canopy-web elsewhere) reads it again and
    * makes the call once more on the way now chosen. */
   private async withCredential(provider: string, body: CallBody, signal: AbortSignal): Promise<CallResult> {
+    // A test copy: the app's own made-up answers, never the viewer's credential or a request.
+    const { samples } = this.context()
+    if (samples) return samples.request(provider, body, signal)
     if (!this.credentials) return this.client.request(provider, body, signal)
     const opts = { as: body.as }
     const cred = await this.credentials.credentialFor(provider, opts)

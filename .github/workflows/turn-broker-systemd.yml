@@ -2,26 +2,20 @@ name: Turn broker on systemd
 
 # An agent's turn, and git in its folders, run in systemd units that only root can start, so every
 # other test stubs systemd. This runs the broker on a real one: GitHub's Ubuntu 24.04 machine has the
-# same systemd (255) as our own boxes. When that code changes, and nightly. Not a required check:
-# `canopy ci failing` names it when it keeps failing.
+# same systemd (255) as our own boxes. On a pull request that changes that code, and nightly.
 on:
   schedule:
     - cron: '50 6 * * *'
   workflow_dispatch:
-  pull_request:
-    paths:
-      - '.github/workflows/turn-broker-systemd.yml'
-      - 'runner/ec2/turn_*.py'
-      - 'runner/ec2/broker_base.py'
-      - 'runner/ec2/agent_git.py'
-      - 'runner/ec2/cloud_runner.py'
-      - 'runner/ec2/tests/turn_broker_on_systemd.py'
+  # From ci.yml's required check, on a pull request that changes what this runs (scripts/ci_scope.py `BROKERS`).
+  workflow_call:
 
 permissions:
   contents: read
 
 concurrency:
-  group: ${{ github.workflow }}-${{ github.ref }}
+  # Not `github.workflow`: called from ci.yml, that is ci.yml's name.
+  group: turn-broker-systemd-${{ github.ref }}
   cancel-in-progress: true
 
 jobs:

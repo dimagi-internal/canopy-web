@@ -2,8 +2,11 @@
 turn left on its disk outlives it (`RunnerFleetReplacement`, one row per machine going).
 
 Why a machine goes: it has been in service `RunnerFleet.rotate_after_hours` (AGE), a person
-asked (ASKED), or the fleet no longer needs it (IDLE, above `min_members`: nothing to do for
-`RUNNER_IDLE_STOP_S`, or for that long another machine could have run its work too, `spare`).
+asked (ASKED), the fleet no longer needs it (IDLE, above `min_members`: nothing to do for
+`RUNNER_IDLE_STOP_S`, or for that long another machine could have run its work too, `spare`), or
+it never finished starting (UNJOINED, `never_joined`). AWS calls a machine "in service" an hour
+after it started whether or not canopy ever heard from it, so AWS's word is never proof that one
+works. Such a machine has nothing on it, goes first, and is counted as no help to waiting work.
 
 `step` advances ONE machine of a fleet at a time, from the scaler's tick (`fleets.tick_fleet`):
 
@@ -59,6 +62,11 @@ Row = RunnerFleetReplacement
 #: A machine that is not ready this long after it was asked for is a problem. A spare takes
 #: minutes; one built from nothing up to about 40.
 READY_WITHIN = dt.timedelta(minutes=90)
+#: A machine no runner has joined from this long after the scaler first saw it never will: its
+#: first boot failed. Inside the hour AWS holds it for, so its console still has that boot's log.
+START_WITHIN = dt.timedelta(minutes=50)
+#: How long one that never joined is remembered after it is gone (the alert counts them).
+REMEMBER_LATE = dt.timedelta(hours=24)
 #: A machine in service whose runners are still behind the deployed code this long after it
 #: was asked for is a problem: a spare's updater runs within minutes of being asked (and its
 #: boot holds it out of service until it has, `cloud_runner.fleet_ready_main`).
@@ -159,7 +167,7 @@ def _cancel_leaves(row: Row) -> None:
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
     for leave in RunnerLeave.objects.filter(runner_id__in=row.leaves).select_related("runner"):
-        _tally(row, runner_leave.report(leave))
+        _tally(row, leave, runner_leave.report(leave))
         runner_leave.cancel(leave.runner)
     row.leaves = []
 
@@ -192,11 +200,45 @@ def going(fleet: RunnerFleet) -> set[str]:
     return set(fleet.replacements.filter(status=Row.DELETING).values_list("instance_id", flat=True))
 
 
-def floor(fleet: RunnerFleet) -> int:
+def floor(fleet: RunnerFleet, lost: int = 0) -> int:
     """The fewest machines the group must be asked for: while one is being replaced, one more
-    than `min_members`, or AWS would refuse to go down to it when the old one is empty."""
-    extra = fleet.replacements.filter(status__in=[Row.STARTING, Row.DRAINING]).exclude(reason=Row.IDLE).exists()
-    return min(fleet.max_members, fleet.min_members + 1) if extra else fleet.min_members
+    than `min_members`, or AWS would refuse to go down to it when the old one is empty. The
+    `lost` ones that never joined are not among the machines the fleet has."""
+    extra = (fleet.replacements.filter(status__in=[Row.STARTING, Row.DRAINING])
+             .exclude(reason__in=[Row.IDLE, Row.UNJOINED]).exists())
+    return min(fleet.max_members, fleet.min_members + int(extra) + lost)
+
+
+def never_joined(fleet: RunnerFleet, group: dict) -> list[str]:
+    """The machines AWS counts as the fleet's own (in service, or on their way there) that
+    started too long ago for canopy still to hear from them."""
+    gone = going(fleet)
+    return [i["id"] for i in group["instances"]
+            if (fleet.unjoined.get(i["id"]) or {}).get("late") and i["id"] not in gone
+            and not i["lifecycle"].startswith(("Warmed:", "Terminat"))]
+
+
+def note_unjoined(fleet: RunnerFleet, group: dict, now: dt.datetime) -> list[str]:
+    """Keep `RunnerFleet.unjoined`. Returns the machines that became late on this tick."""
+    was = fleet.unjoined or {}
+    here = {i["id"] for i in group["instances"] if not i["lifecycle"].removeprefix("Warmed:").startswith("Terminat")}
+    # Any runner, retired ones too: a machine that did join may hold work, and is not this case.
+    joined = set(fleet.members.filter(instance_id__in=here | set(was)).values_list("instance_id", flat=True))
+    late, out_ = [], {}
+    for iid in sorted(here - joined):
+        entry = dict(was.get(iid) or {"since": now.isoformat()})
+        if "late" not in entry and now - dt.datetime.fromisoformat(entry["since"]) >= START_WITHIN:
+            entry["late"] = now.isoformat()
+            late.append(iid)
+        out_[iid] = entry
+    for iid, entry in was.items():
+        if iid not in here and iid not in joined and entry.get("late") \
+                and now - dt.datetime.fromisoformat(entry["late"]) < REMEMBER_LATE:
+            out_[iid] = entry
+    if out_ != was:
+        fleet.unjoined = out_
+        RunnerFleet.objects.filter(pk=fleet.pk).update(unjoined=out_)
+    return late
 
 
 def track(fleet: RunnerFleet, group: dict, members: list[Runner], now: dt.datetime) -> None:
@@ -218,14 +260,22 @@ def step(view: View) -> tuple[list[str], bool]:
     changed the group's size, so the tick must not size it again)."""
     fleet, now = view.fleet, view.now
     with transaction.atomic():
-        # One tick at a time, if two web tasks overlap.
-        if not RunnerFleet.objects.select_for_update(skip_locked=True, of=("self",)).filter(pk=fleet.pk).exists():
+        # One tick at a time, if two web tasks overlap. `no_key`: a drain that writes a member's row
+        # twice has PostgreSQL check that its fleet exists as it commits, which a full row lock
+        # stops, while this tick may be waiting for that drain's leave (`_cancel_leaves`): a deadlock.
+        if not RunnerFleet.objects.select_for_update(skip_locked=True, of=("self",), no_key=True).filter(
+                pk=fleet.pk).exists():
             return [], True
         here = {i["id"] for i in view.group["instances"]}
         row = fleet.replacements.select_for_update(of=("self",)).filter(status__in=Row.ACTIVE).first()
         if row is not None:
             row.fleet = fleet
             return _ACTIVE[row.status](view, row, here)
+        if (lost := [i for i in never_joined(fleet, view.group) if i in view.in_service]) and not fleet.group_problem:
+            row = (fleet.replacements.filter(instance_id=lost[0], status=Row.WAITING).first()
+                   or Row(fleet=fleet, instance_id=lost[0]))
+            row.fleet, row.reason, row.status, row.started_at = fleet, Row.UNJOINED, Row.DRAINING, now
+            return _remove_unjoined(view, row)
         _note_due(view)
         waiting = list(fleet.replacements.filter(status=Row.WAITING).order_by("created_at"))
         # One the others can stand in for goes first: that frees a place for the next one's
@@ -305,6 +355,12 @@ def _starting(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     new = [i for i in view.in_service if i != row.instance_id and i not in row.in_service_before]
     why = {i: not_ready(old, view.machines.get(i, [])) for i in new}
     ready = next((i for i in new if not why[i]), None)
+    if ready is None and (lost := next((i for i in never_joined(view.fleet, view.group) if i in new), None)):
+        # It never will be ready: it is removed (`_remove_unjoined`), then another is started.
+        row.status, row.started_at, row.in_service_before = Row.WAITING, None, []
+        _say(row, now, note=f"{lost}, its replacement, never finished starting: another is started")
+        row.save()
+        return [f"{lost}, started to replace {row.instance_id}, never joined"], False
     if ready is None:
         note = (f"{new[0]} is in service but not ready: {why[new[0]]}" if new else
                 "a clean machine is starting: AWS has not put it in service yet")
@@ -356,6 +412,24 @@ def _start_leaves(row: Row, *, again: bool = False) -> None:
             row.leaves = [*row.leaves, str(r.pk)]
 
 
+def _remove_unjoined(view: View, row: Row) -> tuple[list[str], bool]:
+    """Delete a machine that never finished starting: nothing ever ran on it."""
+    if view.machines.get(row.instance_id):
+        _end(row, Row.CANCELLED, view.now)
+        return [f"kept {row.instance_id}: it joined after all"], False
+    if not view.settled():
+        _say(row, view.now, note="it never finished starting: waiting for the group to settle before deleting it")
+        row.save()
+        return [], False
+    if view.group["desired"] <= view.fleet.min_members and view.group["desired"] >= view.fleet.max_members:
+        _say(row, view.now, note="it never finished starting", problem=(
+            "it never finished starting, and the fleet may run no other machine: raise the most it may run, "
+            "or terminate that instance by hand"))
+        row.save()
+        return [], False
+    return _take_out(view, row)
+
+
 def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     from apps.canopy_sessions import runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
 
@@ -363,6 +437,8 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     if row.instance_id not in here:
         _end(row, Row.GONE, now)
         return [f"{row.instance_id} left the group while it was being emptied"], False
+    if row.reason == Row.UNJOINED:
+        return _remove_unjoined(view, row)
     if row.reason == Row.IDLE and (view.starving or view.group["desired"] <= fleet.min_members):
         _cancel_leaves(row)
         _end(row, Row.CANCELLED, now)
@@ -375,8 +451,8 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
         _end(row, Row.CANCELLED, now)
         return [f"kept {row.instance_id}: its leave was cancelled"], False
     reports = [(r, runner_leave.report(leaves[r.pk])) for r in old if r.pk in leaves]
-    for _r, rep in reports:
-        _tally(row, rep)
+    for r, rep in reports:
+        _tally(row, leaves[r.pk], rep)
     # Each runner's leave is done, and one of a held tree (which cannot move anything) is empty.
     done = all(rep["done"] for _r, rep in reports) and not _held_work(old) and all(
         r.pk in leaves or r.power == Runner.POWER_HELD for r in old)
@@ -429,8 +505,11 @@ def _n(n: int, what: str) -> str:
     return f"{n} {what}" if n == 1 else f"{n} {what}s"
 
 
-def _tally(row: Row, report: dict) -> None:
-    """Add a leave's sessions to the row's: the record outlives the leaves."""
+def _tally(row: Row, leave: RunnerLeave, report: dict) -> None:
+    """Add a leave's sessions to the row's, and what its closed ones held: the record outlives the leaves."""
+    from apps.canopy_sessions import closed_work  # noqa: PLC0415 — canopy_sessions imports harness
+
+    row.closed_work = {**(row.closed_work or {}), **closed_work.outcomes(leave)}
     sessions = dict(row.sessions or {})
     for s in report["sessions"]:
         was = sessions.get(s["session_id"]) or {}
@@ -445,11 +524,17 @@ def _tally(row: Row, report: dict) -> None:
 def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, now: dt.datetime) -> dict:
     """The sentence for a machine still being emptied, and what is wrong if a person must
     look. Another owner's runners are counted, never described."""
+    from apps.canopy_sessions import closed_work  # noqa: PLC0415 — canopy_sessions imports harness
+
     left = sum(rep["remaining"] for _r, rep in reports)
     refused = sum(rep["refused"] for _r, rep in reports)
-    kept = sum(len(rep["work_left"]) for _r, rep in reports)
+    # What canopy is fetching by itself keeps the machine too, but asks nothing of a person yet.
+    stuck = [(rep, w) for _r, rep in reports for w in rep["work_left"] if not w["fetching"]]
+    kept = len(stuck)
     running = sum(rep["executing"] for _r, rep in reports)
     note = f"moving its sessions: {row.count(state='moved')} moved, {row.count(state='closed')} closed, {left} to go"
+    if unseen := sum(rep["closed_to_check"] for _r, rep in reports):
+        note += f"; checking {_n(unseen, 'closed session')} for work that was never pushed"
     problems = []
     if held := _held_work(old):
         problems.append(held)
@@ -461,7 +546,13 @@ def _standing(fleet: RunnerFleet, row: Row, old: list[Runner], reports: list, no
             + (f": {'; '.join(sorted(whys))}" if whys else ""))
     if kept:
         problems.append(f"{_n(kept, 'moved session')} left work here that exists nowhere else"
-                        + _which([w["session_id"] for rep in mine for w in rep["work_left"]]))
+                        + _which([w["session_id"] for rep, w in stuck if rep in mine]))
+    if held := sum(len(rep["held_left"]) for _r, rep in reports):
+        names = sorted(x for rep in mine for x in rep["held_left"])
+        problems.append(f"{_n(held, 'item')} in agents' held folders that no session here put there"
+                        + (f" ({', '.join(names[:5])}{' …' if len(names) > 5 else ''})" if names else "")
+                        + f": the machine goes {closed_work.HOLD_FOR // dt.timedelta(hours=1)} hours after it started emptying, "
+                        "and they go with it")
     ends = [rep["deadline"] for _r, rep in reports if rep.get("deadline")]
     if not problems and ends and now >= max(ends) + DRAIN_GRACE:
         problems.append(f"still not empty well past its time limit ({_n(running, 'run')} still going, {_n(left, 'session')} "
@@ -591,6 +682,30 @@ def spare(view: View) -> str:
     ok = [i for i in view.in_service if i not in skip and _spare_target(view, i) and not _owes(view.machines[i])]
     return min(ok, key=lambda i: (i not in due, view.rooms[i].turns, sum(_open(r) for r in view.machines[i]), i),
                default="")
+
+
+def kept_by(view: View) -> str:
+    """Why a machine the fleet does not need stays, when the only reason is that no other machine is ready for every
+    organisation it serves (`not_ready`, which names the organisation); "" when nothing is kept for that alone."""
+    if (view.starving or view.fleet.group_problem or not view.settled() or FleetHold.is_held()
+            or view.group["desired"] <= view.fleet.min_members):
+        return ""
+    skip, said = _gave_up(view) | emptying(view.fleet), []
+    for iid in sorted(view.in_service):
+        rs = view.machines.get(iid, [])
+        if (iid in skip or not any(r.power == Runner.POWER_ON for r in rs) or _owes(rs) or _held_work(rs)):
+            continue
+        others = [i for i in sorted(view.in_service) if i != iid and i not in skip]
+        if not all(_idle(view, r) for r in rs):
+            mine = view.rooms.get(iid)
+            others = [i for i in others if mine is not None and mine.known and i in view.rooms
+                      and view.rooms[i].could_absorb(mine)]
+        why = [not_ready(rs, view.machines.get(i, []), lag=False) for i in others]
+        if why and all(why):
+            said.append(why[0])
+        elif why:
+            return ""  # one can go
+    return min(said, default="")
 
 
 def why_none_spare(view: View) -> str:
@@ -806,6 +921,12 @@ MOVED, CLOSED, KEPT, REFUSED, RESTORE_FAILED, WAITING = (
     "moved", "closed", "kept", "refused", "restore_failed", "waiting")
 
 
+def _found(row: Row) -> dict:
+    """What was found in the conversations that were closed already when the machine went, by count."""
+    said = list((row.closed_work or {}).values())
+    return {k: said.count(k) for k in ("nothing", "saved", "only_there")}
+
+
 def session_records(rows: list[Row], now: dt.datetime | None = None) -> dict:
     """{row pk: [{session_id, outcome, why, ended}]} — each session a replacement moved
     or tried to, from what the row kept (`Row.sessions`, which outlives the leaves) and
@@ -870,7 +991,7 @@ def out(row: Row, sessions: list[dict] | None = None, *, viewer) -> dict:
         "ready_at": row.ready_at, "drained_at": row.drained_at, "ended_at": row.ended_at,
         "ready_after_s": (int((row.ready_at - row.started_at).total_seconds())
                           if row.ready_at and row.started_at else None),
-        **counts(row), "runners": runners,
+        **counts(row), "runners": runners, "closed_looked_at": _found(row),
         "sessions": sessions if sessions is not None else session_records([row])[row.pk],
     }
 

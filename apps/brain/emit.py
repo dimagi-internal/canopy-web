@@ -8,7 +8,8 @@ now: a source cited but never read, or one whose people withdrew since, is refus
 An output that names a `key` already held by an open finding of the same learner, subject and workspace is a repeat
 and folds into it (`findings`); so is one that names that finding outright (`same_as`, its id), which must be an open
 finding of the run's own learner, subject and workspace or the emit is refused. A repeat of one dismissed within its
-target's cooldown folds in too and stays dismissed; a repeat of a `done` one is a new output naming it (`recurs_of`).
+target's cooldown folds in too and stays dismissed; a repeat of a `done` one is a new output naming it (`recurs_of`),
+unless every message it quotes is from before it was done: that is a sighting of the finished one (`findings.fold`).
 A session going through findings is not the problem happening again: citing one for the finding it looks at is refused
 (`reviewing`).
 A new output spends the run's budget (`budget.run_left`); at the cap it is refused. The words
@@ -34,7 +35,7 @@ from apps.attention import plain
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import aggregate, associate, budget, facts, findings, grounding, judgment, learning_reads, outcomes, reading, reviewing
+from . import aggregate, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, reading, reviewing
 from .eligibility import eligible
 from .knowledge import project as knowledge
 from .models import (
@@ -160,11 +161,16 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
                                        "learner here: emit it as new (or with its key) instead")
         else:
             repeat = findings.match(run, kind=kind, key=clean_key, workspace=workspace)
-        known = repeat or findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
+        came_back_of = (findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
+                        if repeat is None else None)
+        known = repeat or came_back_of
         if known is not None and (talk := reviewing.about(known, sources, body.get("evidence"))):
             raise EmitRefusedError(f"source(s) {talk} are about finding {known.pk} (they open it, name it or were asked "
                                    "to fix it before the words you cite, or were taken out of its count), so they are not it happening again. Nothing "
                                    "was written: leave them out, and if nothing else shows it, emit nothing for it")
+        if came_back_of is not None and happened.all_before(body.get("evidence"),
+                                                            came_back_of.status_at or came_back_of.created_at):
+            repeat = came_back_of                # read after it was done, but it happened before: it did not come back
         if repeat is not None:                   # a repeat costs no output of the budget
             out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged)
             out.folded = True
@@ -173,7 +179,6 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         if run.subject_type == "group" and len({p for s in sources for p in reading.tied_to(run, s)}) < 2:
             raise EmitRefusedError("a learning group's finding rests on two or more of its projects: cite a session of "
                                    "each, or leave it to that project's own run")
-        came_back_of = findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
         if came_back_of is None and (judged or {}).get("link") and _shipped_there(judged["link"], sources):
             raise EmitRefusedError(f"already fixed: a session this cites opened and merged {judged['link']} itself, so "
                                    "there is nothing to hand anyone. Drop it. Only if the session shows something that "

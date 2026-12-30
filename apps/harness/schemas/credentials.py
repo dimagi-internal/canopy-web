@@ -156,6 +156,21 @@ class DroppedRouteOut(Schema):
     actor: str
 
 
+class SoleHoldingOut(Schema):
+    """One secret only a leaving machine can open: its name, never its value."""
+
+    agents: list[str] = []  # whose it is, or every agent the vault serves
+    vault: str = ""  # the workspace vault it is in; "" for an agent's own
+    name: str
+    lent: bool = False  # a token a person lent the agent
+    lent_by: str = ""
+
+
+class SoleHoldingsOut(Schema):
+    holdings: list[SoleHoldingOut] = []
+    hidden: int = 0  # more, of agents and vaults the caller cannot see
+
+
 class RetireOut(Schema):
     """What retiring took with it. A retired runner cannot stay routed, so its
     routing rows are deleted — and said so here, because silently dropping a
@@ -234,8 +249,8 @@ class RunnerMintStartIn(Schema):
 
 class GoogleMintWorkOut(Schema):
     """A Google sign-in for an agent this runner holds, at the step the runner owes
-    (`apps/agents/credentials/google_mint.py`). `requested`: make a PKCE verifier, keep
-    it, post its challenge. `completing`: exchange `code` (consumed by this read) with
+    (`apps/agents/credentials/google_mint.py`). `requested`: check the box can read
+    `client`, then make a PKCE verifier, keep it, post its challenge. `completing`: exchange `code` (consumed by this read) with
     the verifier and the OAuth client from the agent's vault, encrypt the token for the
     agent (under its vault key at `kv`, else sealed to `recipients`) and post only
     ciphertext. canopy-web never receives the token."""

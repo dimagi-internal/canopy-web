@@ -18,9 +18,10 @@ from apps.common import crypto_registry
 from apps.events import audit
 from apps.passkeys import stepup
 
-from . import device_key_notify, device_keys
+from . import device_key_notify, device_keys, sole_holdings
 from .device_key_out import agents_key_opens, key_out, zk_agents_to_vouch_for, zk_agents_waiting_on
 from .models import Runner, RunnerAdmin, RunnerDeviceKey, RunnerFleet
+from .runner_queries import ADMINISTER, runner_refusal
 from .runners import can_administer_runner, may_trust_device_keys, set_runner_machine
 from .schemas import (
     RunnerDeviceKeyCreatedOut,
@@ -33,9 +34,9 @@ router = Router(auth=session_auth, tags=["harness"])
 
 def _administered_runner_or_404(request: HttpRequest, runner_id) -> Runner:
     runner = Runner.objects.exclude(status=Runner.RETIRED).filter(pk=runner_id).first()
-    # 404, not 403, like the rest of the harness: do not confirm a runner exists.
+    # Never confirm that a runner their list does not show exists.
     if runner is None or not can_administer_runner(request.user, runner):
-        raise HttpError(404, "runner not found")
+        raise runner_refusal(request, runner_id, ADMINISTER)
     return runner
 
 
@@ -351,6 +352,10 @@ def approve_runner_device_key(request: HttpRequest, key_id: uuid.UUID):
 @router.delete("/{key_id}", response=RunnerDeviceKeyOut, summary="Revoke a device key")
 @gate("runner-admin", setting=True)
 def revoke_runner_device_key(request: HttpRequest, key_id: uuid.UUID):
-    """Immediate: the next proof signed by this key is refused. Idempotent."""
-    key = device_keys.revoke(_key_or_404(request, key_id), by=request.user)
+    """Immediate: the next proof signed by this key is refused. Idempotent. Never held up, since a key is revoked
+    when it may be stolen; what its machine alone could open is said in the event log, for each agent."""
+    key = _key_or_404(request, key_id)
+    lost = sole_holdings.of([key.runner]) if key.status == RunnerDeviceKey.ACTIVE else []
+    key = device_keys.revoke(key, by=request.user)
+    sole_holdings.record(lost, key.runner.name, who=f"{request.user.email} revoked the key of {key.runner.name}")
     return key_out(key, can_manage=may_trust_device_keys(request.user, key.runner))

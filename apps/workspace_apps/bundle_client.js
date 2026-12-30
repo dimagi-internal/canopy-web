@@ -63,6 +63,16 @@
     })
   }
 
+  /** A read's rows carry `more`, `next` and `count` (protocol.ts `Rows`): readable, not listed among the rows. */
+  function quiet(data) {
+    if (Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'more')) {
+      ['more', 'next', 'count'].forEach(function (k) {
+        if (Object.prototype.hasOwnProperty.call(data, k)) Object.defineProperty(data, k, { enumerable: false })
+      })
+    }
+    return data
+  }
+
   function rejection(msg) {
     var e = new Error(msg.error)
     if (msg.code) { e.error = msg.code; e.code = msg.code }
@@ -205,6 +215,10 @@
     connection: {
       request: function (req) { return ask(function (id) { return { type: 'connection-call', id: id, request: req } }) },
       begin: function () { return ask(function (id) { return { type: 'connection-begin', id: id } }) },
+      /** canopy's own "connect your account" box, drawn into `into` (an element or a selector, whose content it
+       *  replaces) for the error a call to a connected account rejected with: its reason and, when connecting would
+       *  fix it, the button. `prompt(null, into)` takes it away. Returns whether there is a button to press. */
+      prompt: connectPrompt,
       /** Feature checks (frontend/src/dynamicViews/connectionCalls.ts::CONNECTION_CAPABILITIES). */
       capabilities: ['allow_duplicates', 'gesture_leases'],
     },
@@ -233,15 +247,48 @@
     },
   }
 
+  function connectPrompt(error, into, options) {
+    var box = typeof into === 'string' ? document.querySelector(into) : into
+    if (!box || !box.appendChild) throw new Error('canopy.connection.prompt(error, into): into must be an element on the page')
+    box.textContent = ''
+    if (!error) return false
+    function add(parent, tag, text, css) {
+      var el = document.createElement(tag)
+      el.textContent = text
+      el.style.cssText = css
+      parent.appendChild(el)
+      return el
+    }
+    var message = error.message || String(error)
+    var url = error.connect_url
+    if (!url) {
+      add(box, 'div', message, 'color:var(--destructive,#b3261e);font-size:14px').setAttribute('role', 'alert')
+      return false
+    }
+    // The theme's variables where the page has them; colours that follow the page's own otherwise.
+    var card = add(box, 'section', '', 'box-sizing:border-box;padding:16px;border:1px solid var(--border,rgba(128,128,128,.4));' +
+      'border-radius:var(--radius,10px);background:var(--card,transparent);color:var(--card-foreground,inherit);font-size:14px;line-height:1.5')
+    add(card, 'h2', (options && options.title) || 'Connect your account', 'margin:0 0 4px;font-size:14px;font-weight:600')
+    add(card, 'p', message, 'margin:0 0 12px;color:var(--muted-foreground,inherit)')
+    var button = add(card, 'button', 'Connect', 'padding:6px 12px;border:0;border-radius:calc(var(--radius,10px) - 4px);cursor:pointer;' +
+      'background:var(--primary,#b45309);color:var(--primary-foreground,#fff);font:inherit;font-weight:500')
+    button.type = 'button'
+    button.addEventListener('click', function () { canopy.navigate(url) })
+    return true
+  }
+
   function appApi(ctx) {
     function call(request) { return ask(function (id) { return { type: 'app', id: id, request: request } }) }
     var model = ctx.dataModel || {}
     return {
       key: ctx.key, name: ctx.name, page: ctx.page, params: ctx.params || {}, roles: ctx.roles || [],
-      dataModel: model, settings: ctx.settings || {}, draft: !!ctx.draft,
+      dataModel: model, settings: ctx.settings || {}, draft: !!ctx.draft, practice: !!ctx.practice,
       query: function (collection, opts) { return call(Object.assign({ op: 'query', collection: collection }, opts || {})) },
       act: function (action, opts) { return call(Object.assign({ op: 'act', action: action }, opts || {})) },
       bulk: function (action, opts) { return call(Object.assign({ op: 'bulk', action: action }, opts || {})) },
+      createMany: function (action, inputs, params) {
+        return call({ op: 'create_many', action: action, inputs: inputs, params: params })
+      },
       link: function (link, record) { return call({ op: 'link', link: link, record: record }) },
       history: function (record) { return call({ op: 'history', record: record }) },
       upload: function (collection, field, file) {
@@ -306,8 +353,16 @@
   function reportError(e, where) {
     var msg = { type: 'error', message: e && e.message ? e.message : String(e) }
     if (where) msg.source = where
-    if (e && typeof e.stack === 'string') msg.stack = e.stack.slice(0, 2000)
+    var stack = e && typeof e.stack === 'string' ? e.stack : ''
+    if (stack) msg.stack = stack.slice(0, 2000)
     toHost(msg)
+    // The same error as canopy counts it: its type and line, never the message (`page_health.py`).
+    var line = /:(\d+):\d+$/.exec(where || '')
+    if (!line) stack.replace(STACK_URL, function (at, u) {
+      if (!line && ownScript(u) && !CLIENT.test(u)) line = /:(\d+):\d+$/.exec(at)
+      return at
+    })
+    toHost({ type: 'fault', error: e && typeof e.name === 'string' && e.name ? e.name : 'Error', line: line ? Number(line[1]) : 0 })
   }
 
   // Only errors from THIS page's own scripts are the page's to report. The window's `error` and
@@ -319,13 +374,14 @@
   // Script FILES only: the CSP admits no inline page script or handler attribute, and Chrome
   // attributes injected code that has no URL (an extension's executeScript) to the document,
   // so an error "from" an .html file is never the page's own.
+  var CLIENT = /\/app-bundles\/client\.js$/
   var HERE = (function () { try { return new URL(location.href) } catch (e) { return null } })()
   function ownScript(url) {
     if (!url || !HERE) return false
     var u
     try { u = new URL(url, HERE.href) } catch (e) { return false }
     if (u.protocol !== HERE.protocol || u.host !== HERE.host || !/\.m?js$/i.test(u.pathname)) return false
-    return u.pathname.indexOf(ROOT) === 0 || /\/app-bundles\/client\.js$/.test(u.pathname)
+    return u.pathname.indexOf(ROOT) === 0 || CLIENT.test(u.pathname)
   }
   var STACK_URL = /\b([a-z][a-z0-9+.-]*:\/\/[^\s)'"]+?)(?::\d+){1,2}(?=[\s)]|$)/gim
   // A rejection carries no filename: judge it by the URLs in its stack. A reason with no stack
@@ -389,7 +445,7 @@
       var waiter = pending[msg.id]
       if (!waiter) return
       delete pending[msg.id]
-      if (msg.ok) waiter.resolve(msg.data)
+      if (msg.ok) waiter.resolve(quiet(msg.data))
       else waiter.reject(rejection(msg))
     }
   })

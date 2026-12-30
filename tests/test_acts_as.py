@@ -10,6 +10,8 @@ the direct sessions on it.
 """
 from __future__ import annotations
 
+import uuid
+
 import pytest
 from django.contrib.auth import get_user_model
 from django.test import Client
@@ -86,7 +88,7 @@ def test_only_the_owner_may_change_it(world):
     from apps.harness.models import RunnerAdmin
 
     RunnerAdmin.objects.create(runner=world["box"], user=world["other"])
-    assert _make_private(pat_client(world["other"]), world["box"]).status_code == 404
+    assert _make_private(pat_client(world["other"]), world["box"]).status_code == 403
 
 
 def test_making_it_private_links_a_registration_the_runner_reads(world):
@@ -299,3 +301,51 @@ def test_a_private_runners_key_opens_only_its_own_registration(world):
         "agent": "hal", "private_runner": str(elsewhere.pk), "claude_session_id": "s-other"},
         content_type="application/json")
     assert res.status_code == 403
+
+
+# --- a cap that cannot be read ------------------------------------------------------
+
+@pytest.fixture
+def turns_unreadable(monkeypatch):
+    def boom(turn_id, user):
+        raise RuntimeError("the database hiccuped")
+
+    monkeypatch.setattr(role_cap, "_turn_origin", boom)
+
+
+def test_a_request_naming_a_turn_is_refused_while_its_role_cannot_be_read(world, turns_unreadable):
+    r = pat_client(world["jj"], HTTP_X_CANOPY_TURN_ID=str(uuid.uuid4())).get("/api/me/")
+    assert r.status_code == 503 and r["Retry-After"]
+    assert r["Content-Type"] == "application/problem+json"
+
+
+def test_a_request_that_asked_to_act_lower_is_refused_when_that_fails(world, monkeypatch):
+    monkeypatch.setattr(role_cap, "apply_to_request", lambda request: 1 / 0)
+    assert pat_client(world["jj"], HTTP_X_CANOPY_ACTS_AS="viewer").get("/api/me/").status_code == 503
+    assert pat_client(world["jj"]).get("/api/me/").status_code == 200
+
+
+def test_a_request_with_no_cap_is_untouched_by_the_same_failure(world, turns_unreadable):
+    assert pat_client(world["jj"]).get("/api/me/").status_code == 200
+    assert pat_client(world["jj"], HTTP_X_CANOPY_TURN_ID="not-a-turn").get("/api/me/").status_code == 200
+
+
+def test_a_credential_issued_for_a_turn_is_refused_too(world, turns_unreadable):
+    """Its turn is on the credential, so it is asked whatever the headers say: over REST and in-process from MCP."""
+    from django.contrib.auth.models import AnonymousUser
+    from django.http import HttpResponse
+    from django.test import RequestFactory
+
+    from apps.tokens.middleware import BearerTokenAuthMiddleware
+
+    def call(credential):
+        request = RequestFactory().get("/api/me/")
+        request.user = AnonymousUser()
+        request.scope = {"canopy.mcp_principal": {"user_id": world["jj"].pk, "auth_method": credential["type"],
+                                                  "credential": credential}}
+        return BearerTokenAuthMiddleware(lambda _r: HttpResponse("ran"))(request).status_code
+
+    turn = Turn.objects.create(agent=world["hal"], origin=Turn.ORIGIN_API, prompt="x", idempotency_key="k-cap",
+                               initiator_user=world["jj"], status=Turn.RUNNING)
+    assert call({"type": "caller_token", "id": "1", "turn_id": str(turn.pk)}) == 503
+    assert call({"type": "pat", "id": None}) == 200

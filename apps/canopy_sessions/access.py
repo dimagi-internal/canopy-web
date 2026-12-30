@@ -1243,11 +1243,37 @@ def own_turn_session(user, turn_id):
     return session
 
 
+def own_handback_session(user, turn_id):
+    """The session an agent's own live turn may say how its work ended in (`set_handback`), and nothing else:
+
+    * a chat turn's conversation (`own_turn_session`);
+    * an email turn's work session, the one its runner made for it. Never its `chat_session`: that is the thread's
+      anchor, which nobody reads, so a mark left there is lost;
+    * for any other turn (dispatched, scheduled, board), the session it runs in when its starter set that to close
+      when finished (`close_policy`): the agent's `finished` is what lets it close. Any other session is not the
+      agent's to mark.
+
+    Same limits as `own_turn_session`, and a session the runner made must be that same agent's."""
+    turn = _own_live_turn(user, turn_id)
+    if turn is None:
+        return None
+    mail = turn.origin == turn.ORIGIN_EMAIL
+    if turn.chat_session_id and not mail:
+        return own_turn_session(user, turn_id)
+    session = turn.canopy_session
+    if (session is None or not (mail or session.close_when_finished) or session.agent_id != turn.acting_agent.pk
+            or session.workspace_id not in _tenant_slugs(user)):
+        return None
+    return session
+
+
 def own_turn_awaits_session(user, turn_id) -> bool:
     """`turn_id` is a live turn this agent's login is running, and canopy has not been told
-    yet which session it runs in. False for anyone else's turn, which says nothing of it."""
+    yet which session it runs in (an email turn's `chat_session` is only its thread's anchor).
+    False for anyone else's turn, which says nothing of it."""
     turn = _own_live_turn(user, turn_id)
-    return turn is not None and not turn.chat_session_id and not turn.canopy_session_id
+    return (turn is not None and not turn.canopy_session_id
+            and (not turn.chat_session_id or turn.origin == turn.ORIGIN_EMAIL))
 
 
 def _own_live_turn(user, turn_id):

@@ -18,6 +18,7 @@ from apps.common import log_every
 from .. import canopy_release, machine_names, runner_behind, runner_refresh, stored_agents
 from .. import clis as cli_vocab
 from ..runner_requirements import is_sensitive_data_box
+from .credentials import SoleHoldingsOut
 
 logger = logging.getLogger(__name__)
 
@@ -61,6 +62,8 @@ class RunnerOpenSessionCloseOut(Schema):
     ok: bool
     closing: bool = False
     reason: str = ""
+    # Why, in words, when an agent was refused (`reason: "in_use"`).
+    detail: str = ""
 
 
 class RunnerIn(Schema):
@@ -281,6 +284,29 @@ class RunnerEgressIn(Schema):
 class BoxEgressIn(Schema):
     # An `X-Canopy-Aws-Proof` value for this URL: the box's instance role.
     proof: str
+    # What the box's root daemons did or refused since the last call, counted (`BrokerRecordIn`),
+    # for canopy-web's log. Each is read by itself: one that does not fit is left out, and the
+    # settings are answered all the same.
+    broker_records: list[dict] = []
+
+
+class BrokerRecordIn(Schema):
+    """One thing a root daemon did (`used`), would not do (`refused`) or could not (`failed`),
+    `count` times (`runner/ec2/cloud_runner.py::broker_records`). Ids and the daemon's own words."""
+
+    broker: Literal["kms", "aws", "turn", "job"]
+    outcome: Literal["used", "refused", "failed"]
+    caller: str = Field(max_length=100)  # the runner's name, or the machine's user
+    op: str = Field("", max_length=32)
+    agent: str = Field("", max_length=64)
+    turn: str = Field("", max_length=36)
+    role: str = Field("", max_length=64)
+    # The fields above that are only what the caller said; the others are the kernel's and root's word.
+    claimed: list[str] = Field(default=[], max_length=8)
+    why: str = Field("", max_length=200)
+    count: int = Field(1, ge=1, le=10**9)
+    first_at: int = 0  # epoch seconds, by the box's clock
+    last_at: int = 0
 
 
 class BoxEgressRunnerOut(Schema):
@@ -380,6 +406,8 @@ class RunnerProjectsOut(Schema):
     box clones its agents on its own)."""
 
     projects: list[str]
+    # Each one's GitHub `owner/name`, where the runner's owner has said (`ProjectOptIn.repos`).
+    repo_addresses: dict[str, str] = {}
     requests: list[RunnerProjectRequestOut]
     can_add: bool
     agents: list[RunnerAgentCodeOut] = []
@@ -1043,6 +1071,12 @@ class RunnerLeaveOut(Schema):
     # never packed; a pack or restore that failed): terminating the box loses it.
     work_left: list[RunnerLeaveWorkOut] = []
     pinned_turns: int = 0
+    # Closed sessions of the box not yet checked for work that was never pushed.
+    closed_to_check: int = 0
+    # What is in agents' held folders there (`agent/name`) that no session of the box put there.
+    held_left: list[str] = []
+    # The secrets this box alone can open: lost when it is terminated.
+    sole_holdings: SoleHoldingsOut | None = None
     # Nothing remains, runs, is owed or was left behind: the box can be terminated.
     done: bool = False
     summary: str = ""
@@ -1059,6 +1093,8 @@ class RetireIntoFleetIn(Schema):
     # As for a leave: minutes running work gets before it is stopped and carried on.
     time_limit_minutes: int | None = Field(None, ge=0, le=7 * 24 * 60)
     note: str = ""
+    # Go ahead although the runner alone can open some secrets.
+    accept_loss: bool = False
 
 
 class RetireIntoFleetRouteOut(Schema):
@@ -1092,6 +1128,8 @@ class RetireIntoFleetOut(Schema):
     quiet_sessions: int = 0
     # The fleet's runners of the tree that can take sessions now.
     fleet_runners: list[str] = []
+    # On a dry run: the secrets nobody could open once the runner is gone.
+    sole_holdings: SoleHoldingsOut | None = None
     # The runner's leave, once started (not on a dry run).
     leave: RunnerLeaveOut | None = None
 
@@ -1200,6 +1238,11 @@ class HeartbeatIn(Schema):
     # The doorbell rings only boxes whose list holds the address (or that never
     # reported one) — see apps/inbound/services.online_runners_for.
     mailboxes_readable: list[str] | None = None
+    # The mailboxes this box looked at and may NOT read: Google refused its sign-in, or it
+    # holds none. Never one it merely failed to reach. Read only beside `mailboxes_readable`
+    # and replaced with it (absent there = none). An email turn of such a mailbox is not
+    # given to this box (apps/harness/mail_reading.py).
+    mailboxes_unreadable: list[str] | None = Field(default=None, max_length=500)
     # The agents this box TRIED to set up and could not (it has no clone of
     # them). Same absent-is-not-empty rule: None = not reported (an older box,
     # or one that has not bootstrapped yet) and leaves the stored list alone;

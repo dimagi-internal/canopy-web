@@ -121,8 +121,6 @@ def _connect_transfer_requests():
 
     @receiver(transfer_request_changed, dispatch_uid="slack_transfer_request_notice")
     def _transfer_request_notice(sender, request, **kwargs):
-        if request.status in ("expired",):
-            return
         from .relay import notify_transfer_request
 
         try:

@@ -25,6 +25,19 @@ PARENT_ENV = {
     "CLAUDE_SESSION_ID": "X-Canopy-Claude-Session",
 }
 TOKEN_ENV = "CANOPY_E2E_TOKEN"
+#: What marks an agent's session (why these two: runner/ec2/_lib.sh, which holds the same list).
+AGENT_SESSION_VARS = ("CANOPY_TURN_ID", "CANOPY_AGENT")
+
+
+def refuse_in_agent_session(script: str) -> None:
+    """Stop an agent's session from signing in with the person's own token on this machine.
+    Call it before reading that file."""
+    for name in AGENT_SESSION_VARS:
+        if os.environ.get(name):
+            raise SystemExit(
+                f"!! {script} signs in to canopy-web as the person whose token is on this machine, and this is "
+                f"an agent's session ({name} is set).\n   Nothing was read or changed. Ask that person to run it "
+                f"in their own terminal: scripts/{script}")
 
 
 def headers(script: str, nonce: str = "") -> dict[str, str]:

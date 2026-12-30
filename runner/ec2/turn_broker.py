@@ -96,7 +96,16 @@ from turn_names import (
     turn_home,
     unit_name,
 )
-from turn_upkeep import AGENT_LOCKS, CARE_LOOP_SECONDS, agent_argv, clear_turn, maintain, run_reply, trim_caches
+from turn_upkeep import (
+    AGENT_LOCKS,
+    CARE_LOOP_SECONDS,
+    agent_argv,
+    clear_tmp,
+    clear_turn,
+    maintain,
+    run_reply,
+    trim_caches,
+)
 from turn_users import (
     ATTACHMENTS_REL,
     ensure_user,
@@ -208,6 +217,9 @@ def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
         "NoNewPrivileges=yes", "ProtectSystem=strict", "ProtectHome=tmpfs",
         "ProtectKernelTunables=yes", "ProtectKernelModules=yes", "ProtectControlGroups=yes",
         "RestrictSUIDSGID=yes", "LockPersonality=yes", "UMask=0007", "KillMode=control-group",
+        # Another user's processes (their command lines carry prompts), its message queues and System V
+        # shared memory stay unseen.
+        "ProtectProc=invisible", "PrivateIPC=yes",
         # Out of memory, the kernel ends one process (a test run, a build). systemd's default then
         # stops the whole unit, so the turn would die with it; as the runner's own unit, it goes on.
         "OOMPolicy=continue",
@@ -445,6 +457,7 @@ class TurnBroker:
                   *clone_source(runner, slug, uid, run=self.host.run), *folder_mounts(copies, runner_home)]
             rw = [(str(home), str(runner_home)), *mirror_binds(self.root, runner, slug, cwd)[0],
                   *tmp_binds(self.root, runner, slug, cwd, uid, gid, mkdir=self.host.folder)]
+            env["TMPDIR"] = "/tmp"  # the conversation's own (tmp_binds), not whatever the runner has
             self._own_the_way_to(home, runner_home, [*rw, *ro], ATTACHMENTS_REL, uid=uid, gid=gid)
             sent = agent_state(self.root, rid, slug) / "attachments"
             if sent.is_dir():
@@ -548,7 +561,7 @@ def _hung_up(conn: socket.socket) -> bool:
 
 
 class TurnRequest(RunnerRequest):
-    name, log = "turn broker", staticmethod(_log)
+    name, log, ops = "turn broker", staticmethod(_log), FIELDS
 
     def caller(self, uid: int) -> dict | None:
         return self.server.runners().get(uid)
@@ -586,6 +599,7 @@ def serve(path: str = SOCKET_PATH) -> None:
     _every(60, "maintain", lambda: maintain(root, server.runners))
     # Its own loop: it takes minutes, and `maintain` keeps the turn users' egress.
     _every(CARE_LOOP_SECONDS, "caches", lambda: trim_caches(root, server.runners))
+    _every(CARE_LOOP_SECONDS, "tmp", lambda: clear_tmp(root, server.runners))
     server.serve_forever()
 
 

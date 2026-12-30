@@ -40,6 +40,13 @@ def is_read_mode(name: str | None) -> bool:
 #: Bump on ANY change to what `default_read_profile` returns; the envelope records it.
 READ_PROFILE_VERSION = 4
 
+#: The one search a read-mode turn may run: canopy's own command (canopy repo `orchestrator/chat_files.py`), whose only
+#: input is the words to find. `*` is exactly one argument and never a flag (the guard's match), so the rule fixes the
+#: command's whole shape; the command itself works out where to look, asks the guard about each file, follows no link,
+#: and starts or writes nothing. It is NOT in the default below: a turn gets it with its chat's files, or not at all
+#: (`with_chat_search`, given by `canopy_sessions/chat_files.py::may_open_files`).
+SEARCH_RULE = "canopy files search --text *"
+
 #: The skill whose presence in the agent's published catalog gives the default its entry.
 ANSWER_CALLER_SKILL = "answer-caller"
 
@@ -86,3 +93,11 @@ def default_read_profile(agent, *, skills=None) -> dict:
         "sites": [],
         "ceiling": [],
     }
+
+
+def with_chat_search(definition: dict) -> dict:
+    """Canopy's default read profile for a turn that may open its chat's files: the same, with the search. An agent's
+    own read mode (it carries no `default_profile_version`) is what its admin saved, and is returned as it is."""
+    if "default_profile_version" not in definition:
+        return definition
+    return {**definition, "bash": [*(definition.get("bash") or []), SEARCH_RULE]}

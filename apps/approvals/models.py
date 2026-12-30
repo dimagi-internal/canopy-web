@@ -52,7 +52,7 @@ class ApprovalRequest(models.Model):
     decided_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
     decided_at = models.DateTimeField(null=True, blank=True)
-    #: The channel: web | slack | email | push | alert | api.
+    #: The channel: web | slack | email | push | alert | api, or `conversation` (`live_yes.VIA`).
     via = models.CharField(max_length=16, blank=True, default="")
     comment = models.TextField(blank=True, default="")
     result = models.JSONField(default=dict, blank=True)
@@ -72,6 +72,12 @@ class ApprovalRequest(models.Model):
         return f"APR-{self.pk}"
 
     @property
+    def asked_in(self) -> str:
+        """The id of the conversation the asking turn's own login proved, or "". `session` may be only what a header said."""
+        event = self.events.filter(kind=ApprovalEvent.CREATED).first()
+        return str((event.payload if event is not None else {}).get(ASKED_IN) or "")
+
+    @property
     def is_pending(self) -> bool:
         return self.status == self.PENDING
 
@@ -79,11 +85,17 @@ class ApprovalRequest(models.Model):
         return f"{self.key} {self.kind} {self.status}"
 
 
+#: On a request's CREATED event: the conversation canopy-web proved it was asked in (`ApprovalRequest.asked_in`).
+ASKED_IN = "asked_in"
+
+
 class ApprovalEvent(models.Model):
     """The request's audit trail: one row per thing that happened to it."""
 
     CREATED, DELIVERED, APPROVED, DECLINED, EXECUTED, FAILED, CANCELLED, EXPIRED = (
         "created", "delivered", "approved", "declined", "executed", "failed", "cancelled", "expired")
+    #: Started on the person's words in a live conversation, with no passkey (`live_yes`); stopped by them since.
+    STARTED, STOPPED = "started", "stopped"
 
     request = models.ForeignKey(ApprovalRequest, on_delete=models.CASCADE, related_name="events")
     kind = models.CharField(max_length=16)
@@ -114,3 +126,20 @@ class ApprovalDelivery(models.Model):
     class Meta:
         constraints = [models.UniqueConstraint(fields=["request", "user", "channel"],
                                                name="approval_request_delivery_once")]
+
+
+class StartAtOnce(models.Model):
+    """A person's standing choice for one pair of agents: work `from_agent` hands to `to_agent` while they
+    are talking to it starts without their passkey (`live_yes`). Off unless a live row says so. The person
+    turns it on in a browser with their passkey; it widens nothing they could not do themselves."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    from_agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="+")
+    to_agent = models.ForeignKey("agents.Agent", on_delete=models.CASCADE, related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+    revoked_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "from_agent", "to_agent"],
+                                               condition=models.Q(revoked_at__isnull=True),
+                                               name="start_at_once_one_live")]

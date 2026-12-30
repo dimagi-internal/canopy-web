@@ -2,7 +2,7 @@
 
 Going through findings puts their words in a new session: it opens finding 12, says "the deploy failed", and a learner
 reading it sees the same problem in one more place. Counted, that makes a one-off read as a pattern. So a quote is ABOUT
-a finding (`about`) when the session was asked to fix it, when it comes after the session first opened it
+a finding (`about`) when the session was opened about it (`fixes.start`), when it comes after the session first opened it
 (`_opened_at`: a canopy tool that names it, or a list that showed it), or when its own line names it by number.
 What the session went through before it opened the finding is still a sighting. Stored rows only.
 
@@ -77,8 +77,8 @@ def _ids(out: BrainOutput) -> set[int]:
 
 
 def _opened_at(session, ids: set[int]) -> int | None:
-    """The row at which `session` first had one of `ids` in front of it; 0 for one asked to fix it, None if never."""
-    if session.work_kind == findings.FIX_WORK and session.work_ref in {str(i) for i in ids}:
+    """The row at which `session` first had one of `ids` in front of it; 0 for one opened about it, None if never."""
+    if (session.metadata or {}).get(findings.ASKED_ABOUT) in {str(i) for i in ids}:
         return 0
     lists: set[str] = set()
     calls = (session.messages.filter(role=Message.TOOL_USE, content__name__regex=rf"(^|__)({'|'.join(ONE + MANY)})$")

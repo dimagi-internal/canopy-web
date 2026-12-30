@@ -64,7 +64,7 @@ def test_every_change_is_an_audited_setting(w):
 
 
 def test_someone_who_does_not_administer_the_box_cannot(w):
-    assert _put(_client(w["stranger"]), w["box"], shared_env=True).status_code == 404
+    assert _put(_client(w["stranger"]), w["box"], shared_env=True).status_code == 403
 
 
 def test_a_sensitive_box_takes_no_box_features(w):
@@ -191,6 +191,6 @@ def test_only_the_trees_owner_or_an_admin_of_its_root_sets_it(w, tree):
 
 
 def test_only_the_fleets_owner_sets_them(w, fleet):
-    assert _put_fleet(_client(w["admin"]), fleet, **MIXED).status_code == 404
+    assert _put_fleet(_client(w["admin"]), fleet, **MIXED).status_code == 403
     fleet.refresh_from_db()
     assert fleet.box_features == {}

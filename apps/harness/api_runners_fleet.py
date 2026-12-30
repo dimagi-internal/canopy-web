@@ -5,7 +5,6 @@ from __future__ import annotations
 import uuid
 
 from django.db import models
-from django.db.models import Q
 from django.http import HttpRequest
 from ninja.errors import HttpError
 
@@ -22,7 +21,6 @@ from .api import (  # noqa: E402
     JOB_CAPABILITIES,
     router,
     runner_or_404,
-    runner_read_q,
 )
 from .api_runners import _open_sessions_by_runner, _with_roots
 from .models import (
@@ -30,6 +28,7 @@ from .models import (
     Runner,
     RunnerLeave,
 )
+from .runner_queries import listed_runners
 from .schemas import (
     RunnerCapabilitiesIn,
     RunnerOut,
@@ -63,24 +62,14 @@ def get_runner(request: HttpRequest, runner_id: uuid.UUID) -> RunnerOut:
 
 
 def _visible_runners(request: HttpRequest):
-    qs = (
-        Runner.objects.exclude(status=Runner.RETIRED)
-        .filter(runner_read_q(request))
+    return listed_runners(
+        request,
         # What every RunnerOut row reads (`owner_email`, `paused_by_email`,
         # `private_runner_id`), joined here rather than fetched per row.
-        .select_related("owner", "paused_by", "private_runner", "fleet", "fleet_tree")
+        Runner.objects.select_related("owner", "paused_by", "private_runner", "fleet", "fleet_tree")
         .prefetch_related("declared_flags", "enrollments")
-        .order_by(models.F("last_heartbeat_at").desc(nulls_last=True))
+        .order_by(models.F("last_heartbeat_at").desc(nulls_last=True)),
     )
-    from apps.embedding import delegation
-
-    offered = delegation.offered_for(request)
-    if offered is not None:
-        # A site sees only the runners that serve its own agents — enough for a
-        # "continue on…" picker, and nothing about the rest of the fleet.
-        following = {r.pk for r in qs if routing.agents_following_runner(r) & set(offered)}
-        qs = qs.filter(Q(agent_assignments__agent_id__in=offered) | Q(pk__in=following)).distinct()
-    return qs
 
 
 def _runner_rows(request: HttpRequest, qs) -> list:
@@ -146,11 +135,11 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
     omits it — it belongs to the runner, so a capabilities PATCH must not drop
     it as a side effect.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     # A reported key sent back UNCHANGED is an echo, not a declaration: the page's
     # Slack & chat toggle round-trips the capabilities it read. Only a value that
     # differs from what the box reported is a hand edit to refuse.
-    # `jobs` ("this box can run plain jobs") and `definition_checks` are believed only from the cloud box itself,
+    # `jobs` ("this box can run plain jobs") and the rest of `JOB_CAPABILITIES` are believed only from the cloud box itself,
     # signed in with its own credential, like a data mode (`runner_protocol.
     # data_mode_trusted`). From a person it is dropped, and what the box last said
     # stays: a PATCH can neither grant it to an old box nor take it away.
@@ -159,6 +148,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
                     and runner.kind == Runner.CLOUD)
     jobs_said = {k: payload.capabilities.pop(k, None) for k in JOB_CAPABILITIES}
     reported = ("projects", "profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared",
+                "mail_unreadable",
                 "data_mode",
                 "data_mode_hash", "claude_model", "clis", "clis_unknown")
     payload.capabilities = {k: v for k, v in payload.capabilities.items()
@@ -171,7 +161,7 @@ def update_runner_capabilities(request: HttpRequest, runner_id: uuid.UUID, paylo
             "routable, open it as a project in emdash on that runner (or set "
             "RUNNER_PROJECTS on a cloud runner). PATCH `agents`/`sessions` freely.",
         )
-    for key in ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared", "data_mode",
+    for key in ("profiles", "envelope", "midturn", "isolated", "stored_projects", "sync", "pack_check", "unprepared", "mail_unreadable", "data_mode",
                 "data_mode_hash",
                 "claude_model", "clis", "clis_unknown"):
         if key in payload.capabilities:

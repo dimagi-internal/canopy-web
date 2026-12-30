@@ -102,6 +102,7 @@ def test_multipart_without_a_boundary_is_a_400_not_a_500(db):
     assert r["Content-Type"] == "application/problem+json"
 
 
+@pytest.mark.guard
 @override_settings(REQUIRE_AUTH=True)
 def test_unauthenticated_resolve_matches_its_declared_401_schema(db):
     """The login middleware's 401 must fit what the resolve route declares for 401."""
@@ -257,6 +258,7 @@ def test_the_runner_kinds_in_the_schema_are_the_models():
     assert kinds == {k for k, _ in Runner.KIND_CHOICES}
 
 
+@pytest.mark.guard
 def test_request_text_is_documented_nul_free_and_refusals_as_problem_json():
     schema = json.loads(json.dumps(api.get_openapi_schema(), default=str))
     components = schema["components"]["schemas"]
@@ -293,6 +295,7 @@ def test_a_run_id_that_is_not_a_row_id_is_a_404_not_a_500(run_id):
     _run_id_or_404("agent", "12")  # a real one passes
 
 
+@pytest.mark.guard
 def test_the_device_proof_401_is_documented_as_problem_json():
     schema = json.loads(json.dumps(api.get_openapi_schema(), default=str))
     resolve = schema["paths"]["/api/agents/{slug}/credentials/resolve"]["get"]["responses"]
@@ -368,3 +371,17 @@ def test_the_trimmed_pattern_admits_what_pydantic_keeps(value):
 @pytest.mark.parametrize("value", [" a", "a\x85", "\xa0a", "a　"])
 def test_the_trimmed_pattern_refuses_what_pydantic_strips(value):
     assert not re.match(TRIMMED_PATTERN, value)
+
+
+@pytest.mark.guard
+def test_an_app_member_put_with_no_role_is_a_refusal_the_route_declares(client):
+    """Both role fields are optional in the schema and one of them is needed, which JSON Schema is not told."""
+    owner = User.objects.get(username="fuzz")
+    ws = Workspace.objects.create(slug="fuzz", display_name="Fuzz", created_by=owner)
+    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
+    body = {"app_role": "", "app_roles": []}
+    r = client.put(f"/api/workspaces/fuzz/members/{owner.pk}/apps/0", data=json.dumps(body),
+                   content_type="application/json")
+    assert r.status_code == 422, r.content
+    declared = api.get_openapi_schema()["paths"]["/api/workspaces/{slug}/members/{user_id}/apps/{app_key}"]["put"]
+    assert 422 in declared["responses"]

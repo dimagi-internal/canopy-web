@@ -1,8 +1,9 @@
 // @vitest-environment jsdom
-import { afterEach, describe, expect, it } from "vitest";
-import { cleanup, render, screen } from "@testing-library/react";
+import { afterEach, describe, expect, it, vi } from "vitest";
+import { cleanup, fireEvent, render, screen } from "@testing-library/react";
 
 import type { Message } from "./protocol";
+import { MessageActionsContext } from "./messageActions";
 import { MessageItem } from "./MessageItem";
 
 function userRow(content: Record<string, unknown>): Message {
@@ -37,6 +38,29 @@ describe("MessageItem — a compaction summary", () => {
   });
 });
 
+describe("MessageItem — your message, kept until canopy answers", () => {
+  const show = (error_detail: string | null, onTakeBack = vi.fn()) => {
+    render(
+      <MessageActionsContext.Provider value={{ host: null, editableId: null, onEdit: null, onTakeBack }}>
+        <MessageItem message={{ ...userRow({ client_id: "c1" }), plaintext: "deploy it", status: "pending", error_detail }} />
+      </MessageActionsContext.Provider>,
+    );
+    return onTakeBack;
+  };
+
+  it("offers Remove, which takes back that message", () => {
+    const onTakeBack = show("Canopy is updating.");
+    fireEvent.click(screen.getByRole("button", { name: "Remove" }));
+    expect(onTakeBack).toHaveBeenCalledWith("c1");
+  });
+
+  it("offers none on one that is simply being sent", () => {
+    show(null);
+    expect(screen.getByRole("status").textContent).toBe("Sending…");
+    expect(screen.queryByRole("button", { name: "Remove" })).toBeNull();
+  });
+});
+
 describe("MessageItem — a line no person typed", () => {
   function automatic(plaintext: string, content: Record<string, unknown> = {}): Message {
     return { ...userRow(content), plaintext, automatic: true };
@@ -49,6 +73,14 @@ describe("MessageItem — a line no person typed", () => {
     expect(row.className).toContain("ml-auto");
     expect(row.textContent).toContain("not typed by a person");
     expect(screen.queryByTestId("message-row")).toBeNull();
+  });
+
+  it("names the agent whose session wrote it, and no person", () => {
+    render(<MessageItem currentUserId={3} message={{ ...automatic("REPORT BACK: the work is done."), author: { name: "Hal", agent: "hal" } }} />);
+    const row = screen.getByTestId("automatic-row");
+    expect(row.textContent).toContain("Sent automatically by Hal");
+    expect(row.textContent).toContain("not typed by a person");
+    expect(screen.queryByTestId("message-author")).toBeNull();
   });
 
   it("shows a command a trigger ran as the command, not its raw tags", () => {

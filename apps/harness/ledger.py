@@ -329,17 +329,21 @@ def iter_transcript_lines(turn: Turn):
         yield pending.decode("utf-8", errors="replace")
 
 
-def no_messages_note(turn: Turn) -> str:
-    """Why a turn's reading view is empty: an empty list alone reads as "it did nothing"."""
+def no_messages_note(turn: Turn, user) -> str:
+    """Why a turn's reading view is empty: an empty list alone reads as "it did nothing". It names the
+    turn's session only to a `user` who may open it."""
+    from apps.canopy_sessions import access  # noqa: PLC0415 — canopy_sessions imports harness
+
     note = "This turn kept no readable transcript; that does not mean it did nothing."
-    session_id = turn.chat_session_id or getattr(turn, "canopy_session_id", None)
-    if session_id:
-        note += f" Read its session instead: {session_id}."
+    session = turn.home_session
+    if session is not None:
+        note += (f" Read its session instead: {session.pk}." if access.can_read(user, session) else
+                 " Its words are in a session that is not open to you: ask the agent or person it belongs to.")
     return note
 
 
 def transcript_messages(
-    turn: Turn, *, max_messages: int = TRANSCRIPT_VIEW_MAX_MESSAGES
+    turn: Turn, *, max_messages: int = TRANSCRIPT_VIEW_MAX_MESSAGES, after: int = -1
 ) -> tuple[list[dict], bool]:
     """A turn's retained transcript as readable messages — the same shape, parser
     and secret scrub as a shared session page — plus whether it was cut short.
@@ -347,14 +351,15 @@ def transcript_messages(
     This is how you see what a CLOUD-runner agent turn did: it runs one-shot
     `claude -p` with no canopy Session to stream into, so the transcript on the
     turn is the only record of its work. The raw route stays the byte-exact
-    source; this is a bounded reading view over it."""
+    source; this is a bounded reading view over it, of up to `max_messages` from the one after `after`."""
     from apps.session_sharing import parser, redact
 
-    parsed = parser.parse_lines(iter_transcript_lines(turn), max_turns=max_messages)
+    until = after + 1 + max_messages
+    parsed = parser.parse_lines(iter_transcript_lines(turn), max_turns=until)
     messages = []
-    for index, t in enumerate(parsed.turns):
+    for index, t in enumerate(parsed.turns[after + 1:], after + 1):
         plaintext, content, _ = redact.redact_turn(t.plaintext, t.content)
         messages.append(
             {"turn_index": index, "role": t.role, "content": content, "plaintext": plaintext}
         )
-    return messages, len(parsed.turns) >= max_messages
+    return messages, len(parsed.turns) >= until

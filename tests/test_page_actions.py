@@ -22,6 +22,7 @@ from django.utils import timezone
 from apps.canopy_sessions import page_actions
 from apps.canopy_sessions.models import PageAction, Session
 from tests.fixtures.small_worlds import jj_chat_and_browser as _ctx
+from tests._speed import limit
 
 pytestmark = pytest.mark.django_db
 
@@ -211,7 +212,7 @@ def test_the_timeout_constant_is_read_at_call_time(monkeypatch):
         page_actions.request_action(session=session, name="dismissItems",
                                     args={"ids": [1]}, user=user)
 
-    assert time.monotonic() - started < 5, "the module constant is still not the knob"
+    assert time.monotonic() - started < limit(3), "the module constant is still not the knob"
 
 
 def test_a_boolean_is_not_accepted_as_a_number():

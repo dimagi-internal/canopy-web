@@ -10,7 +10,7 @@ from ninja import Status
 from ninja.errors import HttpError
 
 from apps.api.route_gates import gate
-from apps.canopy_sessions import control
+from apps.canopy_sessions import control, still_in_use
 from apps.workspaces import services as wsvc
 
 from . import (
@@ -69,12 +69,14 @@ def list_runner_sessions(request: HttpRequest, runner_id: uuid.UUID):
 @router.post("/runners/{runner_id}/sessions/{session_id}/close", response=RunnerOpenSessionCloseOut,
              summary="Close an idle session on this runner (owner and admins)")
 @gate("runner-admin", kind="conversation")
-def close_runner_session(request: HttpRequest, runner_id: uuid.UUID, session_id: uuid.UUID):
+def close_runner_session(request: HttpRequest, runner_id: uuid.UUID, session_id: uuid.UUID, even_if_in_use: bool = False):
     """Close one session open on this box, as housekeeping: the same close as the
     session's own `/close`, for the people trusted with emptying the box (who may
     already move it off, `access.may_move`). Refuses one in use — a turn running, a
     question waiting, or mid-transfer (`reason: "in_use:<open reason>"`) — since that
     would end somebody's live conversation. `not_open` when it is not open here.
+    For an AGENT also one a person wrote in lately (`reason: "in_use"`, `detail` says why), unless it passes
+    `even_if_in_use`, as on the session's own `/close`.
     A cloud session's close is an archive, which `/unarchive` undoes."""
     runner = runner_admin_or_404(request, runner_id)
     session, reason = runner_sessions.open_session(runner, session_id, request.user)
@@ -82,6 +84,8 @@ def close_runner_session(request: HttpRequest, runner_id: uuid.UUID, session_id:
         return {"ok": False, "reason": "not_open"}
     if reason in runner_sessions.IN_USE:
         return {"ok": False, "reason": f"in_use:{reason}"}
+    if not even_if_in_use and (why := still_in_use.refusal(request.user, session, verb="close")):
+        return {"ok": False, "reason": still_in_use.IN_USE, "detail": why}
     outcome = control.close_session(session=session)
     ok = outcome in ("closing", "closed")
     return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome}
@@ -97,7 +101,7 @@ def grant_runner_admin(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
     them mint more administrators makes the grant self-propagating, and then the
     explicit list stops being a list of people the owner actually trusted.
     """
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     user = User.objects.filter(email__iexact=payload.email.strip()).first()
     if user is None:
         # No leak either way: the caller already owns this runner, and "no such
@@ -118,7 +122,7 @@ def grant_runner_admin(request: HttpRequest, runner_id: uuid.UUID, payload: Runn
                summary="Revoke administration (owner only)")
 @gate("runner", setting=True)
 def revoke_runner_admin(request: HttpRequest, runner_id: uuid.UUID, user_id: int):
-    runner = runner_or_404(request, runner_id)
+    runner = runner_or_404(request, runner_id, say_who=True)
     user = User.objects.filter(pk=user_id).first()
     if user is None or not harness_runners.revoke_runner_admin(runner, user):
         raise HttpError(404, "no such grant on this runner")

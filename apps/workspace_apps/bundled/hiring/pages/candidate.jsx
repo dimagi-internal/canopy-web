@@ -3,14 +3,7 @@
 // Recruiters act from the header; fields the workspace added show in Details;
 // the workspace's own panels go in the `sidebar` slot. Self-ID answers are never
 // shown here (they belong to the compliance role, as totals only).
-function arr(x) { return Array.isArray(x) ? x : [] }
-function can(app, name, role) {
-  const a = ((app.dataModel && app.dataModel._actions) || {})[name]
-  if (a && a.enabled === false) return false
-  return app.roles.includes(a ? a.role : role)
-}
 function when(iso) { return iso ? String(iso).slice(0, 16).replace('T', ' ') : '' }
-function tagList(tags) { return String(tags || '').split(',').map((t) => t.trim()).filter(Boolean) }
 function parseRatings(text) {
   return String(text || '').split('\n').map((l) => l.trim()).filter(Boolean).map((l) => {
     const i = l.lastIndexOf(':')
@@ -23,8 +16,6 @@ const BUILT_IN = ['job', 'name', 'email', 'phone', 'location', 'country', 'regio
   'cover_letter', 'source', 'source_tag', 'referrer', 'credited_to', 'kind', 'pool', 'stage', 'status', 'stage_entered_at',
   'applied_on', 'rejected_on', 'hired_on', 'rejection_reason', 'rejection_note', 'tags', 'do_not_email', 'legal_hold',
   'privacy_notice', 'consent_pool', 'eeo_gender', 'eeo_race', 'eeo_veteran', 'eeo_disability']
-// When the rejection email goes: held-back letters are cancelled if the candidate is un-rejected first.
-const DELAYS = [{ value: '0', label: 'Send now' }, { value: '24', label: 'Send tomorrow (in 24 hours)' }, { value: '72', label: 'Send in 3 days' }]
 const NEW_IV = { mode: 'schedule', step: '', kind: '', date: '', time: '', duration: '45', timezone: 'America/New_York',
   interviewers: '', meeting_link: '', slots: [{ date: '', time: '' }] }
 
@@ -59,33 +50,38 @@ function View({ app, scope }) {
     if (!rec) return
     const quiet = (p, set) => p.then((r) => set(arr(r))).catch(() => set([]))
     if (rec.job) app.query('job', { where: { id: rec.job } }).then((r) => setJob(arr(r)[0] || null)).catch(() => setJob(null))
-    if (rec.job) quiet(app.query('interview_step', { where: { job: rec.job }, order: 'position' }), setSteps)
-    if (rec.email) quiet(app.query('application', { where: { email: rec.email }, limit: 20 }).then((r) => arr(r).filter((x) => x.id !== id)), setOthers)
-    quiet(app.query('note', { where: { application: id }, limit: 200 }), setNotes)
-    quiet(app.query('interview', { where: { application: id }, order: 'date', limit: 100 }), setInterviews)
-    quiet(app.query('scorecard', { where: { application: id }, limit: 100 }), setCards)
-    quiet(app.query('stage_change', { where: { application: id }, limit: 200 }), setChanges)
+    if (rec.job) quiet(readAll(app, 'interview_step', { where: { job: rec.job }, order: 'position' }), setSteps)
+    if (rec.email) quiet(readAll(app, 'application', { where: { email: rec.email } }).then((r) => arr(r).filter((x) => x.id !== id)), setOthers)
+    quiet(readAll(app, 'note', { where: { application: id } }), setNotes)
+    quiet(readAll(app, 'interview', { where: { application: id }, order: 'date' }), setInterviews)
+    quiet(readAll(app, 'scorecard', { where: { application: id } }), setCards)
+    quiet(readAll(app, 'stage_change', { where: { application: id } }), setChanges)
     quiet(app.history(id), setLog)
     if (recruiter) {
-      quiet(app.query('job', { limit: 2000, order: 'title' }), setJobs)
-      quiet(app.query('offer', { where: { application: id }, limit: 50 }), setOffers)
-      quiet(app.query('email_template', { limit: 200 }), setTemplates)
+      quiet(readAll(app, 'job', { order: 'title' }), setJobs)
+      quiet(readAll(app, 'offer', { where: { application: id } }), setOffers)
+      quiet(readAll(app, 'email_template', {}), setTemplates)
     }
   }
   useEffect(() => { load().catch((e) => { setErr(e.message); setA(null) }) }, [id])
 
-  async function run(fn, done) {
+  // `none`: what to say when the action wrote no email.
+  async function run(fn, done, none) {
     setErr(null)
     try {
       const out = await fn()
       const sent = arr(out && out._effects)
-      setNotice(done ? done + (sent.length ? ` · ${sent.map((s) => `email to ${s.to}: ${s.status}`).join('; ')}` : '') : null)
+      const mail = sent.length ? sent.map((s) => `email to ${s.to}: ${s.status}`).join('; ') : (none || '')
+      setNotice(done ? done + (mail ? ` · ${mail}` : '') : null)
       setPanel(null)
       await load()
       return out || true
     } catch (e) { setErr(e.message); return null }
   }
-  const act = (action, opts, done) => run(() => app.act(action, { record: id, ...opts }), done)
+  const act = (action, opts, done, none) => run(() => app.act(action, { record: id, ...opts }), done, none)
+  const NO_MAIL = 'no email: this candidate is marked do-not-email'
+  // Unknown (an older canopy) reads as on: what became of an email is always said after.
+  const mailOff = app.emailOn === false
   const set = (k) => (v) => setForm((f) => ({ ...f, [k]: v }))
   function open(name, initial) { setPanel(name); setForm(initial || {}); setErr(null) }
   function fromTemplate(tid) {
@@ -125,9 +121,9 @@ function View({ app, scope }) {
     const base = { application: id, job: a.job || null, step: iv.step ? Number(iv.step) : null, kind: iv.kind || (app.options('interview', 'kind')[0] || {}).value,
       duration: Number(iv.duration) || 45, timezone: iv.timezone || null, interviewers: iv.interviewers || null, meeting_link: iv.meeting_link || null }
     const ok = iv.mode === 'schedule'
-      ? await run(() => app.act('schedule_interview', { input: { ...base, date: iv.date, time: iv.time || null } }), `${s ? s.name : base.kind} scheduled`)
+      ? await run(() => app.act('schedule_interview', { input: { ...base, date: iv.date, time: iv.time || null } }), `${s ? s.name : base.kind} scheduled`, 'no emails: interview emails are off')
       : await run(() => app.act('request_availability', { input: { ...base,
-        slot_options: iv.slots.filter((x) => x.date && x.time).map((x) => `${x.date} ${x.time}`).join('\n') } }), 'Times sent to the candidate')
+        slot_options: iv.slots.filter((x) => x.date && x.time).map((x) => `${x.date} ${x.time}`).join('\n') } }), 'Times saved', `${NO_MAIL}, or interview emails are off. Copy the link to send it yourself`)
     if (ok) setIv(null)
   }
   async function copyLink(x) {
@@ -222,6 +218,7 @@ function View({ app, scope }) {
             )}
             {form.email && can(app, 'reject_and_email', 'recruiter') && (
               <Stack gap={2}>
+                {mailOff && <div className="text-sm text-warning">Email is off for this app: they are rejected and no email goes.</div>}
                 <Select label="Template" value={form.template || ''} onChange={(v) => fromTemplate(v)}
                   options={[{ value: '', label: 'Standard rejection email' }, ...(rejectTemplates.length ? rejectTemplates : templates).map((t) => ({ value: String(t.id), label: t.name }))]} />
                 <Input label="Subject" value={form.subject} onChange={set('subject')} />
@@ -247,8 +244,8 @@ function View({ app, scope }) {
                     return out
                   }), `Rejected from ${ids.length} applications`)
                 }
-                return emailing ? act(action, { input, params }, 'Rejected') : act(action, { input }, 'Rejected, no email sent')
-              }}>{form.email ? 'Reject and send email' : 'Reject'}</Button>
+                return emailing ? act(action, { input, params }, 'Rejected', NO_MAIL) : act(action, { input }, 'Rejected, no email sent')
+              }}>{form.email && !mailOff ? 'Reject and email' : 'Reject'}</Button>
               <Button onClick={() => setPanel(null)}>Cancel</Button>
             </div>
           </Stack>
@@ -265,9 +262,10 @@ function View({ app, scope }) {
       )}
       {panel === 'email' && (
         <Card title={`Email ${a.name}`}>
-          <Form onSubmit={() => act('email_candidate', { params: { subject: form.subject, body: form.body } }, 'Email sent')}>
+          <Form onSubmit={() => act('email_candidate', { params: { subject: form.subject, body: form.body } }, 'Done', NO_MAIL)}>
             <Stack gap={2}>
               {a.do_not_email && <div className="text-sm text-warning">This candidate is marked do-not-email, so nothing will be sent.</div>}
+              {mailOff && <div className="text-sm text-warning">Email is off for this app, so nothing will be sent. A workspace admin turns it on under Customize → Email.</div>}
               <Select label="Start from a template" value={form.template || ''} onChange={(v) => fromTemplate(v)}
                 options={[{ value: '', label: 'Blank' }, ...templates.map((t) => ({ value: String(t.id), label: `${t.name} (${t.kind})` }))]} />
               <Input label="Subject" required value={form.subject} onChange={set('subject')} />
@@ -432,7 +430,7 @@ function View({ app, scope }) {
                 <Stack gap={2}>
                   {offers.map((o) => (
                     <div key={o.id} className="flex items-center justify-between gap-2 text-sm">
-                      <span>{o.title}{o.salary ? ` · ${o.currency || ''} ${Number(o.salary).toLocaleString()}/${o.pay_period || 'year'}` : ''}{o.start_date ? ` · starts ${o.start_date}` : ''}</span>
+                      <span>{o.title}{o.salary ? ` · ${salaryText(o)}` : ''}{o.start_date ? ` · starts ${o.start_date}` : ''}</span>
                       <Badge tone={['accepted', 'hired'].includes(o.status) ? 'success' : ['declined', 'withdrawn'].includes(o.status) ? 'destructive' : 'default'}>{app.optionLabel('offer', 'status', o.status)}</Badge>
                     </div>
                   ))}
@@ -455,11 +453,11 @@ function View({ app, scope }) {
           )}
 
           <Card title="Details">
-            <dl className="grid gap-x-4 gap-y-1 text-sm" style={{ gridTemplateColumns: 'max-content 1fr' }}>
+            <dl className="grid gap-x-4 gap-y-1 text-sm" style={{ gridTemplateColumns: 'max-content minmax(0, 1fr)' }}>
               {[['Privacy region', a.region], ['Applied on', a.applied_on], ['In stage since', when(a.stage_entered_at)],
                 ['Privacy notice seen', a.privacy_notice], ['Stays in talent pool', a.consent_pool ? 'Yes' : null],
                 ['Rejected on', a.rejected_on], ['Hired on', a.hired_on]].filter(([, v]) => v).map(([k, v]) => (
-                <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd>{v}</dd></div>
+                <div key={k} className="contents"><dt className="text-muted-foreground">{k}</dt><dd className="break-words">{v}</dd></div>
               ))}
             </dl>
             <FieldValues collection="application" record={a} exclude={BUILT_IN} />

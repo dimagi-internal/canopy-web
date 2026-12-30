@@ -22,8 +22,8 @@ inside canopy's organisation or not::
     client.areas()
     client.usage(weeks=4)
 
-Both credentials open the same five calls and nothing else (the fifth, ``report_errors``, is what
-``canopy_sdk.errors`` sends for you). Prefer signing: canopy holds only
+Both credentials open the same calls and nothing else (``report_errors`` is what ``canopy_sdk.errors``
+sends for you; ``send_mail`` works once an admin of the product's workspace turns it on). Prefer signing: canopy holds only
 the site's public key, so there is no secret to hand over, store or rotate on canopy's side.
 
 The signed request, for a product that is not in Python: ``Authorization: Bearer <JWS>``, a
@@ -49,7 +49,7 @@ from .keys import load_private_key, public_jwk, too_weak_for
 
 #: The product API under canopy's base URL.
 API_PATH = "/api/product/v1"
-AREA_USAGE, MANIFEST, AREAS, ERRORS = "area-usage", "manifest", "areas", "errors"
+AREA_USAGE, MANIFEST, AREAS, ERRORS, MAIL = "area-usage", "manifest", "areas", "errors", "mail"
 #: Distinct from every other token a site signs, so none can be replayed as another.
 REQUEST_TYP = "canopy-product-request+jwt"
 MAX_LIFETIME = 60
@@ -73,7 +73,7 @@ class ProductError(Exception):
 
 
 def endpoint_url(canopy_url: str, call: str) -> str:
-    """The URL of one call (``AREA_USAGE``, ``MANIFEST``, ``AREAS``, ``ERRORS``): the request's ``aud``."""
+    """The URL of one call (``AREA_USAGE``, ``MANIFEST``, ``AREAS``, ``ERRORS``, ``MAIL``): the request's ``aud``."""
     return f"{normalize_url(canopy_url)}{API_PATH}/{call}"
 
 
@@ -249,6 +249,16 @@ class ProductClient:
         """What ``canopy_sdk.errors`` sends: which kinds of error this product had since the last report, or none.
         The shape is ``canopy_sdk.errors.check_report``'s; a report sent twice (same ``report_id``) counts once."""
         return self._call("POST", ERRORS, {**report, "product": self.product})
+
+    def send_mail(self, to: str, subject: str, text: str, *, idempotency_key: str) -> dict:
+        """Send one plain-text message to one person, from the address an admin named in canopy. The same
+        ``idempotency_key`` never sends twice, so retry with it. A ``ProductError``'s ``code`` says why not:
+        ``not_enabled``, ``suppressed``, ``daily_limit``, ``outcome_unknown`` …"""
+        return self._call("POST", MAIL, {"to": to, "subject": subject, "text": text, "idempotency_key": idempotency_key})
+
+    def mail_ready(self) -> dict:
+        """Whether ``send_mail`` would be accepted now, sending nothing: ``{ready, code, reason, from_address, …}``."""
+        return self._call("GET", MAIL)
 
     def _call(self, method: str, call: str, payload=None, *, query: str = "") -> dict:
         from . import fetch

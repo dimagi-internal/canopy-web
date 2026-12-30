@@ -21,13 +21,18 @@ import {
   type HostMessage,
   type ModeInfo,
   type ReadRequest,
+  type Rows,
   type ViewScope,
+  quietRows,
 } from '../protocol'
 import { compile, compileFill, type ViewComponent } from './compile'
 import { pdfText } from './pdf'
+import { faultOf, isPages, isPagesRejection } from './faults'
 import { AppKitContext, NavigateContext, setFillCompiler, type AppApi, type FieldSpec } from './kit'
 
-setFillCompiler(compileFill as Parameters<typeof setFillCompiler>[0])
+/** The drawn app's shared code, which a slot fill uses as its page does. */
+let sharedCode = ''
+setFillCompiler(((code: string) => compileFill(code, sharedCode)) as Parameters<typeof setFillCompiler>[0])
 
 /**
  * Entry point of the frame a dynamic view runs in (`/dynamic-views/frame/`,
@@ -356,9 +361,10 @@ function appApi(ctx: AppContext): AppApi {
   const field = (collection: string, name: string): FieldSpec | undefined => model[collection]?.fields?.[name]
   return {
     ...ctx,
-    query: (collection, opts = {}) => call({ op: 'query', collection, ...opts }) as Promise<Record<string, unknown>[]>,
+    query: (collection, opts = {}) => call({ op: 'query', collection, ...opts }) as Promise<Rows>,
     act: (action, opts = {}) => call({ op: 'act', action, ...opts }) as Promise<Record<string, unknown>>,
     bulk: (action, opts) => call({ op: 'bulk', action, ...opts }) as Promise<{ done: number[]; failed: { id: number; error: string }[] }>,
+    createMany: (action, inputs, params) => call({ op: 'create_many', action, inputs, params }) as Promise<Record<string, unknown>[]>,
     link: (link, record) => call({ op: 'link', link, record }) as Promise<{ url: string; days: number }>,
     history: (record) => call({ op: 'history', record }) as Promise<Record<string, unknown>[]>,
     async upload(collection, name, file) {
@@ -380,11 +386,21 @@ function appApi(ctx: AppContext): AppApi {
     optionLabel: (collection, name, value) => field(collection, name)?.option_labels?.[String(value)] ?? String(value ?? ''),
     tasks: {
       declared: (ctx.dataModel as { _tasks?: AppApi['tasks']['declared'] })._tasks ?? null,
-      query: (filters: AppTaskFilters = {}) => call({ op: 'tasks_query', filters }) as Promise<Record<string, unknown>[]>,
+      query: (filters: AppTaskFilters = {}) => call({ op: 'tasks_query', filters }) as Promise<Rows>,
       act: (name, opts = {}) => call({ op: 'tasks_act', name, ...opts }) as Promise<Record<string, unknown>>,
     },
   }
 }
+
+const fault = (e: unknown) => toHost({ channel: CHANNEL, type: 'fault', ...faultOf(e) })
+/** The page can't go on, or a handler of its own threw: say so on the page, and count it. */
+function failed(e: unknown) {
+  toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+  fault(e)
+}
+// What nothing caught (a click handler, a read nobody waited for) is counted; the page goes on, so nothing is drawn.
+window.addEventListener('error', (ev) => { if (isPages(ev.error)) fault(ev.error) })
+window.addEventListener('unhandledrejection', (ev) => { if (isPagesRejection(ev.reason)) fault(ev.reason) })
 
 class Boundary extends Component<{ children: ReactNode; resetKey: unknown }, { error: Error | null }> {
   state = { error: null as Error | null }
@@ -392,7 +408,7 @@ class Boundary extends Component<{ children: ReactNode; resetKey: unknown }, { e
     return { error }
   }
   componentDidCatch(error: Error) {
-    toHost({ channel: CHANNEL, type: 'error', message: error.message })
+    failed(error)
   }
   componentDidUpdate(prev: { resetKey: unknown }) {
     if (prev.resetKey !== this.props.resetKey && this.state.error) this.setState({ error: null })
@@ -410,6 +426,11 @@ function Failure({ title, message }: { title: string; message: string }) {
       <pre className="mt-2 whitespace-pre-wrap font-mono text-xs text-foreground">{message}</pre>
     </div>
   )
+}
+
+const quietData = (data: Record<string, unknown> | undefined) => {
+  Object.values(data ?? {}).forEach(quietRows)
+  return data ?? {}
 }
 
 type State =
@@ -435,22 +456,22 @@ function App() {
         modeNow = msg.mode ?? { current: 'server', available: ['server'] }
         catalogue = msg.google ?? {}
         try {
-          const View = compile(msg.code)
+          sharedCode = msg.shared ?? ''
+          const View = compile(msg.code, 'View', sharedCode)
           const api = msg.app ? appApi(msg.app) : null
           currentApp = api
-          setState({ kind: 'ready', View, data: msg.data ?? {}, scope: msg.scope, code: msg.code, api })
+          setState({ kind: 'ready', View, data: quietData(msg.data), scope: msg.scope, code: msg.code, api })
         } catch (e) {
-          const message = e instanceof Error ? e.message : String(e)
-          toHost({ channel: CHANNEL, type: 'error', message })
-          setState({ kind: 'failed', message })
+          failed(e)
+          setState({ kind: 'failed', message: e instanceof Error ? e.message : String(e) })
         }
       } else if (msg.type === 'data') {
-        setState((s) => (s.kind === 'ready' ? { ...s, data: msg.data ?? {} } : s))
+        setState((s) => (s.kind === 'ready' ? { ...s, data: quietData(msg.data) } : s))
       } else if (msg.type === 'agent-task-status') {
         try {
           statusListeners.get(msg.id)?.(msg.task)
         } catch (e) {
-          toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+          failed(e)
         }
       } else if (msg.type === 'mode') {
         modeNow = msg.mode
@@ -458,7 +479,7 @@ function App() {
           try {
             handler({ ...modeNow, available: [...modeNow.available] })
           } catch (e) {
-            toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+            failed(e)
           }
         }
       } else if (msg.type === 'browser-event') {
@@ -466,7 +487,7 @@ function App() {
           try {
             handler(msg.data)
           } catch (e) {
-            toHost({ channel: CHANNEL, type: 'error', message: e instanceof Error ? e.message : String(e) })
+            failed(e)
           }
         }
       } else if (msg.type === 'page-action') {
@@ -475,7 +496,7 @@ function App() {
         const waiter = pending.get(msg.id)
         if (!waiter) return
         pending.delete(msg.id)
-        if (msg.ok) waiter.resolve(msg.data)
+        if (msg.ok) waiter.resolve(quietRows(msg.data))
         else waiter.reject(frameRejection(msg))
       }
     }
@@ -489,7 +510,7 @@ function App() {
   const { View, data, scope, code, api } = state
   return (
     <NavigateContext.Provider value={canopy.navigate}>
-      <Boundary resetKey={code}>
+      <Boundary resetKey={`${sharedCode}\n${code}`}>
         <AppKitContext.Provider value={api}>
           <View data={data} scope={scope} canopy={canopy} app={api ?? undefined} />
         </AppKitContext.Provider>

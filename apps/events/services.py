@@ -8,7 +8,7 @@ from __future__ import annotations
 import datetime as dt
 import hashlib
 
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import F
 from django.utils import timezone
 
@@ -31,6 +31,19 @@ def _fit_key(key: str) -> str:
 
 def _fit_summary(summary: str) -> str:
     return summary if len(summary) <= _SUMMARY_MAX else f"{summary[:_SUMMARY_MAX - 1]}…"
+
+
+def _bump(workspace, data: dict) -> bool:
+    """Count one more of the event `data` repeats, if its row is there. F() so two runners reporting the same streak
+    in the same instant both count, rather than one clobbering the other with a read-modify-write."""
+    return bool(Event.objects.filter(workspace=workspace, source=data["source"], key=data["key"]).update(
+        count=F("count") + 1,
+        last_seen_at=timezone.now(),
+        level=data.get("level") or Event.INFO,
+        kind=data.get("kind") or "",
+        summary=data.get("summary") or "",
+        payload=data.get("payload") or {},
+    ))
 
 
 def record(items: list[dict], *, workspace, first_today: list[int] | None = None) -> dict:
@@ -82,24 +95,22 @@ def record(items: list[dict], *, workspace, first_today: list[int] | None = None
                             .values_list("last_seen_at", flat=True).first())
                     if last is not None and last.astimezone(dt.UTC).date() < today:
                         first_today.append(index)
-                # F() so two runners reporting the same streak in the same
-                # instant both count, rather than one clobbering the other with
-                # a read-modify-write.
-                bumped = Event.objects.filter(
-                    workspace=workspace, source=source, key=key
-                ).update(
-                    count=F("count") + 1,
-                    last_seen_at=timezone.now(),
-                    level=data.get("level") or Event.INFO,
-                    kind=data.get("kind") or "",
-                    summary=data.get("summary") or "",
-                    payload=data.get("payload") or {},
-                )
-                if bumped:
+                if _bump(workspace, data):
                     coalesced += 1
                     continue
-
-            Event.objects.create(workspace=workspace, **data)
+                # The first two reports of one key, made at once, both find no row. The unique
+                # constraint lets one insert it; the other waits for that commit, then counts on it.
+                # The savepoint keeps the rest of the batch.
+                try:
+                    with transaction.atomic():
+                        Event.objects.create(workspace=workspace, **data)
+                except IntegrityError:
+                    if not _bump(workspace, data):
+                        raise
+                    coalesced += 1
+                    continue
+            else:
+                Event.objects.create(workspace=workspace, **data)
             created += 1
             if first_today is not None and index not in first_today:
                 first_today.append(index)
@@ -133,6 +144,26 @@ def list_events(
     if since:
         qs = qs.filter(last_seen_at__gte=since)
     return qs[: max(1, min(limit, 500))]
+
+
+#: The sources canopy-web itself records under, each with everything below it (`agents` covers
+#: `agents.credentials`): a client may not post one (`server_owned`), so a row under one is
+#: always the server's word. `tests/test_event_sources_are_reserved.py` fails a server source
+#: missing here.
+SERVER_SOURCES = frozenset({
+    "admission", "agents", "alert", "brain", "canopy_sessions", "capabilities", "connections", "harness",
+    "huddles", "inbound", "legacy_address", "retention", "reviews", "slack", "tokens", "workspace_apps",
+    "workspaces",
+})
+#: Sources below a server one that a client does post: the browser's report of a connect attempt
+#: (`frontend/src/vault/connectReport.ts`).
+CLIENT_SOURCES = frozenset({"connections.connect"})
+
+
+def server_owned(source: str) -> bool:
+    """Whether `source` is canopy-web's own to record under."""
+    name = (source or "").strip().lower()
+    return name not in CLIENT_SOURCES and name.split(".")[0].strip() in SERVER_SOURCES
 
 
 #: Event sources `prune` never drops: a record a person is owed for as long as it applies (registered by the app

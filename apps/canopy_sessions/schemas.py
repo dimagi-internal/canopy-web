@@ -138,6 +138,9 @@ class TransferIn(Schema):
     # The way to move a conversation off a box whose CLI ran out — Claude to Codex
     # or back. None = stay on its own CLI (the target must have it).
     cli: clis.CliName | None = None
+    # A turn is running: keep the move and make it when that turn ends, instead of a
+    # 409. The session's own agent gets this without asking for it.
+    after_turn: bool = False
 
 
 class HandoffOut(Schema):
@@ -297,7 +300,8 @@ class TransferOut(Schema):
     turn_id: str
     # "moved" — it happened now (the fields above describe it). "pending" — the
     # target belongs to someone else, so a request now waits for one of
-    # `approvers`; runner/turn_id are empty until they approve.
+    # `approvers`; runner/turn_id are empty until they approve. "after_turn" — a turn
+    # is running, so the move is kept and made when it ends; nobody has to do anything.
     status: str = "moved"
     request_id: uuid.UUID | None = None
     approvers: list[str] = []
@@ -333,7 +337,7 @@ class TransferRequestOut(Schema):
     from_runner: str
     requested_by: str
     brief: str
-    # pending | approved | declined | cancelled | expired
+    # pending | after_turn | approved | declined | cancelled | expired
     status: str
     decided_by: str
     decided_at: dt.datetime | None
@@ -772,6 +776,10 @@ class SessionOut(Schema):
     #: box and is not an agent's own work (`access.sessions_of_q`), a schedule they set
     #: up fired it, an email they sent an agent started it, or an agent dispatched it from one of those (`access.started_by_you_among`).
     started_by_you: bool = False
+    #: Who "you" is in `started_by_you` and every other "you" here: the login that made this read, by email. An
+    #: agent reads as itself, so false says nothing about the person it works for; who started a session is
+    #: `started_by` on `GET /{id}/info`.
+    started_by_you_is_about: str = ""
     #: The page it was started on: the `resource` its page first declared, set once
     #: (`Session.origin_resource`). "" when it was not started on a page that names one.
     origin_resource: str = ""
@@ -864,8 +872,20 @@ class SessionAudienceOut(Schema):
     count: int = Field(description="How many people in the workspace can read it.")
 
 
+class SessionMoveOut(Schema):
+    """What the chat says about moving it to another machine (`transfer_requests.shown_in_chat`)."""
+
+    # `waiting`: made when the running turn ends. `not_moved`: the last one asked for was not made; `text` says why.
+    state: Literal["waiting", "not_moved"]
+    text: str
+    # For `cancel_transfer_request`, when `can_cancel`.
+    request_id: uuid.UUID
+    can_cancel: bool
+
+
 class SessionDetailOut(SessionOut):
     messages: list[MessageOut]
+    move: SessionMoveOut | None = None
     # A fault the fleet owns on this session, for the caller (`feed.move_of`'s `delayed`,
     # the same fact the list row's `attention.delayed` and the /ide marker show), or null.
     # The session page links its investigation from here.
@@ -1045,6 +1065,77 @@ class SweepRunIn(Schema):
     ignore_ttl: bool = False
 
 
+class PullRequestIn(Schema):
+    repo: str = Field(max_length=200, description="owner/name; a public repository")
+    number: int = Field(ge=1, le=2_000_000_000)
+
+
+class PullRequestWatchIn(PullRequestIn):
+    until: Literal["merged", "deployed"] = Field(
+        default="merged", description="`deployed` goes on after the merge, until a deploy that began later finished")
+    workflow: str = Field(default="deploy-labs.yml", max_length=100,
+                          description="The deploy workflow's file name, for `deployed`")
+    hours: int = Field(default=6, ge=1, le=24, description="Start the conversation again after this long whatever "
+                                                           "happened")
+
+
+class PullRequestWatchOut(Schema):
+    """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
+    wait for, and `outcome` says how it stands (merged | closed | conflict)."""
+    watching: bool
+    outcome: str = ""
+    link: str
+    until: str
+    expires_at: dt.datetime | None = None
+    note: str
+
+
+class PullRequestWatchStoppedOut(Schema):
+    stopped: bool
+
+
+class OwnChatNoteIn(Schema):
+    session_id: uuid.UUID = Field(description="Your other chat, the one to leave the note in")
+    text: str = Field(description="What it needs to know, in at most 1000 characters. Kept as data: it asks for "
+                                  "nothing and approves nothing")
+
+
+class OwnChatNoteAskedOut(Schema):
+    #: Nothing is passed on yet: the person has been asked.
+    status: Literal["waiting_for_their_yes"]
+    #: The page the person reads it on and answers. Canopy has sent it to them too.
+    approve_url: str
+    secrets_removed: int = 0
+    note: str
+
+
+class OwnChatNoteOut(Schema):
+    """A note from another chat of the same agent with you, which you passed on. `state`: waiting (its agent has not
+    been given it), shown, or expired (it waited too long and is no longer given to it)."""
+    id: int
+    text: str
+    written_at: dt.datetime
+    passed_on_at: dt.datetime
+    shown_at: dt.datetime | None = None
+    state: Literal["waiting", "shown", "expired"]
+    #: Null when you may not open it any more.
+    from_session_id: uuid.UUID | None = None
+
+
+class OwnChatNoteToAnswerOut(Schema):
+    """A note for this chat that waits for your yes. Its words are on its approval's page only."""
+    id: int
+    written_at: dt.datetime
+    approval_id: int
+
+
+class OwnChatNotesOut(Schema):
+    #: The ones you passed on, newest first.
+    notes: list[OwnChatNoteOut]
+    #: The ones that wait for you. Only ever filled for you in your own browser: a token gets an empty list.
+    waiting_for_you: list[OwnChatNoteToAnswerOut] = []
+
+
 class SettleRunIn(Schema):
     """Settle the finished unattended top-level sessions active since `since` (default 24h
     ago), optionally one agent's (`agent`, a slug)."""
@@ -1105,10 +1196,23 @@ class SessionClosingOut(Schema):
     now: str = ""
 
 
+class StartedByOut(Schema):
+    """Who started a session, the same for every reader (`SessionOut.started_by_you` is about the reader)."""
+    #: person | agent | visitor | canopy (a schedule, an alarm, a readiness check: nobody asked, or who pressed
+    #: Run now is in a record this reader may not see) | unknown. An agent signed in as a person is `agent`.
+    kind: str = "unknown"
+    #: Their name; "" for canopy, when nobody is recorded, or when this reader may not see which agent.
+    name: str = ""
+    #: Whom an agent was working for or signed in as, or who set up the schedule that ran. They did not start it.
+    for_name: str = ""
+
+
 class SessionInfoOut(Schema):
     """Everything canopy stores about a session, in one read — for the Session
     info panel. `session` is the same shape the list and detail reads serve."""
     session: SessionOut
+    #: Who started it: read this, not `session.started_by_you`, to say so to someone else.
+    started_by: StartedByOut = StartedByOut()
     #: What started it and where it belongs (the host's linkage, e.g. {"opp_slug": ...}, the
     #: site, the requirements): `api.INFO_METADATA_KEYS`, never canopy's own bookkeeping.
     metadata: dict = {}
@@ -1291,8 +1395,9 @@ class SendOut(Schema):
     #: Set when the message waits behind a turn already running in the session, which this
     #: session's runner cannot deliver into: the agent sees it only when that turn ends.
     queued_behind: QueuedBehindOut | None = None
-    #: What the sender should know about where the message went (a wait, or a managed child
-    #: messaging a session other than its parent). "" when nothing.
+    #: What the sender should know about where the message went (a file it names that did not
+    #: come with it, a wait, or a managed child messaging a session other than its parent).
+    #: "" when nothing.
     note: str = ""
 
 

@@ -2,7 +2,12 @@ from __future__ import annotations
 
 from apps.harness.models import Runner
 
-from ..models import AgentBootstrapReport
+from ..models import AgentBootstrapReport, AgentCredential
+
+#: How `canopy agent prepare` begins a note about the agent's code on that machine: the copy
+#: there was left as it was, or there is none.
+CODE_NOTES = ("repo not updated:", "repo: clone of ", "repo: could not materialize ",
+              "repo: canopy-web")
 
 
 def record_bootstrap_report(agent, *, runner_name, client_creds_ok, mailbox_ok,
@@ -70,3 +75,35 @@ def bootstrap_reports(agent) -> list:
         .exclude(runner_name__in=retired)
         .order_by("-reported_at")
     )
+
+
+def report_problems(agent, reports: list) -> dict:
+    """What stands against each report's "ready", by report id: plain sentences, each with the
+    step that fixes it. `turn_ready` speaks only of the mailbox, so a machine that could not get
+    the agent's code, and a report older than the credentials it speaks of, both read as ready.
+    """
+    changed = (AgentCredential.objects.filter(agent=agent).order_by("-updated_at")
+               .values_list("updated_at", flat=True).first())
+    return {r.pk: _problems(agent, r, changed) for r in reports}
+
+
+def _problems(agent, report, credentials_changed) -> list[str]:
+    out = []
+    note = next((n.strip() for n in report.detail.split("; ") if n.strip().startswith(CODE_NOTES)), "")
+    if note:
+        # The machine's own words up to its advice, which is written for a GitHub agent only.
+        why = note.split(": ", 1)[-1].split(" \u2014 ")[0].strip()[:300]
+        fix = ("refresh the machine from its page"
+               if agent.is_stored else
+               "lend the agent a GitHub token that can read its repository "
+               "(Settings \u2192 External accounts \u2192 GitHub)")
+        out.append(f"This machine could not get the agent's latest code when it last checked ({why}), "
+                   f"so a turn that cannot fetch it either runs on old code or not at all. To fix it: {fix}.")
+    if credentials_changed is not None and credentials_changed > report.reported_at:
+        out.append("This report is older than the agent's newest credential change, so it does not say "
+                   "whether the machine can use what is stored now. The machine reports again on its "
+                   "next check, or refresh it from its page.")
+    if agent.user_id is None:
+        out.append("The agent has no canopy login of its own, so its turns cannot use canopy as "
+                   "themselves. An admin gives it one (Settings \u2192 Security \u2192 Canopy login).")
+    return out

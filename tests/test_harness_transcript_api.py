@@ -23,6 +23,7 @@ from tests.fixtures.accounts import (
     canopy_of_owner,
     owner_signs_up,
     stranger_signs_up,
+    user_at,
 )
 from tests.fixtures.agents import echo_in_workspace
 from tests.fixtures.built_once import built_once
@@ -304,6 +305,14 @@ def test_messages_names_the_session_of_a_turn_with_no_transcript(owner_client, w
     assert str(session.pk) in body["note"]
 
 
+def test_the_note_does_not_name_a_session_the_reader_cannot_open(workspace, agent, owner):
+    """An agent followed the note to a session that answered it 404."""
+    session = Session.objects.create(workspace=workspace, agent=agent, created_by=owner)
+    turn = Turn.objects.create(chat_session=session, prompt="hi")
+    note = ledger.no_messages_note(turn, user_at("someone.else@dimagi.com"))
+    assert str(session.pk) not in note and "not open to you" in note
+
+
 def test_messages_is_cut_short_and_says_so(owner_client, agent):
     turn_id = _enqueue(owner_client)
     lines = [f'{{"type": "user", "message": {{"content": "q{i}"}}}}' for i in range(7)]
@@ -312,6 +321,46 @@ def test_messages_is_cut_short_and_says_so(owner_client, agent):
     messages, truncated = ledger.transcript_messages(turn, max_messages=3)
     assert [m["plaintext"] for m in messages] == ["q0", "q1", "q2"]
     assert truncated is True
+
+
+def test_messages_read_on_after_the_last_one(owner_client, agent):
+    turn_id = _enqueue(owner_client)
+    _post_lines(owner_client, turn_id, [f'{{"type": "user", "message": {{"content": "q{i}"}}}}' for i in range(7)])
+    body = owner_client.get(f"/api/harness/turns/{turn_id}/messages?after=4").json()
+    assert [(m["turn_index"], m["plaintext"]) for m in body["messages"]] == [(5, "q5"), (6, "q6")]
+    assert body["truncated"] is False
+    end = owner_client.get(f"/api/harness/turns/{turn_id}/messages?after=6").json()
+    assert end["messages"] == [] and end["note"] == ""  # read to its end, not a turn that kept nothing
+    messages, truncated = ledger.transcript_messages(Turn.objects.get(pk=turn_id), max_messages=3, after=2)
+    assert [m["plaintext"] for m in messages] == ["q3", "q4", "q5"] and truncated is True
+
+
+def test_a_long_turn_s_reads_fit_one_answer_as_tools(owner_client, agent, owner):
+    """A 2 MB transcript came back whole, as a file the agent then had to search."""
+    import json
+
+    from asgiref.sync import async_to_sync
+
+    from apps.mcp import list_answers
+    from apps.mcp.server import mcp
+    from tests.fixtures.mcp_calls import as_pat_of
+
+    turn_id = _enqueue(owner_client)
+    _post_lines(owner_client, turn_id, [
+        json.dumps({"type": "user", "message": {"content": f"q{i} " + "x" * 3000}}) for i in range(60)])
+    with as_pat_of(owner):
+        raw = async_to_sync(mcp.call_tool)("read_turn_transcript", {"turn_id": turn_id})
+        text = "".join(part.text for part in raw.content)
+        assert len(text) <= list_answers.MAX_LIST_CHARS and "read_turn_messages" in text.split("\n")[0]
+        seen, after = [], -1
+        while True:
+            page = async_to_sync(mcp.call_tool)("read_turn_messages", {"turn_id": turn_id, "after": after}).structured_content
+            assert len(json.dumps(page)) <= list_answers.MAX_LIST_CHARS
+            seen += [m["turn_index"] for m in page["messages"]]
+            after = seen[-1]
+            if not page["truncated"]:
+                break
+    assert seen == list(range(60))
 
 
 def test_messages_scrubs_secrets(owner_client, agent):

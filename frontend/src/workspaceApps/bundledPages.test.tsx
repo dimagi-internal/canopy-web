@@ -14,6 +14,9 @@ import { AppKitContext, type AppApi } from '@/dynamicViews/frame/kit'
 const PAGES = import.meta.glob('../../../apps/workspace_apps/bundled/*/pages/*.jsx', {
   query: '?raw', import: 'default', eager: true,
 }) as Record<string, string>
+const SHARED = import.meta.glob('../../../apps/workspace_apps/bundled/*/shared.jsx', {
+  query: '?raw', import: 'default', eager: true,
+}) as Record<string, string>
 const MANIFESTS = import.meta.glob('../../../apps/workspace_apps/bundled/*/manifest.json', {
   import: 'default', eager: true,
 }) as Record<string, Record<string, unknown>>
@@ -38,7 +41,7 @@ function stubApi(app: string, page: string): AppApi {
     key: app, name: app, page, params: {}, roles: ['member', 'recruiter', 'interviewer', 'compliance'], public: false,
     draft: false, dataModel: m.collections, fills: {}, tasks: { declared: null, query: nothing, act: nothing },
     settings: Object.fromEntries(Object.entries(m.settings).map(([k, s]) => [k, s.default])),
-    query: nothing, act: async () => ({}), bulk: async () => ({ done: [], failed: [] }),
+    query: nothing, act: async () => ({}), createMany: async () => [], bulk: async () => ({ done: [], failed: [] }),
     link: async () => ({ url: 'https://example.org/l/x', days: 30 }), history: nothing,
     upload: async () => ({ id: 1, name: 'x' }), openFile: () => {}, go: () => {}, refresh: () => {},
     field: (c, n) => ((m.collections[c] as { fields?: Record<string, unknown> } | undefined)?.fields?.[n] as never),
@@ -51,7 +54,8 @@ describe('bundled app pages', () => {
 
   it.each(pages())('%s compiles and draws', (name, code) => {
     const [app, file] = name.split('/')
-    const View = compile(code)
+    const shared = Object.entries(SHARED).find(([p]) => p.includes(`/bundled/${app}/`))?.[1]
+    const View = compile(code, 'View', shared)
     const api = stubApi(app, file.replace(/\.jsx$/, ''))
     const scope = { workspace: { slug: 'dimagi', name: 'Dimagi' }, project: null,
       view: { id: 0, slug: api.page, title: api.page, version: 0 }, viewer: { email: 'rita@example.org', name: 'Rita' } }

@@ -9,7 +9,7 @@ import pytest
 
 from apps.brain import budget, context, emit, findings, grounding, runs, scorecard, sources
 from apps.brain.models import BrainOutput, BrainRunRead, BrainSource, OutputLineage
-from apps.canopy_sessions.models import Session
+from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
 from tests.fixtures.accounts import logged_in as _c
 from tests.fixtures.brain_world import ago as _ago
@@ -157,10 +157,65 @@ def test_a_repeat_of_a_done_finding_is_a_new_one_that_came_back(w):
     findings.set_status(out, "done", by=w["owner"])
     runs.finish(run, ok=True)
     run, src = _again(w)
+    _written(src, out, days=1)
     back = _emit(run, src, _ev(src))
     assert back.folded is False and back.pk != out.pk and back.recurs_of_id == out.pk
     rows = {o["id"]: o for o in _c(w["owner"]).get("/api/w/acme/brain/outputs/?status=open").json()}
     assert rows[back.pk]["came_back"] is True and rows[back.pk]["recurs_of"] == out.pk
+
+
+def _written(src, out, *, days):
+    """Every message of `src` was written this many days after `out` was done (before, when negative)."""
+    out.refresh_from_db()
+    Message.objects.filter(session__brain_sources=src).update(created_at=out.status_at + dt.timedelta(days=days))
+
+
+def test_a_repeat_read_after_the_fix_but_written_before_it_is_a_sighting_of_the_done_one(w):
+    run, [src] = _run(w)
+    out = _emit(run, src, _ev(src))
+    findings.set_status(out, "done", by=w["owner"], worth_knowing="Use the new command.")
+    runs.finish(run, ok=True)
+    run, src = _again(w)
+    _written(src, out, days=-1)
+    again = _emit(run, src, _ev(src), title_only="other words")
+    again.refresh_from_db()
+    assert again.pk == out.pk and again.status == "done" and again.seen == 2 and len(again.sightings) == 2
+    assert again.body == out.body and again.body["worth_knowing"] == "Use the new command."
+    assert BrainOutput.objects.count() == 1
+    assert OutputLineage.objects.filter(output_id=str(out.pk), source_id=src, cited=True).exists()
+
+
+def test_one_quote_written_since_the_fix_or_none_at_all_is_a_return(w):
+    run, [src] = _run(w)
+    out = _emit(run, src, _ev(src))
+    findings.set_status(out, "done", by=w["owner"])
+    runs.finish(run, ok=True)
+    run, src = _again(w)
+    _written(src, out, days=-1)
+    Message.objects.filter(session__brain_sources=src, turn_index=2).update(
+        created_at=out.status_at + dt.timedelta(hours=1))
+    back = _emit(run, src, _ev(src) + _ev(src, 2))
+    assert back.pk != out.pk and back.recurs_of_id == out.pk
+    BrainOutput.objects.filter(pk=back.pk).delete()
+    bare = emit.emit(run, kind="finding", title="t", source_ids=[src], key=out.key, body={"type": "provision"})
+    assert bare.pk != out.pk and bare.recurs_of_id == out.pk
+
+
+def test_a_run_links_its_fix_to_its_finding_after_it_was_marked_done(w):
+    run, [src] = _run(w)
+    out = _emit(run, src, _ev(src))
+    findings.set_status(out, "done", by=w["owner"])
+    link = "https://github.com/x/y/pull/2"
+    assert findings.add_link(run, out.pk, link).judgment["link"] == link
+    _written(src, out, days=-1)
+    again = emit.emit(run, kind="finding", title="again", source_ids=[src], key=out.key, body={"evidence": _ev(src)},
+                      judged={"confidence": 0.7, "basis": "seen once", "stakes": "low", "route": "act",
+                              "link": "https://github.com/x/y/pull/4",
+                              "prediction": {"claim": "it stops happening", "check_by": str(_ago(days=-9).date())}})
+    again.refresh_from_db()
+    assert again.pk == out.pk and again.seen == 1 and again.judgment == {"link": "https://github.com/x/y/pull/4"}
+    runs.finish(run, ok=True)
+    assert findings.add_link(_again(w)[0], out.pk, "https://github.com/x/y/pull/3") is None   # not that run's finding
 
 
 def test_the_page_s_copy_of_a_run_context_names_no_dismissed_finding(w):
@@ -308,4 +363,5 @@ def test_the_reason_a_person_gives_reaches_the_learners_next_run(w):
         context.document(run)))
     assert put(status="open")["status_why"] == ""                             # undone: the reason goes with it
     long = put(status="dismissed", why="x" * 900)["status_why"]
-    assert len(long) == 900 and "cut; `get_output`" in context._dismissed_lines(context.document(run))[1]
+    assert len(long) == 900 and "cut; whole in `brain_run`" in context._dismissed_lines(context.document(run))[1]
+    assert context.document(run)["dismissed_findings"][0]["why"] == long       # and it is: a run cannot open `get_output`

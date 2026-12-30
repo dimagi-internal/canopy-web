@@ -127,6 +127,7 @@ def test_with_no_route_table_registered_nothing_qualifies(client, w, monkeypatch
     assert client.get("/api/me/", **bearer_headers(raw)).status_code == 403
 
 
+@pytest.mark.guard
 def test_the_route_table_is_the_mcp_tool_list(w):
     spec = api_tools.tool_spec(api_tools.api_schema())
     for path, item in spec["paths"].items():
@@ -264,3 +265,14 @@ def test_a_caller_token_never_writes_a_chat_secret_route(client, w):
     resp = client.post("/api/session-secrets/key", data={}, content_type="application/json",
                        **_chat_key_headers(raw, chat_keys.mint(w["session"])))
     assert resp.status_code == 403
+
+
+def test_a_missing_last_slash_is_named_in_the_refusal(client, w):
+    """"Not a tool route" about a route that is one, but for its slash, reads as "you may not"."""
+    raw = caller_tokens.mint(_chat_turn(w, w["jj"]), scoped=True)
+    assert api_tools.is_tool_route("get", "/api/agents/") and not api_tools.is_tool_route("get", "/api/agents")
+    resp = client.get("/api/agents", **bearer_headers(raw))
+    assert resp.status_code == 403
+    assert "Did you mean GET /api/agents/?" in resp.json()["detail"]
+    resp = client.get("/api/not-a-route-at-all", **bearer_headers(raw))
+    assert resp.status_code == 403 and "Did you mean" not in resp.json()["detail"]

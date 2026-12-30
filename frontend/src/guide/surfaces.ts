@@ -587,6 +587,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to change an installed app without a developer.',
   },
   {
+    path: '/w/:workspace/apps/:appKey/customize/email',
+    home: '/w/:workspace/apps',
+    title: "An app's email",
+    use: 'When an app writes to people: read and allow each message, release what is held, or stop it.',
+  },
+  {
     path: '/w/:workspace/app/:appKey/:page?',
     home: '/w/:workspace/apps',
     title: 'Public app page',
@@ -652,6 +658,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     home: '/w/:workspace/projects',
     title: 'Project tasks',
     use: 'When you want one project\'s tasks.',
+  },
+  {
+    path: '/w/:workspace/projects/:handle/learning',
+    home: '/w/:workspace/projects',
+    title: 'Project learning',
+    use: 'When you want what Canopy Brain found about one project, or to turn it on there.',
   },
   {
     path: '/w/:workspace/projects/:handle/views',

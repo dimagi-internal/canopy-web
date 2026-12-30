@@ -34,6 +34,7 @@ _LAZY_NON_STDLIB = {
     # Fleet packages from the runner's own canopy-web checkout.
     "canopy_acp": "canopy-web checkout (packages/canopy_acp)",
     "canopy_transcript": "canopy-web checkout (packages/canopy_transcript)",
+    "canopy_agent_plugins": "canopy-web checkout (packages/canopy_agent_plugins)",
     "canopy_runner": "canopy-web checkout (runner/canopy_runner)",
     "canopy_sdk": "canopy-web checkout (sdk/python/src); its error reporter only, which needs nothing installed",
     # Optional: run_over_ws() falls back to REST on ImportError.

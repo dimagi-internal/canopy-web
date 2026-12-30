@@ -66,6 +66,10 @@ def _status(login: str, grant_id):
     return Client().get(f"{REQUESTS}{grant_id}", **bearer_headers(login))
 
 
+def _collect(login: str, grant_id):
+    return Client().post(f"{REQUESTS}{grant_id}/collect", **bearer_headers(login))
+
+
 def _approval(grant_id) -> ApprovalRequest:
     return ApprovalRequest.objects.get(idempotency_key=f"agent.act_as:{grant_id}")
 
@@ -88,7 +92,7 @@ def _live_token(w, scope="write"):
     assert asked.status_code == 201, asked.content
     gid = asked.json()["id"]
     assert _approve(w, gid, scope).status_code == 200
-    return _status(login, gid).json()["token"], ActAsGrant.objects.get(pk=gid), login
+    return _collect(login, gid).json()["token"], ActAsGrant.objects.get(pk=gid), login
 
 
 KEYS = ["IHME_GBD_EMAIL", "IHME_GBD_PASSWORD"]
@@ -130,7 +134,7 @@ def _bound_token(w, actions, scope="either", *, turn=None, with_login=False):
     gid = asked.json()["id"]
     grant = ActAsGrant.objects.get(pk=gid)
     assert _approve(w, gid, grant.requested_scope).status_code == 200
-    token = _status(login, gid).json()["token"]
+    token = _collect(login, gid).json()["token"]
     assert token and token.startswith(act_as.PREFIX)
     grant = ActAsGrant.objects.get(pk=gid)
     return (token, grant, login) if with_login else (token, grant)

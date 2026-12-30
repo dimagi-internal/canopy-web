@@ -95,7 +95,7 @@ def test_an_admin_sees_every_open_session_with_who_started_it_and_no_words(box):
 def test_only_the_boxs_owner_and_admins_can_list_it(box):
     _chat(box, "a", box["owner"])
     assert _as(box["owner"]).get(_url(box)).status_code == 200
-    assert _as(box["member"]).get(_url(box)).status_code == 404
+    assert _as(box["member"]).get(_url(box)).status_code == 403
 
 
 def test_an_admin_closes_an_idle_session_but_not_one_in_use(box):
@@ -106,7 +106,7 @@ def test_an_admin_closes_an_idle_session_but_not_one_in_use(box):
     admin = _as(box["admin"])
 
     assert admin.post(_url(box, f"{idle.pk}/close")).json() == {
-        "ok": True, "closing": False, "reason": ""}
+        "ok": True, "closing": False, "reason": "", "detail": ""}
     idle.refresh_from_db()
     assert idle.status == Session.ARCHIVED
 
@@ -117,4 +117,4 @@ def test_an_admin_closes_an_idle_session_but_not_one_in_use(box):
         s.refresh_from_db()
         assert s.status == Session.ACTIVE
 
-    assert _as(box["member"]).post(_url(box, f"{running.pk}/close")).status_code == 404
+    assert _as(box["member"]).post(_url(box, f"{running.pk}/close")).status_code == 403

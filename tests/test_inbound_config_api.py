@@ -298,7 +298,7 @@ def test_runner_mailboxes_serve_the_configured_topic(owner, workspace, agent):
     InboundMailbox.objects.create(address="eva@dimagi-ai.com", agent=agent)
     items = _c(owner).get("/api/inbound/runner-mailboxes").json()["items"]
     assert items == [{"address": "eva@dimagi-ai.com", "agent_slug": "eva",
-                      "watch_topic": "projects/p/topics/t"}]
+                      "watch_topic": "projects/p/topics/t", "serves": None}]
 
 
 def test_a_workspace_with_no_topic_serves_its_mailboxes_without_one(owner, workspace, agent):

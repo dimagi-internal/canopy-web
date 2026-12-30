@@ -6,14 +6,16 @@ servers (`mcp_manifest.for_turn`) with the runner route that serves it.
 from __future__ import annotations
 
 import json
+import uuid
 from unittest import mock
 
 import pytest
+from django.contrib.auth.models import User
 from django.core.management import CommandError, call_command
 from django.test import Client
 
 from apps.connections import mcp_catalog, mcp_manifest, providers
-from apps.connections.models import ConnectionGrant
+from apps.connections.models import Connection, ConnectionGrant
 from tests.fixtures.built_once import built_once
 from tests.fixtures.connections import ShareWorld, sealed_to_owner, sf_app
 
@@ -158,15 +160,38 @@ def test_the_lender_widens_a_lend_and_the_page_shows_it(world):
                  content_type="application/json").status_code == 404
 
 
-def test_only_an_admin_of_the_agent_sets_its_classes(world):
+def test_only_an_admin_of_the_agent_sets_its_classes_and_the_refusal_says_who(world):
     conn = google_conn(world)
     c = Client()
     c.force_login(world.ada)  # an admin of eva (so she sees the connection), not of echo
     r = c.put(f"/api/connections/{conn.pk}/grants/echo/tools", data={"tool_classes": ["read"]},
               content_type="application/json")
-    # The same 404 as "not lent to it", so a hidden team agent's slug is never confirmed by a 403.
-    assert r.status_code == 404
+    assert r.status_code == 403
+    said = r.json()["detail"]
+    assert "requires the agent's owner or an admin" in said and world.echo.owner.email in said
+    # Word for word the same for an id that names no connection, so it confirms neither the connection nor the lend.
+    nothing = c.put(f"/api/connections/{uuid.uuid4()}/grants/echo/tools", data={"tool_classes": ["read"]},
+                    content_type="application/json")
+    assert nothing.status_code == 403 and nothing.json()["detail"] == said
     assert ConnectionGrant.objects.get(agent=world.echo).tool_classes == ["read"]
+
+
+def test_an_agent_the_caller_cannot_see_and_a_private_connection_stay_not_found(world):
+    conn = google_conn(world)
+    put = lambda c, pk, slug: c.put(f"/api/connections/{pk}/grants/{slug}/tools", data={"tool_classes": []},  # noqa: E731
+                                    content_type="application/json")
+    out = Client()
+    out.force_login(User.objects.create_user("out", "out@else.org", "pw"))
+    hidden, unknown = put(out, conn.pk, "echo"), put(out, conn.pk, "no-such-agent")
+    assert hidden.status_code == unknown.status_code == 404
+    assert hidden.json()["detail"] == unknown.json()["detail"]
+    # Her own agent, on someone's connection she cannot see: said to be possibly private, as for an unknown id.
+    ada = Client()
+    ada.force_login(world.ada)
+    Connection.objects.filter(pk=conn.pk).update(user=world.person, agent=None)
+    theirs, nothing = put(ada, conn.pk, "eva"), put(ada, uuid.uuid4(), "eva")
+    assert theirs.status_code == nothing.status_code == 404
+    assert "private" in theirs.json()["detail"] and theirs.json()["detail"] == nothing.json()["detail"]
 
 
 def test_a_turns_temporary_lend_gets_no_mcp_server(world):

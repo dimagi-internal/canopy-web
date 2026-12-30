@@ -19,7 +19,7 @@ from apps.harness.models import Turn
 from apps.harness.signals import turn_closed
 from apps.workspaces import links
 
-from . import access, ownership, send_paths
+from . import access, out_of_reach, ownership, send_paths
 from .models import Session
 
 logger = logging.getLogger(__name__)
@@ -47,7 +47,7 @@ def _tell_parent(turn_id) -> Turn | None:
     turn = Turn.objects.select_related(
         "chat_session", "canopy_session", "parent_session", "parent_turn__initiator_user").get(pk=turn_id)
     # A dispatched turn that ended before its runner made a session is its own child.
-    child = turn.chat_session or turn.canopy_session or turn
+    child = turn.home_session or turn
     parent = child.parent_session
     person = child.parent_turn.initiator_user if child.parent_turn_id else None
     if (child.ownership != ownership.MANAGED or parent is None or parent.status == Session.ARCHIVED
@@ -63,5 +63,6 @@ def _tell_parent(turn_id) -> Turn | None:
               f"{turn.status}, so it will not finish by itself. "
               + (f"Session: {page or child.pk}. " if child is not turn else "It never got a session. ")
               + f"Turn: {turn.pk}. Check what it got done, then start it again, close it, or say here that "
-              "it stopped. You are told once for each piece of work."))
+              "it stopped. You are told once for each piece of work."
+              + (f" {far}" if (far := out_of_reach.note(child)) else "")))
     return sent

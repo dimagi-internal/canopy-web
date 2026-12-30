@@ -14,6 +14,7 @@ describe('cleanParams', () => {
   it('strings, nulls dropped, draft reserved', () => {
     expect(cleanParams({ board: 5, q: 'a b', gone: null })).toEqual({ board: '5', q: 'a b' })
     expect(cleanParams({ draft: '3' })).toMatch(/canopy's own/)
+    expect(cleanParams({ practice: '3' })).toMatch(/canopy's own/)
     expect(cleanParams({ 'a b': 1 })).toMatch(/not a parameter name/)
     expect(cleanParams([])).toMatch(/object/)
     expect(cleanParams({ x: 'y'.repeat(2001) })).toMatch(/2000/)

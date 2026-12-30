@@ -95,6 +95,15 @@ def test_the_learning_system_gives_the_turn_its_context(w):
     assert caller_context.build(other)["brain_run"] is None
 
 
+def test_a_question_typed_into_a_run_s_conversation_later_still_says_which_run_it_was(w):
+    Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
+    from apps.harness import initiator
+    typed, _ = services.enqueue_turn(session=w["run"].session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
+                                     prompt="can you clarify what this run is?", idempotency_key="typed",
+                                     initiator=initiator.for_user(w["owner"], via="chat", assurance="session"))
+    assert typed.pk != w["turn"].pk and caller_context.build(typed)["brain_run"]["run"] == w["run"].pk
+
+
 def test_the_sessions_due_are_read_only_through_brain_read(w):
     raw = _running(w)
     assert _rest(raw, "get", f"/api/canopy-sessions/{w['session'].pk}").status_code == 404

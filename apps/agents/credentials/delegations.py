@@ -96,12 +96,17 @@ def create_url(agent: Agent) -> str:
     return token_form_url(agent.slug, agent_repo(agent))
 
 
+def token_name(slug: str) -> str:
+    """What the filled-in form calls the token, so its owner can find it on GitHub again."""
+    return f"canopy {slug}"[:40]
+
+
 def token_form_url(slug: str, repo: str) -> str:
     """`create_url` for an agent that may not exist yet — the create page asks for
     this token before there is an `Agent` row, and the same token becomes its
     delegation."""
     params = {
-        "name": f"canopy {slug}"[:40],
+        "name": token_name(slug),
         "description": f"canopy-web agent '{slug}' acting as you on GitHub",
         "expires_in": "366",
         "contents": "write",
@@ -522,21 +527,24 @@ def turn_agent(turn) -> Agent | None:
     # A project chat's repo is on its SESSION: a chat turn's own `project` is
     # always "" (`turn_targets_agent_xor_project_xor_session`), so reading
     # `turn.project` alone refused every project chat a GitHub identity.
-    return session_identity(cs, repo=turn.project)["agent"]
+    return session_identity(cs, repo=turn.project, workspace=turn.workspace_id)["agent"]
 
 
-def session_identity(session, *, repo: str = "") -> dict:
+def session_identity(session, *, repo: str = "", workspace: str | None = None) -> dict:
     """Whose GitHub identity a chat session's turns borrow, and why:
     `{agent, source, repo}` with `source` one of `agent` (an agent chat runs as its
     own agent), `repo_default` (an agentless repo chat, run as the agent that
     repo's `RepoIdentity` names) or `none` (neither — its turns are refused a
-    token). The one decision behind `turn_agent` and the Session info panel."""
+    token). A repo's row counts only inside its agent's own organisation: another one's
+    repo of the same name is another repo. The one decision behind `turn_agent` and the Session info panel."""
     if session is not None and session.agent_id:
         return {"agent": session.agent, "source": "agent", "repo": ""}
     repo = repo or (session.project if session is not None else "")
     if repo:
         row = RepoIdentity.objects.select_related("agent").filter(repo_slug=repo).first()
-        if row is not None:
+        ws = session.workspace_id if session is not None else workspace
+        roots = wsvc.tree_roots({ws, row.agent.workspace_id}) if row is not None and ws else {}
+        if roots and roots[ws] == roots[row.agent.workspace_id]:
             return {"agent": row.agent, "source": "repo_default", "repo": repo}
     return {"agent": None, "source": "none", "repo": repo}
 

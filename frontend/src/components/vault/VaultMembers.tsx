@@ -129,7 +129,7 @@ export function VaultMembers({
               void onAdd(email.trim(), role).then((ok) => ok && setEmail(''))
             }}
           >
-            <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="name@dimagi.com"
+            <input value={email} onChange={(e) => setEmail(e.target.value)} type="email" placeholder="name@example.org"
               aria-label={`Add a person to ${label}`} className={inputClass} />
             {pickRole && (
               <select value={role} onChange={(e) => setRole(e.target.value as 'member' | 'admin')} aria-label="Role">

@@ -34,7 +34,10 @@ _VALID_TASK_STATUS = set(AgentTask.CATEGORY)
 
 # ---- tasks ----
 def _norm_status(s: str) -> str:
-    return s if s in _VALID_TASK_STATUS else AgentTask.SUGGESTED
+    s = AgentTask.STATUS_SAID.get(s, s)
+    if s not in _VALID_TASK_STATUS:
+        raise ValueError(f"status is one of {', '.join(AgentTask.CATEGORY)}; got {s!r}")
+    return s
 
 
 _TASK_FIELDS = ("title", "next_action", "status", "owner", "assigned", "confidence",
@@ -339,8 +342,9 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
     ONE outer transaction, so a batch that cannot route somebody's wait
     (`UnknownPersonError`) leaves nothing behind; each row keeps its own
     SAVEPOINT so a key two producers raced on replays instead of rolling the
-    batch back. A key already used by ANOTHER agent is refused rather than
-    replayed — handing back somebody else's task would cross a tenant line.
+    batch back. A key already used by ANOTHER agent, or in a workspace the
+    person filing cannot work in, is refused rather than replayed: handing back
+    somebody else's task would cross a tenant line.
     """
     via_agent = agent is not None and not workspace
     out = []
@@ -348,9 +352,11 @@ def create_tasks(agent: Agent | None, payloads: list[dict], *, workspace: str = 
         key = (p.get("idempotency_key") or "").strip()
         existing = AgentTask.objects.filter(idempotency_key=key).first() if key else None
         if existing is not None:
-            if (existing.created_by_agent_id != (agent.pk if agent else None)
+            elsewhere = (agent is None and existing.workspace_id != workspace
+                         and not (by_user and perms.can(by_user, existing.workspace_id, perms.AGENT_WORK)))
+            if (existing.created_by_agent_id != (agent.pk if agent else None) or elsewhere
                     or (existing.project_id and not may_use_project(existing.project, user=by_user, agent=agent))):
-                raise ValueError(f"idempotency_key {key!r} is already used by another agent")
+                raise ValueError(f"idempotency_key {key!r} is already used elsewhere")
             out.append(existing)
             continue
 
@@ -564,6 +570,8 @@ def patch_task(task: AgentTask, data, *, by_user=None, by_agent=None) -> AgentTa
     tasks. Any change but a snooze wakes a snoozed task."""
     before = work.snapshot(task)
     was_next, was_assigned, was_status = task.next_action, task.assigned, task.status
+    if data.get("status", "") is None:
+        data = {k: v for k, v in data.items() if k != "status"}
     for f in _TASK_FIELDS:
         if f in data:
             setattr(task, f, _norm_field(f, data[f]))

@@ -9,6 +9,7 @@ from __future__ import annotations
 import json
 import logging
 import re
+import uuid
 
 import pytest
 from asgiref.sync import async_to_sync
@@ -124,6 +125,7 @@ CREDENTIAL_ROUTES_ON_MCP: dict[str, str] = {
 }
 
 
+@pytest.mark.guard
 def test_credential_routes_are_excluded_or_argued(db):
     """Every route gated `kind="runner-protocol"` or `kind="ephemeral-credential"`
     hands out or acts on a credential: as a tool its answer lands in a model's
@@ -148,6 +150,7 @@ def test_credential_routes_are_excluded_or_argued(db):
     assert set(CREDENTIAL_ROUTES_ON_MCP) <= _operation_ids()
 
 
+@pytest.mark.guard
 def test_routes_a_machine_signs_are_not_tools(db):
     """These routes' credential is a signature made by a site, a cloud service or a box's own
     key, which an MCP call cannot carry, so as a tool each can only be refused. Worse, the
@@ -237,6 +240,7 @@ def test_the_lazy_provider_builds_once_on_first_use(db, monkeypatch):
     assert provider.built and built == [1]
 
 
+@pytest.mark.guard
 def test_the_openapi_document_is_built_once_and_handed_out_as_a_copy(db):
     first, second = api.get_openapi_schema(), api.get_openapi_schema()
     assert api.shared_openapi_schema() is api.shared_openapi_schema()
@@ -246,6 +250,7 @@ def test_the_openapi_document_is_built_once_and_handed_out_as_a_copy(db):
     assert second == api.shared_openapi_schema() != first
 
 
+@pytest.mark.guard
 def test_the_openapi_document_follows_the_script_prefix(db):
     from django.urls import get_script_prefix, set_script_prefix
 
@@ -294,6 +299,19 @@ def test_a_write_changes_state_and_is_audited(tenancy):
     assert Agent.objects.get(slug="hal").turn_mode == "auto"
     row = MCPAuditLog.objects.filter(tool="set_turn_mode").latest("id")
     assert row.ok is True and row.user_id == tenancy["jj"].pk
+
+
+def test_a_call_names_the_request_that_carried_it(tenancy, monkeypatch):
+    """One id on the audit row, the in-process request and so its log lines; a turn a header claims is not recorded."""
+    from apps.events.models import SettingChange
+
+    monkeypatch.setattr(api_tools, "get_http_headers",
+                        lambda **_: {"x-canopy-turn-id": str(uuid.uuid4()), "x-canopy-parent-turn": str(uuid.uuid4())})
+    with as_user(tenancy["jj"]):
+        _call("set_turn_mode", {"slug": "hal", "turn_mode": "auto"})
+    row = MCPAuditLog.objects.filter(tool="set_turn_mode").latest("id")
+    assert row.request_id and row.request_id == SettingChange.objects.get(operation="set_turn_mode").request_id
+    assert row.turn_id == ""
 
 
 def test_a_setting_changed_through_mcp_is_in_the_settings_audit(tenancy):
@@ -509,6 +527,7 @@ def test_owner_actions_are_tools_too(db):
         assert name not in tools, name
 
 
+@pytest.mark.guard
 def test_a_script_prefix_is_not_part_of_a_tool_path():
     """Labs serves canopy under /canopy, and Ninja writes that into every path.
     The tools must still see `/api/…`, or exclusions and the workspace rewrite

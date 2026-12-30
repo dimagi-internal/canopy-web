@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from apps.session_sharing import redact
+from tests._speed import limit
 
 
 def test_openai_style_key_redacted():
@@ -108,4 +109,23 @@ def test_one_long_unbroken_string_is_scrubbed_in_linear_time():
 
     started = time.monotonic()
     assert redact_text("a1" * 200_000 + " MY_TOKEN=abcdefgh")[1] == 1
-    assert time.monotonic() - started < 10
+    for repeated in ("TOKEN", "A_KEY"):                                # a word that is all name, never assigned
+        assert redact_text(repeated * 40_000)[1] == 0
+    assert time.monotonic() - started < limit(5)
+
+
+def test_a_setting_named_key_is_scrubbed_however_it_is_quoted():
+    value = "aB3dEfGh4jKlMn5pQrStUv6xYz7AbCdE"
+    for text in (f'INTERNAL_AUTH_KEY = "{value}"', f"INTERNAL_AUTH_KEY={value}", f'"INTERNAL_AUTH_KEY": "{value}"',
+                 f'INTERNAL_AUTH_KEY = \\"{value}\\"', f'SECRET_KEY = \\"{value}\\"', f'"api_key": "{value}"',
+                 f'{{\\"password\\": \\"{value}\\"}}'):
+        out, n = redact.redact_text(text)
+        assert n == 1 and value not in out, (text, out)
+        assert out == text.replace(value, "‹redacted:secret›")         # the name and both quotes stay
+
+
+def test_keys_and_counts_that_are_not_secrets_are_left_alone():
+    for text in ('STORE_KEY = "canopy:thing:view"', 'session_key: "0ebc9937-94a4-4552-9b60-d2493e97ccef"',
+                 'cache_key = "view-20261227-abcdef0123"', '"input_tokens": 1234567',
+                 "ParameterKey=ImageTag,ParameterValue=abc123", "CACHE_KEY = make_cache_key(user.id, 12345)"):
+        assert redact.redact_text(text) == (text, 0)

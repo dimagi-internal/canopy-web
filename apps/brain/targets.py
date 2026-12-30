@@ -20,6 +20,7 @@ Each target's runs, what they read and what they found are its own: a workspace 
 workspace, a project's or a group's about that, scoped to its workspace (`subject_of`)."""
 from __future__ import annotations
 
+import datetime as dt
 import logging
 
 from canopy_cron import validate_cron, validate_timezone
@@ -28,6 +29,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
 from apps.events import services as events
+from apps.events.models import Event
 from apps.harness import schedule_hooks, schedule_turns, triggers
 from apps.harness.models import AgentSchedule
 from apps.workspaces import services as wsvc
@@ -43,6 +45,10 @@ DEFAULT_CRON, DEFAULT_TZ = "0 6 * * *", "UTC"
 #: How long a run's turn may hold the operator before its schedule releases it (`AgentSchedule.grace_minutes`), as
 #: long as a run may stay open (`runs.DEFAULT_TIMEOUT_SECONDS`).
 GRACE_MINUTES = runs.DEFAULT_TIMEOUT_SECONDS // 60
+
+
+#: Why a slot started no run when nothing was due to be read then.
+NOTHING_NEW = "nothing new to learn from"
 
 
 class TargetRefusedError(ValueError):
@@ -211,10 +217,25 @@ def follow(cap: BrainCapability) -> int:
     return AgentSchedule.objects.filter(brain_target__capability=cap).update(**fields)
 
 
-def _record(target: BrainTarget, kind: str, summary: str, **payload) -> None:
+def no_start_was_lost(target: BrainTarget) -> bool:
+    """Did the latest slot of the target's schedule (`last_slot`) start no run for a reason that stood then: nothing to
+    read, a refusal (`why_not`), or its creator's right gone? Not when a start that should have worked did not."""
+    if target.schedule.last_slot is not None and target.schedule.excused_slot == target.schedule.last_slot:
+        return True
+    # A slot from before `excused_slot` was kept: its event says, while it lasts.
+    said = Event.objects.filter(workspace_id=target.workspace_id, source="brain.target",
+                                key=f"brain-target:{target.pk}:target.skipped").only("summary", "payload").first()
+    at, last = (said.payload or {}).get("slot") if said is not None else None, target.schedule.last_slot
+    if not at or last is None or dt.datetime.fromisoformat(at) != last:
+        return False
+    return said.payload.get("lost") is False or said.summary.endswith(f"did not run: {NOTHING_NEW}")
+
+
+def _record(target: BrainTarget, kind: str, summary: str, *, aside: bool = False, **payload) -> None:
+    """One row per kind, or a second one for what is `aside` from its slots (Run now, an old slot reported again)."""
     try:
         events.record([{"source": "brain.target", "kind": kind, "summary": summary[:500],
-                        "key": f"brain-target:{target.pk}:{kind}",
+                        "key": f"brain-target:{target.pk}:{kind}" + (":aside" if aside else ""),
                         "payload": {"target": target.pk, "capability": target.capability.slug, **payload}}],
                       workspace=target.workspace)
     except Exception:  # noqa: BLE001 — a log line never fails a fire
@@ -264,13 +285,17 @@ def _probe(target: BrainTarget) -> BrainRun:
                     scope=scope, target=target)
 
 
+def _accountable(target: BrainTarget):
+    return target.schedule.created_by or registry.accountable(target.capability)
+
+
 def start(target: BrainTarget, *, slot=None, accountable=None) -> tuple[BrainRun | None, str]:
     """Start a run for this target if one may start and there is something new: `(run, "")`, else `(None, why)`."""
     runs.abandon_stale()
-    accountable = accountable or target.schedule.created_by or registry.accountable(target.capability)
+    accountable = accountable or _accountable(target)
     why = why_not(target, accountable=accountable)
     if not why and not has_new(target):
-        why = "nothing new to learn from"
+        why = NOTHING_NEW
     if why:
         return None, why
     subject, scope = subject_of(target)
@@ -296,8 +321,14 @@ def announce(schedule: AgentSchedule, slot, *, manual: bool = False) -> tuple[Br
             return done, False
     run, why = start(target, slot=None if manual else slot)
     if run is None:
+        lost = why != NOTHING_NEW and not why_not(target, accountable=_accountable(target))
+        if not manual and slot == schedule.last_slot:
+            schedule.excused_slot = None if lost else slot
+            AgentSchedule.objects.filter(pk=schedule.pk).update(excused_slot=schedule.excused_slot)
         _record(target, "target.skipped", f"{target.capability.slug} for {label(target)} did not run: {why}",
-                slot=slot.isoformat() if slot else None, manual=manual)
+                aside=manual or (schedule.last_slot is not None and slot < schedule.last_slot),
+                slot=slot.isoformat() if slot else None, manual=manual,
+                lost=lost)
         return None, False
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started",
             run=run.pk, manual=manual)
@@ -313,12 +344,14 @@ def carry_on(run: BrainRun) -> BrainRun | None:
     """`run` ended cleanly: when sessions are still due, start its target's next run now instead of at its next time. One
     conversation holds about thirty pages, ten or so long sessions, so a run ends itself with the rest still due however large
     its budget; waiting for the clock between two such runs is what let hundreds go unread. Only after a run that got
-    something read (one that could not would only fail again), and only while the target's schedule is on and its day's
-    budget lasts (`why_not`)."""
+    something read (one that could not would only fail again), and only while the target's schedule is on (and not
+    paused until a date) and its day's budget lasts (`why_not`)."""
     target = (BrainTarget.objects.select_related("capability", "project", "group", "person", "agent", "workspace",
                                                  "schedule__agent", "schedule__created_by")
               .filter(pk=run.target_id, schedule__enabled=True).first())
-    if target is None or not BrainRunRead.objects.filter(run=run, received=True).exists():
+    if target is None or schedule_turns.paused_until(target.schedule):
+        return None
+    if not BrainRunRead.objects.filter(run=run, received=True).exists():
         return None
     due = reading.candidates(_probe(target))[:CARRY_ON_LEAST].count()
     if due < CARRY_ON_LEAST:
@@ -340,7 +373,7 @@ def run_now(target: BrainTarget, *, by) -> BrainRun | None:
     if why:
         raise TargetRefusedError(why)
     if not has_new(target):
-        raise TargetRefusedError("nothing new to learn from")
+        raise TargetRefusedError(NOTHING_NEW)
     try:
         schedule_turns.run_schedule_now(target.schedule, clicked_by=by)
     except triggers.TriggerRefused as e:

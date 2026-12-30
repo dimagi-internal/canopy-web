@@ -14,7 +14,8 @@ import json
 
 import pytest
 from django.contrib.auth.models import User
-from django.test import Client, override_settings
+from django.test import Client
+from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions import access
@@ -224,8 +225,10 @@ def test_a_coach_designated_above_covers_the_workspaces_below(w):
     assert not _reads(hal, other)                                        # a role for the division is not for dimagi
 
 
-@override_settings(COACHING_AGENT_SLUG="")
-def test_no_coach_is_offered_when_the_setting_is_blank(w):
+def test_no_coach_is_offered_where_none_is_designated(w):
+    from apps.canopy_sessions.models import CoachingRole
+
+    CoachingRole.objects.update(revoked_at=timezone.now())
     assert _as(w["lili"]).get("/api/people/me/session-reviewers/").json()["coach"] is None
 
 
@@ -239,3 +242,16 @@ def test_the_coach_is_offered_only_where_the_person_can_reach_it(w):
     w["ws"].save(update_fields=["access_request_domains"])
     coach = _as(outsider).get("/api/people/me/session-reviewers/").json()["coach"]
     assert coach == {"agent": "trellis", "name": "Trellis", "workspace": "dimagi", "member": False, "on": False}
+
+
+def test_people_are_offered_the_coaches_of_their_own_workspace(w):
+    from apps.canopy_sessions.models import CoachingRole
+
+    zed = User.objects.create_user("zed", "zed@example.org", "pw")
+    WorkspaceMembership.objects.create(user=zed, workspace=w["stranger"].workspace, role=WorkspaceMembership.EDITOR)
+    CoachingRole.objects.create(workspace=w["stranger"].workspace, agent=w["stranger"])
+    offered = {who: [(o["agent"], o["on"]) for o in
+                     _as(user).get("/api/people/me/session-reviewers/").json()["offers"]]
+               for who, user in (("zed", zed), ("lili", w["lili"]))}
+    assert offered == {"zed": [("stranger", False)], "lili": [("trellis", False)]}
+    assert not CoachingOptIn.objects.exists()

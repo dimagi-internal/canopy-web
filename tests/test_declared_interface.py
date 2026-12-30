@@ -357,7 +357,7 @@ def test_the_same_runner_still_claims_full_turns(w, claimable):
 
 def test_a_runner_reporting_profiles_claims_it(w, claimable):
     c, rid = claimable
-    _beat(c, rid, profiles=3, envelope=2)
+    _beat(c, rid, profiles=5, envelope=2)
     _email(w["agent"], "e1", headers=DMARC)
     r = c.post(f"/api/harness/runners/{rid}/claim")
     assert r.status_code == 200
@@ -386,7 +386,7 @@ def test_a_runner_whose_code_reads_only_restricted_never_claims_a_callers_turn(w
     # `== "restricted"` and would run the turn in the FULL profile. Such a box
     # reports no `envelope`, so it gets no caller turn until it updates.
     c, rid = claimable
-    _beat(c, rid, profiles=3)
+    _beat(c, rid, profiles=5)
     _email(w["agent"], "e1", headers=DMARC)
     assert c.post(f"/api/harness/runners/{rid}/claim").status_code == 204
 
@@ -402,7 +402,7 @@ def test_turning_sessions_off_round_trips_what_the_box_reported(w, claimable):
     # The Slack & chat toggle sends back the capabilities it read: the box's own
     # report, unchanged, is an echo and must not 422 the write.
     c, rid = claimable
-    _beat(c, rid, profiles=3, envelope=2)
+    _beat(c, rid, profiles=5, envelope=2)
     from apps.harness.models import Runner
     caps = dict(Runner.objects.get(pk=rid).capabilities)
     caps.pop("profiles", None)
@@ -410,12 +410,12 @@ def test_turning_sessions_off_round_trips_what_the_box_reported(w, claimable):
                 content_type="application/json")
     assert r.status_code == 200, r.content
     after = Runner.objects.get(pk=rid).capabilities
-    assert after["sessions"] is False and after["envelope"] == 2 and after["profiles"] == 3
+    assert after["sessions"] is False and after["envelope"] == 2 and after["profiles"] == 5
 
 
 def test_a_changed_reported_value_is_still_refused(w, claimable):
     c, rid = claimable
-    _beat(c, rid, profiles=3, envelope=2)
+    _beat(c, rid, profiles=5, envelope=2)
     r = c.patch(f"/api/harness/runners/{rid}", {"capabilities": {"agents": ["ace"], "envelope": 3}},
                 content_type="application/json")
     assert r.status_code == 422
@@ -433,7 +433,7 @@ def test_the_data_mode_cannot_be_declared_by_hand(w, claimable, key):
 
 def test_a_downgraded_runner_stops_claiming_on_its_next_beat(w, claimable):
     c, rid = claimable
-    _beat(c, rid, profiles=3, envelope=2)
+    _beat(c, rid, profiles=5, envelope=2)
     _beat(c, rid)                                        # rolled back to an old build
     _email(w["agent"], "e1", headers=DMARC)
     assert c.post(f"/api/harness/runners/{rid}/claim").status_code == 204

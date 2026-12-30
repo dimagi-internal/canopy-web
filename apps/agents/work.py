@@ -597,9 +597,10 @@ def _diff_since(project: AgentProject, previous: ProjectUpdate | None) -> dict:
 
 
 def post_update(project: AgentProject, *, health: str, body: str = "", draft: bool = False,
-                author_user=None, author_agent=None, checkin_run=None) -> ProjectUpdate:
+                author_user=None, author_agent=None, checkin_run=None, replaces=()) -> ProjectUpdate:
     """A person's update is published at once; an agent's is a draft a person
-    publishes (`publish_update`), choosing the health."""
+    publishes (`publish_update`), choosing the health. `replaces` names the author's own
+    drafts this one stands in for: they become `superseded`, or nothing is posted (`ValueError`)."""
     if health not in ProjectUpdate.HEALTHS:
         raise ValueError(f"health must be on_track|at_risk|off_track, got {health!r}")
     update = ProjectUpdate(project=project, health=health, body=(body or "").strip(),
@@ -610,7 +611,15 @@ def post_update(project: AgentProject, *, health: str, body: str = "", draft: bo
         update.diff = _diff_since(project, latest_update(project))
         update.published_at = timezone.now()
         update.published_by = update.author_user
-    update.save()
+    with transaction.atomic():
+        wanted = set(replaces)
+        own = Q(author_agent=author_agent) if author_agent is not None else Q(author_user=update.author_user)
+        found = set(project.updates.select_for_update().filter(own, pk__in=wanted, status=ProjectUpdate.DRAFT)
+                    .values_list("pk", flat=True)) if wanted else set()
+        if wanted - found:
+            raise ValueError(f"not your open draft on this project: {', '.join(map(str, sorted(wanted - found)))}")
+        project.updates.filter(pk__in=found).update(status=ProjectUpdate.SUPERSEDED, updated_at=timezone.now())
+        update.save()
     return update
 
 
@@ -646,6 +655,8 @@ def publish_update(update: ProjectUpdate, *, by_user=None, by_agent=None, health
             raise PublishRefused(refusal)
     if update.status == ProjectUpdate.PUBLISHED:
         raise ValueError("already published")
+    if update.status == ProjectUpdate.SUPERSEDED:
+        raise ValueError("a newer draft replaced this one: publish that")
     if health is not None:
         if health not in ProjectUpdate.HEALTHS:
             raise ValueError(f"health must be on_track|at_risk|off_track, got {health!r}")

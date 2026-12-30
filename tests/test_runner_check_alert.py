@@ -15,8 +15,9 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
+from apps.harness import fleets
 from apps.harness.alerts import runner_check as src
-from apps.harness.models import Runner, RunnerAssignment, RunnerDrill
+from apps.harness.models import Runner, RunnerAccountList, RunnerAssignment, RunnerDrill, RunnerFleet
 from apps.workspaces.models import Workspace, WorkspaceMembership
 
 pytestmark = pytest.mark.django_db
@@ -97,6 +98,17 @@ def test_everything_wrong_with_one_machine_is_one_alert(box):
     assert r.fingerprint == "claude.version|disk"
 
 
+def test_an_adapter_that_is_not_the_one_it_should_run_is_told(box):
+    """Its code can be current while the adapter its turns start is an older one."""
+    _beat(box, {"name": "acp_adapter", "status": "warn", "detail": "runs adapter 0.109.1; its code pins 0.119.2"})
+    _age(box["runner"], "acp_adapter", days=2)
+    (r,) = _raised()
+    assert r.title == "cloud-1: a problem with agent adapter updates for 2 days"
+    assert "0.109.1" in r.details and "0.119.2" in r.details
+    _beat(box, {"name": "acp_adapter", "status": "ok", "detail": "ACP adapter 0.119.2"})
+    assert _raised() == []
+
+
 def test_what_another_alert_tells_is_left_to_it(box):
     _beat(box, {"name": "refresh", "status": "fail", "detail": "x"},
           {"name": "claude.probe.token:1", "status": "fail",
@@ -138,6 +150,36 @@ def test_an_agents_github_token_is_one_alert_for_the_agent_whatever_the_machines
     assert agent.pk
 
 
+def test_an_agents_github_alert_stays_with_its_person_when_the_machine_is_replaced(box):
+    """A fleet replaces its machine every day, and the new one starts its own count."""
+    agent = Agent.objects.create(slug="genie", name="Genie", workspace=box["ws"], owner=box["jj"])
+    bad = {"name": "github.genie", "status": "fail", "detail": "GitHub says the token expired"}
+    old = box["runner"]
+    _beat(box, bad)
+    _age(old, "github.genie", days=2)
+    alerts.tick(timezone.now())
+    a = Alert.objects.get(kind=src.KIND)
+    Alert.objects.filter(pk=a.pk).update(handler_user=box["jj"], handler_agent=None)
+
+    new = Runner.objects.create(name="cloud-2", kind=Runner.CLOUD, owner=box["jj"], workspace=box["ws"],
+                                status=Runner.ONLINE, last_heartbeat_at=timezone.now())
+    _beat(box, bad, runner=new)
+    Runner.objects.filter(pk=old.pk).update(status=Runner.RETIRED)
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert (a.status, a.handler_user_id, a.occurrences) == (Alert.OPEN, box["jj"].pk, 1)
+    assert a.title == "Genie has not been able to use GitHub for 1 day"
+    assert not a.events.filter(kind__in=["resolved", "reopened"]).exists()
+
+    _beat(box, {**bad, "status": "ok"}, runner=new)
+    alerts.tick(timezone.now())
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
+    _beat(box, bad, runner=new)                       # once closed, a new failure waits its day again
+    assert _raised() == []
+    assert agent.pk
+
+
 def test_a_sensitive_machine_that_fails_its_check_after_an_update_is_told_at_once(box):
     runner = box["runner"]
     runner.capabilities = {"data_mode": "sensitive_data"}
@@ -151,4 +193,75 @@ def test_a_sensitive_machine_that_fails_its_check_after_an_update_is_told_at_onc
     (r,) = _raised()
     assert r.title == "Data may not be able to answer on cloud-1" and "it gave no answer" in r.details
     RunnerDrill.objects.filter(pk=drill.pk).update(claude_version="2.1.399")   # an older version's: being checked again
+    assert _raised() == []
+
+
+def _fleet(box):
+    logins = RunnerAccountList.objects.create(name="logins", workspace=box["ws"], owner=box["jj"])
+    return RunnerFleet.objects.create(name="fleet-1", workspace=box["ws"], owner=box["jj"], role_arn="r", role_jkt="k",
+                                      region="us-east-1", group_name="g", account_list=logins)
+
+
+def _member(box, fleet, name, **kw):
+    return Runner.objects.create(name=name, kind=Runner.CLOUD, owner=box["jj"], workspace=box["ws"], fleet=fleet,
+                                 status=Runner.ONLINE, last_heartbeat_at=timezone.now(), **kw)
+
+
+def test_a_fault_every_new_fleet_machine_has_again_is_told_after_a_day(box):
+    """A fleet replaces its machine every day, so a count kept per machine never reached one."""
+    fleet = _fleet(box)
+    old, new = _member(box, fleet, "fleet-1-a"), _member(box, fleet, "fleet-1-b")
+    _beat(box, DISK, runner=old)
+    _age(old, "disk", hours=23)
+    _beat(box, DISK, runner=new)
+    Runner.objects.filter(pk=old.pk).update(status=Runner.RETIRED)
+    assert _raised() == []
+    _age(old, "disk", hours=25)
+    newer = _member(box, fleet, "fleet-1-c")
+    _beat(box, DISK, runner=newer)
+    (r,) = _raised()
+    assert r.title == "fleet-1-c: a problem with disk space for 1 day"
+
+
+def test_a_spares_first_setup_counts_nothing(box):
+    """Every new spare is red for the minutes of its setup, then stops: not one fault lasting days."""
+    fleet = _fleet(box)
+    spare = _member(box, fleet, "fleet-1-spare", power=Runner.POWER_STOPPED)
+    _beat(box, DISK, runner=spare)
+    assert spare.checks_failing == {} and _raised() == []
+    Runner.objects.filter(pk=spare.pk).update(power=Runner.POWER_ON)
+    spare.refresh_from_db()
+    _beat(box, DISK, runner=spare)
+    assert set(spare.checks_failing) == {"disk"}
+
+
+def test_a_spare_switched_on_does_not_bring_the_count_it_was_stopped_with(box):
+    """Its first report in service repeats the result saved before it was stopped."""
+    fleet = _fleet(box)
+    spare = _member(box, fleet, "fleet-1-spare")
+    _beat(box, DISK, runner=spare)
+    _age(spare, "disk", hours=30)
+    for power in (Runner.POWER_STOPPED, Runner.POWER_WAKING):
+        fleets._set_power(spare, power)
+        _beat(box, DISK, runner=spare)
+        assert _raised() == []
+    fleets._set_power(spare, Runner.POWER_ON)
+    _beat(box, DISK, runner=spare)
+    assert _raised() == []
+    _age(spare, "disk", hours=25)                     # still red after a day in service: told
+    assert len(_raised()) == 1
+
+
+def test_a_new_failure_does_not_take_an_older_machines_count(box):
+    """Only a machine of the same fleet that was still saying so until now passes its count on."""
+    fleet = _fleet(box)
+    old, new = _member(box, fleet, "fleet-1-a"), _member(box, fleet, "fleet-1-b")
+    _beat(box, DISK, runner=old)
+    _age(old, "disk", days=3)
+    row = old.checks_failing["disk"]
+    old.checks_failing = {"disk": {**row, "seen": (timezone.now() - timedelta(hours=20)).isoformat()}}
+    old.status = Runner.RETIRED
+    old.save(update_fields=["checks_failing", "status"])
+    _beat(box, DISK, runner=new)
+    _beat(box, DISK)                                  # a machine that is in no fleet
     assert _raised() == []

@@ -46,6 +46,57 @@ def find(folder: Path, transcript: Path | None = None) -> list[Path]:
     return sorted(found)
 
 
+def held(transcript: Path | None, home: Path | None = None) -> tuple[list[Path], list[Path]]:
+    """What agents put aside in their held folders (`~/.<agent>/held/<name>`): (what this session put
+    there, the rest). It is this session's when a command of its transcript names it and something
+    in it was written after the session began: one that only read another's held work is not its owner."""
+    home = home or Path.home()
+    every = sorted(p for p in home.glob(".*/held/*") if not p.is_symlink())
+    if not every or transcript is None:
+        return [], every
+    began, said = None, []
+    for n, log in enumerate(_logs(transcript)):
+        try:
+            fh = open(log, encoding="utf-8", errors="replace")
+        except OSError:
+            continue
+        with fh:
+            for line in fh:
+                if (began is not None or n) and "held" not in line:
+                    continue
+                try:
+                    row = json.loads(line)
+                except ValueError:
+                    continue
+                if not isinstance(row, dict):
+                    continue
+                if began is None and not n:
+                    began = _stamp(row.get("timestamp"))
+                if "held" in line:
+                    said += [_slashes(c) for c in _commands(row, ("command", "cmd", "file_path"))]
+    mine = [] if began is None else [
+        p for p in every if any(_says(c, p) for c in said) and _written(p) >= began - SLACK_SECONDS]
+    return mine, [p for p in every if p not in mine]
+
+
+def _says(command: str, item: Path) -> bool:
+    """Does `command` name `item`: whole (`.ada/held/x`), or its folder and its name apart (`cd ~/.ada/held; tar x`)?"""
+    folder = f"{item.parent.parent.name}/held"
+    name = re.escape(item.name)
+    return folder in command and re.search(rf"(?<![\w.-]){name}(?![\w-])", command) is not None
+
+
+def _written(path: Path) -> float:
+    """When anything in it was last written."""
+    times = []
+    for p in (path, *(path.rglob("*") if path.is_dir() else ())):
+        try:
+            times.append(p.lstat().st_mtime)
+        except OSError:
+            pass
+    return max(times, default=0.0)
+
+
 def is_checkout(path: Path) -> bool:
     """A clone or an added worktree; not a submodule, whose parent repo records it."""
     git = path / ".git"
@@ -103,8 +154,7 @@ def _inside(root: Path) -> set[Path]:
 
 def _made(transcript: Path) -> set[Path]:
     began, commands = None, []
-    logs = [transcript, *sorted((transcript.parent / transcript.stem / "subagents").glob("*.jsonl"))]
-    for n, log in enumerate(logs):
+    for n, log in enumerate(_logs(transcript)):
         try:
             fh = open(log, encoding="utf-8", errors="replace")
         except OSError:
@@ -133,6 +183,11 @@ def _made(transcript: Path) -> set[Path]:
     return out
 
 
+def _logs(transcript: Path) -> list[Path]:
+    """The session's transcript, and its subagents'."""
+    return [transcript, *sorted((transcript.parent / transcript.stem / "subagents").glob("*.jsonl"))]
+
+
 def _stamp(value) -> float | None:
     try:
         return dt.datetime.fromisoformat(str(value).replace("Z", "+00:00")).timestamp()
@@ -140,14 +195,14 @@ def _stamp(value) -> float | None:
         return None
 
 
-def _commands(node) -> list[str]:
+def _commands(node, keys: tuple[str, ...] = ("command", "cmd")) -> list[str]:
     """Every shell command in a transcript row, whichever CLI wrote it (`command` / `cmd`)."""
     out, todo = [], [node]
     while todo:
         x = todo.pop()
         if isinstance(x, dict):
             for k, v in x.items():
-                if k in ("command", "cmd"):
+                if k in keys:
                     if isinstance(v, str):
                         out.append(v)
                     elif isinstance(v, list):

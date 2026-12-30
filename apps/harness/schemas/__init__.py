@@ -33,6 +33,8 @@ from .credentials import (  # noqa: F401
     GoogleMintWorkOut,
     OpenSignInRequestOut,
     RetireOut,
+    SoleHoldingOut,
+    SoleHoldingsOut,
     RunnerAdminIn,
     RunnerAdminOut,
     RunnerCascadeItem,
@@ -120,6 +122,7 @@ from .investigations import (  # noqa: F401
     InvestigationViewOut,
     ResolveInvestigationIn,
 )
+from .repair_agent import RepairAgentChoiceOut, RepairAgentIn, RepairAgentOut  # noqa: F401
 from .invitations import (  # noqa: F401
     RUNNER_NAME_PATTERN,
     InvitationRunnerOut,
@@ -213,6 +216,7 @@ from .runners import (  # noqa: F401
     BoxEgressIn,
     BoxEgressOut,
     BoxEgressRunnerOut,
+    BrokerRecordIn,
     FleetHoldIn,
     FleetHoldOut,
     FleetStopOut,
@@ -270,6 +274,7 @@ from .schedules import (  # noqa: F401
     SchedulePreviewIn,
     SchedulePreviewOut,
     ScheduleWeekOut,
+    TriggerChoicesOut,
     TriggerIn,
     TriggerOut,
     TriggerPatch,
@@ -316,6 +321,7 @@ from .turns import (  # noqa: F401
     TranscriptAppendOut,
     TurnAbortIn,
     TurnCappedIn,
+    TurnEnqueuedOut,
     TurnEventCountOut,
     PageBriefOut,
     LiveTextIn,

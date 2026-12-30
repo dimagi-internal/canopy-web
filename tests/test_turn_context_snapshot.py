@@ -596,6 +596,7 @@ def test_no_turn_route_spreads_the_snapshot(world):
         assert "resolved_context" not in response.content.decode(), url
 
 
+@pytest.mark.guard
 def test_both_are_mcp_tools_and_a_sensitive_conversation_stays_withheld_there(world):
     operations = {op["operationId"] for methods in api.get_openapi_schema()["paths"].values() for op in methods.values()}
     assert {"get_session_context", "get_session_turn_context"} <= operations

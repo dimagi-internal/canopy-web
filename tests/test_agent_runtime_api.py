@@ -41,7 +41,8 @@ def test_runtime_serves_repo_pointer_secrets_clis_and_tenant(client, workspace):
                        "commit": None, "git_url": None},
         "facts": {"code_host": "github", "github_repo": "dimagi/echo",
                   "mail": {"kind": "none", "address": "", "live": None}, "google_account": "",
-                  "canopy_login": False, "secrets": ["canopy-pat", "echo-gog"]},
+                  "canopy_login": False, "secrets": ["canopy-pat", "echo-gog"],
+                  "write_tools": {}, "coaching": None},
     }
 
 

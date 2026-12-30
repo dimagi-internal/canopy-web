@@ -5,6 +5,7 @@ export const PRESETS: { label: string; cron: string }[] = [
   { label: 'Weekly — Monday 9am', cron: '0 9 * * 1' },
   { label: 'Monthly — 1st, 9am', cron: '0 9 1 * *' },
   { label: 'Daily — 9am', cron: '0 9 * * *' },
+  { label: 'Weekdays — 9am', cron: '0 9 * * 1-5' },
 ]
 
 /** `iso` as wall-clock "YYYY-MM-DDTHH:MM" in `tz` — the value a

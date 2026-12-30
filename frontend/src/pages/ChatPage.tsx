@@ -17,6 +17,7 @@ import { renderChatMarkdown } from '@/components/chat/renderChatMarkdown'
 import { SecretSealCard } from '@/components/vault/SecretSealCard'
 import { wsUrl } from '@/lib/wsUrl'
 import {
+  cancelMove,
   getSession,
   attachSession,
   detachSession,
@@ -30,8 +31,10 @@ import {
   type JoinRequest,
 } from '@/api/chat'
 import { ChatSessionMenu } from '@/components/chat/ChatSessionMenu'
+import { OwnChatNotes } from '@/components/chat/OwnChatNotes'
 import { ParentSessionLink } from '@/components/chat/ParentSessionLink'
 import { OpenInSlackButton } from '@/components/chat/OpenInSlackButton'
+import { SlackReplyNote } from '@/components/chat/SlackReplyNote'
 import { SlackThreadChip } from '@/components/chat/SlackThreadChip'
 import { MessageContextMenu } from '@/components/chat/MessageContextMenu'
 import { useSessionMemory } from '@/components/chat/SessionMemoryToggles'
@@ -46,6 +49,7 @@ import { SealedConversationBanner, sealedAppHost } from '@/components/chat/Seale
 import { DelayedMark } from '@/components/sessions/DelayedMark'
 import { PrivateConversationNote } from '@/components/chat/PrivateConversationNote'
 import { PrivateConversationGate } from '@/components/chat/PrivateConversationGate'
+import { MOVE_EVENT, MoveNote } from '@/components/chat/MoveNote'
 import { JoinRequests, joinRequestsFrame, type JoinRequestActions } from '@/components/chat/JoinRequests'
 import { addPerson } from '@/components/chat/ChatPeople'
 import { usePersonTrust } from '@/vault/PersonTrustPrompt'
@@ -156,6 +160,13 @@ function ChatPageInner({
     setRefusedSends((n) => n + 1)
   }, [returnWords])
 
+  const moveReads = useRef(0)
+  const readMove = useCallback(() => {
+    const mine = ++moveReads.current   // two reads may answer out of order: the last asked counts
+    return getSession(id).then((m) => {
+      if (mine === moveReads.current) setMeta((prev) => (prev ? { ...prev, move: m.move } : prev))
+    })
+  }, [id, setMeta])
   // AG-UI on the wire, canopy frames in memory: `fromAgui` turns the protocol
   // back into the same `WsEvent`s the reducer has always consumed, and
   // `agui.test.ts` proves the reducer reaches identical state either way.
@@ -167,16 +178,18 @@ function ChatPageInner({
     localDrafts: Boolean(meta?.sensitive),
     // `app.resource_updated`: a resource a View subscribed to changed at its host.
     // `session.join_requests`: someone asked to join (or was answered), live.
+    // `session.move`: a move to another machine waits, was cancelled or failed.
     onUnknownEvent: useCallback((frame: { event: string; data?: unknown }) => {
       const update = appResourceUpdate(frame)
       if (update) appUpdates.emit(update.toolCallId, update.uri)
       const asking = joinRequestsFrame(frame)
       if (asking) setLiveJoinRequests(asking)
-    }, [appUpdates]),
+      if (frame.event === MOVE_EVENT) readMove().catch(() => {})
+    }, [appUpdates, readMove]),
     // A socket send with no receipt is resent here, under the same client_id,
     // so it cannot become a second turn (see canopy-ui's sendChat).
     resendOverHttp: useCallback(
-      (text: string, clientId: string) => sendMessage(id, text, clientId).catch((err: unknown) => {
+      (text: string, clientId: string, signal: AbortSignal) => sendMessage(id, text, clientId, undefined, false, signal).catch((err: unknown) => {
         if (err instanceof ApiError) onRefused(err.code, text)
         throw err
       }),
@@ -592,6 +605,10 @@ function ChatPageInner({
         </p>
       )}
       <SessionAudienceLine audience={meta?.audience} href={meta?.slack?.app_url || undefined} className="px-4 pb-1" />
+      <MoveNote move={meta?.move} onCancel={(requestId) => cancelMove(requestId).then(readMove)} />
+      {id && agentName && !meta?.sensitive && (
+        <OwnChatNotes sessionId={id} agent={agentName} refresh={turn.working} />
+      )}
       {meta?.sensitive && <PrivateConversationNote />}
       {meta?.sensitive && (
         <JoinRequests sessionId={id} actions={joinActions} live={liveJoinRequests}
@@ -655,6 +672,7 @@ function ChatPageInner({
           }}
           onStop={socket.stopChat}
           onUnqueue={socket.unqueueChat}
+          onTakeBack={socket.takeBackChat}
           awaitingReply={socket.awaitingReply}
           pendingAnswer={answeredResuming}
           attachments={attachments}
@@ -742,6 +760,7 @@ function ChatPageInner({
           }
         />
       </div>
+      {meta?.slack && !callers && <SlackReplyNote thread={meta.slack} className="shrink-0 px-4 pb-2" />}
     </div>
   )
 }

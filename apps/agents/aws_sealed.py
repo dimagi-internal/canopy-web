@@ -34,7 +34,7 @@ import re
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from . import aws_grants
+from . import aws_grants, aws_limits
 from apps.harness import device_keys
 from apps.passkeys.models import UserVaultKeyset
 
@@ -49,9 +49,11 @@ from .models import AgentAwsRoleRequest, AwsSealedKey
 KEY_NAME = "AWS_ACCESS_KEY"
 SESSION_NAME = "AWS_SESSION"
 KV = 0
-#: How long a session lasts at most: an hour, the labs roles' MaxSessionDuration, so keys taken off a
-#: runner stop working soon. A longer grant gets new keys from its approver ("Make new keys").
-MAX_SESSION_SECONDS = 3600
+#: How long a session lasts unless its request says otherwise: an hour, so keys taken off a runner stop working soon.
+#: A longer grant gets new keys from its approver ("Make new keys"). A grant asked for as long-running gets up to two
+#: (`AgentAwsRoleRequest.keys_minutes`), as far as the role's own MaxSessionDuration allows: past that AWS refuses, and
+#: the approver's browser takes an hour instead (`frontend/src/aws/sts.ts`).
+MAX_SESSION_SECONDS = AgentAwsRoleRequest.KEYS_MINUTES * 60
 _STS_NAME = re.compile(r"[^\w+=,.@-]")
 
 
@@ -199,20 +201,37 @@ def check_devices(value: str, agent, what: str) -> None:
                           "read the recipients again and seal to those")
 
 
-def sts_request(agent, role: str, *, caller: str, seconds: int, delivery: str = AgentAwsRoleRequest.SEALED) -> dict:
+def sts_request(agent, role: str, *, grant: AgentAwsRoleRequest | None, caller: str, seconds: int, delivery: str = AgentAwsRoleRequest.SEALED,
+                at_most: int = MAX_SESSION_SECONDS) -> dict:
     """The ONE stamp on an agent's AWS session, whoever asks STS (canopy-web's task role, an
     approver's browser, a standing agent's machine): the agent as sticky SourceIdentity, and tags
-    naming the agent, the caller and how the keys were delivered, so CloudTrail reads alike."""
-    return {"role_arn": aws_grants.roles().get(role, ""), "role_session_name": sts_name(f"canopy-{agent.slug}"),
+    naming the agent, the caller and how the keys were delivered, so CloudTrail reads alike. `grant`: the
+    approved request the keys are made under, None for a role the agent stands for; when it names its AWS
+    actions the stamp carries `policy`, the session policy that refuses every other call (`aws_limits`), and
+    a signer sends it or makes no keys."""
+    policy = aws_limits.session_policy(grant.limits) if grant is not None else ""
+    return {**({"policy": policy} if policy else {}),
+            "role_arn": aws_grants.roles().get(role, ""), "role_session_name": sts_name(f"canopy-{agent.slug}"),
             "source_identity": sts_name(f"canopy-agent-{agent.slug}"),
             "tags": [{"Key": "agent", "Value": agent.slug}, {"Key": "caller", "Value": sts_name(caller)},
                      {"Key": "delivery", "Value": delivery}],
-            "duration_seconds": max(900, min(int(seconds), MAX_SESSION_SECONDS)), "region": "us-east-1"}
+            "duration_seconds": max(900, min(int(seconds), at_most)), "region": "us-east-1"}
 
 
 def session_ok(grant: AgentAwsRoleRequest, now=None) -> bool:
     now = now or timezone.now()
     return bool(grant.sealed_session and grant.sealed_session_expires_at and grant.sealed_session_expires_at > now)
+
+
+def no_keys_yet(grant: AgentAwsRoleRequest) -> str:
+    """Why a live sealed grant has no working keys, and what to do."""
+    again = "ask its approver to open the request's page and press 'Make new keys'"
+    if grant.sealed_session and grant.sealed_session_expires_at:
+        long = "" if grant.long_running else (". If one step of the work runs longer than an hour, say so when you next "
+                                              "ask (long_running): keys then last up to 2 hours")
+        return (f"grant {grant.pk}'s keys ran out at {grant.sealed_session_expires_at:%H:%M} UTC; the grant itself lasts "
+                f"until {grant.expires_at:%H:%M} UTC, so {again}{long}")
+    return f"grant {grant.pk} is approved, but its approver's browser has not handed over its keys; {again}"
 
 
 def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetime) -> AgentAwsRoleRequest:
@@ -224,11 +243,13 @@ def store_session(grant: AgentAwsRoleRequest, value: str, expires_at: dt.datetim
         expires_at = expires_at.replace(tzinfo=dt.timezone.utc)
     if grant.expires_at is not None and expires_at > grant.expires_at + dt.timedelta(minutes=5):
         raise SealedError("the session ends after the grant does; ask STS for no longer than the grant's time left")
+    if expires_at > timezone.now() + dt.timedelta(minutes=grant.keys_minutes + 5):
+        raise SealedError(f"this grant's keys last at most {grant.keys_minutes} minutes at a time; ask STS for no longer")
     grant.sealed_session, grant.sealed_session_expires_at = value, expires_at
     grant.save(update_fields=["sealed_session", "sealed_session_expires_at"])
     return grant
 
 
-def live_sealed_grant(agent, role: str, asker, now=None) -> AgentAwsRoleRequest | None:
+def live_sealed_grant(agent, role: str, asker, now=None, only: int | None = None) -> AgentAwsRoleRequest | None:
     """`asker`'s live sealed grant (`aws_grants.live_grant`)."""
-    return aws_grants.live_grant(agent, role, asker, delivery=AgentAwsRoleRequest.SEALED, now=now)
+    return aws_grants.live_grant(agent, role, asker, delivery=AgentAwsRoleRequest.SEALED, now=now, only=only)

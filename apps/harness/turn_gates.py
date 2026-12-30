@@ -152,6 +152,9 @@ def resolve_pin(request: HttpRequest, payload: TurnIn, agent, workspace=None):
             # routing's one rule for a project turn (runner_target_q's
             # `project__in`) is that the box drives that repo. Unpinned project
             # turns route by declaration as before.
+            if pinned.project_assigned_to(payload.project, getattr(workspace, "slug", None)) and (
+                    why := pinned.project_repo_refusal(payload.project)):
+                raise HttpError(403, f"runner {pinned.name}: {why}")
             raise HttpError(
                 403,
                 f"runner {pinned.name} does not offer the repo {payload.project!r} in this "

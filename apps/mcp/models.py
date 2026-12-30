@@ -35,6 +35,11 @@ class MCPAuditLog(models.Model):
     # "<agent> as <person>". Blank for every other call.
     acting_agent = models.CharField(max_length=64, blank=True, default="")
     act_as_grant = models.CharField(max_length=36, blank=True, default="")
+    # The turn the call was made in, from the credential it came with (`harness.turn_asker.turn_id_of`),
+    # and the request that carried it, which joins the row to the log lines (docs/architecture/logging.md).
+    # Blank when the call was made in no turn, or by a tool that is no REST route (no request of its own).
+    turn_id = models.CharField(max_length=36, blank=True, default="", db_default="")
+    request_id = models.CharField(max_length=128, blank=True, default="", db_default="")
     created_at = models.DateTimeField(auto_now_add=True, db_index=True)
 
     class Meta:

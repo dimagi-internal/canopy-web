@@ -433,8 +433,8 @@ def test_once_the_wait_is_over_the_brief_says_approval_was_not_given(w, waiting)
         with mock.patch.object(host_gateway, "GRANT_WAIT_SECONDS", 0):
             out = page_brief.build(turn, poll=True)
     assert out["waiting"] is False and out["tools"] == 0
-    assert out["refused"] == host_gateway.page_grant_not_given()
-    assert "approval was not given" in out["text"] and "ask again" in out["text"]
+    assert out["refused"] == host_gateway.page_grant_not_given(kept=True)
+    assert "approval was not given" in out["text"] and "question is kept" in out["text"]
 
 
 def test_a_stopped_or_expired_permission_is_never_waited_for(w):
@@ -507,7 +507,7 @@ def test_a_tool_calls_wait_is_bounded_and_then_says_approval_was_not_given(w, wa
         with mock.patch.object(host_gateway, "GRANT_WAIT_SECONDS", 0), \
                 pytest.raises(host_gateway.GatewayRefusal) as out:
             _resolve_waiting(turn_id, call_wait=60)
-    assert not out.value.waiting and out.value.message == host_gateway.page_grant_not_given()
+    assert not out.value.waiting and out.value.message == host_gateway.page_grant_not_given(kept=True)
 
 
 def test_a_refusal_that_is_not_waiting_is_never_held(w):

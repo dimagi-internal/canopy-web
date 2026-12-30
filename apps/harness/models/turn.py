@@ -151,12 +151,12 @@ class Turn(models.Model):
     origin_ref = models.JSONField(default=dict, blank=True)
     prompt = models.TextField(blank=True, default="")
     # A PLAIN JOB (Part 3 of the connections spec): the name of a command in
-    # `.canopy/jobs.yaml` of the repo named by `job_repo`. Both blank on every ordinary
+    # `.canopy/jobs.yaml` of the repo `job_repo` (`owner/name`, `job_repos`). Both blank on every ordinary
     # turn. canopy-web says only these two names; the command is read from the repo
     # by the box that runs it, and no payload carries one. Set by the schedule's fire
     # and "Run now", nowhere else.
     job = models.CharField(max_length=64, blank=True, default="", db_default="")
-    job_repo = models.CharField(max_length=100, blank=True, default="", db_default="")
+    job_repo = models.CharField(max_length=140, blank=True, default="", db_default="")
     routing = models.CharField(max_length=15, choices=ROUTING_CHOICES, default=PREFER_LOCAL)
     # Unique per WORKSPACE, never globally (`uniq_turn_idempotency_key_per_scope`):
     # the keys canopy mints are guessable (`sched:<id>:<slot>`, `task-<pk>-<i>`),
@@ -366,8 +366,9 @@ class Turn(models.Model):
     # session exists, first write wins (`session_sync.link_turn_session`). It is
     # what lets someone who dispatched a turn follow up in the same conversation
     # (`POST /api/canopy-sessions/<id>/send`) holding only the turn id. A chat
-    # turn leaves it null: `chat_session` already is its conversation, and
-    # `TurnOut.canopy_session_id` answers with either.
+    # turn leaves it null: `chat_session` already is its conversation. An EMAIL
+    # turn has both: its `chat_session` is the thread's anchor, which nothing runs
+    # in (`mail_anchor`). To ask which session a turn ran in, read `home_session`.
     canopy_session = models.ForeignKey(
         "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL,
         related_name="driven_turns",
@@ -501,6 +502,20 @@ class Turn(models.Model):
         if self.chat_session_id and self.chat_session.agent_id:
             return self.chat_session.agent
         return None
+
+    @property
+    def home_session_id(self):
+        """The id of the session this turn RAN in, or None before there is one. The one
+        answer for "this turn's session": never pick between the two links by hand
+        (`tests/test_turn_home_session.py`). An email turn's `chat_session` is only its
+        thread's anchor, so the session its runner made wins; until that is linked the
+        anchor is all there is. A chat turn has no `canopy_session`."""
+        return self.canopy_session_id or self.chat_session_id
+
+    @property
+    def home_session(self):
+        """The session `home_session_id` names."""
+        return self.canopy_session if self.canopy_session_id else self.chat_session
 
     @property
     def tenant_slug(self) -> str | None:
@@ -673,11 +688,11 @@ class PendingMail(models.Model):
 
 
 class FailureInvestigation(models.Model):
-    """One KIND of turn failure, and what the fleet's debugger agent did about it.
+    """One KIND of turn failure, and what the agent that looks into its organisation's failures did about it.
 
     A failed turn nobody looks at stays broken until a human notices. A board task
     would wait for a turn to read it, so a failure IMMEDIATELY starts a turn of the
-    conductor agent (`ada`) to investigate, learn and fix — `apps/harness/auto_debug.py` is that hook, and
+    agent the organisation named (`RepairAgent`) to investigate and fix — `apps/harness/auto_debug.py` is that hook, and
     this row is its memory.
 
     Keyed on a FINGERPRINT of the failure (the result note with every quoted
@@ -685,7 +700,7 @@ class FailureInvestigation(models.Model):
     breakage on three agents is one thing to fix, so it is one row whose
     `occurrences` grows — never three turns. The row is also what keeps the
     feedback loop from running away: a repeat only counts, a fix that did not hold
-    escalates once and then only counts, and a fleet-wide cap holds anything over
+    escalates once and then only counts, and a cap per organisation holds anything over
     the limit here (`held`) instead of starting a turn.
     """
 
@@ -713,13 +728,14 @@ class FailureInvestigation(models.Model):
     #: turn and no runner, its workspace is the product's, and `agent` has it.
     PRODUCT_PREFIX = "product-problem:"
 
-    #: The debugger agent's workspace. Every failure it hears about is in this
-    #: workspace or below it (auto_debug refuses the rest), so this is the tenant
+    #: The organisation's top workspace, which is the debugger agent's. Every failure it hears about
+    #: is in it or below it (auto_debug refuses the rest), so this is the tenant
     #: the evidence belongs to — NOT NULL, the nullable-tenant-FK bug class.
     workspace = models.ForeignKey(
         "workspaces.Workspace", on_delete=models.CASCADE, related_name="failure_investigations",
     )
-    fingerprint = models.CharField(max_length=64, unique=True)
+    #: One per organisation: the same words in two of them are two investigations.
+    fingerprint = models.CharField(max_length=64)
     normalized_note = models.TextField(blank=True, default="")
     #: The latest raw note, verbatim — what the debugger actually reads.
     sample_note = models.TextField(blank=True, default="")
@@ -766,7 +782,7 @@ class FailureInvestigation(models.Model):
     #: What the investigator found, in that person's words: what happened, what it affects and
     #: what is not certain. Apart from `ask`, so the one thing to do is never buried in the why.
     found = models.TextField(blank=True, default="", db_default="")
-    #: The agent that investigates it, for a product's problem; null = the fleet's debugger.
+    #: The agent that investigates it, for a product's problem; null = the organisation's debugger.
     agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     #: What canopy knew about the failing runner when it saw the failure
     #: (`auto_debug.runner_snapshot`) — refreshed on each trigger and rendered
@@ -778,6 +794,8 @@ class FailureInvestigation(models.Model):
     class Meta:
         ordering = ["-last_seen"]
         indexes = [models.Index(fields=["status", "-last_seen"])]
+        constraints = [models.UniqueConstraint(fields=["workspace", "fingerprint"],
+                                               name="one_investigation_per_failure")]
 
     @property
     def is_product(self) -> bool:
@@ -886,6 +904,8 @@ class ActAsGrant(models.Model):
     #: typed dict (`act_as.BOUND_KINDS`), validated when asked and shown on the approval page.
     #: Names only, never a value. Empty: a general grant, exactly as before.
     bound_actions = models.JSONField(default=list, blank=True)
+    #: `turn`'s mode as it asked (`act_as.asked_under_review`); blank for a request made before this was kept.
+    asked_in_mode = models.CharField(max_length=10, blank=True, default="", db_default="")
     status = models.CharField(max_length=10, default=PENDING)
     created_at = models.DateTimeField(auto_now_add=True)
     #: A request nobody acted on lapses at this time.

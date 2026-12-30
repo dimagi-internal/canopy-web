@@ -20,6 +20,7 @@ from django.db.models import (
     BooleanField,
     Case,
     CharField,
+    DateTimeField,
     Exists,
     ExpressionWrapper,
     F,
@@ -131,7 +132,12 @@ def person_turn_q() -> Q:
     the conversation (that is the child talking, not the person)."""
     Turn = apps.get_model("harness", "Turn")
     return (Q(initiator_kind="user") & Q(initiator_user__agent_identity__isnull=True)
-            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back"))
+            & ~Q(origin=Turn.ORIGIN_CANOPY_SCHEDULER) & ~Q(initiator_via__startswith="report_back")
+            # `harness.initiator.WRITTEN_BY`: not theirs, except their own work canopy moves or carries on after a cut
+            # (`carry_on.as_run`, `handoff`), which they still wait for. News of an approval stays canopy's then too.
+            & (~Q(origin_ref__has_key="written_by")
+               | Q(origin_ref__has_any_keys=["continues_turn", "transfer_from"], origin_ref__written_by={"name": "Canopy"})
+               & ~Q(initiator_via="act_as_approved")))
 
 
 def ran_on_its_own(*, mode: str | None, origin: str | None, slack_thread: bool,
@@ -210,6 +216,25 @@ def person_mail_q() -> Q:
     kind = Coalesce(Subquery(first.values("initiator_kind")[:1]), Value(""))
     by_agent = Coalesce(Subquery(first.values("_by_agent")[:1]), Value(False))
     return Q(Exact(origin, Turn.ORIGIN_EMAIL)) & Q(Exact(kind, "user")) & ~Q(Exact(by_agent, True))
+
+
+def worked_in_since_decided_q() -> Q:
+    """Under a Session queryset: no sweep ever closed it, or a turn was created in it since one did. A session
+    somebody reopened by hand is theirs to read until then, so no sweep closes it again."""
+    since = driving_turns().filter(created_at__gt=OuterRef("reaped_at"))
+    return Q(reaped_at__isnull=True) | Q(Exists(since))
+
+
+def answered_mail_q() -> Q:
+    """Under a Session queryset: mail a member sent (`person_mail_q`), worked in auto mode, whose
+    agent said it finished, and which no person has written in here. Their answer is in their
+    inbox, so nothing is left for them in the session (`housekeeping.settle` closes it). Not in
+    manual mode, where the reply is a draft waiting for a yes, and not once somebody chats in it:
+    then it is a conversation, and idles out like one."""
+    Turn = apps.get_model("harness", "Turn")
+    mode = Coalesce(Subquery(first_driving_turn().values("turn_mode")[:1]), Value(""))
+    wrote_here = driving_turns().filter(person_turn_q()).exclude(origin=Turn.ORIGIN_EMAIL)
+    return Q(handback="finished") & Q(Exact(mode, "auto")) & person_mail_q() & ~Q(Exists(wrote_here))
 
 
 def stale_cutoff(now=None):
@@ -346,7 +371,10 @@ def _predicates(*, legs: bool = False) -> _Predicates:
         runner_binding__pending_question={}
     )
     slack_thread = Q(metadata__has_key="slack_thread")
-    cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog
+    # It told its parent it is blocked: open until it reports the decision or the end of the work, which
+    # clear the stamp (`blocked.py`). The column alone, so an open list pays no subquery for it.
+    p.blocked = Q(blocked_at__isnull=False)
+    cloud_finished = cloud_finished_by_first_turn(idle_cutoff) & ~Q(in_flight) & no_dialog & ~p.blocked
     # A person has written in it within CLOUD_CHAT_IDLE (what keeps a run that started on
     # its own open, inside `cloud_finished_by_first_turn`; `open_reason` names it).
     p.person_joined = Q(Exists(driving_turns().filter(person_turn_q(), created_at__gte=idle_cutoff)))
@@ -406,6 +434,7 @@ OPEN_REASONS = (
     "reported_recently",  # a reporting runner named it within SESSION_LIVE_WINDOW
     "turn_running",       # cloud: a turn that drives it is queued, claimed or running
     "dialog_up",          # cloud: a question is waiting for an answer
+    "blocked",            # cloud: it told its parent it is blocked, and has not reported since (`blocked.py`)
     "manual_turn",        # cloud: its first claimed turn ran in manual mode
     "person_started",     # cloud: a person's chat, Slack thread, member's mail or work for a person; a turn
                           # within CLOUD_CHAT_IDLE
@@ -437,6 +466,7 @@ def open_reason():
         When(reporting & bound & ~p.quiet, then=Value("reported_recently")),
         When(cloud & Q(p.in_flight), then=Value("turn_running")),
         When(cloud & ~p.no_dialog, then=Value("dialog_up")),
+        When(cloud & p.blocked, then=Value("blocked")),
         When(cloud & Q(Exact(p.first_mode, "manual")), then=Value("manual_turn")),
         When(cloud & (Q(Exact(p.first_origin, Turn.ORIGIN_CANOPY_WEB_CHAT)) | p.slack_thread
                       | p.person_mail | p.for_a_person),
@@ -454,6 +484,18 @@ def active(sessions, *, unseen: Q | None = None):
     sessions", read by the session list and the per-runner count alike. `unseen`: an
     `unseen_q()` already built for this request, for a list that asks it once per organisation."""
     return sessions.filter(status="active").exclude(unseen_q() if unseen is None else unseen)
+
+
+def open_on_box(sessions, *, unseen: Q | None = None):
+    """Sessions already narrowed to ONE runner that are open on it: `active`, plus, when the box
+    has stopped reporting, those its last report still named. `active` drops them because nobody
+    can continue them there, but they are what emptying that box has to move. One closed before
+    the box went quiet had left its reports by then, so it is not among them."""
+    last_named = Q(runner_binding__live_seen_at__gte=ExpressionWrapper(
+        F("runner_binding__runner__sessions_reported_at") - SESSION_LIVE_WINDOW,
+        output_field=DateTimeField()))
+    unseen = unseen_q() if unseen is None else unseen
+    return sessions.filter(status="active").filter(~unseen | last_named)
 
 
 def archive_stale_sessions(session_model) -> int:

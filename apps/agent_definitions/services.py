@@ -446,11 +446,34 @@ def _withdraw(rev: AgentDefinitionRevision, by) -> None:
         approvals.supersede(rev.approval_id, by, why=f"Revision {rev.number} was replaced or discarded.")
 
 
+def _refuse_unseen(old: AgentDefinitionRevision | None, *, branch: str, replaces: int | None, turn) -> None:
+    """Refuse to replace a draft its writer has not seen: `old`, the open draft on `branch`,
+    must be the one named (`replaces`), or one the same turn saved. A draft's changes are
+    applied to the live revision, so a second writer's would silently lose the first's."""
+    if old is None:
+        if replaces is not None:
+            raise Refused(f"draft {replaces} is no longer open on branch {branch}: it was published, replaced or "
+                          "discarded. Read the definition again, then save without `replaces`.", 409,
+                          code="draft_moved")
+        return
+    if replaces == old.number or (replaces is None and turn is not None and old.author_agent_turn_id == turn.pk):
+        return
+    who = getattr(old.author_user, "email", "") or "somebody"
+    if old.author_agent_turn_id:
+        who += f" (turn {old.author_agent_turn_id})"
+    raise Refused(
+        f"draft {old.number} is already open on branch {branch}, saved by {who} at "
+        f"{old.created_at:%Y-%m-%d %H:%M} UTC. Saving yours would drop its changes: read them (revision "
+        f"{old.number}'s diff), then send them with yours and `replaces`: {old.number}, or save yours on another "
+        "`branch`.", 409, code="draft_moved")
+
+
 def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, by, by_agent: bool,
                  turn=None, asks_approval: bool | None = None,
-                 branch: str = DEFAULT_BRANCH) -> AgentDefinitionRevision:
+                 branch: str = DEFAULT_BRANCH, replaces: int | None = None) -> AgentDefinitionRevision:
     """Create the draft on `branch`, or replace it: `changes` applied to the LIVE revision
-    `base`. Drafts on other branches stay. A base that is not live is `stale_base` (409). A draft that `asks_approval`
+    `base`. Drafts on other branches stay. A base that is not live is `stale_base` (409), and
+    an open draft on `branch` other than `replaces` is `draft_moved` (`_refuse_unseen`). A draft that `asks_approval`
     (default: an agent's draft, `by_agent`) files an approval request to the agent's owner
     and admins; an admin agent that may publish the draft itself asks for none."""
     if not changes:
@@ -465,6 +488,7 @@ def create_draft(agent: Agent, *, base: int, changes: list[dict], message: str, 
             raise Refused(f"revision {base} is not live; the live revision is {live_rev.number}", 409,
                           code="stale_base")
         old = draft(agent, _writable_branch(agent, branch))
+        _refuse_unseen(old, branch=branch, replaces=replaces, turn=turn)
         if old is not None:
             _discard(old, by)
         editable = _apply(live_rev, changes)
@@ -632,10 +656,11 @@ def publish(agent: Agent, number: int, *, by, expect_root: str = "", act_as=None
                         return checks.start(agent, rev, content=content, commit=rev.commit, by=by, act_as=act_as,
                                             admin_agent=admin_agent, by_approval=by_approval, own_turn=own_turn)
                 except Refused as exc:
-                    if exc.code != "no_checker" or not (ran or by_approval):
+                    if exc.code != "no_checker" or not ran:
                         raise
             if skip_checks or not checks.passed(rev, content):
-                rev.publish_check = checks.untested(by, admin_agent, ran=ran and not skip_checks, asked=skip_checks)
+                checks.stop(rev)
+                rev.publish_check = checks.untested(by, admin_agent, ran=ran and not skip_checks)
         rev.tree, rev.root_sha256 = tree, root
         return _publish_now(agent, rev, by, act_as, admin_agent, by_approval=by_approval)
 
@@ -656,6 +681,7 @@ def discard(agent: Agent, number: int, *, by) -> AgentDefinitionRevision:
 def _discard(rev: AgentDefinitionRevision, by) -> None:
     """The draft is kept, marked discarded; its approval is withdrawn and its ref goes."""
     _withdraw(rev, by)
+    checks.stop(rev)
     rev.status = DISCARDED
     rev.save(update_fields=["status"])
     git.delete_ref(rev.agent_id, git.BRANCH_PREFIX + rev.branch)

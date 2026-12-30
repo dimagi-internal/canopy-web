@@ -57,11 +57,18 @@ a private link, or an action with `then`, `set`, `when`, effects, a job or param
 an action's role could write what it cannot read. One key opens all of an app's encrypted collections, so the same
 roles must read each of them. A retention rule may only delete it, by age.
 
-The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`. One read
-takes at most 2,000 records, so matching or ordering on a field is refused above that. An update names the
+The page does the rest itself, from the same declarations: types, required fields, defaults, `where`, `order`.
+canopy-web can page, count and match an encrypted collection only by what it can read: the records' ids and their own
+times (`encrypted_records.read_page`). A match or an order on a field, and a count of such a match, are worked out in
+the browser (`frontend/src/workspaceApps/sealedCalls.ts`), which reads the whole collection to do it and refuses above
+`MAX_SEARCH` records. Such a page's cursor holds a field's value, so it stays in the browser. An update names the
 `updated_at` it read and is refused if the record changed since, since the server cannot merge what it cannot read.
 
-A draft's test copy, its fixtures and its scenarios hold sample data and are stored as they are. A page shown on a host
+On a test copy (a draft's, or practice mode) the page keeps these collections in its own memory (`pageVault.ts`): the made-up
+records, and whatever somebody types or reads from a file, are sealed under key pairs made there and never sent, and the
+same screens and flows run over that stand-in (`VaultServer` in `appVault.ts`) with no passkey, real key or trusted person
+involved. So a builder tries the locking end to end with no role in the live app. Fixtures and scenarios on the server
+hold sample data, stored as they are; practice refuses these collections there (`practice.refuse_encrypted`). A page shown on a host
 site or in the browser extension cannot open encrypted records and says to open the app on canopy; and an app with
 encrypted collections offers canopy's agent panel nothing about its page.
 

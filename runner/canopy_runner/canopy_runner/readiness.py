@@ -11,6 +11,7 @@ Two halves:
 """
 from __future__ import annotations
 
+import shutil
 import time
 from pathlib import Path
 
@@ -90,11 +91,32 @@ def mark_ok(cfg) -> None:
         pass
 
 
+#: Below this much free space a session cannot be counted on to start: its worktree, its
+#: transcript and the runner's own state are all written first.
+DISK_FLOOR_BYTES = 1 << 30
+
+
+def _disk_note() -> str:
+    """Why this computer's disk is too full to start a session, or ""."""
+    try:
+        free = shutil.disk_usage(Path.home()).free
+    except OSError:
+        return ""
+    if free >= DISK_FLOOR_BYTES:
+        return ""
+    return (f"this computer's disk is almost full ({free / (1 << 20):.0f} MB free, it needs "
+            f"{DISK_FLOOR_BYTES >> 20}): free some space on it")
+
+
 def compute(cfg) -> tuple[bool, str]:
-    """(ready, ready_note). Not ready if the runtime cannot start a session (emdash's
+    """(ready, ready_note). Not ready if the disk is full, the runtime cannot start a session (emdash's
     CDP unreachable; claude-cli without its CLI or adapter), or a recent turn failed
     and hasn't been cleared by a clean run."""
     from . import desktop
+
+    # First: a full disk is behind whatever else is wrong (emdash down, a session that did not start).
+    if note := _disk_note():
+        return False, note
 
     if desktop.needs_emdash() and not cdp_control.cdp_healthy(port=getattr(cfg, "cdp_port", 9222)):
         return False, "emdash CDP unreachable"

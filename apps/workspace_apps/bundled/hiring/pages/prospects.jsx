@@ -122,9 +122,9 @@ function Consider({ app, prospect, jobs }) {
 }
 
 function View({ data, app }) {
-  const pools = Array.isArray(data.pools) ? data.pools : []
-  const prospects = Array.isArray(data.prospects) ? data.prospects : []
-  const jobs = Array.isArray(data.jobs) ? data.jobs : []
+  const pools = useEvery(app, data.pools, 'pool', {})
+  const prospects = useEvery(app, data.prospects, 'application', { where: { kind: 'prospect' } })
+  const jobs = useEvery(app, data.jobs, 'job', { where: { status: 'open' } })
   const recruiter = app.roles.includes('recruiter')
   const keepDays = Number(app.settings?.retention_pool_days) || 0
   const [poolId, setPoolId] = useState('all')
@@ -159,6 +159,7 @@ function View({ data, app }) {
       </Card>
 
       <Stack gap={4}>
+        <ReadNote lists={[pools, prospects]} />
         {panel === 'pool' && <Card title="New talent pool"><PoolForm app={app} onDone={() => setPanel(null)} /></Card>}
         {panel === 'edit-pool' && current && <Card title={`Edit ${current.name}`}><PoolForm app={app} pool={current} onDone={() => setPanel(null)} /></Card>}
         {panel === 'prospect' && (

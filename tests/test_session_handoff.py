@@ -14,6 +14,7 @@ from __future__ import annotations
 import base64
 import datetime as dt
 import hashlib
+import re
 from types import SimpleNamespace
 
 import pytest
@@ -21,9 +22,11 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions import handoff
 from apps.canopy_sessions import placement as session_placement
 from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff
+from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.harness.session_sync import replace_reported_sessions
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -387,6 +390,32 @@ def test_the_person_reads_one_line_and_the_agent_answers_in_one(ctx):
     assert "canopy-handoff.json" in h.turn.prompt and "The work came with you" in h.turn.prompt
 
 
+def test_a_move_names_the_working_files_that_stayed(ctx):
+    """The person was told "Your work came with it." while a finished PDF was gone."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    sid = "0b8f5f8e-1111-2222-3333-444455556666"
+    left = [{"path": f"{sid}/node_modules/", "why": "dependencies, caches or build output"},
+            {"path": f"{sid}/out/report\n\nfinal.pdf", "why": "over 8 MB"},
+            {"path": f"{sid}/frames.zip", "why": "over 8 MB"}, {"path": f"{sid}/db.sqlite", "why": "over 8 MB"}]
+    manifest = {**_manifest(), "scratch": {"files": {}, "left": left, "left_count": 9},
+                "clones_left": [{"path": "/tmp/x/labs", "repo": "", "why": "too big"}]}
+    h = _upload(ctx, s.handoffs.get(), manifest=manifest)
+    line = h.turn.prompt.split("\n")[1]
+    assert line == ("Moved to jj-mbp-cdp. Your work came with it, except the clone labs, out/report final.pdf, "
+                    "frames.zip and 6 more.")
+    assert "never say nothing was lost" in h.turn.prompt
+
+
+def test_folders_an_install_makes_again_are_not_said_to_be_lost(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    manifest = {**_manifest(), "scratch": {"files": {}, "left_count": 1, "left": [
+        {"path": "0b8f/node_modules/", "why": "dependencies, caches or build output"}]}}
+    h = _upload(ctx, s.handoffs.get(), manifest=manifest)
+    assert h.turn.prompt.split("\n")[1].endswith("Your work came with it.")
+
+
 def test_a_move_whose_work_did_not_come_says_so_in_its_line(ctx):
     s = _session(ctx)
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
@@ -405,6 +434,25 @@ def test_a_cut_off_session_is_not_told_to_answer_in_one_line(ctx):
     h.refresh_from_db()
     p = handoff.build_prompt(h, source_name="a", target_name="b", resumed=False)
     assert p.startswith(handoff.MOVE_MARK) and "ONE short line" not in p
+
+
+def test_a_move_does_not_cancel_what_was_already_asked(ctx):
+    """Told only to wait, a moved agent asked again for a go-ahead it already had. A message queued behind
+    the move is its own turn, so the move leaves that one alone."""
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+
+    def prompt():
+        return handoff.build_prompt(h, source_name="a", target_name="b", resumed=False)
+
+    assert "does not cancel" not in prompt(), "its work did not come: it reports that and waits"
+    h.capture_status = SessionHandoff.NOTHING
+    assert "does not cancel what the person already asked for" in prompt()
+    assert "repeat nothing that reached outside" in prompt()
+    Turn.objects.create(chat_session=s, agent=s.agent, origin=Turn.ORIGIN_API, prompt="ship it",
+                        status=Turn.QUEUED, idempotency_key="queued-behind-the-move")
+    assert "does not cancel" not in prompt()
 
 
 def test_the_cold_fallback_prompt_is_a_programs_not_a_persons(ctx):
@@ -577,6 +625,28 @@ def test_transfer_all_moves_each_session_and_says_what_happened(ctx):
     assert {d["session_key"] for d in _due(ctx)} == {"one", "two"}
 
 
+def test_a_box_that_stopped_reporting_is_emptied_of_what_was_open_on_it(ctx):
+    """The box most in need of emptying is the one that went away. What its last report
+    named is still found by `?runner=` and moved; a task closed before it went quiet is not."""
+    went = timezone.now() - dt.timedelta(hours=5)
+    open_, closed, archived = (_session(ctx, "open"), _session(ctx, "closed-long-ago"),
+                               _session(ctx, "archived"))
+    Runner.objects.filter(pk=ctx.source.pk).update(last_heartbeat_at=went, sessions_reported_at=went)
+    RunnerBinding.objects.filter(session__in=[open_, archived]).update(live_seen_at=went)
+    RunnerBinding.objects.filter(session=closed).update(live_seen_at=went - dt.timedelta(days=2))
+    Session.objects.filter(pk=archived.pk).update(status=Session.ARCHIVED)
+
+    listed = ctx.c.get("/api/canopy-sessions/", {"runner": "haldimagi-mbp-cdp"}).json()
+    assert {x["id"] for x in listed} == {str(open_.id)}
+    assert ctx.c.get("/api/canopy-sessions/").json() == [], "the plain list still leaves a quiet box out"
+    body = {"from_runner": "haldimagi-mbp-cdp", "to_runner": "jj-mbp-cdp", "dry_run": True}
+    for dry, status in ((True, "would_move"), (False, "moved")):
+        out = ctx.c.post("/api/canopy-sessions/transfer-all", data={**body, "dry_run": dry},
+                         content_type="application/json").json()
+        assert {x["session_key"]: x["status"] for x in out["results"]} == {"open": status}
+    assert RunnerBinding.objects.get(session=open_).runner_id == ctx.laptop.id
+
+
 def test_handoffs_route_reports_each_transfer(ctx):
     s = _session(ctx)
     session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
@@ -709,6 +779,106 @@ def test_the_recap_keeps_every_ask_and_drops_the_oldest_replies(ctx):
     assert "[… cut: " in recap
     # The budget, plus the per-message headers.
     assert len(recap) < handoff.RECAP_BUDGET + 60 * 60
+
+
+def test_the_recap_keeps_the_last_reply_whole(ctx):
+    """What is left to do is at the end of the last reply."""
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="last", created_by=ctx.user)
+    _say(s, 0, Message.USER, "migrate it")
+    _say(s, 1, Message.ASSISTANT, "EARLIER " + "a" * 4_000 + " EARLIER-END")
+    _say(s, 2, Message.ASSISTANT, "LAST " + "b" * 4_300 + " STILL TO DO: drop the old table")
+    recap = handoff.conversation_recap(s)
+    assert "STILL TO DO: drop the old table" in recap
+    assert "EARLIER " in recap and "EARLIER-END" not in recap
+
+
+def test_the_recap_leaves_out_what_claude_code_loaded_itself(ctx):
+    """A compaction summary or a skill's body is not something anyone said; a scheduled prompt or
+    another session's message is what the agent was asked, and stays."""
+    from apps.canopy_sessions.transcript_ingest import BLOCK_STRIDE
+
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="compacted", created_by=ctx.user)
+
+    def say(n, role, text, **flags):
+        _say(s, n * BLOCK_STRIDE, role, text, content={"record": flags} if flags else {})
+
+    say(0, Message.USER, "fix the export")
+    say(1, Message.USER, "This session is being continued from a previous conversation. SUMMARY-FLAGGED",
+        compact_summary=True)
+    say(2, Message.USER, "SKILL-BODY-FLAGGED", meta=True, source_tool_use_id="tu_1")
+    say(3, Message.USER, "COMMAND-BODY-FLAGGED", meta=True)
+    say(4, Message.USER, "WAKE-UP check the build", meta=True, prompt_source="system")
+    # Stored before runners kept the record's flags: told by shape and place.
+    say(5, Message.USER, "This session is being continued from a previous conversation. SUMMARY-OLD")
+    say(6, Message.USER, "<command-name>/ship</command-name>")
+    say(7, Message.USER, "COMMAND-BODY-OLD")
+    say(8, Message.USER, "and the import too")
+    say(9, Message.ASSISTANT, "both done")
+    recap = handoff.conversation_recap(s)
+    for kept in ("fix the export", "WAKE-UP", "/ship", "and the import too", "both done"):
+        assert kept in recap, kept
+    assert recap.count("--- Automatic message, ") == 1, "the wake-up is not the person's"
+    for loaded in ("SUMMARY", "SKILL-BODY", "COMMAND-BODY"):
+        assert loaded not in recap, loaded
+
+
+def test_a_huge_last_reply_stays_within_the_budget(ctx):
+    s = Session.objects.create(workspace=ctx.ws, project="canopy-web", title="huge", created_by=ctx.user)
+    for n in range(10):
+        _say(s, n, Message.USER, f"ASK-{n} " + "q" * 3_000)
+    _say(s, 10, Message.ASSISTANT, "LAST " + "b" * 90_000)
+    recap = handoff.conversation_recap(s)
+    assert "LAST " in recap and all(f"ASK-{n} " in recap for n in range(10))
+    assert len(recap) < handoff.RECAP_BUDGET + 60 * 20
+
+
+def _moved(ctx, s, *, assurance):
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user,
+                                       initiator=who.for_user(ctx.user, via="chat", assurance=assurance))
+    return handoff.settle(s.handoffs.get()).turn
+
+
+def test_the_call_the_recap_names_reads_what_it_cut_in_that_turn(ctx):
+    """Made exactly as named, with the credential the moved turn's session holds."""
+    from apps.harness import caller_tokens
+    from tests.token_helpers import bearer_headers
+
+    s = _session(ctx)
+    whole = "EARLIER " + "a" * 4_000 + " EARLIER-END"
+    _say(s, 200, Message.ASSISTANT, whole)
+    _say(s, 264, Message.ASSISTANT, "done")
+    turn = _moved(ctx, s, assurance="session")
+    assert "EARLIER-END" not in turn.prompt
+    session_id, before = re.search(r'list_messages\(session_id="([^"]+)", before=(\d+)\)', turn.prompt).groups()
+    assert caller_tokens.is_caller_scoped(turn)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    r = Client().get(f"/api/canopy-sessions/{session_id}/messages?before={before}",
+                     **bearer_headers(caller_tokens.mint(turn, scoped=True)))
+    assert r.status_code == 200 and whole in [m["plaintext"] for m in r.json()["messages"]]
+
+
+def test_no_call_is_named_to_a_turn_that_could_not_make_it(ctx):
+    """An unproven asker's session gets no token; an agent's own login cannot open a person's chat with it."""
+    s = _session(ctx)
+    _say(s, 200, Message.ASSISTANT, "a" * 4_000)
+    _say(s, 264, Message.ASSISTANT, "done")
+    assert "list_messages" not in _moved(ctx, s, assurance="").prompt
+
+    login = User.objects.create_user("hal", "hal@dimagi-ai.com", "pw")
+    WorkspaceMembership.objects.create(user=login, workspace=ctx.ws, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ctx.ws, owner=ctx.user, user=login)
+    chat = _session(ctx, task="agent-chat")
+    Session.objects.filter(pk=chat.pk).update(agent=agent, project="")
+    chat.refresh_from_db()
+    _say(chat, 200, Message.ASSISTANT, "a" * 4_000)
+    _say(chat, 264, Message.ASSISTANT, "done")
+    asker = who.for_user(ctx.user, via="chat", assurance="session")
+    assert "cut: " in handoff.conversation_recap(chat, initiator=asker)
+    assert "list_messages" not in handoff.conversation_recap(chat, initiator=asker)
+    # Its own work, which nobody started, it can.
+    Session.objects.filter(pk=chat.pk).update(created_by=None, origin=Session.ORIGIN_RUNNER)
+    chat.refresh_from_db()
+    assert "list_messages" in handoff.conversation_recap(chat, initiator=asker)
 
 
 def test_a_short_conversation_is_recapped_whole(ctx):
@@ -1005,12 +1175,13 @@ def test_a_chat_nobody_writes_in_is_raised_before_it_is_history(ctx):
     assert "The next message you send in that chat brings it" in raised.body
 
 
-def test_a_machine_that_is_leaving_says_so_at_once(ctx):
+def test_a_machine_that_is_leaving_says_so_once_canopy_had_its_time(ctx):
     from apps.harness.models import RunnerLeave
 
     _missing_a_clone(ctx)
     RunnerLeave.objects.create(runner=ctx.source)
-    (raised,) = _alerts()
+    assert _alerts() == [], "canopy fetches it first"
+    (raised,) = _alerts(handoff.FETCH_WITHIN)
     assert "The next message you send in that chat brings it" in raised.body
 
 
@@ -1034,6 +1205,7 @@ def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_close
     s, h = _leaving_with_a_clone(ctx)
     handoff.settle_overdue()
     handoff.settle_overdue()
+    assert _alerts() == [], "nobody is asked while it is being fetched"
     turn = _fetching(s).get()
     s.refresh_from_db()
     assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED]}]
@@ -1051,9 +1223,10 @@ def test_fetching_clones_gives_up_after_its_tries_and_never_repeats_an_unanswere
     for n in range(1, handoff.LATE_CLONE_TRIES + 1):
         handoff.fetch_late_clones()
         assert _fetching(s).count() == n
+        assert _alerts() == []
         _fetching(s).update(status=Turn.DONE)
         handoff.fetch_late_clones()
-        assert _fetching(s).count() == n, "it said nothing: not sent again"
+        assert _fetching(s).count() == n and len(_alerts()) == 1, "it said nothing: a person is asked, not the chat again"
         h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
     handoff.fetch_late_clones()
     assert _fetching(s).count() == handoff.LATE_CLONE_TRIES and len(_alerts()) == 1

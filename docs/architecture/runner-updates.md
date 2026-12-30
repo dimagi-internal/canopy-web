@@ -91,3 +91,32 @@ An update neither waits for an idle box nor costs the turns running on it.
   except `swept`/`handed_off`, a `lifecycle` event on the turn itself. A turn whose
   lease lapses anyway is closed LOST with a note naming the runner, its last
   heartbeat and whether it was still beating (`claim.lease_lapse_note`).
+
+## The Claude Code a turn runs on
+
+Every ACP turn runs on the machine's own `claude`, never on the one the ACP adapter bundles (an adapter
+pins an Agent SDK that pins a Claude Code, so its bundled CLI is as old as the adapter pin).
+`canopy_acp.AcpAgent` sets `CLAUDE_CODE_EXECUTABLE` to it when it is at `CLAUDE_MIN_VERSION` or newer
+(`runner/packaging/versions.json` `claude_code.min_version`); below that, the turn falls back to the bundled
+CLI and the runner's `claude_cli` health check fails with the reason. A cloud box keeps its `claude` current on
+every runner start (bootstrap's `ensure_claude_current`, or `shared_env.py` on a shared toolchain), 48 hours
+behind Claude Code's releases and only onto one that passes a start check; a laptop's updates itself. Versions, bumps and rollback: `docs/runbooks/upgrading-the-runner-stack.md`.
+
+## Claude artifacts in every turn
+
+Claude Code leaves its `claude-artifacts` MCP server (Slides, Design System, Docs and the other artifact
+types, made with its create_from_type tool) out of every Agent SDK session. Canopy always turns it on: every
+full turn, on a cloud box or a laptop runner, gets `CLAUDE_CODE_ARTIFACT=1` with `CLAUDE_CODE_EXECUTABLE`
+set to the machine's own `claude` (`canopy_acp.AcpAgent`, and `cloud_runner._artifact_env` for a cloud box),
+when that `claude` meets the minimum. There is no per-agent or per-box switch. In a cloud chat, every
+permission prompt about an artifact is answered yes without asking the person (`blocked-agent-menus.md`).
+
+A confined (caller's) turn gets Claude Code's own off switch, `CLAUDE_CODE_DISABLE_ARTIFACT=1`
+(`cloud_runner.CONFINED_ARTIFACT_ENV`): the artifacts tools act as the claude.ai account behind the runner's
+Claude credential, which every agent on the runner shares, so a caller could list and read that account's
+private artifacts, and whatever their turn made would be private to it, a link they could not open.
+
+The runner's setup-token is enough, but what it makes belongs to the claude.ai account that minted that
+token: private to it. A runner with several tokens in its cascade switches account as it moves down the
+list. To make one in a person's own account, or to see a Design System shared with them, the turn has to
+run on that person's claude.ai login.

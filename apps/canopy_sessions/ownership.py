@@ -269,6 +269,11 @@ def for_create(user, *, parent, asked: dict, workspace_slug: str, unsaid: Declar
     # The parent turn's agent; an agent creating with no turn named owns it itself.
     owner = turn_agent(parent_turn) or creator
     if mode == MANAGED:
+        if owner is None and (parent_turn is not None or parent_session is not None):
+            raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent drives, and the parent "
+                                   "you named is a chat with no agent. Leave `ownership` out: the session is then "
+                                   "yours, linked to this chat, and yours to close (close_session). Or hand it "
+                                   "to a person: ownership=handoff with handoff_reason.")
         if owner is None:
             raise OwnershipRefused(OWNERSHIP_REQUIRED, "`managed` is for a child an agent's turn drives: "
                                    f"name that turn as `parent`, or hand it to a person. Pass {FIX}.")
@@ -379,12 +384,17 @@ def born(session: Session, *, actor=None) -> None:
     log_event(session, SessionOwnershipEvent.CREATED, before="", actor=actor, reason=session.handoff_reason)
 
 
-def _owner_from_turn(session: Session, turn, parent):
+def managing_agent(turn):
+    """The agent that dispatched `turn`: the parent turn's, else the login that sent it with no turn named."""
+    return turn_agent(turn.parent_turn if turn.parent_turn_id else None) or agent_of_login(turn.enqueued_by)
+
+
+def _owner_from_turn(session: Session, turn):
     """The agent that owns the session `turn`'s runner made: for `own` work the agent running
-    it, else the parent turn's, else the one that dispatched it with no turn named."""
+    it, else the one that dispatched it."""
     if turn.ownership == OWN:
         return session.agent if session.agent_id else turn_agent(turn)
-    return turn_agent(parent) or agent_of_login(turn.enqueued_by)
+    return managing_agent(turn)
 
 
 def adopt_from_turn(session: Session, turn) -> bool:
@@ -394,7 +404,7 @@ def adopt_from_turn(session: Session, turn) -> bool:
         return False
     parent = turn.parent_turn if turn.parent_turn_id else None
     stamp(session, Declared(turn.ownership, turn.handoff_to, turn.handoff_reason,
-                            _owner_from_turn(session, turn, parent)))
+                            _owner_from_turn(session, turn)))
     if not session.parent_turn_id and parent is not None:
         session.parent_turn = parent
     session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "owner_agent",

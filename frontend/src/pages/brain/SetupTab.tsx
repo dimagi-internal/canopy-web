@@ -7,8 +7,10 @@ import { useLoad } from '@/hooks/useLoad'
 import { Autonomy } from './Autonomy'
 import { Flags } from './Flags'
 import { Groups } from './Groups'
+import { Lately } from './Lately'
 import { LearnerForm, LearningReadsSection } from './LearnerSettings'
 import { Empty, messageOf, Section, Table } from './parts'
+import { Progress } from './Progress'
 import { Runs, StoredLinks } from './RunsAndLinks'
 import { Scorecard } from './Scorecard'
 import { Targets } from './Targets'
@@ -53,7 +55,10 @@ function Setup({ ws, state, version, onChanged }: {
   const [editing, setEditing] = useState('')
   return (
     <div className="space-y-4">
+      {state.can_manage && <Progress ws={ws} />}
       {state.learning_reads && <LearningReadsSection ws={ws} reads={state.learning_reads} onChanged={onChanged} />}
+
+      <Lately ws={ws} version={version} />
 
       <Section
         title="Consent"

@@ -2,6 +2,20 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.56.0 — 2026-12-27
+
+**A product can send its own automatic mail.**
+
+- `ProductClient.send_mail` sends one plain-text message to one person, from the address a canopy admin named for the
+  product. The same idempotency key never sends twice.
+- `ProductClient.mail_ready` says whether it is set up, and why not, without sending anything.
+
+## 0.55.2 — 2026-12-26
+
+**The error reporter leaves out Sentry's own log lines.**
+
+- A failed Sentry upload, logged by `sentry_sdk` itself, is not counted as an error of the product.
+
 ## 0.55.1 — 2026-12-25
 
 **`built_once` and a class's or module's own transaction no longer meet.**

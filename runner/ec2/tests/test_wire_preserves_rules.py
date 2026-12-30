@@ -84,8 +84,11 @@ retired = set(filter(None, (STATE / "retired").read_text().splitlines()))
 
 if url.endswith("/api/harness/runners/"):
     print(json.dumps(json.loads((STATE / "runners.json").read_text())))
-elif url.endswith("/retire"):
-    rid = url.rstrip("/").split("/")[-2]
+elif "/sole-holdings" in url:
+    lost = STATE / "lost.json"
+    print(lost.read_text() if lost.exists() else json.dumps({{"holdings": [], "hidden": 0}}))
+elif url.split("?")[0].endswith("/retire"):
+    rid = url.split("?")[0].split("/")[-2]
     with (STATE / "retired").open("a") as fh:
         fh.write(rid + chr(10))
     print("{{}}")

@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session, SessionHandoff
-from apps.harness import capacity, claim, fleet_minutes, fleets
+from apps.harness import capacity, claim, fleet_minutes, fleets, routing_orders
 from apps.harness.models import (
     MachineSample,
     Runner,
@@ -122,6 +122,63 @@ def test_the_machine_that_should_take_a_turn_has_ten_seconds_to(two):
     assert not _takes(two, two["last"], age_seconds=5)
     Turn.objects.filter(idempotency_key="new").update(created_at=timezone.now() - dt.timedelta(seconds=11))
     assert _takes(two, two["last"])
+
+
+def _aged(seconds, key="new"):
+    Turn.objects.filter(idempotency_key=key).update(created_at=timezone.now() - dt.timedelta(seconds=seconds))
+
+
+@pytest.mark.parametrize("age", [30, 170])
+def test_a_machine_badly_short_of_processors_leaves_a_new_turn_to_one_with_room(two, age):
+    """Past the ten seconds, and past the cascade's minute, but never for good."""
+    _says(two["first"], cpu=95.0)
+    assert not _takes(two, two["first"], age_seconds=age)
+    _aged(routing_orders.STARVED_HOLD_SECONDS + 1)
+    assert _takes(two, two["first"])
+
+
+@pytest.mark.parametrize("other", ["busy", "full", "silent", "offline", "paused"])
+def test_a_starved_machine_takes_the_turn_when_no_other_can(two, other):
+    _says(two["first"], cpu=95.0)
+    last = two["last"]
+    if other == "silent":
+        MachineSample.objects.filter(runner=last).delete()
+    elif other in ("offline", "paused"):
+        Runner.objects.filter(pk=last.pk).update(
+            **({"paused": True} if other == "paused" else
+               {"status": Runner.DISCONNECTED, "last_heartbeat_at": timezone.now() - dt.timedelta(hours=1)}))
+    else:
+        _says(last, **({"why": "memory"} if other == "full" else {"cpu": 70.0}))
+    assert _takes(two, two["first"], age_seconds=11)
+
+
+def test_a_starved_machine_holds_a_new_turn_for_one_that_is_starting(two):
+    _says(two["first"], cpu=95.0)
+    MachineSample.objects.filter(runner=two["last"]).delete()
+    Runner.objects.filter(pk=two["last"].pk).update(power=Runner.POWER_WAKING)
+    assert not _takes(two, two["first"], age_seconds=61)
+    _aged(routing_orders.STARVED_HOLD_SECONDS + 1)
+    assert _takes(two, two["first"])
+
+
+def test_a_starved_machine_still_takes_what_is_pinned_to_it(two):
+    _says(two["first"], cpu=95.0)
+    assert _takes(two, two["first"], pinned_runner=two["first"])
+
+
+def test_a_turn_held_off_a_starved_machine_says_why_it_waits(two):
+    from apps.harness import waiting
+
+    now = timezone.now()
+    Runner.objects.filter(pk=two["first"].pk).update(last_claim_poll_at=now, last_heartbeat_at=now)
+    turn = _turn(two["agent"], "new")
+
+    def said():
+        return waiting._runner_phrase(Runner.objects.get(pk=two["first"].pk), turn, timezone.now())
+
+    assert "short of processors" not in said()
+    _says(two["first"], cpu=95.0)
+    assert "very short of processors" in said() and "then takes it itself" in said()
 
 
 def test_a_claim_records_the_room_every_machine_had(two):

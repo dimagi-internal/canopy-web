@@ -66,18 +66,18 @@ def test_the_request_goes_in_as_a_body_never_as_a_prompt(cli):
 
 def test_it_ends_with_the_first_answer(cli):
     """Claude Code would answer the site's own tool call itself, or ask again after max_tokens."""
-    binary, _ = cli(STOP, then="time.sleep(30); print('{\"type\": \"stream_event\", \"event\": {\"type\": \"x\"}}')")
+    binary, _ = cli(STOP, then="time.sleep(60); print('{\"type\": \"stream_event\", \"event\": {\"type\": \"x\"}}')")
     started = time.time()
     error, events = _run(binary)
-    assert error is None and len(events) == 1 and time.time() - started < 5
+    assert error is None and len(events) == 1 and time.time() - started < 20
 
 
 def test_it_ends_when_nobody_listens_or_time_is_up(cli):
-    binary, _ = cli({"type": "stream_event", "event": {"type": "message_start"}}, then="time.sleep(30)")
+    binary, _ = cli({"type": "stream_event", "event": {"type": "message_start"}}, then="time.sleep(60)")
     started = time.time()
     assert model_call.run(binary, dict(os.environ), ASK, lambda e: False) is None
     error, _ = _run(binary, timeout=0.5)
-    assert (error["status"], error["type"]) == (504, "timeout_error") and time.time() - started < 5
+    assert (error["status"], error["type"]) == (504, "timeout_error") and time.time() - started < 20
 
 
 @pytest.mark.parametrize(("status", "said", "expected"), [

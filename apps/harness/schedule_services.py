@@ -21,11 +21,12 @@ from canopy_cron import next_slots, slots_between, validate_timezone
 from django.db import IntegrityError, transaction
 from django.utils import timezone
 
+from apps.agents import mailbox
 from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, schedule_hooks, schedule_turns, triggers, turn_asker
+from . import clis, job_access, job_repos, mailbox_trigger, schedule_hooks, schedule_turns, trigger_modes, triggers, turn_asker
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 from .session_ownership import Declared, own
@@ -95,18 +96,17 @@ def one_off_cron(when: dt.datetime, tz_name: str) -> str:
 
 #: A job's name: a key of the repo's `.canopy/jobs.yaml`. The box that runs it checks the same shape.
 JOB_NAME = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
-#: The repo it lives in: a bare name, never a path or URL (the box builds the URL itself).
-JOB_REPO = re.compile(r"[A-Za-z0-9._-]{1,100}")
 #: A job may run up to 120 minutes; a shorter grace would release it as missed while it runs.
 JOB_MIN_GRACE_MINUTES = 125
 
 
-def validate_job(job: str, job_repo: str) -> tuple[str, str]:
-    """A schedule's plain job: both a name and a repo, or neither. Returns them stripped.
+def validate_job(job: str, job_repo: str, agent) -> tuple[str, str]:
+    """A schedule's plain job: both a name and a repo, or neither. Returns them stripped, the
+    repo as `owner/name` (`job_repos.full_name`: a bare name is one of `agent`'s organisation).
 
     canopy-web only ever stores these two names; the command comes from the repo, read by
     the box. So the shapes are the whole defence against a name meaning more than it
-    says: no `/`, no `..`, no URL."""
+    says: no path, no `..`, no URL."""
     job, job_repo = (job or "").strip(), (job_repo or "").strip()
     if not job and not job_repo:
         return "", ""
@@ -116,14 +116,13 @@ def validate_job(job: str, job_repo: str) -> tuple[str, str]:
         raise InvalidSchedule(
             "a job's name is lower-case letters, digits, '-' and '_' (up to 64), "
             "starting with a letter or digit")
-    if job_repo in (".", "..") or not JOB_REPO.fullmatch(job_repo):
-        raise InvalidSchedule(
-            "a job's repo is just the repo's name (letters, digits, '.', '-' and '_'), "
-            "not a path or a link")
-    return job, job_repo
+    try:
+        return job, job_repos.full_name(job_repo, agent)
+    except job_repos.BadJobRepo as exc:
+        raise InvalidSchedule(str(exc)) from None
 
 
-def _apply_job(fields: dict, *, current: AgentSchedule | None) -> dict:
+def _apply_job(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
     """Reconcile a payload's job fields with the schedule's. A job schedule needs no
     prompt, only runs from a cron trigger, always routes `cloud_only`, and has a grace
     long enough that a 120-minute job is not released as missed while it runs."""
@@ -131,10 +130,12 @@ def _apply_job(fields: dict, *, current: AgentSchedule | None) -> dict:
     kind = fields.get("kind") or (current.kind if current else AgentSchedule.CRON)
     job, job_repo = validate_job(
         fields.get("job", current.job if current else ""),
-        fields.get("job_repo", current.job_repo if current else ""))
+        fields.get("job_repo", current.job_repo if current else ""), agent)
     if not job:
+        if any((fields.get("job_access") or {}).values()):
+            raise InvalidSchedule("only a job is given a login of its own")
         if "job" in fields or "job_repo" in fields:
-            fields["job"], fields["job_repo"] = "", ""
+            fields["job"], fields["job_repo"], fields["job_access"] = "", "", {}
             if current is not None and current.job and current.routing == Turn.CLOUD_ONLY \
                     and "routing" not in fields:
                 # It was a job; as an ordinary schedule it goes where the person says.
@@ -145,6 +146,13 @@ def _apply_job(fields: dict, *, current: AgentSchedule | None) -> dict:
     if kind != AgentSchedule.CRON:
         raise InvalidSchedule("only a scheduled (cron) trigger can run a job")
     fields.update(job=job, job_repo=job_repo, routing=Turn.CLOUD_ONLY)
+    if "job_access" in fields:
+        try:
+            fields["job_access"] = job_access.clean(fields["job_access"], agent, own=current)
+        except job_access.Invalid as exc:
+            raise InvalidSchedule(str(exc)) from None
+    elif current is not None and (current.job, current.job_repo) != (job, job_repo):
+        fields["job_access"] = {}   # it was given to the job it named, not to another
     fields.setdefault("prompt", current.prompt if current else "")
     fields["grace_minutes"] = max(
         int(fields.get("grace_minutes", current.grace_minutes if current else 0) or 0),
@@ -162,10 +170,15 @@ def _apply_timing(fields: dict, *, current: AgentSchedule | None = None) -> dict
     cron = fields.pop("cron", None)
     once = fields.pop("run_once_at", None)
     kind = fields.get("kind") or (current.kind if current else AgentSchedule.CRON)
-    if kind == AgentSchedule.INBOUND_MAIL:
+    if kind in triggers.MAIL_KINDS:
         # Mail fires it, not a clock: no cron, no instant.
         if cron or once:
-            raise InvalidSchedule("an inbound_mail trigger has no cron or run_once_at")
+            raise InvalidSchedule(f"an {kind} trigger has no cron or run_once_at" if kind == AgentSchedule.INBOUND_MAIL
+                                  else "a mailbox trigger has no cron or run_once_at")
+        if fields.get("paused_until"):
+            raise InvalidSchedule("only a repeating schedule can be paused until a date")
+        if kind == AgentSchedule.MAILBOX:
+            return fields if current is not None else {**fields, "cron": "", "run_once_at": None}
         return _apply_mail(fields, current=current)
     if cron and once:
         raise InvalidSchedule("give either cron (recurring) or run_once_at (one-off), not both")
@@ -193,6 +206,27 @@ def _apply_timing(fields: dict, *, current: AgentSchedule | None = None) -> dict
     elif current is not None and current.run_once_at and "timezone" in fields:
         # Same instant, re-expressed in the new zone.
         fields["cron"] = one_off_cron(current.run_once_at, tz_name)
+    return _apply_pause(fields, tz_name, current=current)
+
+
+def _apply_pause(fields: dict, tz_name: str, *, current: AgentSchedule | None) -> dict:
+    """`paused_until`: a future instant, read in the schedule's timezone when it has no
+    offset (a bare date is that day's midnight), or None to end the pause. A one-off has
+    its own instant instead, so becoming one ends a pause nobody mentioned."""
+    once = fields["run_once_at"] if "run_once_at" in fields else (current.run_once_at if current else None)
+    until = fields.get("paused_until")
+    if until is None:
+        if once and current is not None and current.paused_until:
+            fields["paused_until"] = None
+        return fields
+    if once:
+        raise InvalidSchedule("only a repeating schedule can be paused until a date; "
+                              "change when this one runs instead")
+    if until.tzinfo is None:
+        until = until.replace(tzinfo=ZoneInfo(tz_name))
+    if until <= timezone.now():
+        raise InvalidSchedule("a pause must end in the future; clear paused_until to end it now")
+    fields["paused_until"] = until
     return fields
 
 
@@ -214,7 +248,33 @@ def _apply_mail(fields: dict, *, current: AgentSchedule | None) -> dict:
     return fields
 
 
-def _apply_kind(fields: dict, *, current: AgentSchedule | None = None) -> dict:
+def _apply_mailbox(fields: dict, agent, *, current: AgentSchedule | None) -> dict:
+    """A mailbox trigger's own shape: one of the agent's hosted addresses, a prompt, a limit, and
+    never `auto` of its own: anybody can write there, so only the agent's own turn mode decides."""
+    if fields.get("sender_address") or fields.get("subject_pattern"):
+        raise InvalidSchedule("a mailbox trigger answers to an address, not to a sender or a subject")
+    fields.pop("sender_address", None)
+    fields.pop("subject_pattern", None)
+    if fields.get("turn_mode") == "auto":
+        raise InvalidSchedule("a mailbox trigger can't ask for auto: anybody can write to the address, so the "
+                              "agent's own turn mode decides")
+    if "mailbox_address" in fields or current is None:
+        address = (fields.get("mailbox_address") or "").strip().lower()
+        if current is not None and address != current.mailbox_address:
+            # Mail waiting at the old address would be told as the new one's.
+            raise InvalidSchedule("a mailbox trigger keeps its address; make another for another address")
+        if current is None and address not in mailbox.hosted_addresses(agent):
+            raise InvalidSchedule(f"{address!r} is not one of {agent.slug}'s addresses that canopy hosts")
+        others = agent.schedules.filter(kind=AgentSchedule.MAILBOX, mailbox_address=address)
+        if others.exclude(pk=current.pk if current else None).exists():
+            raise InvalidSchedule(f"{address} already has a trigger; change that one")
+        fields["mailbox_address"] = address
+    if not (fields.get("prompt", current.prompt if current else "") or "").strip():
+        raise InvalidSchedule("a mailbox trigger needs a prompt")
+    return fields
+
+
+def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) -> dict:
     """Kind, turn mode and the per-kind shape. A trigger's kind is fixed once made."""
     fields = dict(fields)
     if current is not None:
@@ -228,13 +288,20 @@ def _apply_kind(fields: dict, *, current: AgentSchedule | None = None) -> dict:
         raise InvalidSchedule(f"kind must be one of {', '.join(triggers.KINDS)}")
     if "turn_mode" in fields and (fields["turn_mode"] or "") not in triggers.TURN_MODES:
         raise InvalidSchedule("turn_mode must be manual, auto or blank")
+    if kind != AgentSchedule.MAILBOX:
+        if fields.get("mailbox_address"):
+            raise InvalidSchedule("only a mailbox trigger has a mailbox_address")
+        fields.pop("mailbox_address", None)
+        fields.pop("daily_limit", None)
+    if kind != AgentSchedule.CRON and any((fields.get("job_access") or {}).values()):
+        raise InvalidSchedule("only a job is given a login of its own")
     if kind == AgentSchedule.CRON:
         if fields.get("sender_address") or fields.get("subject_pattern"):
             raise InvalidSchedule("a cron trigger has no sender_address or subject_pattern")
         fields.pop("sender_address", None)
         fields.pop("subject_pattern", None)
         fields.pop("mail_quiet_minutes", None)
-        fields = _apply_job(fields, current=current)
+        fields = _apply_job(fields, agent, current=current)
         prompt = fields.get("prompt", current.prompt if current else "")
         if not (prompt or "").strip() and not fields.get("job", current.job if current else ""):
             raise InvalidSchedule("a cron trigger needs a prompt")
@@ -242,15 +309,29 @@ def _apply_kind(fields: dict, *, current: AgentSchedule | None = None) -> dict:
         raise InvalidSchedule("only a scheduled (cron) trigger can run a job")
     elif fields.get("routing") == Turn.CLOUD_ONLY:
         raise InvalidSchedule("only a job runs on a cloud machine alone; choose another routing")
+    elif kind == AgentSchedule.MAILBOX:
+        fields = _apply_mailbox(fields, agent, current=current)
     return _apply_timing(fields, current=current)
 
 
 def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = False) -> None:
     """The gate for every trigger write (`triggers.may_set_up`): `agent.work` for a
-    cron trigger, an agent admin for an inbound_mail trigger or an auto one."""
+    cron trigger, an agent admin for one started by mail or an auto one."""
     needed = triggers.may_set_up(user, agent, kind=kind, turn_mode=turn_mode, job=job)
     if needed is not None:
         raise ScheduleForbidden(agent.slug, required=needed, job=job and needed == "agent admin")
+
+
+def _check_person_behind(user, agent, *, kind: str, gives_login: bool = False) -> None:
+    """Letting strangers' mail start turns, and giving a job a login, are a person's decision: an
+    agent's login that is itself an admin may do it only in a turn of a person who may too."""
+    if kind != AgentSchedule.MAILBOX and not gives_login:
+        return
+    if not Agent.objects.filter(user_id=getattr(user, "pk", None) or 0).exists():
+        return
+    asked = turn_asker.asked_by(user)
+    if asked is None or triggers.may_set_up(asked.user, agent, kind=kind, job=gives_login) is not None:
+        raise ScheduleForbidden(agent.slug, required="agent admin", job=gives_login)
 
 
 def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
@@ -263,6 +344,7 @@ def _check_creator_may(schedule: AgentSchedule, fields: dict) -> None:
         setattr(after, key, value)
     asks_more = ((after.turn_mode == "auto" and schedule.turn_mode != "auto")
                  or (bool(after.job) and not schedule.job)
+                 or (after.job_access != schedule.job_access and any((after.job_access or {}).values()))
                  or (after.enabled and not schedule.enabled))
     if asks_more and (why := triggers.refusal(after)) is not None:
         raise InvalidSchedule(f"this trigger would never start: {why}. It runs on behalf of the person who set it "
@@ -373,7 +455,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         pending = schedule.enabled and schedule.run_once_at > now
         next_runs = [schedule.run_once_at] if pending else []
     else:
-        next_runs = next_slots(schedule.cron, schedule.timezone, now=now, count=3)
+        next_runs = schedule_turns.next_runs(schedule)
     return {
         "id": schedule.id,
         "agent_slug": schedule.agent_slug,
@@ -385,6 +467,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "run_once_at": schedule.run_once_at,
         "timezone": schedule.timezone,
         "enabled": schedule.enabled,
+        "paused_until": schedule_turns.paused_until(schedule, now=now),
         "routing": schedule.routing,
         "grace_minutes": schedule.grace_minutes,
         "always_run": schedule.always_run,
@@ -401,14 +484,16 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
                           and latest.result_note == schedule_turns.JOB_NOT_TAKEN_NOTE else ""),
         "created_by_email": schedule.created_by.email if schedule.created_by_id else None,
         "created_via_agent": schedule.created_via_agent.slug if schedule.created_via_agent_id else None,
+        "notice": getattr(schedule, "notice", ""),
         "created_at": schedule.created_at,
         "updated_at": schedule.updated_at,
     }
 
 
-def serialize_trigger(trigger: AgentSchedule) -> dict:
+def serialize_trigger(trigger: AgentSchedule, *, modes: trigger_modes.Modes | None = None) -> dict:
     """`serialize_schedule` plus what only a trigger list shows: its kind, its
-    sender binding, its own turn mode, and why it is stopped (or None)."""
+    sender binding, its own turn mode, and why it is stopped (or None). A list passes `modes`,
+    so the agent's rules are read once for all of its rows."""
     return {
         **serialize_schedule(trigger),
         "kind": trigger.kind,
@@ -416,6 +501,12 @@ def serialize_trigger(trigger: AgentSchedule) -> dict:
         "subject_pattern": trigger.subject_pattern,
         "turn_mode": trigger.turn_mode,
         "mail_quiet_minutes": trigger.mail_quiet_minutes,
+        "mailbox_address": trigger.mailbox_address,
+        "daily_limit": trigger.daily_limit,
+        **mailbox_trigger.standing(trigger),
+        "job_access": job_access.shape(trigger),
+        "job_may": job_access.says(trigger),
+        **(modes or trigger_modes.Modes(trigger.agent)).of(trigger),
         "stopped": triggers.refusal(trigger) if trigger.enabled else None,
         "updated_by_email": trigger.updated_by.email if trigger.updated_by_id else None,
     }
@@ -431,6 +522,28 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     return list(qs.filter(kind=kind) if kind else qs.all())
 
 
+def trigger_choices(user, agent_slug: str, *, sender: str = "", workspace_slug: str | None = None) -> dict:
+    """What the trigger form offers to pick from, and what "follow the agent's own rules" means for a
+    trigger `user` would set up."""
+    agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
+    modes = trigger_modes.Modes(agent)
+    return {"addresses": sorted(mailbox.hosted_addresses(agent)), "schedules": job_access.startable(agent),
+            "addresses_in_use": sorted(agent.schedules.filter(kind=AgentSchedule.MAILBOX)
+                                       .values_list("mailbox_address", flat=True)),
+            "own_rules": {kind: modes.own_rules(kind=kind, creator=_creator(user, agent, {"kind": kind})[0],
+                                                sender=sender.strip().lower() if kind == triggers.INBOUND_MAIL else "")
+                          for kind in triggers.KINDS}}
+
+
+#: What an agent is told when the trigger it just made has no person behind it.
+NOBODY_ANSWERS = (
+    "No person answers for this trigger: no person asked for the turn that made it, so it is the agent's own. "
+    "Its turns are refused whatever needs a person behind them, such as managing Canopy Brain or reading its state, "
+    "and coaching. If it needs those, delete it and make it again in a turn a person who may do them asked for: "
+    "who set a trigger up never changes. To get such a turn, file an approval request (`file_approval`, kind "
+    "`agent.run_turns`, `for_email` them) whose prompt says what you will set up; never ask them to send you a message.")
+
+
 def create_schedule(
     user, agent_slug: str, fields: dict, *, workspace_slug: str | None = None
 ) -> AgentSchedule:
@@ -438,9 +551,10 @@ def create_schedule(
     `triggers.may_set_up`; its creator, whose authority it fires with, is the person who
     asked for it (`_creator`)."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
-    fields = _apply_kind(fields)
+    fields = _apply_kind(fields, agent)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
+    _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
     _check_cli(agent, fields)
     creator, asked = _creator(user, agent, fields)
     try:
@@ -457,6 +571,8 @@ def create_schedule(
         raise DuplicateScheduleName(fields["name"]) from None
     if asked is not None:
         turn_asker.note(asked, f"set up {agent.slug}'s trigger {schedule.name!r}, which fires for them")
+    elif not turn_asker.is_person(creator):
+        schedule.notice = NOBODY_ANSWERS
     return schedule
 
 
@@ -490,20 +606,27 @@ def update_schedule(
     )
     _check_may_set_up(user, schedule.agent, kind=schedule.kind, turn_mode=schedule.turn_mode,
                       job=bool(schedule.job))
-    fields = _apply_kind(fields, current=schedule)
+    fields = _apply_kind(fields, schedule.agent, current=schedule)
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))
+    _check_person_behind(user, schedule.agent, kind=schedule.kind, gives_login=(
+        any((fields.get("job_access") or {}).values()) and fields["job_access"] != schedule.job_access))
     _check_creator_may(schedule, fields)
     _check_cli(schedule.agent, fields)
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
     switched_on = bool(fields.get("enabled")) and not schedule.enabled
+    was_paused_until = schedule.paused_until
     for key, value in fields.items():
         setattr(schedule, key, value)
     if schedule.kind == AgentSchedule.CRON and not schedule.run_once_at and (new_times or switched_on):
         # The new times count from now. A slot of theirs from earlier today was never owed, and firing it as a late one
         # stops the turn the schedule still has running (`supersede_open_turns`).
         schedule.last_slot = max(filter(None, (schedule.last_slot, timezone.now())))
+    elif was_paused_until and not schedule.paused_until and not schedule.run_once_at:
+        # The pause ended here takes with it what kept its slots from being owed (`fire_after_of`).
+        schedule.last_slot = max(filter(None, (
+            schedule.last_slot, min(was_paused_until - dt.timedelta(microseconds=1), timezone.now()))))
     if fields:
         schedule.updated_by = user if getattr(user, "is_authenticated", False) else None
         try:
@@ -595,12 +718,13 @@ def week_schedules(workspace_ids: set, start: dt.datetime, *, created_by=None) -
         schedules = schedules.filter(created_by=created_by)
     rows = []
     for s in schedules:
+        since = max(start, s.paused_until) if s.paused_until else start
         rows.append({
             "schedule": serialize_schedule(s),
             "workspace_slug": s.agent.workspace_id,
             "fires": (
                 [s.run_once_at] if start <= s.run_once_at < end else []
-            ) if s.run_once_at else slots_between(s.cron, s.timezone, start=start, end=end),
+            ) if s.run_once_at else slots_between(s.cron, s.timezone, start=since, end=end),
         })
     return rows
 

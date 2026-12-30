@@ -28,12 +28,15 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
 - **What to do and what happened are said apart.** A failure's hand-off has `ask` (only what the person must do)
   and `found` (what happened, what it affects, what is not certain); the email and the investigation's page show them
   in that order. Every prompt that offers a hand-off words it with `auto_debug.HAND_OFF_WORDS`.
+- **A yes is a button, never a message to pass on.** An agent that needs only a person's yes files an approval
+  request, which starts its work in their name (`docs/architecture/approvals.md`); a failure's hand-off that has them
+  message an agent is refused (`plain.refuse_relay`).
 - `handler_agent` / `handler_user` — who has it: an agent working it (shown,
   **silent**: nobody is notified), a person it was handed to (told once, on the
   hand-off), or neither (the people holding a closing action).
 - **Every kind says who has it first** (`HANDLER` in its module, held by the registry test):
-  `agent` goes to the workspace's steward agent (`apps/harness/alert_work.py::steward_for`, the fleet's
-  debugger where its login is a member), `people` is for what only a person can do (a passkey, a
+  `agent` goes to the workspace's steward agent (`apps/harness/alert_work.py::steward_for`, the agent
+  its organisation named for failures, where its login is a member), `people` is for what only a person can do (a passkey, a
   login, a yes) and for anything `blocking`, `source` names the agent or person itself. A steward
   that finds only a person can finish one hands it over with the one thing it asks of them
   (`hand_off_alert`), and it stays with them across ticks. With no steward, the people who can close it have it and nobody is told, except a source with
@@ -96,8 +99,13 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   [`api-turns-and-routing.md`](api-turns-and-routing.md)).
 - **An agent's refused Google login is one `turn_failure`, however each command words it**
   (`apps/harness/login_refusal.py`). Besides the senders of the messages it stopped, it tells whoever set up
-  each scheduled run it stopped, once per outage (`stuck_message._missed_runs`); a refusal after a resolve is
+  each scheduled run it stopped, once per outage (`stuck_message._missed_runs`; the agent's owner, when the agent set
+  it up itself); a refusal after a resolve is
   never filed as an old fix waiting to deploy (`auto_debug._recurred_after_fix`).
+- **`left_over` is what a fix leaves broken for someone** (`apps/harness/alerts/left_over.py`). An agent that resolves an
+  investigation must say in `still_broken` what is still wrong for a person, or `""`; what it says goes to someone who may
+  handle that investigation, as an alert of its own that stays until they mark it done. It may not resolve with an
+  unmerged PR, nor with one of canopy-web's own that is not running yet (`own_release.not_live`), nor say nothing while the message a stalled session holds is still unanswered (`faults.unanswered`).
 - **`turn_failure` is also a product's problem** ([`product-problems.md`](product-problems.md)): the same investigation and
   alert, in the product's workspace, held by the product's agent instead of the debugger.
 - **`team_turn_failed` is a team's own** ([`teams.md`](teams.md)): no investigation is kept for a team, so
@@ -107,7 +115,9 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   `apps/harness/turn_abort.py` ends it FAILED with the reason, which enters the
   `turn_failure` lifecycle, and stops the box still running it. The canopy plugin's
   credential guard calls it when a tool fails on credentials; agents use
-  `canopy turn abort`.
+  `canopy turn abort`. Every scheduled run is told to when it cannot do what it is for
+  (`schedule_turns.IF_IT_CANNOT_BE_DONE`): one failure per schedule, however each day's run words it, and its person is
+  told as for a refused Google login.
 - **`vault_key_missing` is one alert per machine, not per agent** (`apps/agents/alerts_vault_key.py`
   docstring: who can end the wait and how it closes): it resolves itself when the key arrives, is
   raised at once by the refusal (`zk.device_wrap_missing`), and sends no email of its own
@@ -149,7 +159,13 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   (`refused_login.nothing_to_do`), so changing the rule closes the open alerts it would no longer raise. A new
   source that raises from recorded events does the same.
 - **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
-- **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
+- **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box, a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`; a fleet's new machine goes on from the count of the one it replaces, and a machine not in service counts nothing: a spare starts from zero when it is switched on. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
+- **`agents_out_of_usage` says that agents wait for a computer's usage limit to reset** (`apps/harness/alerts/out_of_usage.py`):
+  every computer they may use is down and at least one paused itself at its Claude usage cap. One alert per computer, the
+  one that is back first, naming the agents and the time, for whoever administers it.
+- **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
+  running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
+  main did not pass. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.
@@ -166,7 +182,8 @@ Home must not become a list people learn to ignore. Each rule is code or a test:
 - **One alert per problem**, not per occurrence (identity `(kind, subject)`).
 - **Raise bar.** Only what a person can resolve; transient, self-recovering
   conditions (a runner dark for an hour, a capped credential) stay facts on
-  their own pages. Configuration is a raise condition, liveness is not.
+  their own pages, unless a cap leaves an agent nothing to run on
+  (`agents_out_of_usage`). Configuration is a raise condition, liveness is not.
 - **Shared dismiss sticks** until the source's fingerprint for that subject
   changes (a new fact, not a repeat).
 - **Visibility** = member of the alert workspace's organisation tree AND at

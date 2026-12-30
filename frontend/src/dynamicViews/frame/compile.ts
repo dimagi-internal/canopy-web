@@ -9,7 +9,8 @@
  */
 import * as React from 'react'
 import { transform } from 'sucrase'
-import { KIT } from './kit'
+import { pageStartsAfter, VIEW_FILE } from './faults'
+import { KIT } from './kitNames'
 
 export type ViewComponent = React.ComponentType<Record<string, unknown>>
 
@@ -23,19 +24,36 @@ const HOOKS = {
   Fragment: React.Fragment,
 }
 
+/** Sucrase replaces `<div` where it stands, so a tag written right after a keyword (`return<div>`, as a
+ *  minifier leaves it) joins it: `returnReact.createElement(`, a name nobody defined. Part them again. */
+const JOINED = /(?<![\w$.])(return|yield|case|typeof|void|delete|default|else|await|throw|in|of|new|instanceof|do|extends)(?=React\.(?:createElement\(|Fragment\b))/g
+
 export function transpile(code: string): string {
   return transform(code, {
     transforms: ['jsx', 'typescript'],
     jsxRuntime: 'classic',
     production: true,
-  }).code
+  }).code.replace(JOINED, '$1 ')
 }
 
-export function compile(code: string, name: 'View' | 'Fill' = 'View'): ViewComponent {
+/**
+ * `shared` is the app's shared code (its manifest's `shared`): what it declares, the page uses by name. The page is
+ * its own scope inside it, and both are inside the kit's, so a page's `Card` or `money` is the page's: a name added to
+ * the kit or the shared code never breaks a page that already uses it.
+ */
+export function compile(code: string, name: 'View' | 'Fill' = 'View', shared = ''): ViewComponent {
   const js = transpile(code)
+  let common = ''
+  try {
+    common = shared ? transpile(shared) : ''
+  } catch (e) {
+    throw new Error(`the app's shared code: ${e instanceof Error ? e.message : String(e)}`)
+  }
   const names = ['React', ...Object.keys(HOOKS), ...Object.keys(KIT)]
   const values = [React, ...Object.values(HOOKS), ...Object.values(KIT)]
-  const body = `"use strict";\n${js}\n;return typeof ${name} === "undefined" ? undefined : ${name};`
+  const page = `return (function () {\n${js}\n;return typeof ${name} === "undefined" ? undefined : ${name};\n})();`
+  const body = `"use strict";\nreturn (function () {\n${common}\n;${page}\n})();\n//# sourceURL=${name === 'View' ? VIEW_FILE : 'canopy-fill.js'}`
+  if (name === 'View') pageStartsAfter(common)
   const factory = new Function(...names, body) as (...args: unknown[]) => unknown
   const View = factory(...values)
   if (typeof View !== 'function') {
@@ -45,6 +63,6 @@ export function compile(code: string, name: 'View' | 'Fill' = 'View'): ViewCompo
 }
 
 /** A workspace's slot fill (`function Fill(props)`), for the kit's <Slot>. */
-export function compileFill(code: string): ViewComponent {
-  return compile(code, 'Fill')
+export function compileFill(code: string, shared = ''): ViewComponent {
+  return compile(code, 'Fill', shared)
 }

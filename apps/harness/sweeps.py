@@ -89,7 +89,7 @@ def _unrun_past_deadline(turn, now) -> bool:
     is not stale, however long that turn takes; once the conversation is free, its
     clock starts from when the last turn before it that ran ended (`finished_at`),
     or from when it was asked if that is later."""
-    conversation = turn.chat_session_id or turn.canopy_session_id
+    conversation = turn.home_session_id
     if not conversation:
         return True
     others = Turn.objects.filter(sensitivity.turns_of_q(conversation)).exclude(pk=turn.pk)
@@ -131,6 +131,16 @@ def release_held_mail() -> None:
     from . import mail_coalesce  # noqa: PLC0415 — cycle: mail_coalesce -> services
 
     mail_coalesce.release_due()
+
+
+def start_mailbox_turns() -> None:
+    """Start the turn each `mailbox` trigger owes the mail waiting at its address
+    (apps/harness/mailbox_trigger.py). Not while the fleet is held: it waits."""
+    if FleetHold.is_held():
+        return
+    from . import mailbox_trigger  # noqa: PLC0415 — cycle: mailbox_trigger -> services
+
+    mailbox_trigger.start_due()
 
 
 def orphan_reap_every_s() -> float:
@@ -204,6 +214,7 @@ def register() -> None:
     ticks.register("harness.sensitive_turn_deadline", expire_unrun_sensitive_turns, 60)
     ticks.register("harness.retire_mail_anchors", retire_mail_anchors, mail_anchor_sweep_every_s)
     ticks.register("harness.release_held_mail", release_held_mail, 60)
+    ticks.register("harness.start_mailbox_turns", start_mailbox_turns, 60)
     ticks.register("harness.tell_quiet_children", tell_quiet_children, 60)
     ticks.register("harness.reap_orphan_sessions", reap_orphan_sessions, orphan_reap_every_s)
     ticks.register("harness.settle_unattended_sessions", settle_unattended_sessions, settle_every_s)

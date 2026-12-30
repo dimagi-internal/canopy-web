@@ -14,7 +14,10 @@ output's members who may read the project, an `individual` or `memory` output's 
 **What fixed it** (`apps/brain/evidence.py`, `BrainOutput.fix_refs`). A status change to `done` may carry `refs`: pull
 request or commit URLs, other https links, or canopy task keys (a task only one the actor's login is a member of the
 workspace of), stored as `{kind, url}`. **An agent marking a finding done must give at least one** (422 otherwise,
-unless the finding carries one already); a person may omit it. References are added to a finding already done by the
+unless the finding carries one already), **and how the fix stops the problem (`how`) with what it repeated on what is
+live to see it stopped (`checked`)**, kept as `BrainOutput.fix_proof`; `apps/brain/proof.py` says what each `how` means and
+what is refused: a rule that only asks agents to do better leaves the finding `accepted`, and pull requests that changed
+only documents are neither `prevents` nor `catches`. A person may omit all of it. References are added to a finding already done by the
 same people (`POST /api/w/<ws>/brain/outputs/{id}/refs`, `findings.add_refs`): only added, never taken away, each once.
 The Learning page shows them on the finding as links. The fix brief (`fixes.brief`) asks the fixer for them.
 A **regression test** is a reference too, given as `test:<owner>/<repo>:<path>[::<test id>]` (`evidence.TEST_FORM`) and
@@ -40,7 +43,7 @@ finding's workspace and the ones below it, it is `outcome` on each done finding 
 **Asking an agent** (`apps/brain/fixes.py`, `GET|POST /api/w/<ws>/brain/outputs/{id}/fix`). The person who may set its
 status asks the learner's operator, or any agent of the finding's organisation that would answer them whole
 (`fixes.askable`), to `fix` it (it becomes `accepted`), only to `check` whether it is already fixed (it stays as it
-is), or to `talk` it over: the agent answers, and starts nothing until the person asks for it there. Asking gives the agent no permission: one that may set the status closes it, any other reports back.
+is), or to `talk` it over: the agent answers, and starts nothing until the person asks for it there. Asked to fix it, an agent of the finding's workspace opens that finding and marks it done, and gains nothing else (below). Asked to check or to talk, one that may not set the status reports back.
 A finding whose next step is a person's to choose carries a question. Asking `fix` with `answers` set to that question
 is the person's yes, and the brief says it covers what the question asks and nothing wider; without it the brief calls
 the question still open. A question that changed since the person read it is refused (409). Their own `note` is added
@@ -52,8 +55,26 @@ credential, so a private repository's is taken on the agent's word. A `check` ne
 be read. What the fixer wants people to know but needs no answer to is `worth_knowing` on the status route, one line
 kept on the finding's body and shown on its page.
 
+**An agent sent to fix one finding closes it** (`apps/brain/fixer.py`), though it manages no learning: it reads that one
+finding (`get_output`) and sets it `done` from open or accepted, with the references and proof any agent gives. No other
+status, no other finding, no list. Sent is a fact canopy recorded: a dispatch whose sender may set the status named it
+(`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation, until they
+ask only to check or talk there. A dispatch
+carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn only, and
+ends when the sender may no longer set the status. The agent is a member of the finding's workspace, in its own
+organisation, and for a project's or a group's finding reads that learning itself (`fixer._reads_subject`). It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
+read (`source_sessions`); `evidence_withheld` counts the rest. The same link serves a failure investigation →
+[api-turns-and-routing.md](api-turns-and-routing.md) § Auto-debug (`tests/test_an_agent_sent_to_fix_a_record.py`).
+
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
+
+**On the project's task list** (`to_task.py`, `POST …/outputs/{id}/task`). A finding about a project (never an update or
+a page) becomes ONE task of that project, by whoever may set its status and work there. `BrainOutput.task` is the link
+and only the server writes it. The task gets the title and a link back, no more, since more people read a project's
+tasks than its learning; a removal that empties the finding takes the title off the task (`taken_back`). Where a project
+keeps its learning to its people no task is made. The task's end never settles the finding: the page offers "Mark done"
+to whoever may (`findings.actor_may_set`). `GET …/outputs/?project=<workspace>/<handle>` is one project's findings.
 
 **Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
 (`facts.reopened`): the people saying its fix did not do it.
@@ -69,8 +90,9 @@ workspace that is still active and `open` or `accepted` is a repeat and folds in
 counts it, the newer words replace the old, and this run's reads join the lineage, so a removal of any session either
 run read still reaches it. A `dismissed` one takes a repeat the same way while it is within its target's cooldown
 (`budget.dismiss_cooldown_days`, from when it was dismissed) and **stays
-dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one never takes a repeat: the
-repeat is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
+dismissed**: a sighting, not news; after the cooldown a repeat is a new output. A `done` one takes a
+repeat only when every message it quotes was written before it was done (`happened.all_before`): a run read it late, so
+it is a sighting, and the status, words and judgment stay. Any other repeat of it is a new output naming it (`BrainOutput.recurs_of`, `findings.came_back_of`; `came_back` on the page), a fix that
 did not hold. It carries what was tried (`tried`, `opinions.tried`), and an agent asked to fix it is told to find out why
 that failed and make a different fix. A repeat spends no output of the run's budget. Every emit that makes or folds into an output adds a
 sighting (`BrainOutput.sightings`, `findings.sighted`). A finding's reach (`findings.breadth`) is its distinct cited
@@ -79,7 +101,7 @@ one session is a `single session`, in two or more a `pattern` (`findings.breadth
 refused.
 
 **A review of a finding is not a sighting of it** (`apps/brain/reviewing.py`). A session that goes through findings, or
-was asked to fix one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
+was opened about one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
 a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
 finding, or their own line names it. What the session went through before it opened the finding still counts.
 
@@ -105,6 +127,9 @@ is how a learner learns what people want from it. The next status replaces it; t
 that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by the rule that sets a status, on both;
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
 `duplicate` with `merged_into`, a repeat of its key folds into the kept one, and an `output.merged` event records it.
+Both are of one learner, workspace and subject, or a system learner's finding about one agent goes into its finding about
+the workspace, because the same people read both (`findings._may_be_one`). A repeat of the agent's key by its later
+runs is a sighting of the kept one and leaves its words as they are; those runs are not told of it.
 An open or accepted finding no run re-saw within the fade window of its type is **faded** (`findings.faded`,
 computed, nothing deleted). The window is by its body's `type`, else its `signal` (`budget.fade_days_for`,
 `budget.FADE_BY_TYPE`, under the target's own settings).
@@ -127,7 +152,10 @@ A new finding whose `link` is a pull request one of its cited sessions opened an
 that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
-marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`). A marked one is
+marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
+miss was (a weak fix, a wrong cause, no fix yet, a claim that tested something else, ...) or what a success rests on (seen
+working, read in the code, not met). `GET /api/w/<ws>/brain/autonomy` counts the judged fixes by it (`reasons`); it never
+changes which fixes held. A marked one is
 kept with the confidence it was made at (`scored`), and the scorecard counts them per band of confidence. An open finding
 is said again by the people who may set its status, or an admin agent under the same rule
 (`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`
@@ -174,7 +202,10 @@ as **Fixed, watching** for `opinions.WATCH_DAYS`, and as stopped only if it has 
 under `done` only from then (`fixed` before). It came back (`opinions.returned`) when a repeat cites a session that began after
 the fix was in place, or when a check of its prediction made after the fix found it had not held. The second matters: a run
 that names the repeat with another key folds into nothing, so "not seen again" alone flatters. Such a check opens the finding
-again by itself (`judgment.mark`, `findings.reopen`), with the reason as its `why`.
+again by itself (`judgment.mark`, `findings.reopen`), with the reason as its `why`. What a check saw only in sessions that
+began before the fix was in (`sources` of the mark, dated by the server) says nothing of the fix: nothing is counted, the
+finding stays done, and the claim is due again `judgment.AGAIN_DAYS` later. A fix whose problem happens less often but did not
+stop still counts as not held; `progress` says beside it how many those are (`less_often`).
 
 ## Run health (`apps/brain/health.py`, `alerts_run_health.py`)
 
@@ -182,10 +213,11 @@ A finding must quote a session the run read, so a run cannot write one about its
 that instead, as counts and kinds, never a session's words: each finished run gets a verdict (`health.verdict`, from
 the reads never acknowledged and what its own turn reported with `brain_report`; a failed turn has its own alert). The scorecard lists each target's latest runs
 with theirs and the runs list shows it per run. A run with trouble is looked into like a failed turn: its end opens a
-failure investigation and a debug turn (`health.investigate`, `auto_debug.on_turn_troubled`), except one that only said
-where its budget ended. While a target's latest finished run could not read (`health.could_not_read`) it has a
+failure investigation for each separate fault and one debug turn for all of them (`health.investigate`,
+`auto_debug.on_turn_troubles`), except one that only said where its budget ended. A fault an open investigation already
+has, going by what the run said of it and the sessions it named, counts there whatever kind it was filed under. While a target's latest finished run could not read (`health.could_not_read`) it has a
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
-accountable person's after two in a row. A run that read what it was served and left notes raises no alert.
+accountable person's after two in a row that no agent has in hand (`alerts_run_health._in_hand`). A run that read what it was served and left notes raises no alert.
 
 ## What learning may fix by itself (`apps/brain/autonomy.py`, `GET /api/brain/autonomy`)
 
@@ -202,8 +234,12 @@ ever chosen. It also has learners read until they have caught up, whatever their
 
 The read returns the record, the level in force, the one earned and the one chosen, what was started today, the same record
 after `EARLY_DAYS` (a first look at the newest fixes, which earns nothing) and the open findings the level offers
-(`may_fix`); an operator agent works from that list and never from a rule of its own. High stakes, and anything that needs a
-person's choice, are on it at no level. The Setup and audit tab shows it (`frontend/src/pages/brain/Autonomy.tsx`).
+(`may_fix`); an operator agent works from that list and never from a rule of its own. A finding routed `act` is left out while
+a learning run that emitted it or saw it again is at work (open and within its time limit), since that run fixes it before it
+ends. Anything that needs a
+person's choice is on it at no level. High stakes are on it only when the fix just makes something stricter:
+`judgment.stricter` says what it then refuses, hides, narrows or records, and is left empty when any part gives access, spends,
+changes consent, sends to people, deletes data or takes away what people use. The Setup and audit tab shows it (`frontend/src/pages/brain/Autonomy.tsx`).
 
 ## The shadow auto-decider (`apps/brain/autodecide.py`)
 
@@ -233,15 +269,28 @@ writes the same shapes (`backfill_activity --only findings`), and `--only initia
 decided and done facts from the status change their workspace logged (who acted, and for an agent its turn), or
 `unknown` where that log does not say.
 
-## Random audits (`apps/brain/audits.py`)
+## Random audits (`apps/brain/audits.py`) and "is it getting better" (`apps/brain/progress.py`)
 
-Precision measured on the findings people chose to decide flatters a learner. So each week `audits.draw` picks, per
-learning target and with a seed it can reproduce, `FINDINGS_PER_WEEK` findings uniformly from all the target raised in
-`FINDING_WINDOW_DAYS` days (any status) and `SESSIONS_PER_WEEK` sessions it read, for the person its learner acts for
-(`registry.accountable`) to label. Only what that person may already see is drawn (`outputs.visible_to`,
-`access.readable_sessions`, never a sealed session), and each audit keeps the size of the frame it came from, so every
-label carries its weight. **The label is blind**: `GET /api/brain/audits` never sends the finding's stated confidence,
-nor what the learner found in a session; both stay on `BrainAudit` and reach only the `brain.audit.labelled` fact. A
-label is written once, by its person, and changes no finding. Pulse's Learning lens estimates precision, recall,
-incidence and calibration from the labels (pulse.md). The audits wait under the Learning page's findings
-(`frontend/src/pages/BrainAudits.tsx`).
+Precision measured on the findings people chose to decide flatters a learner, and a count of findings says how busy it was.
+So once a week `audits.draw` makes a **round** for each workspace a system learner covers whole, two days after the week
+ends: `SESSIONS` sessions started in that week and as many from the four weeks before, drawn uniformly from every session
+the learner may read (read or not), half with a person's words in them and half with none so that more automatic runs do
+not look like fewer problems, and `FINDINGS` findings raised in each span. The learner's operator agent judges them
+in its own turn (`GET /api/brain/audits`, `POST …/{id}/label`), through a fresh agent that knows nothing else:
+
+* a finding: is the problem real, is the cause right, would the fix stop it;
+* a session: how many separate problems, of which types. Only once that is saved does the answer show what the learner had
+  found there, and the labeller says how many of its own are among them (`POST …/{id}/match`).
+
+**Blind**: no week, no stated confidence, nothing of what the learner found before the label is in. **Same grader**: now
+and before are mixed in one round, so a stricter model next month is not read as Brain getting worse. What Brain did about
+a session counts only up to two days after its week, so older sessions have no head start. A label is written once and
+changes nothing: no finding, no level learning earns (`autonomy`), no fact's verification (`knowledge.project`). Only
+counts and types are kept, never what went wrong in words.
+
+`GET /api/brain/progress` reads the answers, for whoever manages learning there: per part of Brain's work a share now, the
+share before and a verdict by the two-proportion test (`outcomes.verdict`; under 20 on a side is `too_few`). Sessions with
+a problem, sessions read, problems caught, findings that are real, causes right and fixes right come from the latest round;
+fixes that held (`autonomy.judged`) and runs that went well (`health.verdict`) are counted from the record. It heads the
+Setup and audit tab (`frontend/src/pages/brain/Progress.tsx`). Pulse's Learning lens counts the same labels by the week
+they were made (pulse.md). Ada runs a round with her `brain-measure` skill.

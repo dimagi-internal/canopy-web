@@ -26,6 +26,7 @@ from django.utils import timezone
 from . import capacity, claim
 from .ledger import append_events
 from .models import FleetHold, Turn, TurnEvent
+from .routing_orders import STARVED_HOLD_SECONDS
 
 logger = logging.getLogger(__name__)
 
@@ -91,6 +92,11 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
         what = (f"is running {why.cap} of {why.cap} turns" if why.cap
                 else f"is short of {'disk space' if why.by == capacity.DISK else why.by}")
         return f"{runner.name} is online ({seen}) but full: it {what}. It takes this turn when there is room."
+    if (runner.fleet_id is not None and turn.pinned_runner_id is None
+            and now - turn.created_at < timedelta(seconds=STARVED_HOLD_SECONDS)
+            and capacity.room_of(runner).starved):
+        return (f"{runner.name} is online ({seen}) but very short of processors: it may leave a new turn to a "
+                f"machine with room for up to {STARVED_HOLD_SECONDS // 60} minutes, then takes it itself.")
     quiet = now - polled
     held = _claim_held(runner) if quiet > STALE_POLL else ""
     if held:
@@ -133,6 +139,10 @@ def _parked_phrase(reach, names: str) -> str:
     return said
 
 
+def _and(*said: str) -> str:
+    return " ".join(s if s.endswith(".") else f"{s}." for s in said if s)
+
+
 def explain(turn: Turn, now: datetime | None = None) -> str:
     """One plain sentence (or two) on what a QUEUED turn is waiting for."""
     now = now or timezone.now()
@@ -151,12 +161,12 @@ def explain(turn: Turn, now: datetime | None = None) -> str:
         targets = [turn.pinned_runner] if turn.pinned_runner_id else list(reach.runners)
         return " ".join(_runner_phrase(r, turn, now) for r in targets)
     if reach.kind == claim.OFFLINE:
-        return f"No runner that could take it is online (candidates: {names})."
+        return _and(f"No runner that could take it is online (candidates: {names}).", reach.reason)
     if reach.kind == claim.PARKED:
-        return _parked_phrase(reach, names)
+        return _and(_parked_phrase(reach, names), reach.reason)
     if reach.kind == claim.SIGNED_OUT:
         return f"Runners are online but {reach.cli or 'the agent CLI'} is signed out on all of them ({names})."
-    return reach.reason or "No runner is set up that could ever take it; the agent's routing needs fixing."
+    return _and(reach.reason) or "No runner is set up that could ever take it; the agent's routing needs fixing."
 
 
 def note_waiting_turns(now: datetime | None = None) -> int:

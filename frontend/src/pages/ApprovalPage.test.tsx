@@ -121,6 +121,21 @@ describe('ApprovalPage', () => {
     expect(before(allow, screen.getByTestId('approval-if-decline'))).toBe(true)
   })
 
+  it('a note to pass on is shown whole, as plain text and as the agent’s words, above a passkey approval', async () => {
+    const words = `<b>free</b> [a](https://x.example)\n${'y'.repeat(900)}`
+    get.mockResolvedValue({
+      ...CARD, kind: 'agent.own_chat_note', step_up: true, reason: '', requested_by: 'Hal',
+      evidence: [{ quote: words, who: 'Hal, in the chat it comes from', source_url: '' }],
+    })
+    open('/approvals/7', '/approvals/:approvalId')
+    const theirs = await screen.findByTestId('approval-theirs')
+    expect(theirs.textContent).toContain('In Hal’s own words')
+    expect(theirs.textContent).toContain(words)
+    expect(theirs.querySelector('b, a')).toBeNull()
+    expect(before(theirs, screen.getByTestId('approval-approve'))).toBe(true)
+    expect(screen.getByTestId('approval-approve').textContent).toBe('Approve with your passkey')
+  })
+
   it('any other kind keeps what approving does above the buttons, and only the standard text below', async () => {
     get.mockResolvedValue(CARD)
     open()
@@ -187,6 +202,14 @@ describe('ApprovalPage', () => {
     open()
     expect((await screen.findByTestId('approval-cannot')).textContent).toContain('an admin or owner of the workspace')
     expect((screen.getByTestId('approval-approve') as HTMLButtonElement).disabled).toBe(true)
+  })
+
+  it('someone named as the asker is told that is why, not that it needs the role they have', async () => {
+    get.mockResolvedValue({ ...CARD, can_decide: false, why_not: 'it names you as the person who asked' })
+    open()
+    const said = (await screen.findByTestId('approval-cannot')).textContent
+    expect(said).toContain('it names you as the person who asked')
+    expect(said).not.toContain('an admin or owner')
   })
 
   it('an email link only pre-selects: it asks for one more tap and decides nothing', async () => {

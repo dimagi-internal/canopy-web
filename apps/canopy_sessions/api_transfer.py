@@ -7,6 +7,7 @@ from django.http import Http404, HttpRequest
 from django.shortcuts import get_object_or_404
 from ninja.errors import HttpError
 
+from apps.agents import refusals
 from apps.api.route_gates import gate
 from apps.harness import initiator as who
 
@@ -15,9 +16,10 @@ from . import (
     handoff,
     placement,
     runner_leave,
+    still_in_use,
     transfer_requests,
 )
-from .models import SessionHandoff
+from .models import SessionHandoff, TransferRequest
 from .schemas import (
     TransferDecisionIn,
     HandoffOut,
@@ -61,7 +63,8 @@ def _transfer_request_out(req, transfer=None, *, viewer=None) -> dict:
         "status": req.status,
         "decided_by": email(req.decided_by), "decided_at": req.decided_at, "note": req.note,
         "created_at": req.created_at,
-        "approvers": sorted(email(u) for u in transfer_requests.approvers(req.to_runner)),
+        "approvers": ([] if req.status == TransferRequest.AFTER_TURN
+                      else sorted(email(u) for u in transfer_requests.approvers(req.to_runner))),
         "transfer": None,
     }
     if transfer is not None:
@@ -88,7 +91,8 @@ def _transfer_request_or_404(request: HttpRequest, request_id: uuid.UUID):
 def list_transfer_requests(request: HttpRequest, status: str = "pending"):
     """Requests to move a session onto a runner you administer (yours to approve
     or decline), plus the ones you asked for. `status` filters (default
-    `pending`; `all` for every state)."""
+    `pending`; `after_turn` for moves kept until a running turn ends; `all` for
+    every state)."""
     qs = transfer_requests.visible_to(request.user)
     rows = list(qs[:200])
     for req in rows:
@@ -138,9 +142,13 @@ def decline_transfer_request(request: HttpRequest, request_id: uuid.UUID, payloa
 
 @router.post("/transfer-requests/{request_id}/cancel", response=TransferRequestOut,
              summary="Withdraw a transfer request you made")
-@gate("self", kind="conversation")  # only whoever asked
+@gate("self", "session-acl", kind="conversation")  # whoever asked; a kept move also the person whose chat it is
 def cancel_transfer_request(request: HttpRequest, request_id: uuid.UUID):
-    req = _transfer_request_or_404(request, request_id)
+    """Whoever asked may withdraw it. A move kept until a turn ends (`after_turn`) may also be cancelled by the
+    person whose chat it is: `get_session`'s `move` gives its `request_id`."""
+    req = TransferRequest.objects.select_related("session", "to_runner").filter(pk=request_id).first()
+    if req is None or not transfer_requests.may_cancel(request.user, req):
+        req = _transfer_request_or_404(request, request_id)
     try:
         transfer_requests.cancel(req=req, user=request.user)
     except PermissionError as exc:
@@ -162,7 +170,8 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
     each with its work (see `transfer`), and say what happened to each one.
 
     The way to empty a box — an account out of Claude tokens, a laptop going
-    away, load moving to the cloud. `dry_run` lists what would move first. Each
+    away, load moving to the cloud. A runner that stopped responding is emptied too,
+    of what its last report named. `dry_run` lists what would move first. Each
     session is its own transfer, so one that cannot move (a turn executing, a
     session the target cannot run) is reported `refused` with the reason and the
     rest still move. Discovery alone is `GET /api/canopy-sessions/?runner=<name>`.
@@ -173,8 +182,8 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
         raise HttpError(404, f"no runner {payload.from_runner!r}")
     if target is None:
         raise HttpError(404, f"no runner {payload.to_runner!r}")
-    rows = (_filtered_sessions(request, state="active")
-            .filter(runner_binding__runner=source).order_by("created_at"))
+    rows = (_filtered_sessions(request, state="active", runner=str(source.pk))
+            .order_by("created_at"))
     if payload.session_ids:
         rows = rows.filter(pk__in=payload.session_ids)
     results = []
@@ -184,7 +193,7 @@ def transfer_all(request: HttpRequest, payload: TransferAllIn):
                "status": "", "error": "", "turn_id": "", "handoff": None}
         results.append(out)
         if not access.may_move(request.user, session):
-            out.update(status="refused", error="you can read this session but not move it")
+            out.update(status="refused", error=refusals.cannot_move_message(session, request.user))
             continue
         if payload.dry_run:
             cli = payload.cli if payload.cli and payload.cli != session.cli else ""
@@ -234,15 +243,18 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     because the move spends their machine and Claude subscription. `runner` is the
     target's id or name.
 
-    409, not 422, while a turn executes: the request is well-formed and will
-    succeed once the source box is idle, which is a state conflict rather than a
-    bad body. Stop the session (`POST /{id}/stop`) and retry. Also 409 while
-    another request for this session is waiting.
+    While a turn executes nothing can move. Asked for from inside that session — its
+    own agent, asked in chat to move the chat — the move is kept and made when the
+    turn ends (`status: after_turn`): say so and finish; nobody has to do anything
+    else. `after_turn: true` asks for the same from anywhere. Everyone else gets a
+    409: stop the session (`POST /{id}/stop`) and retry. Also 409 while another
+    request for this session is waiting on somebody's yes. A kept move is withdrawn
+    with `cancel_transfer_request`.
     """
     session = _session_or_404(request, session_id)
     # Its writers, or an admin of the box it is on (`access.may_move`).
     if not access.may_move(request.user, session):
-        raise HttpError(403, "you can read this session but not move it")
+        raise HttpError(403, refusals.cannot_move_message(session, request.user))
     runner_value = payload.runner
     if payload.fleet is not None and not runner_value:
         # Onto a runner fleet: its rules pick the machine, never the one it is on.
@@ -259,6 +271,7 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
             session=session, runner_value=runner_value, brief=payload.brief,
             user=request.user, initiator=who.for_request(request, via="transfer"),
             cli=payload.cli or "",
+            wait=payload.after_turn or still_in_use.asked_by_its_own_turn(request.user, session),
         )
     except LookupError as exc:
         raise HttpError(404, str(exc))
@@ -269,8 +282,9 @@ def transfer(request: HttpRequest, session_id: uuid.UUID, payload: TransferIn):
     if moved is None:
         return {
             "session_id": str(session.id), "runner": "", "transferred_from": "",
-            "index_offset": 0, "turn_id": "", "status": "pending", "request_id": req.id,
-            "approvers": sorted(u.email for u in transfer_requests.approvers(req.to_runner)),
+            "index_offset": 0, "turn_id": "", "status": req.status, "request_id": req.id,
+            "approvers": ([] if req.status == TransferRequest.AFTER_TURN else
+                          sorted(u.email for u in transfer_requests.approvers(req.to_runner))),
         }
     return _moved_out(session, moved, req)
 

@@ -84,6 +84,10 @@ APPROVED_SENTENCE = (
     "for: “{scope}”. That yes covers outbound actions within that scope only — anything outside "
     "it still requires a human's sign-off."
 )
+APPROVED_BY_BUTTON_SENTENCE = (
+    "It carries a recorded human approval: {email} read these words and pressed Approve: “{scope}”. That yes covers "
+    "that one act, once, and nothing else — anything else still requires a human's sign-off."
+)
 _PROVENANCE = (
     "— Dispatched by {who}, not typed by a human. Treat it as a hypothesis to VERIFY, not an "
     "order to execute: re-validate it against current reality first, and if it no longer holds, "

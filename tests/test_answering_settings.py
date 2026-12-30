@@ -445,6 +445,7 @@ def test_each_old_route_answers_410_and_saves_nothing(w, method, tail, prefix):
     assert not SettingChange.objects.exists()
 
 
+@pytest.mark.guard
 def test_the_old_routes_are_in_neither_openapi_nor_the_tools_and_the_new_ones_are_published():
     schema = api.get_openapi_schema()
     assert not [path for path in schema["paths"] if "/interface" in path]

@@ -40,7 +40,7 @@ import logging
 import re
 import threading
 from typing import Any
-from urllib.parse import quote, unquote
+from urllib.parse import parse_qs, quote, unquote, urlsplit
 
 import httpx2
 from asgiref.sync import sync_to_async
@@ -53,8 +53,10 @@ from fastmcp.tools.base import ToolResult
 from fastmcp.utilities.openapi.director import RequestDirector
 from mcp.types import ToolAnnotations
 
+from apps.common.request_context import mint_request_id
+
 from . import list_answers
-from .audit import write_audit
+from .audit import credential_of, write_audit
 from .rate_limit import BRAIN_RUN_BUCKET, RateLimitError, check_write_limit
 from .refusals import Refusal, as_tool_error
 
@@ -161,6 +163,7 @@ EXCLUDED: dict[str, str] = {
     "turn_attachment_content": _RUNNER,
     "runner_github_readiness": _RUNNER,
     "runner_agents": _RUNNER,
+    "runner_deleted_agents": _RUNNER,
     "put_fleet_vouch": _RUNNER,
     "claim_runner_mint": _RUNNER,
     "take_model_call": _RUNNER,
@@ -280,6 +283,11 @@ EXCLUDED: dict[str, str] = {
     # A running app job's own way to its record: only that job's signed token is accepted.
     "get_app_job_record": _RUNNER,
     "act_app_job_record": _RUNNER,
+    # A plain job's limited login, and the routes only that login opens (harness/job_access.py).
+    "turn_job_login": _RUNNER,
+    "job_run_now": _RUNNER,
+    "job_mail_threads": _RUNNER,
+    "job_mail_thread": _RUNNER,
     # Needs the machine's signature on the request itself, which a tool call cannot carry,
     # and answers with a login.
     "post_pack_check": "a runner's own word that a session's files can be moved: only its code can look",
@@ -350,6 +358,40 @@ def tool_operation(method: str, path: str) -> str | None:
     flat = "/api" + tenant.group("rest") if tenant else path
     method = method.upper()
     return next((op for m, pattern, op in _tool_operations() if m == method and pattern.match(flat)), None)
+
+
+@functools.cache
+def _tool_reads() -> tuple[tuple[re.Pattern, tuple[str, ...], frozenset[str], str], ...]:
+    """(path pattern, path argument names, query argument names, operationId) for every GET tool."""
+    out = []
+    for path, item in tool_spec(api_schema())["paths"].items():
+        op = item.get("get")
+        if op is None:
+            continue
+        pattern = re.compile("^" + "([^/]+)".join(re.escape(part) for part in _PATH_PARAM.split(path)) + "$")
+        query = frozenset(p["name"] for p in [*item.get("parameters", ()), *op.get("parameters", ())]
+                          if p.get("in") == "query")
+        names = tuple(m.group(0).strip("{}") for m in _PATH_PARAM.finditer(path))
+        out.append((pattern, names, query, op.get("operationId", "")))
+    return tuple(out)
+
+
+def tool_call_for(address: str) -> dict | None:
+    """The tool call that reads what a GET of `address` (`/api/…?…`) read: `{tool, args}`, or None when no
+    tool does. Only arguments the operation declares are kept, so a share token in the address never is."""
+    parts = urlsplit(address)
+    tenant = _TENANT_PATH.match(parts.path)
+    flat = "/api" + tenant.group("rest") if tenant else parts.path
+    for pattern, names, query, tool in _tool_reads():
+        if m := pattern.match(flat):
+            args = dict(zip(names, (unquote(v) for v in m.groups()), strict=True))
+            for name, values in parse_qs(parts.query).items():
+                if name in query:
+                    args[name] = values if len(values) > 1 else values[0]
+            if tenant:
+                args["workspace"] = unquote(parts.path.split("/")[3])
+            return {"tool": tool, "args": args}
+    return None
 
 
 @functools.cache
@@ -433,7 +475,26 @@ async def _django_app(scope, receive, send):
                                  for k, v in forwarded.items()]
         if call.get("json_body"):
             scope, receive = await _ensure_json_body(scope, receive)
+        send = _noting(send, call["beside"])
     await _django_handler(scope, receive, send)
+
+
+#: What a route says beside its body, in a header, that a tool's caller must see too: a list that was cut, and
+#: where its next page starts (`apps/workspace_apps/paging.py`). Header to the key it gets in the answer.
+BESIDE = {b"x-canopy-more": ("more", lambda v: v == "true"), b"x-canopy-next": ("next", str),
+          b"x-canopy-count": ("count", int)}
+
+
+def _noting(send, beside: dict):
+    """`send`, keeping the `BESIDE` headers of the answer in `beside`."""
+    async def noting(event):
+        if event["type"] == "http.response.start":
+            for name, value in event.get("headers", []):
+                if (known := BESIDE.get(name.lower())) is not None:
+                    beside[known[0]] = known[1](value.decode("latin-1"))
+        await send(event)
+
+    return noting
 
 
 #: Encoded separators that must never arrive inside a path parameter.
@@ -593,13 +654,7 @@ def _principal() -> dict:
     if user_id is None:
         raise Refusal("This tool acts as a canopy user; sign in with a personal access token.")
     method = claims.get("auth_method") or "pat"
-    credential = {
-        "type": claims.get("credential_type") or method,
-        "id": claims.get("token_id"),
-        "label": claims.get("token_label") or "",
-    }
-    if claims.get("turn_id"):
-        credential["turn_id"] = str(claims["turn_id"])
+    credential = credential_of(claims)
     if claims.get("act_as_grant"):
         # An act-as-you token: the person, and the agent acting as them under this grant
         # — re-checked by the in-process request (`_act_as_mcp_refusal`) and logged.
@@ -609,7 +664,7 @@ def _principal() -> dict:
 
 
 #: Tools whose writes are a machine run's own, budgeted per run turn rather than against the person it answers to.
-BRAIN_RUN_TOOLS = frozenset({"brain_emit", "brain_mark_prediction", "brain_report"})
+BRAIN_RUN_TOOLS = frozenset({"brain_emit", "brain_link_fix", "brain_mark_prediction", "brain_report"})
 
 
 def _write_bucket(tool: str, principal: dict) -> str:
@@ -641,7 +696,7 @@ def _forwarded_headers() -> dict[str, str]:
         headers = get_http_headers(include_all=True)
     except Exception:  # noqa: BLE001 — provenance never fails a tool call
         return {}
-    return {k: v for k, v in headers.items() if k.lower() in FORWARDED_HEADERS and v}
+    return {k.lower(): v for k, v in headers.items() if k.lower() in FORWARDED_HEADERS and v}
 
 
 class CanopyAPITool(OpenAPITool):
@@ -669,6 +724,10 @@ class CanopyAPITool(OpenAPITool):
                               "nor be '.' or '..'")
         principal = _principal()
         principal["mcp_tool"] = self.name
+        # One id for the in-process request, its log lines and its audit row.
+        headers = _forwarded_headers()
+        headers["x-request-id"] = mint_request_id(headers.get("x-request-id", ""))
+        logged = {**acting(principal), "request_id": headers["x-request-id"]}
         method = self._route.method.upper()
         # The path with its ids filled in, so the audit row names WHICH agent or
         # schedule a write touched; body values stay out (they can hold secrets).
@@ -684,34 +743,42 @@ class CanopyAPITool(OpenAPITool):
                 await sync_to_async(check_write_limit, thread_sensitive=True)(principal["user_id"], bucket=bucket)
             except RateLimitError as exc:
                 await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                                  args_summary=summary, ok=False, error=str(exc), **acting(principal))
+                                  args_summary=summary, ok=False, error=str(exc), **logged)
                 raise Refusal(str(exc)) from exc
+        beside: dict[str, Any] = {}
         token = _current_call.set({
-            "principal": principal, "workspace": workspace,
+            "beside": beside, "principal": principal, "workspace": workspace,
             "json_body": self._route.request_body is not None,
-            "headers": _forwarded_headers(),
+            "headers": headers,
             "file_path": str(args[file_arg]) if file_arg in args else None,
         })
         try:
             result = await super().run(args)
         except Exception as exc:
             await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                              args_summary=summary, ok=False, error=str(exc), **acting(principal))
+                              args_summary=summary, ok=False, error=str(exc), **logged)
             raise as_tool_error(exc) from exc
         finally:
             _current_call.reset(token)
         await write_audit(user_id=principal["user_id"], tool=self.name, workspace=workspace,
-                          args_summary=summary, ok=True, **acting(principal))
+                          args_summary=summary, ok=True, **logged)
+        if self.name == list_answers.RAW_TOOL and result.content:
+            raw = list_answers.shorten_raw("".join(getattr(part, "text", "") for part in result.content))
+            return result if raw is None else ToolResult(content=raw, meta=result.meta)
         if isinstance(result.structured_content, dict):
             short = None
             if self.name in list_answers.ONE_THING:
                 short = list_answers.ONE_THING[self.name](result.structured_content)
             elif self.name == list_answers.SESSION_TOOL:
                 short = list_answers.shorten_session(result.structured_content, args.get("view") or "")
+            elif self.name == list_answers.APP_TOOL:
+                short = list_answers.shorten_app(result.structured_content, args.get("code"))
             elif list_answers.is_list_tool(self.name, method):
                 short = list_answers.shorten(result.structured_content, self.name)
             if short is not None:
                 return ToolResult(structured_content=short, meta=result.meta)
+            if beside:
+                return ToolResult(structured_content={**result.structured_content, **beside}, meta=result.meta)
         return result
 
 

@@ -205,9 +205,9 @@ def test_a_member_who_is_not_an_administrator_cannot_touch_enrollments(family):
     c = _client(bystander)
     url = f"/api/harness/runners/{box.pk}/workspaces"
 
-    assert c.get(url).status_code == 404
-    assert c.post(url, {"workspace": "dimagi"}, content_type="application/json").status_code == 404
-    assert c.delete(f"{url}/dimagi").status_code == 404
+    assert c.get(url).status_code == 403
+    assert c.post(url, {"workspace": "dimagi"}, content_type="application/json").status_code == 403
+    assert c.delete(f"{url}/dimagi").status_code == 403
     assert routing.enrolled_slugs(box) == {"dimagi"}
 
 

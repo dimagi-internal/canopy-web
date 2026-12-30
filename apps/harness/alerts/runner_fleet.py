@@ -12,6 +12,7 @@ runners are described; another owner's sessions stay a count (as in `_standing`)
 """
 from __future__ import annotations
 
+import datetime as dt
 import uuid
 from datetime import timedelta
 
@@ -20,6 +21,7 @@ from django.db.models import Q
 from apps.attention.alerts import DISMISS, Action, Raise
 from apps.workspaces.links import base_url, scoped_path
 
+from ..fleet_replacements import REMEMBER_LATE
 from ..machine_names import machine_label, runner_label
 from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
@@ -31,6 +33,9 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 
 #: Most problems go by themselves: a machine answers again, a session is closed.
 STUCK_AFTER = timedelta(minutes=10)
+#: This many machines that never finished starting, within `REMEMBER_LATE`, are raised.
+FAILED_STARTS = 2
+STARTS = "runner_fleet_starts"
 #: Sessions named one by one in the body; any more are counted.
 LISTED = 10
 
@@ -73,7 +78,7 @@ def _sessions(r: RunnerFleetReplacement) -> str:
                       .exclude(handoff.bound_task_q(same_session=True))
                       .select_related("session__agent", "session__created_by", "source_runner__fleet",
                                       "source_runner__fleet_tree")
-                      .order_by("created_at"))]
+                      .order_by("created_at")) if not handoff.fetching_late_clones(h)]
     if kept:
         here = machine_label(r.fleet.name, r.instance_id)
         parts.append("\n".join([f"These conversations have work saved only on {here}:", *_listed(kept), "",
@@ -99,6 +104,29 @@ def _body(r: RunnerFleetReplacement) -> str:
     return f"{lead}\n\n{detail}" if detail else f"{lead} Ask your agent to find out what is in the way."
 
 
+def _failing_starts(now) -> list[Raise]:
+    """One machine that never finished starting is removed and replaced by itself. Several in
+    a day are one cause that will not go away by itself."""
+    out = []
+    for fleet in RunnerFleet.objects.filter(status=RunnerFleet.ACTIVE).exclude(unjoined={}):
+        late = {i: e["late"] for i, e in fleet.unjoined.items()
+                if e.get("late") and now - dt.datetime.fromisoformat(e["late"]) < REMEMBER_LATE}
+        if len(late) < FAILED_STARTS:
+            continue
+        out.append(Raise(
+            subject_key=f"{STARTS}:{fleet.pk}", workspace=fleet.workspace_id,
+            title=f"New shared computers keep failing to start: {fleet.name}", url=_path(fleet),
+            scopes=(f"workspace:{fleet.workspace_id}",),
+            body=(f"{len(late)} new computers did not finish starting in the last day. Canopy removes each one and "
+                  "starts another, and the computers already running keep working. But they may get busy, because "
+                  "no new one can help. Ask your agent to find out why."),
+            details=("never joined: " + ", ".join(sorted(late)) + ". Each one's boot log is in canopy-web's own log: "
+                     'search it for "never finished starting"'),
+            fingerprint="failing", handler_user=fleet.owner_id,
+            ask=f"New computers for {fleet.name} keep failing to start."))
+    return out
+
+
 def reconcile(now) -> list[Raise]:
     rows = (RunnerFleetReplacement.objects
             .filter(Q(status__in=RunnerFleetReplacement.OPEN) & ~Q(problem=""),
@@ -111,24 +139,26 @@ def reconcile(now) -> list[Raise]:
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
         handler_user=r.fleet.owner_id,
-        ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows]
+        ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows] + _failing_starts(now)
 
 
-def _row_of(alert):
+def _fleet_of(alert) -> RunnerFleet | None:
     prefix, _, pk = alert.subject_key.partition(":")
     try:
         pk = uuid.UUID(pk)
     except ValueError:
         return None
-    return (RunnerFleetReplacement.objects.select_related("fleet").filter(pk=pk).first()
-            if prefix == KIND else None)
+    if prefix == STARTS:
+        return RunnerFleet.objects.filter(pk=pk).first()
+    row = RunnerFleetReplacement.objects.select_related("fleet").filter(pk=pk).first() if prefix == KIND else None
+    return row.fleet if row else None
 
 
 def actions(alert, user) -> list[Action]:
-    row = _row_of(alert)
-    if row is None or getattr(user, "pk", None) != row.fleet.owner_id:
+    fleet = _fleet_of(alert)
+    if fleet is None or getattr(user, "pk", None) != fleet.owner_id:
         return []
-    return [Action("open", "See these computers", True, href=_path(row.fleet)), DISMISS]
+    return [Action("open", "See these computers", True, href=_path(fleet)), DISMISS]
 
 
 def perform(alert, user, action_id) -> None:

@@ -2,12 +2,24 @@ import { apiV2 } from "./client.v2";
 import { ensureOk, unwrap } from "./problem";
 import type { components } from "./generated";
 
-/** An agent's trigger: a schedule (`cron`) or alarm mail from a bound sender
- * (`inbound_mail`). */
+/** An agent's trigger: a schedule (`cron`), alarm mail from a bound sender
+ * (`inbound_mail`), or anybody's mail to one of its addresses (`mailbox`). */
 export type Trigger = components["schemas"]["TriggerOut"];
 export type TriggerIn = components["schemas"]["TriggerIn"];
 export type TriggerPatch = components["schemas"]["TriggerPatch"];
 export type TriggerKind = TriggerIn["kind"];
+
+export type JobAccess = components["schemas"]["JobAccess"];
+export type TriggerChoices = components["schemas"]["TriggerChoicesOut"];
+
+/** The addresses and schedules a trigger of the agent can name, and what the agent's own rules do now
+ * (`sender`: for mail from that address). */
+export async function listTriggerChoices(slug: string, sender = ""): Promise<TriggerChoices> {
+  const res = await apiV2.GET("/api/agents/{slug}/triggers/choices", {
+    params: { path: { slug }, query: sender ? { sender } : {} },
+  });
+  return unwrap(res, "Failed to load the agent's addresses") as TriggerChoices;
+}
 
 export async function listTriggers(slug: string): Promise<Trigger[]> {
   const res = await apiV2.GET("/api/agents/{slug}/triggers/", {

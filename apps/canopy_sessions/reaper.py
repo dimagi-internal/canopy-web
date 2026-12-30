@@ -20,8 +20,8 @@ from django.utils import timezone
 
 from apps.harness.models import Turn
 
-from . import control, judging, staleness, transcript_read
-from .models import Session, SessionOwnershipEvent
+from . import blocked, control, judging, staleness, transcript_read
+from .models import PullRequestWatch, Session, SessionOwnershipEvent
 from .ownership import (
     BORN_REASON,
     HANDOFF,
@@ -78,11 +78,12 @@ def orphans(rows, now=None):
     parent turn over (or gone), no turn on them in flight, quiet at least `SESSION_ORPHAN_TTL`,
     and no report back since their last turn started. A child still working (a turn in
     flight, recent activity) or one that finished and reported back is not an orphan,
-    however long ago its parent turn ended. The list's `orphaned=true` and lineage-stats."""
+    however long ago its parent turn ended; nor is one waiting for an answer to its blocked
+    report, which is on its person's list instead (`attention_blocked`). The list's `orphaned=true` and lineage-stats."""
     now = now or timezone.now()
     rows = with_last_turn(transcript_read.with_activity(rows.filter(unparented_q())))
     return (rows.exclude(Exists(_in_flight())).filter(_activity__lt=now - orphan_ttl())
-            .exclude(reported_q()))
+            .exclude(reported_q()).exclude(blocked.unanswered_q()))
 
 
 def has_reported(session: Session) -> bool:
@@ -114,7 +115,8 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
          workspace_slugs=None, actor=None) -> list[Row]:
     """The managed-child reaper, judging each by its progress — never by its parent turn
     having ended. A candidate is managed, open, not yet decided, its parent turn over (or
-    gone), and with no turn in flight; a child still working is never one.
+    gone), with no turn in flight, not waiting for a pull request (`pr_watches`) nor for an answer
+    to its blocked report (`blocked.py`); a child still working is never one.
 
     * reported back as finished since its last turn started, and clearly inert → archived,
       `reaped`, at once (no idle window: it said it is done);
@@ -132,7 +134,8 @@ def reap(now=None, *, dry_run: bool = False, session_ids=None, ignore_ttl: bool 
     now = now or timezone.now()
     cutoff = now - orphan_ttl()
     rows = with_last_turn(transcript_read.with_activity(
-        Session.objects.filter(unparented_q(), reap_state="").exclude(Exists(_in_flight()))))
+        Session.objects.filter(unparented_q(), staleness.worked_in_since_decided_q(), reap_state="").exclude(Exists(_in_flight()))
+        .exclude(PullRequestWatch.live_in_session()).exclude(blocked.unanswered_q())))
     if not ignore_ttl:
         rows = rows.filter(Q(_activity__lt=cutoff) | reported_q())
     if session_ids is not None:

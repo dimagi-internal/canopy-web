@@ -4,6 +4,7 @@ import { PageHeader } from '@/components/PageHeader';
 import type { Schedule, ScheduleWeekItem } from "@/api/schedules";
 import { getScheduleWeek } from "@/api/schedules";
 import { getAgent } from "@/api/agents";
+import { listTriggers, type Trigger } from "@/api/triggers";
 import { TriggerEditor } from "@/components/agents/TriggerEditor";
 import { bucketByDay, matchesFilters, type Filters } from "./calendarGrid";
 
@@ -30,15 +31,22 @@ export function ScheduleCalendar({ showWorkspaceFilter }: { showWorkspaceFilter:
   const [items, setItems] = useState<ScheduleWeekItem[] | null>(null);
   const [error, setError] = useState("");
   const [filters, setFilters] = useState<Filters>({ agent: null, workspace: null });
-  const [editing, setEditing] = useState<{ agentSlug: string; schedule: Schedule; isAdmin: boolean } | null>(null);
+  const [editing, setEditing] = useState<{ agentSlug: string; agentName?: string; clis?: readonly string[]; schedule: Schedule | Trigger; isAdmin: boolean } | null>(null);
   const lastOpened = useRef(0);
 
   // This page has no agent to hand, so it asks: the editor gets what the Triggers tab gives
-  // it (`agent.is_admin`), and read-only is what it shows when that can't be told.
+  // it (`agent.is_admin`), and read-only is what it shows when that can't be told. The week lists a
+  // schedule without whether it asks first or what its job may do, so the whole trigger is read too;
+  // without it the editor leaves those as they are.
   async function openEditor(schedule: Schedule) {
     const opened = ++lastOpened.current;
-    const isAdmin = await getAgent(schedule.agent_slug).then((a) => Boolean(a.is_admin), () => false);
-    if (opened === lastOpened.current) setEditing({ agentSlug: schedule.agent_slug, schedule, isAdmin });
+    const slug = schedule.agent_slug;
+    const [agent, whole] = await Promise.all([
+      getAgent(slug).catch(() => null),
+      listTriggers(slug).then((all) => all.find((t) => t.id === schedule.id), () => undefined),
+    ]);
+    if (opened !== lastOpened.current) return;
+    setEditing({ agentSlug: slug, agentName: agent?.name, clis: agent?.clis, schedule: whole ?? schedule, isAdmin: Boolean(agent?.is_admin) });
   }
 
   const load = useCallback(async () => {
@@ -128,6 +136,8 @@ export function ScheduleCalendar({ showWorkspaceFilter }: { showWorkspaceFilter:
       {editing && (
         <TriggerEditor
           agentSlug={editing.agentSlug}
+          agentName={editing.agentName}
+          agentClis={editing.clis}
           canSetJob={editing.isAdmin}
           trigger={editing.schedule}
           onClose={() => setEditing(null)}

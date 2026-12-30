@@ -48,6 +48,41 @@ def test_the_challenge_goes_out_and_the_verifier_stays(cr, monkeypatch):
     assert body == {"code_challenge": want}
 
 
+REQUESTED = {"id": "m1", "agent": "ace", "status": "requested", "client": "canopy-web", "client_id": "cid"}
+
+
+def _check_prints(cr, monkeypatch, *, stdout="", stderr="", code=0):
+    ran = []
+
+    def fake_run(argv, **kw):
+        ran.append(argv)
+        return subprocess.CompletedProcess(argv, code, stdout=stdout, stderr=stderr)
+
+    monkeypatch.setattr(cr.subprocess, "run", fake_run)
+    monkeypatch.setattr(cr, "_bearer", lambda **kw: "crt_x")
+    return ran
+
+
+def test_a_box_that_could_not_finish_says_so_before_anyone_signs_in(cr, monkeypatch):
+    posts = _wire(cr, monkeypatch, [{"mint": None, "google": REQUESTED}])
+    ran = _check_prints(cr, monkeypatch, code=1, stdout=json.dumps({"error": "no-client", "detail": "no copy here"}))
+    cr._drain_mint("rid")
+    assert ran[0][-1] == "--check"
+    assert posts == [("/runners/rid/google-mint/m1/result", {"error": "no-client", "detail": "no copy here"})]
+    assert not cr._GOOGLE_VERIFIERS
+
+
+@pytest.mark.parametrize("answer", [
+    {"stdout": json.dumps({"ok": True})},
+    {"code": 2, "stderr": "Error: No such option: --check"},  # a canopy CLI from before the check
+])
+def test_a_box_that_can_or_cannot_tell_offers_the_sign_in(cr, monkeypatch, answer):
+    posts = _wire(cr, monkeypatch, [{"mint": None, "google": REQUESTED}])
+    _check_prints(cr, monkeypatch, **answer)
+    cr._drain_mint("rid")
+    assert [path for path, _ in posts] == ["/runners/rid/google-mint/m1/challenge"]
+
+
 def test_the_code_is_exchanged_by_the_cli_and_only_its_answer_goes_back(cr, monkeypatch):
     cr._GOOGLE_VERIFIERS["m1"] = "v" * 64
     work = {"id": "m1", "agent": "ace", "status": "completing", "code": "4/code", "client_id": "cid"}

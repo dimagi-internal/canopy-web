@@ -49,6 +49,7 @@ from . import (
     device_key_notify,
     device_keys,
     fleet_rsa,
+    fleet_minutes,
     fleets,
     machine_names,
     machine_pairing,
@@ -143,7 +144,9 @@ def fleet_out(fleet, *, viewer=None) -> RunnerFleetOut:
              fleet.trees.select_related("fleet__owner", "owner", "account_list").order_by("created_at")]
     if not owns:
         trees = [t.model_copy(update={"account_list_id": None, "credential_vault_id": None}) for t in trees]
+    since, unready = (fleet_minutes.unready_since(fleet, timezone.now(), fleets.idle_stop_after()) or (None, ""))
     return RunnerFleetOut(
+        unready=unready, unready_since=since,
         id=fleet.pk, name=fleet.name, workspace=fleet.workspace_id, status=fleet.status,
         role_arn=fleet.role_arn, region=fleet.region, group_name=fleet.group_name,
         min_members=fleet.min_members, max_members=fleet.max_members, member_turns=fleet.member_turns,

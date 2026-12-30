@@ -4,7 +4,7 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  addOutputTask, askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
 import { Ago } from '@/components/Ago'
@@ -41,7 +41,7 @@ const AFTER: Record<string, { word: string; tone: StatusTone; says: string }> = 
 const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
 const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happened', 'suggested_fix', 'evidence', 'proof',
-  'not_checked', 'success_measure', 'merged_from', 'summary', 'first_step', 'worth_knowing',
+  'not_checked', 'success_measure', 'next_steps', 'done_when', 'merged_from', 'summary', 'first_step', 'worth_knowing',
   'uncounted'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
@@ -110,13 +110,15 @@ function When({ o, facts }: { o: BrainOutput; facts: Facts }): JSX.Element {
   return <span title="When learning last read it. What it quotes has no time of its own.">read <Ago at={lastRead(o)} /></span>
 }
 
-export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, onError, pick }: {
+export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, onError, pick, action }: {
   ws: string; o: BrainOutput; open: boolean; facts: Facts
   /** Whether the list has a column of boxes to choose rows with. */
   choosing: boolean
   onToggle: () => void; onChange: (o: BrainOutput) => void; onError: (e: string) => void
   /** Whether this one is chosen to be handed over with others, where it can be. */
   pick?: { on: boolean; set: (on: boolean) => void }
+  /** The one thing to do with it without opening it. */
+  action?: ReactNode
 }): JSX.Element {
   const status = statusOf(o)
   const title = o.title || plain(o.kind)
@@ -184,6 +186,7 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
             <span><When o={o} facts={facts} /></span>
           </span>
         </button>
+        {action && <span className="hidden shrink-0 py-2.5 pr-4 sm:block">{action}</span>}
       </div>
       <FixConversation o={o} className={`px-4 pb-3 ${choosing ? 'sm:pl-14' : ''}`} />
       {open && (
@@ -199,6 +202,14 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
 /** Who has it, and the way to the conversation where the work is: nothing for one no agent was asked about. */
 export function FixConversation({ o, className = '' }: { o: BrainOutput; className?: string }): JSX.Element | null {
   const status = statusOf(o)
+  if (o.task) {
+    return (
+      <p className={`flex flex-wrap items-center gap-x-2 text-[13px] text-foreground ${className}`}>
+        On the task list: <Link className="font-medium text-primary underline" to={o.task.url}>{o.task.key}</Link>
+        {plain(o.task.status)}
+      </p>
+    )
+  }
   if (status !== 'accepted' && !(status === 'open' && o.fix_session)) return null
   const who = o.fix_agent?.name
   return (
@@ -213,6 +224,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
   const body = (o.body ?? {}) as Record<string, unknown>
   const bySource = new Map<number, Session>((o.source_sessions ?? []).map((s) => [s.source, s]))
   const evidence = Array.isArray(body.evidence) ? body.evidence : []
+  const steps = (Array.isArray(body.next_steps) ? body.next_steps : [body.next_steps]).map(str).filter(Boolean)
   const [allQuotes, setAllQuotes] = useState(false)
   const evidenceRef = useRef<HTMLDivElement>(null)
   const showEvidence = () => {
@@ -241,6 +253,12 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           {where && <span className="mt-1 block text-xs text-muted-foreground">Belongs in {where}</span>}
         </Field>
       )}
+      {steps.length > 0 && (
+        <Field label={steps.length === 1 ? 'Next step' : 'Next steps'}>
+          <ol className="list-decimal space-y-0.5 pl-4">{steps.map((s, i) => <li key={i}>{s}</li>)}</ol>
+        </Field>
+      )}
+      {str(body.done_when) && <Field label="Done when">{str(body.done_when)}</Field>}
       {str(body.first_step) && <Field label="First step">{str(body.first_step)}</Field>}
       {str(body.success_measure) && <Field label="Fixed when">{str(body.success_measure)}</Field>}
       {typeof j.confidence === 'number' && (
@@ -282,6 +300,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           </ul>
         </Field>
       )}
+      {!live && o.fix_proof && <Field label={HOW_FIXED[o.fix_proof.how]}>{o.fix_proof.checked}</Field>}
       {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
@@ -328,6 +347,11 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
 }
 
 const FIX_REF_WORD: Record<string, string> = { pr: 'Pull request', commit: 'Commit', task: 'Task', test: 'Test', link: 'Link' }
+
+const HOW_FIXED: Record<NonNullable<BrainOutput['fix_proof']>['how'], string> = {
+  prevents: 'Can no longer happen. What was tried', catches: 'Is caught when it happens. What was tried',
+  corrects: 'What it said was corrected. What was tried', stopped: 'It had already stopped. What was looked at',
+}
 
 /** A reference to what fixed a finding, in words: a pull request, a task, a regression test, or the link. */
 export function fixRefText(r: { kind: string; url: string }): string {
@@ -413,6 +437,8 @@ function Decide({ ws, o, onChange, onError }: {
     onChange(got)
     if (what === 'talk' && got.fix_session) navigate(got.fix_session)
   })
+  const add = () => void run(async () => onChange(await addOutputTask(ws, o.id)))
+  const aboutProject = o.subject_type === 'project' || o.subject_type === 'group'
   const question = questionOf(o)
   const name = current?.agent?.name
   const cannot = busy || !name
@@ -429,9 +455,12 @@ function Decide({ ws, o, onChange, onError }: {
           <>
             <div className="flex flex-wrap gap-2">
               <Button size="sm" disabled={busy} onClick={() => move('done')}>Mark done</Button>
-              <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Stop fixing</Button>
+              {!o.task && <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Stop fixing</Button>}
             </div>
-            <p className="text-xs text-muted-foreground">Stop fixing puts it back to open. Tell the agent in the conversation too.</p>
+            <p className="text-xs text-muted-foreground">
+              {o.task ? `Mark it done once ${o.task.key} is.`
+                : 'Stop fixing puts it back to open. Tell the agent in the conversation too.'}
+            </p>
           </>
         )}
         {may && status !== 'accepted' && (
@@ -444,7 +473,11 @@ function Decide({ ws, o, onChange, onError }: {
     return (
       <Aside>
         <Why o={o} />
-        {!reading && <p className="text-xs text-muted-foreground">Its workspace&apos;s owners and admins decide what happens to it.</p>}
+        {!reading && (
+          <p className="text-xs text-muted-foreground">
+            {aboutProject ? 'The members of its workspace decide what happens to it.' : 'Its workspace’s owners and admins decide what happens to it.'}
+          </p>
+        )}
       </Aside>
     )
   }
@@ -453,15 +486,18 @@ function Decide({ ws, o, onChange, onError }: {
     : (
       <>
         <Button size="sm" variant="outline" disabled={busy} onClick={() => move('dismissed')}>
-          {question ? 'No, leave it as it is' : 'Not worth fixing'}
+          {question ? 'No, leave it as it is' : aboutProject ? 'Not needed' : 'Not worth fixing'}
         </Button>
-        <Button size="sm" variant="outline" disabled={busy} onClick={() => move('done')}>Already fixed</Button>
+        <Button size="sm" variant="outline" disabled={busy} onClick={() => move('done')}>{aboutProject ? 'Already done' : 'Already fixed'}</Button>
         {isFaded(o) && <Button size="sm" variant="outline" disabled={busy} onClick={() => move('open')}>Keep</Button>}
       </>
     )
   return (
     <Aside>
       <Why o={o} />
+      {o.may_add_task && (
+        <Button size="sm" className="w-full" disabled={busy} onClick={add}>Add to the project&apos;s tasks</Button>
+      )}
       <label className="flex flex-col gap-1 text-xs text-muted-foreground">
         {reading ? 'Your question or comment' : 'Your question, instruction or reason (optional)'}
         <textarea rows={3} maxLength={2000} value={note} disabled={busy} onChange={(e) => setNote(e.target.value)} />
@@ -470,7 +506,7 @@ function Decide({ ws, o, onChange, onError }: {
         <>
           <div className="grid grid-cols-1 gap-2">
             {!reading && (
-              <Button size="sm" disabled={cannot} onClick={() => ask('fix')}>{current?.label || 'Ask an agent to fix this'}</Button>
+              <Button size="sm" variant={o.may_add_task ? 'outline' : 'default'} disabled={cannot} onClick={() => ask('fix')}>{current?.label || 'Ask an agent to fix this'}</Button>
             )}
             <Button size="sm" variant="outline" disabled={cannot} onClick={() => ask('talk')}>
               {current?.talk?.label || 'Talk to an agent'}

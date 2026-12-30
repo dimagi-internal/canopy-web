@@ -64,20 +64,47 @@ export interface AppContext {
   fills: Record<string, { key: string; code: string }[]>
   /** Drawn on a draft's test copy. */
   draft: boolean
+  /** Drawn in practice mode: the live version on made-up records of the viewer's own. */
+  practice?: boolean
+  /** Whether this app's email can go at all (a message may still be held). Undefined where nobody is told. */
+  emailOn?: boolean
+}
+
+/**
+ * What a read of records or tasks answers: the rows, and on the array itself whether more match (`more`), where
+ * the next page starts (`next`, for `after`) and, when asked for, how many match (`count`).
+ */
+export type Rows = Record<string, unknown>[] & { more?: boolean; next?: string | null; count?: number }
+
+export function asRows(rows: Record<string, unknown>[], page: { more: boolean; next?: string | null; count?: number }): Rows {
+  return Object.assign(rows, { more: page.more, next: page.next ?? null, ...(page.count === undefined ? {} : { count: page.count }) })
+}
+
+/** In the frame: the page's facts stay readable and stop being listed, so code that walks an array's keys sees rows
+ *  only. (They must be listed to cross from the canopy page: a structured clone copies nothing else.) */
+export function quietRows<T>(data: T): T {
+  if (Array.isArray(data) && Object.prototype.hasOwnProperty.call(data, 'more')) {
+    for (const k of ['more', 'next', 'count']) {
+      if (Object.prototype.hasOwnProperty.call(data, k)) Object.defineProperty(data, k, { enumerable: false })
+    }
+  }
+  return data
 }
 
 /** An app page's call out of the frame, answered by `read-result`. */
 export type AppOp =
-  | { op: 'query'; collection: string; where?: Record<string, unknown>; order?: string; limit?: number }
+  | { op: 'query'; collection: string; where?: Record<string, unknown>; order?: string; limit?: number; after?: string; count?: boolean }
   | { op: 'act'; action: string; record?: number | null; input?: Record<string, unknown>; params?: Record<string, unknown> }
   /** One bulk action over many records; each runs alone ({done, failed}). */
   | { op: 'bulk'; action: string; records: number[]; input?: Record<string, unknown>; params?: Record<string, unknown> }
+  /** One create action once per input, all or none: the new records, in order. */
+  | { op: 'create_many'; action: string; inputs: Record<string, unknown>[]; params?: Record<string, unknown> }
   /** A record's private link (to copy to a candidate): {url, days}. */
   | { op: 'link'; link: string; record: number }
   | { op: 'history'; record: number }
   | { op: 'upload'; collection: string; field: string; name: string; type: string; bytes: ArrayBuffer }
   | { op: 'open_file'; id: number }
-  /** The tasks of the one project the app declares (`app.tasks.query`). Live work: refused in a draft. */
+  /** The tasks of the one project the app declares (`app.tasks.query`). A draft answers with made-up ones. */
   | { op: 'tasks_query'; filters?: AppTaskFilters }
   /** One of the app's declared task actions, as the viewer (`app.tasks.act`). Never starts a turn. */
   | { op: 'tasks_act'; name: string; key?: string | null; input?: Record<string, unknown> }
@@ -126,6 +153,7 @@ export interface AppTaskFilters {
   recurring?: '' | 'true' | 'false'
   q?: string
   limit?: number
+  after?: string
 }
 
 /**
@@ -185,7 +213,7 @@ export const NO_HOST = 'This page is not shown inside another site, so there is 
 
 /** Page → frame. */
 export type HostMessage =
-  | { channel: typeof CHANNEL; type: 'render'; code: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue; host?: HostInfo }
+  | { channel: typeof CHANNEL; type: 'render'; code: string; shared?: string; data: Record<string, unknown>; scope: ViewScope; theme: 'light' | 'dark'; app?: AppContext; browser?: BrowserInfo; bundle?: BundleInfo; mode?: ModeInfo; google?: GoogleCatalogue; host?: HostInfo }
   // A declared adapter event on the tab in front of the person, or `context` when that tab changed.
   | { channel: typeof CHANNEL; type: 'browser-event'; event: string; data: unknown }
   // The person switched the page's mode (the panel's switch, or `canopy.mode.set`).
@@ -257,6 +285,8 @@ export type FrameMessage =
   /** `source` (file:line:col) and `stack` come from a bundle page's own script error, so the
    *  next one is diagnosable from the host's console. */
   | { channel: typeof CHANNEL; type: 'error'; message: string; source?: string; stack?: string }
+  /** The same error, or one the page did not catch, as canopy counts it: its type and line, no message. */
+  | { channel: typeof CHANNEL; type: 'fault'; error: string; line: number }
 
 /** What a view's promise rejects with: `message` the sentence, `error` and `connect_url` when the page sent them. */
 export function frameRejection(msg: { error: string; code?: string; connect_url?: string }): Error & { error?: string; connect_url?: string } {

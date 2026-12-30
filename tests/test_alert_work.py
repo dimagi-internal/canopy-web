@@ -17,6 +17,7 @@ from apps.harness import alert_work
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import logged_in as _client
+from tests.fixtures.repair_agent import looks_into_failures
 
 pytestmark = pytest.mark.django_db
 
@@ -33,9 +34,8 @@ def w(monkeypatch, settings):
     ws = Workspace.objects.create(slug="acme", display_name="Acme", created_by=org_owner)
     for user, role in ((org_owner, "owner"), (bob, "editor"), (login, "editor")):
         WorkspaceMembership.objects.get_or_create(workspace=ws, user=user, defaults={"role": role})
-    agent = Agent.objects.create(slug="steward", name="Steward", email="steward@dimagi-ai.com", workspace=ws,
-                                 owner=org_owner, user=login)
-    settings.CANOPY_AUTO_DEBUG_AGENT = "steward"
+    agent = looks_into_failures(Agent.objects.create(slug="steward", name="Steward", email="steward@dimagi-ai.com", workspace=ws,
+                                 owner=org_owner, user=login))
     mod = types.ModuleType("tests._fake_work_source")
     mod.KIND, mod.SEVERITY, mod.CONFIRM_WITHIN, mod.HANDLER = KIND, Alert.ACTION, None, alerts.AGENT
     mod.CLOSING_ACTION_IDS = ("fix",)
@@ -77,6 +77,7 @@ def test_one_batched_turn_starts_for_everything_waiting_and_no_second_one(w):
     assert alert_work.start_waiting(t0 + H) == []  # it may still clear by itself
     [turn] = alert_work.start_waiting(t0 + 3 * H)
     assert turn.agent == w.agent and "Thing 1 broke" in turn.prompt and "Thing 2 broke" in turn.prompt
+    assert "file_approval" in turn.prompt   # a yes is a button, never a message to pass on
     assert set(Alert.objects.values_list("work_started_at", flat=True)) == {turn.created_at}
     _tick([_raise(3)], t0)
     assert alert_work.start_waiting(t0 + 6 * H) == []  # one per EVERY
@@ -130,6 +131,9 @@ def test_the_steward_hands_it_to_a_person_who_keeps_it_across_ticks(w):
     assert _client(w.owner).post(url, body, content_type="application/json").status_code == 404
     c = _client(w.login)
     assert [r["id"] for r in c.get("/api/me/alerts/").json()] == [a.pk]
+    # A person is never the messenger between canopy and an agent: a yes is an approval request.
+    relay = c.post(url, {**body, "what_to_do": "Tell your agent to go ahead"}, content_type="application/json")
+    assert relay.status_code == 422 and "file_approval" in relay.json()["detail"]
     r = c.post(url, body, content_type="application/json")
     assert r.status_code == 200, r.content
     a = _tick([_raise()], t0 + H)

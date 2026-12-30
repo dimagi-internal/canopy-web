@@ -17,6 +17,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import MAX_DEPTH, Workspace
 
+from . import mail_reading
 from .models import (
     Runner,
     RunnerAssignment,
@@ -278,7 +279,7 @@ def inherited_orders(agent_ids) -> dict:
 
 def assignment_rows_for(
     agent_id, origin: str, actor: str, defaults: dict, priorities: dict,
-    *, requires: frozenset = frozenset(), serves=None,
+    *, requires: frozenset = frozenset(), serves=None, mailbox: str = "",
 ) -> list:
     """THE ordered runner list for one (agent, source, actor) triple — what the
     availability cascade then walks. Pure: no queries, no clock.
@@ -295,14 +296,16 @@ def assignment_rows_for(
 
     `serves` is the agent (or its slug): a runner that reports it cannot run that agent
     (`cannot_serve`) is dropped the same way, so it neither claims a turn only to
-    fail it nor counts as a better-ranked blocker. Empty: not asked.
+    fail it nor counts as a better-ranked blocker. Empty: not asked. `mailbox` is the
+    Google mailbox an email turn came from (`mail_reading.mailbox_of`): a runner that
+    reports it cannot read it is dropped the same way.
 
     A directed-only box (`Runner.directed_only`) is always dropped, after the
     strict truncation: it takes no routed work, so a strict rule naming only it
     leaves the turn waiting, visibly.
     """
     return list(enumerate(r for r, _rung in labelled_assignment_rows(
-        agent_id, origin, actor, defaults, priorities, requires=requires, serves=serves)))
+        agent_id, origin, actor, defaults, priorities, requires=requires, serves=serves, mailbox=mailbox)))
 
 
 #: Which rung of the ladder put a runner in an agent's composed list.
@@ -311,7 +314,7 @@ RUNG_PERSON, RUNG_SOURCE, RUNG_DEFAULT = "person", "source", "default"
 
 def labelled_assignment_rows(
     agent_id, origin: str, actor: str, defaults: dict, priorities: dict,
-    *, requires: frozenset = frozenset(), serves=None,
+    *, requires: frozenset = frozenset(), serves=None, mailbox: str = "",
 ) -> list:
     """`assignment_rows_for` with each runner's rung — `RUNG_PERSON` (the actor
     rule), `RUNG_SOURCE` (the source rule) or `RUNG_DEFAULT` (the default order,
@@ -358,6 +361,8 @@ def labelled_assignment_rows(
         # and the turn waits (visibly: `unclaimable_queued_turns`), never falls
         # through to boxes the rule exists to exclude.
         out = [(r, g) for r, g in out if not cannot_serve(r, serves)]
+    if mailbox:
+        out = [(r, g) for r, g in out if not mail_reading.cannot_read(r, mailbox)]
     return out
 
 
@@ -392,6 +397,12 @@ def runs_definition_checks(runner: Runner) -> bool:
     return runs_jobs(runner) and (runner.capabilities or {}).get("definition_checks") is True
 
 
+def reads_job_owners(runner: Runner) -> bool:
+    """Whether this box reads a job's repo as `owner/name` (`capabilities.job_repo_owner`). An
+    older box takes only a bare name, and looks for it in one fixed organisation."""
+    return runs_jobs(runner) and (runner.capabilities or {}).get("job_repo_owner") is True
+
+
 def is_job_gated(turn: Turn) -> bool:
     """Whether only a box that runs jobs may take this turn: a job, or any `cloud_only`
     turn (whose box must read the new fields to be trusted with it)."""
@@ -414,7 +425,18 @@ def job_refusal(runner: Runner, turn: Turn) -> str | None:
         return "only a cloud machine set up to run jobs takes a job"
     if turn.job_repo.startswith(DEFINITION_JOB_PREFIX) and not runs_definition_checks(runner):
         return "this machine's runner is too old to test a stored agent's definition"
+    if "/" in turn.job_repo and not reads_job_owners(runner):
+        return "this machine's runner is too old to fetch a job's repo by its owner and name"
     return None
+
+
+def project_repo_refusal(runner: Runner, turn: Turn) -> str | None:
+    """Why `runner` cannot have the files of the repo `turn` works in, or None (also when it works
+    in none: an agent's turn uses its agent's repo). Asked above the pin and the binding, like
+    `job_refusal`: a box that would fetch another organisation's repo of that name takes no such turn."""
+    session = turn.chat_session if turn.chat_session_id else None
+    project = turn.project or (session.project if session is not None and not session.agent_id else "")
+    return runner.project_repo_refusal(project)
 
 
 def holds_a_job(runner: Runner) -> bool:
@@ -436,6 +458,9 @@ CASCADE_GRACE_SECONDS = 60
 #: The machines of one fleet are equals: rank says nothing between them, `capacity.Room.order`
 #: does. How long the one that should take a turn has to do it before any of them may.
 PEER_GRACE_SECONDS = 10
+#: The longest a new turn is held off a machine badly short of processors (`capacity.Room.starved`)
+#: for a peer that has room or is starting. Past it this machine takes it, however busy.
+STARVED_HOLD_SECONDS = 180
 
 
 def _peers(a: Runner, b: Runner) -> bool:
@@ -454,7 +479,7 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
 
     waited = (now - turn.created_at).total_seconds()
     if waited >= CASCADE_GRACE_SECONDS:
-        return None
+        return spared_for(runner, rows, turn, now)
     mine = next(i for i, r in enumerate(rows) if r.pk == runner.pk)
     for i, r in enumerate(rows):
         peer = _peers(r, runner)
@@ -467,7 +492,27 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
             continue
         if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
             return r
-    return None
+    return spared_for(runner, rows, turn, now)
+
+
+def spared_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
+    """The peer a new turn is held for because `runner`'s machine is badly short of processors, or
+    None: no peer has room or is starting, or the turn has waited STARVED_HOLD_SECONDS. So a turn
+    no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
+    and a thread held here never ask."""
+    from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
+
+    if runner.fleet_id is None or (now - turn.created_at).total_seconds() >= STARVED_HOLD_SECONDS:
+        return None
+    peers = [r for r in rows if _peers(r, runner)]
+    if not peers or not capacity.room_of(next(r for r in rows if r.pk == runner.pk)).starved:
+        return None
+    for r in peers:
+        if _comes_first(r) and not _yields_to(r, runner):
+            room = capacity.room_of(r)
+            if room.known and room.has:
+                return r
+    return next((r for r in peers if r.power == Runner.POWER_WAKING and r.wakeable), None)
 
 
 def _comes_first(better: Runner) -> bool:
@@ -490,6 +535,7 @@ def assignment_allows_for_agent(runner: Runner, agent_id, turn: Turn,
     rows = assignment_rows_for(
         agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
         requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
+        mailbox=mail_reading.mailbox_of(turn),
     )
     listed = [r for _rank, r in rows]
     return any(r.id == runner.id for r in listed) and _held_for(runner, listed, turn, now) is None
@@ -502,6 +548,7 @@ def in_agent_order(runner: Runner, agent_id, turn: Turn, defaults: dict, priorit
     rows = assignment_rows_for(
         agent_id, turn.origin, actors.actor_of(turn), defaults, priorities,
         requires=rr.requirements_of(turn), serves=routed_agent(turn, agent_id),
+        mailbox=mail_reading.mailbox_of(turn),
     )
     return any(r.id == runner.id for _rank, r in rows)
 
@@ -1073,7 +1120,8 @@ def agent_tenant_q(ws_slugs, *, prefix: str = "agent") -> Q:
 #: 1 or 2 whatever its guard, so it stops getting caller turns until it updates —
 #: fail closed, rather than trusting a guard that lets a caller overwrite the script
 #: its bash allowlist runs.
-PROFILES_VERSION = 3
+#: 5 = the guard that reads a command to its end, as bash does. An older one is given no confined turn.
+PROFILES_VERSION = 5
 
 
 #: The caller-envelope version a runner's code must REPORT (`envelope`) to be

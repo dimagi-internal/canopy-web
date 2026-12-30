@@ -40,21 +40,23 @@ clear, which is the one thing a sensitive conversation promises it does not.
 """
 from __future__ import annotations
 
+import dataclasses
 import datetime as dt
 import hashlib
 import logging
+from pathlib import PurePosixPath
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
-from apps.harness import clis, machine_names, runner_sync, sensitivity, turn_close
+from apps.harness import clis, machine_names, repeat, runner_sync, sensitivity, turn_close
 from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, lifecycle, services, transcript_ingest
+from . import authorship, carry_on, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -67,7 +69,8 @@ PATIENT_WAIT = dt.timedelta(minutes=15)
 #: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
 #: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
 ARCHIVE_KEEP = dt.timedelta(days=7)
-#: And one holding work that never reached its session (KEPT): until a person decides. Its
+#: And one holding work that never reached its session (KEPT), or a closed session's
+#: (`closed_work.py`): until a person decides. Its
 #: machine does not wait for them (`held_here_q`), so this is then the only copy.
 KEPT_KEEP = dt.timedelta(days=30)
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
@@ -84,6 +87,8 @@ SCRATCH_DIR = ".canopy-scratch"
 
 #: How often the chat's turns try to put in clones its move could not, before a person is asked.
 LATE_CLONE_TRIES = 3
+#: A leaving machine's clones are fetched without telling anyone for this long (`fetching_late_clones`).
+FETCH_WITHIN = dt.timedelta(hours=1)
 #: The turn that brings them when nobody writes in the chat and the old machine is leaving.
 LATE_CLONES_PROMPT = (
     "<!-- canopy:moved -->\n"     # MOVE_MARK
@@ -129,7 +134,8 @@ def _initiator_fields(initiator) -> dict | None:
     if initiator is None:
         return None
     return {"kind": initiator.kind, "via": initiator.via, "assurance": initiator.assurance,
-            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug}
+            "user_id": getattr(initiator.user, "pk", None), "agent_slug": initiator.agent_slug,
+            "written_by": initiator.written_by}
 
 
 def _initiator_from(fields: dict | None, user):
@@ -139,12 +145,17 @@ def _initiator_from(fields: dict | None, user):
               if fields.get("user_id") else None)
     return who.Initiator(fields.get("kind") or who.UNKNOWN, fields.get("via") or "transfer",
                          fields.get("assurance") or "", user=person,
-                         agent_slug=fields.get("agent_slug") or "")
+                         agent_slug=fields.get("agent_slug") or "", written_by=fields.get("written_by") or None)
+
+
+def _canopys(initiator) -> who.Initiator:
+    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes."""
+    return dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY)
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
           initiator, to_cli: str = "", cut_off: bool = False, cut_off_turn=None,
-          quiet: bool = False) -> SessionHandoff:
+          quiet: bool = False, closed: bool = False) -> SessionHandoff:
     """Record the handoff for a transfer that is happening now (the caller holds
     the binding lock and has NOT yet cleared the source's identity off it).
 
@@ -178,8 +189,10 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
         carry_on=cut_off, carries_on_from=cut_off_turn if cut_off else None,
         # Only onto a cloud box: a laptop's sessions are open because it reports them,
         # and it cannot report one it was never told to start.
-        quiet=quiet and not cut_off and target.kind == Runner.CLOUD
-        and not _agent_thread(session),
+        # A closed one must start no agent anywhere, whatever drove it.
+        quiet=closed or (quiet and not cut_off and target.kind == Runner.CLOUD
+                         and not _agent_thread(session)),
+        closed_session=closed,
         # The target resumes the conversation itself only if it runs Claude itself
         # (a cloud box); emdash owns its Claude process and cannot be told to. A
         # move to another agent CLI never resumes: that CLI has no such session.
@@ -232,7 +245,9 @@ def bound_task_q(*, same_session: bool) -> Q:
                   | (Q(source_project="") & Exists(b))))
     by_session = Q(source_runner__kind=Runner.CLOUD) & Exists(RunnerBinding.objects.filter(
         runner_id=OuterRef("source_runner_id"), session_id=OuterRef("session_id")))
-    return Q(source_runner__isnull=False) & (by_name | by_session)
+    # A closed session's work kept on its machine (`closed_work._keep`) never moved: it is bound there still.
+    return (Q(source_runner__isnull=False) & ~Q(closed_session=True, target_runner__isnull=True)
+            & (by_name | by_session))
 
 
 def task_is_live(h: SessionHandoff, *, same_session: bool = False) -> bool:
@@ -352,7 +367,8 @@ RECAP_BUDGET = 24_000
 #: between these bounds, so every one of them is in the recap however long the thread.
 RECAP_USER_BUDGET = 16_000
 RECAP_USER_MAX, RECAP_USER_MIN = 2_000, 200
-#: The longest one agent reply is in the recap.
+#: The longest one agent reply is in the recap. The last one is kept whole instead, up to what the
+#: person's messages leave of the budget: it is where unfinished work is listed.
 RECAP_REPLY_MAX = 1_500
 #: How an earlier move's own prompt starts (`TRANSFER_PREAMBLE`, `CARRY_ON_PREAMBLE`,
 #: the resumed head, `restore_late`): a recap of a recap is noise.
@@ -372,7 +388,16 @@ REPLY_RULE = (
     "The person sees only a one-line note that this conversation moved. If the restore "
     "report is `\"ok\": true` (or there was nothing to restore) and nothing was in flight, "
     "your whole reply is ONE short line, for example: \"Picked up on the new machine; "
-    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly.\n")
+    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly. A file listed below as "
+    "left behind that this work needs is something wrong: name it, never say nothing was lost.\n")
+#: Added when nothing else is about to run here. A move is canopy's doing, so it takes back nothing the person
+#: asked for; told only to wait, an agent asked for a go-ahead it already had. Never with a message queued
+#: behind the move: that message is its own turn, and this would do it twice. Nor when the work did not come.
+UNFINISHED_NOTE = (
+    "The move does not cancel what the person already asked for. If their latest message asked for something and "
+    "it is not done, do it now instead of asking for a go-ahead they already gave. First check what was already "
+    "done, and repeat nothing that reached outside this machine (a message sent, a post, a merge). \"Wait\" above "
+    "means only: start nothing nobody asked for.\n")
 #: Added for a parked session (`wake`): someone wrote, and that is why it starts now.
 WOKEN_NOTE = (
     "This conversation was idle when it moved, and it starts here now because someone has "
@@ -388,27 +413,57 @@ def _cut(text: str, limit: int) -> str:
 
 
 def _speaker(m) -> str:
+    from . import transcript_read  # noqa: PLC0415 — only a transfer's settle needs it
+
     if m.role != Message.USER:
         return "Agent"
     if authorship.canopy_said(m):
         return authorship.CANOPY["name"]
+    if name := authorship.automatic_name(m.author):
+        return name
+    flags = transcript_read.record_flags(m)
+    if flags and not m.author and not transcript_read.typed_by_flags(flags):
+        return "Automatic message"
     name = (m.author or {}).get("name") if isinstance(m.author, dict) else ""
     return f"Person ({name})" if name else "Person"
 
 
-def conversation_recap(session: Session) -> str:
+def _may_read_on(session: Session, initiator) -> bool:
+    """Whether the agent of a turn in `session` that `initiator` asks for could open this conversation with
+    canopy's own tools: as its asker when its token is theirs (`caller_tokens.is_caller_scoped`), else as the
+    agent's own login, which does not read a person's chat with it."""
+    from apps.agents import turn_context  # noqa: PLC0415 — cycle: turn_context -> harness -> this
+    from apps.harness import caller_tokens  # noqa: PLC0415 — as above
+
+    from . import access  # noqa: PLC0415 — only a transfer's settle needs it
+
+    if initiator is None:
+        return False
+    turn = Turn(chat_session=session, origin=_origin(session), **initiator.fields())
+    agent = turn.acting_agent
+    if agent is not None and turn_context.for_turn(turn, agent).access != turn_context.FULL:
+        return False
+    reader = (turn.initiator_user if caller_tokens.is_caller_scoped(turn)
+              else agent.user if agent is not None else None)
+    return reader is not None and access.readable_sessions(reader).filter(pk=session.pk).exists()
+
+
+def conversation_recap(session: Session, *, initiator=None) -> str:
     """The conversation so far, for an agent that starts fresh on another box.
 
     The new box cannot resume the old one's Claude session, so without this the agent
     knows only the git state and the brief while the person, reading the history in
     canopy-web, assumes it knows the rest. Read from canopy-web's own copy (the
     session page's `conversation` view): every message the person sent, in order, and
-    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first.
+    the agent's replies newest first within `RECAP_BUDGET`, the oldest dropped first and
+    the last one whole. When something was cut, it names the call that reads the rest, only
+    to a turn (`initiator`'s) that can make it (`_may_read_on`).
 
     A sensitive conversation's words reach only its own people: none are recapped,
     and the agent is told to ask. Nor are a deleted conversation's, a sealed row's (it
     stores no plaintext; a `cc1:` envelope in the text is skipped too), or
-    an earlier move's own prompt. Secrets are scrubbed (`common.redact`): this text is
+    an earlier move's own prompt, nor text Claude Code loaded itself
+    (`transcript_read.is_loaded_text`: a compaction summary, a skill's body). Secrets are scrubbed (`common.redact`): this text is
     stored again, as the transfer turn's prompt.
     """
     from apps.common import redact  # noqa: PLC0415 — only a transfer's settle needs it
@@ -426,7 +481,7 @@ def conversation_recap(session: Session) -> str:
         transcript_read._normalized_prompt(p) for key in _HANDOFF_TURN_KEYS
         for p in Turn.objects.filter(chat_session=session, idempotency_key__startswith=key)
         .values_list("prompt", flat=True)}
-    rows = []
+    rows, injected = [], transcript_read.InjectedPrompts(session)
     for m in transcript_read.view_rows(session, transcript_read.CONVERSATION):
         # A sealed row keeps no plaintext (`sensitivity.seal`), so the view never yields
         # one; a row whose text is itself an envelope is skipped all the same.
@@ -435,7 +490,8 @@ def conversation_recap(session: Session) -> str:
             continue
         if m.role == Message.USER and (
                 text.startswith(_HANDOFF_PROMPT_OPENINGS)
-                or transcript_read._normalized_prompt(text) in handoff_prompts):
+                or transcript_read._normalized_prompt(text) in handoff_prompts
+                or transcript_read.is_loaded_text(m, injected)):
             continue
         rows.append((m, redact.redact_text(text)[0]))
     if not rows:
@@ -449,8 +505,8 @@ def conversation_recap(session: Session) -> str:
     replies = [i for i, (m, _t) in enumerate(rows) if m.role != Message.USER]
     omitted = 0
     for n, i in enumerate(reversed(replies)):
-        text = _cut(rows[i][1], RECAP_REPLY_MAX)
-        if len(text) > left:
+        text = _cut(rows[i][1], RECAP_REPLY_MAX if n else max(left, RECAP_BUDGET - RECAP_USER_BUDGET))
+        if n and len(text) > left:
             omitted = len(replies) - n
             break
         entries[i], left = text, left - len(text)
@@ -460,6 +516,10 @@ def conversation_recap(session: Session) -> str:
     if omitted:
         lines.append(f"[{omitted} earlier agent repl{'y' if omitted == 1 else 'ies'} omitted to "
                      "fit; every message from the person is below.]\n")
+    if (omitted or any(entries[i] != rows[i][1] for i in entries)) and _may_read_on(session, initiator):
+        lines.append("To read what was cut or left out: canopy-web's "
+                     f"`list_messages(session_id=\"{session.pk}\", before={rows[-1][0].turn_index + 1})`. For "
+                     "earlier ones, pass the lowest `turn_index` you got as `before`.\n")
     for i in sorted(entries):
         m = rows[i][0]
         when = timezone.localtime(m.created_at, dt.UTC).strftime("%Y-%m-%d %H:%M UTC")
@@ -483,9 +543,34 @@ def _where(runner, *, same_fleet: bool) -> str:
     return runner.name
 
 
+#: Why a scratch folder was left that nobody misses: it is made again by an install or a build.
+_REMADE = "dependencies, caches or build output"
+
+
+def _left_behind(manifest: dict, limit: int = 3) -> str:
+    """The clones and working files the old machine could not send, by name, for the person's one
+    line; "" when all came. Installed or built folders are not counted: nobody's work is in them."""
+    scratch = manifest.get("scratch") or {}
+    listed = scratch.get("left") or []
+    # `<Claude session>/<path>`: the session's id says nothing to a person.
+    files = [str(x.get("path") or "").partition("/")[2] or "a scratch folder"
+             for x in listed if x.get("why") != _REMADE]
+    clones = [f"the clone {PurePosixPath(str(c.get('path') or '')).name}" for c in manifest.get("clones_left") or []]
+    names = clones + files
+    # Past the runner's own cap on names the rest are only counted.
+    total = len(names) + max(0, int(scratch.get("left_count") or 0) - len(listed))
+    if not total:
+        return ""
+    if not names:
+        return f"{total} working file(s)"
+    # One line: a name can hold a line break, and a blank line ends what the person is shown.
+    shown = ", ".join(" ".join(n.split()) for n in names[:limit])
+    return shown + (f" and {total - len(names[:limit])} more" if total > len(names[:limit]) else "")
+
+
 def move_notice(h: SessionHandoff) -> str:
     """The one line the person reads when their conversation moves: where to, why when
-    it is a machine being replaced, and whether the unsaved work came with it. Fleet
+    it is a machine being replaced, and whether the unsaved work came with it, naming what did not. Fleet
     names, never a runner's full name."""
     from apps.harness.models import RunnerFleetReplacement, RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
 
@@ -504,7 +589,8 @@ def move_notice(h: SessionHandoff) -> str:
            f" because {source.name} hit its Claude usage cap" if source is not None and is_cap_pause(source)
            else "")
     if h.capture_status == SessionHandoff.CAPTURED:
-        work = "Your work came with it."
+        left = _left_behind(h.manifest or {})
+        work = f"Your work came with it, except {left}." if left else "Your work came with it."
     elif h.capture_status == SessionHandoff.NOTHING or (
             h.capture_status == SessionHandoff.NOT_ASKED and not h.source_session_key):
         work = "There was no unsaved work to bring."
@@ -515,8 +601,8 @@ def move_notice(h: SessionHandoff) -> str:
     return f"Moved to {_where(target, same_fleet=same)}{why}. {work}"
 
 
-def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool) -> str:
-    """What the agent is told on the target. A session that was idle reports and waits;
+def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resumed: bool, initiator=None) -> str:
+    """What the agent is told on the target, in a turn `initiator` asks for. A session that was idle reports and waits;
     one that was cut off to be moved (`h.carry_on`) does what its brief says."""
     from .placement import CARRY_ON_PREAMBLE, TRANSFER_PREAMBLE  # noqa: PLC0415 — cycle: placement imports this module
 
@@ -533,6 +619,10 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
             source=source_name, target=target_name)
     if not h.carry_on:
         head += "\n" + REPLY_RULE
+        came = h.capture_status == SessionHandoff.NOTHING or (h.capture_status == SessionHandoff.CAPTURED and h.manifest)
+        if (came and not h.parked_at
+                and not Turn.objects.filter(chat_session_id=h.session_id, status=Turn.QUEUED).exists()):
+            head += "\n" + UNFINISHED_NOTE
     if h.parked_at and not h.carry_on:
         head += "\n" + WOKEN_NOTE
     head = f"{MOVE_MARK}\n{move_notice(h)}\n\n{head}"
@@ -568,7 +658,7 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
                if h.carry_on else ", report what you find, and wait.\n"))
     prompt = head + work
     if not resumed:
-        prompt += conversation_recap(h.session)
+        prompt += conversation_recap(h.session, initiator=initiator)
     if h.brief.strip():
         prompt = f"{prompt}\n{h.brief.strip()}\n"
     return prompt
@@ -627,7 +717,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             # A fresh Claude session: ordinals restart, so lift them above the history.
             transcript_ingest._open_epoch(binding, session)
             binding.transcript_id = ""
-        binding.save(update_fields=["transcript_id", "index_offset", "updated_at"])
+        binding.save(update_fields=["transcript_id", "index_offset", "transcript_epochs", "updated_at"])
 
         if h.to_cli:
             # Held to the new CLI from here: its history starts with this turn.
@@ -647,34 +737,48 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
                 ref = {**ref, "handoff": {**ref["handoff"], "cold_prompt": build_prompt(
-                    h, source_name=source_name, target_name=target.name, resumed=False)}}
+                    h, source_name=source_name, target_name=target.name, resumed=False,
+                    initiator=initiator)}}
             return harness_services.enqueue_turn(
                 session=session, origin=_origin(session),
                 # The handoff's own id: transferring back and forth (the normal shape
                 # of a failover) must never dedupe onto an earlier move's turn.
                 idempotency_key=f"transfer:{session.id.hex}:{h.id.hex}{key}{again}",
                 prompt=build_prompt(h, source_name=source_name, target_name=target.name,
-                                    resumed=resume),
+                                    resumed=resume, initiator=initiator),
                 origin_ref=ref, pinned_runner=target,
                 parent={"session": session}, provenance_extra={"transfer_from": source_name},
                 requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
-        turn = None
+        turn, held = None, {}
+        if h.carries_on_from_id:
+            held = repeat.again(h.carries_on_from)[1]
+        after_cap = (h.initiator or {}).get("via") == "cap_pause"
+        if h.carry_on and after_cap and (session.status == Session.ARCHIVED
+                                         or person_wrote.wrote_since(session, h.created_at, by_mail=True)
+                                         or person_wrote.typed_since(session, h.created_at)):
+            h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
+            h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
         if h.carry_on and h.carries_on_from_id:
             # The work goes on as the run it was cut from: its asker, never the person
             # who is replacing the machine.
             extra, asker = carry_on.as_run(h.carries_on_from)
+            if after_cap:
+                extra[carry_on.AFTER_CAP] = True   # cut again on the target, it is its person's move
             turn = enqueue("", {**origin_ref, **extra}, **asker)
             if turn.status in Turn.TERMINAL:
                 # Whoever it was for may no longer have the agent work for them: the
                 # work stops here, and the session still gets its handoff.
                 h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
                 turn = None
+                held.pop("acts_as", None)   # the role that was refused; the report would be too
         if turn is None:
-            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", origin_ref,
+            turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
+                           # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by,
-                           initiator=_initiator_from(h.initiator, h.requested_by))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
@@ -685,6 +789,34 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                        turn_id__isnull=True).update(turn_id=turn.id)
         services._merge_metadata(session, {"requested_runner_id": str(target.id)})
     return h
+
+
+def report_instead(turn: Turn) -> bool:
+    """`turn` waits to carry on in a moved session, and somebody has written since: have it bring the work over and
+    report, without carrying on. False when it is no such turn, or it has started."""
+    with transaction.atomic():
+        h = (SessionHandoff.objects.select_for_update(of=("self",)).select_related("source_runner", "target_runner", "session")
+             .filter(turn=turn, carry_on=True).first())
+        if h is None:
+            return False
+        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+
+        def prompt(resumed: bool) -> str:
+            return build_prompt(h, source_name=(turn.origin_ref or {}).get("transfer_from") or "an unknown runner",
+                                target_name=h.target_runner.name if h.target_runner else "this machine",
+                                resumed=resumed, initiator=who.Initiator(
+                                    turn.initiator_kind or who.UNKNOWN, turn.initiator_via or "transfer",
+                                    turn.initiator_assurance, user=turn.initiator_user,
+                                    contact=turn.initiator_contact, agent_slug=turn.initiator_agent))
+
+        ref = dict(turn.origin_ref or {})
+        if h.resume_planned and isinstance(ref.get("handoff"), dict):
+            ref["handoff"] = {**ref["handoff"], "cold_prompt": prompt(False)}
+        if not Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED).update(
+                prompt=prompt(bool(h.resume_planned)), origin_ref=ref):
+            return False
+        h.save(update_fields=["carry_on", "brief"])
+        return True
 
 
 # ---- a quiet move: parked until someone writes ------------------------------
@@ -743,7 +875,7 @@ def wake(session_id) -> SessionHandoff | None:
         if (h.capture_status == SessionHandoff.CAPTURED
                 and not HandoffArchive.objects.filter(handoff=h).exists()):
             h.capture_status = SessionHandoff.FAILED
-            h.capture_note = (f"its saved work was deleted after {ARCHIVE_KEEP.days} days with "
+            h.capture_note = (f"its saved work was deleted after {(KEPT_KEEP if h.closed_session else ARCHIVE_KEEP).days} days with "
                               "nobody writing in this conversation")
         binding.transferred_at = timezone.now()
         binding.save(update_fields=["transferred_at", "updated_at"])
@@ -828,6 +960,7 @@ def drop_old_archives(now) -> None:
     (HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
      .exclude(handoff__quiet=False, handoff__settled_at__gte=now - ARCHIVE_KEEP)
      .exclude(handoff__close_status=SessionHandoff.KEPT, created_at__gte=now - KEPT_KEEP)
+     .exclude(handoff__closed_session=True, created_at__gte=now - KEPT_KEEP)
      .delete())
     HandoffArchive.objects.filter(handoff__restore_status=SessionHandoff.RESTORED,
                                   handoff__restored_at__lt=now - RESTORED_KEEP).delete()
@@ -870,7 +1003,7 @@ def sizes(h: SessionHandoff) -> dict:
 def own_work(manifest: dict) -> bool:
     """Does the snapshot hold, or name as left behind, anything that is not on origin?"""
     return any(manifest.get(k) for k in ("local_commits", "staged_files", "unstaged_files",
-                                         "untracked_files", "files", "skipped", "clones", "clones_left"))
+                                         "untracked_files", "files", "skipped", "clones", "clones_left", "held"))
 
 
 def due_for(runner) -> list[dict]:
@@ -1087,6 +1220,20 @@ def late_clones_for(turn) -> list[dict]:
             if clones_on_their_way(h)]
 
 
+def _fetch_key(h: SessionHandoff) -> str:
+    return f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+
+
+def fetching_late_clones(h: SessionHandoff, now=None) -> bool:
+    """Is `fetch_late_clones` still at work on `h`? No person is asked meanwhile. Not once a turn it
+    sent has ended and said nothing, nor past `FETCH_WITHIN` of the machine starting to leave."""
+    leave = getattr(h.source_runner, "leave", None) if h.source_runner_id else None
+    return (leave is not None and (now or timezone.now()) - leave.started_at < FETCH_WITHIN
+            and clones_on_their_way(h)
+            and not Turn.objects.filter(idempotency_key=_fetch_key(h))
+            .exclude(status__in=list(Turn.NON_TERMINAL)).exists())
+
+
 def fetch_late_clones() -> int:
     """A machine that is leaving waits for clones that go in at their chat's next turn
     (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for each
@@ -1103,7 +1250,7 @@ def fetch_late_clones() -> int:
         if (not clones_on_their_way(h)
                 or Turn.objects.filter(chat_session=session, status__in=list(Turn.NON_TERMINAL)).exists()):
             continue
-        key = f"late-clones:{h.id.hex}:{int((h.restore_report or {}).get('late_tries') or 0)}"
+        key = _fetch_key(h)
         if Turn.objects.filter(idempotency_key=key).exists():
             continue
         try:
@@ -1113,7 +1260,7 @@ def fetch_late_clones() -> int:
                     session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT, idempotency_key=key,
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
-                    enqueued_by=h.requested_by, initiator=_initiator_from(h.initiator, h.requested_by),
+                    enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),
                     parent={"session": session})
                 if opened:
                     services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
@@ -1196,7 +1343,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
                     "chat_session_id": str(session.id),
                     "handoff": {"id": str(h.id), "resume": False}},
         enqueued_by=user, pinned_runner=binding.runner,
-        initiator=placement._initiator(initiator, user, "transfer"),
+        initiator=_canopys(placement._initiator(initiator, user, "transfer")),
         parent={"session": session},
     )
     # Who asked for it: the turn runs as `user`, which for a retry by a box's

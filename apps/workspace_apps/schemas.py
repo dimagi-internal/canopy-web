@@ -1,7 +1,7 @@
 """Schemas for workspace apps. App entries: docs/architecture/host-sites.md § App entries."""
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Literal
 
 from ninja import Schema
@@ -88,6 +88,8 @@ class StoreAppDetailOut(Schema):
     emails: list[StoreEmailOut]
     versions: list[StoreVersionOut]
     installed: bool
+    #: This workspace's own template. While installed nowhere, an admin may remove it (`remove_app_store_entry`).
+    own: bool = False
     #: The manifest's `ai.purpose`: the app's pages send what they show to canopy's model for this.
     ai: str | None = None
 
@@ -129,6 +131,8 @@ class PageOut(Schema):
     layout: str = "page"
     #: "fixed" (canopy's top bar and the app's header stay), or "collapsible": they fold away on scroll.
     chrome: str = "fixed"
+    #: True where `code` and `fills` were left out (`?code=<another page>`): ask for this page by its slug.
+    code_left_out: bool = False
 
 
 class MenuGroupOut(Schema):
@@ -150,6 +154,18 @@ class DraftInfoOut(Schema):
     space: str
 
 
+class PracticeIn(Schema):
+    #: Start with no made-up records, to try the app with files of your own.
+    empty: bool = False
+
+
+class PracticeOut(Schema):
+    id: int
+    empty: bool
+    #: When it ends by itself, and everything in it is deleted.
+    ends_at: datetime
+
+
 class AppAgentOut(Schema):
     """An agent this app offers: an agent of the app's workspace with an entry bound to it."""
     slug: str
@@ -167,12 +183,17 @@ class InstallationOut(InstallationSummaryOut):
     may_maintain: bool
     may_manage: bool
     pages: list[PageOut]
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     #: The manifest's page menu, when it declares one; without it canopy fits what it can and folds the rest.
     menu: MenuOut | None = None
     #: The collections' fields (labels, types, options) and the settings' values —
     #: what a page needs to draw fields it did not know about (an added question).
     data_model: dict[str, Any]
     settings: dict[str, Any]
+    #: Whether what this app writes to people would go out now: every switch above it is on (its own included).
+    #: A page that promises an email reads this (`canopy.app.email_on`).
+    email_on: bool = False
     #: Set when this response describes a draft's test copy (`?draft=`).
     draft: DraftInfoOut | None = None
     #: The Salesforce calls the app's pages declare (`connections`), so the page can tell a read from a
@@ -184,12 +205,24 @@ class InstallationOut(InstallationSummaryOut):
     agents: list[AppAgentOut] = []
     #: What a member page may send to a site that frames it (`canopy.host.emit`), as the manifest declares.
     host_events: list[dict[str, Any]] = []
+    #: On a test copy only: the made-up answers its pages get where the live app asks Salesforce, Google or the
+    #: project's tasks (the manifest's `samples`). None on the live app.
+    samples: dict[str, Any] | None = None
+    #: Set when this response describes the caller's own practice (`?practice=`).
+    practice: PracticeOut | None = None
+    #: Whether the page offers practice mode: the app has made-up data, or the caller maintains it.
+    may_practice: bool = False
+    #: On a test copy or in practice: the made-up records of each encrypted collection the caller's roles read, for the page
+    #: to keep in its own memory. None on the live app.
+    page_records: dict[str, list[dict[str, Any]]] | None = None
     #: The app roles an app member may be invited to or given here (`access.app_member_roles`), for
     #: someone who maintains the app; empty otherwise.
     app_member_roles: list[str] = []
     #: This app has encrypted collections the caller's roles read (`encrypted_records.py`): its live pages open with
     #: the app's key, in the browser (`GET …/vault`).
     needs_key: bool = False
+    #: What someone installing their own manifest should know about its pages' code; empty otherwise.
+    warnings: list[str] = []
 
 
 class AppVaultVersionOut(Schema):
@@ -243,6 +276,8 @@ class PublicAppOut(Schema):
     workspace: str
     workspace_name: str
     pages: list[PageOut]
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     data_model: dict[str, Any]
     settings: dict[str, Any]
 
@@ -261,6 +296,8 @@ class InstallIn(Schema):
     manifest: dict[str, Any] | None = None
     #: The files of the manifest's bundle pages (`"kind": "bundle"`), with your own `manifest` only.
     files: list[BundleFileIn] | None = None
+    #: False installs it switched off: only those who manage apps see it, and its drafts can be tried first.
+    enabled: bool = True
 
 
 class BundleBlobsIn(Schema):
@@ -284,6 +321,8 @@ class ActionIn(Schema):
     input: dict[str, Any] = {}
     #: Values the action uses but never stores (the wording of one email).
     params: dict[str, Any] = {}
+    #: From a 409 `confirm-email`: the person saw what this sends and said yes. Good once.
+    confirm_email: str = ""
 
 
 class TaskActionIn(Schema):
@@ -293,10 +332,53 @@ class TaskActionIn(Schema):
     input: dict[str, Any] = {}
 
 
+class PageReportIn(Schema):
+    """One opening of a page, or one error in it. No message, stack or content: there is no field for one."""
+    page: str = Field(max_length=60)
+    #: The app version the browser drew; none on a public page (the live one).
+    version: int | None = Field(None, ge=1, le=1_000_000)
+    opened: bool = False
+    error: str = Field("", max_length=40)
+    line: int = Field(0, ge=0)
+
+
+class PageReportOut(Schema):
+    recorded: bool
+
+
+class PageOpensOut(Schema):
+    page: str
+    title: str
+    opened: int
+    errors: int
+
+
+class PageErrorOut(Schema):
+    page: str
+    title: str
+    error: str
+    line: int
+    version: int
+    times: int
+    last_day: date
+
+
+class PageHealthOut(Schema):
+    days: int
+    pages: list[PageOpensOut]
+    errors: list[PageErrorOut]
+
+
+class CreateManyIn(Schema):
+    inputs: list[dict[str, Any]]
+    params: dict[str, Any] = {}
+
+
 class BulkActionIn(Schema):
     records: list[int]
     input: dict[str, Any] = {}
     params: dict[str, Any] = {}
+    confirm_email: str = ""
 
 
 class LinkOut(Schema):
@@ -314,6 +396,8 @@ class LinkPageOut(Schema):
     label: str
     record: dict[str, Any]
     page: PageOut
+    #: Code the app's JSX pages use by name (the manifest's `shared`).
+    shared: str = ""
     actions: dict[str, Any]
     data_model: dict[str, Any]
     settings: dict[str, Any]
@@ -397,6 +481,8 @@ class VersionOut(Schema):
     reach_changes: list[str] = []
     #: The right it went live under: `admin`, `maintainer:content`, `maintainer:permissions`.
     published_under: str = ""
+    #: What its publisher should know about its pages' code (`manifest.page_warnings`), when it is published.
+    warnings: list[str] = []
 
 
 class ReleaseIn(Schema):
@@ -405,6 +491,44 @@ class ReleaseIn(Schema):
     note: str = ""
     #: Its bundle pages' files, as installing takes them; none keeps the live version's files.
     files: list[BundleFileIn] | None = None
+
+
+class AppCheckIn(Schema):
+    #: The app's whole manifest, pages included, as installing or publishing it takes.
+    manifest: dict[str, Any]
+    #: Its bundle pages' files, as publishing takes them; none checks it with the live version's.
+    files: list[BundleFileIn] | None = None
+
+
+class AppCheckScenarioOut(Schema):
+    name: str
+    ok: bool
+    error: str = ""
+
+
+class AppCheckPageOut(Schema):
+    slug: str
+    title: str
+    audience: str
+    kind: str
+
+
+class AppCheckOut(Schema):
+    """What publishing a manifest would do. Nothing was kept."""
+    ok: bool
+    #: Why it would be refused, in the words a release uses.
+    problem: str
+    key: str
+    installed: bool
+    live_version: str | None = None
+    #: A draft is open: a release waits until it is published or discarded.
+    draft_open: bool
+    #: Each change to who can see or do what: publishing it needs a workspace admin or a `permissions` maintainer.
+    needs_approval: list[str]
+    scenarios: list[AppCheckScenarioOut]
+    #: Keys canopy does not know, so they do nothing (a misspelling, usually).
+    ignored: list[str]
+    pages: list[AppCheckPageOut]
 
 
 class MaintainerIn(Schema):
@@ -430,6 +554,10 @@ class DraftIn(Schema):
     #: Move the draft onto the newest template version (an update).
     upgrade: bool = False
     note: str = ""
+    #: Or a whole new version of your workspace's own app to try first: its whole manifest, pages included.
+    manifest: dict[str, Any] | None = None
+    #: Its bundle pages' files, as installing takes them; none keeps the live version's files.
+    files: list[BundleFileIn] | None = None
 
 
 class DraftOut(Schema):
@@ -441,8 +569,10 @@ class DraftOut(Schema):
     space: str
     created_by: str | None = None
     created_at: datetime
-    #: `services.review`: changes, risks, quarantine, template_change, forked_pages, checks.
+    #: `services.review`: changes, risks, quarantine, template_change, forked_pages, warnings, checks.
     review: dict[str, Any]
+    #: What publishing this draft would make live, as one hash. Send it back when publishing.
+    digest: str
 
 
 class RollbackIn(Schema):
@@ -460,6 +590,12 @@ class GuideOut(Schema):
     contract: str
     manifest: dict[str, Any]
     draft: int | None = None
+    #: What `brief`, `page` or `topic` left out and how to ask for it; empty when everything is here.
+    left_out: str = ""
+    #: The names `topic` takes.
+    topics: list[str] = []
+    #: The page `page` named, whole: its code, its data sources, its slots and what fills them.
+    page: dict[str, Any] | None = None
 
 
 class BrowserAppOut(Schema):

@@ -151,7 +151,7 @@ GLOBALS (no imports — the code is not a module)
 - The kit, styled in canopy's look:
     <Card title? actions?>…</Card>            a bordered panel
     <Stat label value hint? tone?/>          a big number; tone: "default"|"success"|"warning"|"destructive"
-    <Table rows columns={[{key, label, render?(row), align?}]} empty?/>   dense, sortable by header
+    <Table rows columns={[{key, label, render?(row), align?, compare?(a, b)}]} empty?/>   dense, sortable by header
     <Badge tone?>text</Badge>
     <BarChart data={[{label, value}]} height?/>   a simple horizontal bar chart
     <Link to="/tasks/CON-1">text</Link>
@@ -165,6 +165,25 @@ GLOBALS (no imports — the code is not a module)
                                              the sandbox has no allow-modals, so confirm() is silently false.
     <Input label? value onChange={(v) => …} type? required?/>, <TextArea …/>,
     <Select label? value onChange options={["a", {value, label}]}/>   onChange gets the VALUE.
+    <Dialog title onClose actions? size?="sm"|"md"|"lg">…</Dialog>   a dialog over the page, drawn while your
+                                             state says it is open; ✕ and Escape call onClose. It opens where the
+                                             person is looking, however tall the page. Never build your own overlay.
+    <Money value currency?="USD" places?/>, <MoneyInput label? value onChange={(v) => …} required?/>   the input
+                                             takes "1,234.50" or "(12.30)" and gives "1234.50", or null while it
+                                             is not an amount (a <Form> then does not submit).
+    <ConnectPrompt error={e} title?/>        what canopy.connection or canopy.google rejected with: its reason and,
+                                             when connecting would fix it, the button. Draws nothing for null.
+- money: exact decimals, never floating point. Amounts go in as text or numbers and come out as text ("12.30");
+  a blank one is nothing. money.add(a, b, …), .sum(rows, r => r.amount), .subtract(a, b), .times(a, factor) (not
+  rounded), .round(a, places = 2), .divide(a, b, places = 2), .split(total, n) (shares that add up exactly),
+  .compare(a, b) (-1, 0, 1), .parse(text) (throws when it is not an amount), .format(a, {currency, places}),
+  .number(a) for a `number` field. Never add amounts with + or test them with ===. Sort a column of them with
+  {key, label, align: "right", compare: (a, b) => money.compare(a.amount, b.amount)}.
+- dates: a `date` field is a day, "2026-03-05", with no time zone; new Date() on it shows the day before in the
+  Americas. dates.today(), .add(day, {days, weeks, months, years}), .daysBetween(from, to), .startOfMonth(day),
+  .endOfMonth(day), .isDay(value), .dayOf(moment), .format(day or moment, "medium"|"short"|"long"|"full"|"month"|
+  "day"|"time"|"datetime").
+- A name of your own wins over the kit's: a page that declares its own Dialog or money keeps it.
     Only on a workspace app's page (they read the app; a view has none): FileInput, FieldInput,
     FieldInputs, FieldValues, Slot — see the app guide (GET /api/workspace-apps/{ws}/{key}/guide).
 - Tailwind utility classes that canopy itself uses, and canopy's semantic colours:

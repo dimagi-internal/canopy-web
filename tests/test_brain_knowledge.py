@@ -160,7 +160,7 @@ def test_the_vocabulary_refuses_a_fact_it_does_not_hold(w):
             evidence=(kp.Evidence("workspace", "dimagi"),))], now=timezone.now())
 
 
-# ---- phase 2: what learners state, what agents took up, what audits verified -------------------------------
+# ---- phase 2: what learners state, what agents took up -------------------------------
 
 def test_a_learner_states_what_its_finding_touches_and_never_a_person(w):
     from apps.brain.knowledge.project import check_stated
@@ -195,7 +195,7 @@ def test_an_agent_s_lesson_is_its_own_and_its_owner_s(w):
     assert r.status_code == 403                                 # a person records no agent's lesson for it
 
 
-def test_a_blind_audit_outranks_a_decision(w):
+def test_a_random_audits_label_confirms_and_refutes_nothing(w):
     from apps.brain.models import BrainAudit
 
     out = _finding(w, status="accepted")
@@ -204,7 +204,7 @@ def test_a_blind_audit_outranks_a_decision(w):
                               verdict=BrainAudit.WRONG, labelled_at=timezone.now())
     kp.sync()
     assert set(KnowledgeAssertion.objects.filter(origin=f"output:{out.pk}", superseded_at__isnull=True)
-               .values_list("verification", flat=True)) == {"refuted"}
+               .values_list("verification", flat=True)) == {"confirmed"}      # the decision's
 
 
 def test_facts_carry_their_basis_and_a_citation(w):

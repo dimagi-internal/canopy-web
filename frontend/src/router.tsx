@@ -88,6 +88,7 @@ import { TriagePage } from './pages/work/TriagePage'
 import { ProjectOverviewRoute, ProjectPage } from './pages/work/ProjectPage'
 import { ProjectSettingsTab } from './pages/work/ProjectSettingsTab'
 import { ProjectIdeasTab, ProjectMeetingsTab, ProjectTasksTab, ProjectToolsTab, ProjectViewsTab } from './pages/work/ProjectTabs'
+import { ProjectLearningTab } from './pages/work/ProjectLearning'
 import { ProjectRefRedirect } from './pages/work/ProjectRefRedirect'
 import { HomePage } from './pages/home/HomePage'
 import { useAuth } from './auth/AuthProvider'
@@ -125,6 +126,7 @@ const DynamicViewPage = lazySection(() => import('./pages/DynamicViewPage'))
 const WorkspaceAppsPage = lazySection(() => import('./pages/WorkspaceAppsPage'))
 const WorkspaceAppPage = lazySection(() => import('./pages/WorkspaceAppPage'))
 const WorkspaceAppCustomizePage = lazySection(() => import('./pages/WorkspaceAppCustomizePage'))
+const WorkspaceAppEmailPage = lazySection(() => import('./pages/WorkspaceAppEmailPage'))
 const WorkspaceAppStoreDetailPage = lazySection(() => import('./pages/WorkspaceAppStoreDetailPage'))
 const LocalAppDetailPage = lazySection(() => import('./pages/LocalAppDetailPage'))
 const LocalAppReviewPage = lazySection(() => import('./pages/LocalAppReviewPage'))
@@ -437,6 +439,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/apps/personal/review/:id', element: <LazySection><LocalAppReviewPage /></LazySection> },
       { path: '/w/:workspace/apps/personal/:key', element: <LazySection><LocalAppDetailPage /></LazySection> },
       { path: '/w/:workspace/apps/:appKey/customize', element: <LazySection><WorkspaceAppCustomizePage /></LazySection> },
+      { path: '/w/:workspace/apps/:appKey/customize/email', element: <LazySection><WorkspaceAppEmailPage /></LazySection> },
       { path: '/w/:workspace/apps/:appKey/:page?', element: <LazySection><WorkspaceAppPage /></LazySection> },
       { path: '/w/:workspace/agents', element: <AgentsPage /> },
       // Static, so it outranks `agents/:slug`; the server reserves the slug `new`.
@@ -462,6 +465,7 @@ export const routeTable: RouteObject[] = [
         children: [
           { index: true, element: <ProjectOverviewRoute /> },
           { path: 'tasks', element: <ProjectTasksTab /> },
+          { path: 'learning', element: <ProjectLearningTab /> },
           { path: 'views', element: <ProjectViewsTab /> },
           { path: 'ideas', element: <ProjectIdeasTab /> },
           { path: 'meetings', element: <ProjectMeetingsTab /> },

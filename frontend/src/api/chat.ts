@@ -129,6 +129,13 @@ export function getSession(
   );
 }
 
+export type OwnChatNotes = components["schemas"]["OwnChatNotesOut"];
+
+/** The notes you passed on to this chat from the agent's other chats with you, newest first, and those waiting for you. */
+export function listOwnChatNotes(id: string): Promise<OwnChatNotes> {
+  return request<OwnChatNotes>(`/api/canopy-sessions/${encodeURIComponent(id)}/own-chat-notes`);
+}
+
 export type SessionState = "active" | "archived" | "all";
 
 /**
@@ -213,9 +220,11 @@ export function sendMessage(
   /** "Discard it and send" (offered once a send was blocked, `prompt_blocked`): the runner deletes any unsent text already in the
    *  session's prompt and delivers this, instead of asking on its own screen. */
   clearPrompt = false,
+  signal?: AbortSignal,
 ): Promise<SendResult> {
   return request<SendResult>(`/api/canopy-sessions/${encodeURIComponent(id)}/send`, {
     method: "POST",
+    signal,
     headers: { "Content-Type": "application/json" },
     body: JSON.stringify({
       text,
@@ -674,6 +683,14 @@ export function listJoinRequests(id: string): Promise<JoinRequest[]> {
 export function declineJoinRequest(requestId: string): Promise<JoinRequest> {
   return request<JoinRequest>(
     `/api/canopy-sessions/join-requests/${encodeURIComponent(requestId)}/decline`, { method: "POST" });
+}
+
+export type SessionMove = components["schemas"]["SessionMoveOut"];
+
+/** Withdraw a move that waits for the running answer to end. */
+export function cancelMove(requestId: string): Promise<unknown> {
+  return request<unknown>(
+    `/api/canopy-sessions/transfer-requests/${encodeURIComponent(requestId)}/cancel`, { method: "POST" });
 }
 
 export interface SharedSecret {

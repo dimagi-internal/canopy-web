@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import re
 
 import pytest
 
@@ -113,6 +114,59 @@ def test_turn_events_that_fit_once_clipped_are_all_there():
     assert len(got["events"]) == 20 and "left out" not in got["shortened"]
 
 
+def _said(n, text="word " * 600):
+    return {"messages": _session(n, text)["messages"], "truncated": False, "note": ""}
+
+
+def test_what_was_said_in_a_long_turn_stops_early_and_says_where_to_read_on():
+    assert list_answers.shorten_turn_messages(_said(4)) is None
+    got = list_answers.shorten_turn_messages(_said(300))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and got["truncated"] is True
+    kept = [m["turn_index"] for m in got["messages"]]
+    assert kept == list(range(kept[-1] + 1)) and f"`after` {kept[-1]}" in got["shortened"]
+    said = [m["plaintext"] for m in got["messages"] if m["role"] in ("user", "assistant")]
+    assert said and all("characters]" not in p for p in said)
+
+
+def test_one_message_longer_than_an_answer_is_clipped():
+    got = list_answers.shorten_turn_messages(_said(2, "x" * 90_000))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 1
+
+
+@pytest.mark.parametrize("content", [
+    {"parts": [{"type": "text", "text": f"row {i} " + "z" * 60} for i in range(3000)]},
+    {"input": {"tasks": [{"title": f"t{i}", "body": "word " * 100} for i in range(80)]}},
+    {"input": {f"k{i}": "x" * 90 for i in range(400)}},
+])
+def test_a_tool_row_of_many_small_parts_is_short_too(content):
+    rows = [{"turn_index": i, "role": "tool_result", "plaintext": "", "content": content} for i in range(3)]
+    got = list_answers.shorten_turn_messages({"messages": rows, "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and len(got["messages"]) == 3
+    assert _len(list_answers.shorten_messages({"messages": rows, "has_more_before": False})) <= list_answers.MAX_LIST_CHARS
+
+
+@pytest.mark.parametrize("char", ["\\", "\n", "é", "😀"])
+def test_one_message_that_grows_when_written_as_json_still_fits(char):
+    got = list_answers.shorten_turn_messages({"messages": [
+        {"turn_index": 0, "role": "user", "plaintext": char * 200_000, "content": {"text": char * 200_000}}], "truncated": False})
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and "this one message" in got["shortened"]
+
+
+def test_a_raw_line_is_cut_at_newlines_only():
+    line = json.dumps({"text": "a\u2028b\u0085c" * 300}, ensure_ascii=False)
+    for one in list_answers.shorten_raw("\n".join([line] * 100)).split("\n"):
+        json.loads(one)
+
+
+def test_a_raw_transcript_keeps_whole_lines_and_names_the_paged_read():
+    line = json.dumps({"type": "assistant", "text": "x" * 5000})
+    assert list_answers.shorten_raw(line) is None
+    got = list_answers.shorten_raw("\n".join([line] * 400) + "\n").split("\n")
+    assert len("\n".join(got)) <= list_answers.MAX_LIST_CHARS and got[1:] == [line] * (len(got) - 1) and len(got) > 2
+    assert "read_turn_messages" in json.loads(got[0])["note"]
+    assert len(list_answers.shorten_raw("y" * 2_000_000).split("\n")) == 1  # one line longer than an answer
+
+
 def _info(n, text="word " * 600):
     return {"session": {"id": "s", "title": "T"}, "turn_count": n, "children": [],
             "turns": [{"id": f"t{i}", "prompt": text, "error": ""} for i in range(n)]}
@@ -150,8 +204,8 @@ def test_a_page_of_messages_that_fits_is_untouched():
     assert list_answers.shorten_messages({"messages": _session(4)["messages"], "has_more_before": True}) is None
 
 
-@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "list_machines",
-                                  "get_machine", "get_workspace_project"])
+@pytest.mark.parametrize("name", ["read_turn_events", "get_session_info", "list_messages", "read_turn_messages", "list_machines",
+                                  "get_machine", "get_workspace_project", "get_project", "get_autonomy", "set_autonomy", "get_task", "get_task_by_key"])
 def test_the_shortened_single_reads_are_real_tools(name):
     from apps.api.api import api
 
@@ -227,9 +281,72 @@ def test_a_project_s_page_keeps_every_list_and_cuts_only_the_longest():
     assert f"`draft_updates` has only its first {len(got['draft_updates'])} of 500" in got["shortened"]
 
 
+@pytest.mark.parametrize("tool", ["get_autonomy", "set_autonomy"])
+def test_what_learning_may_fix_fits_and_keeps_its_level(tool):
+    answer = {"level": "careful", "judged": 9, "levels": [{"level": "careful", "fixes": 3}],
+              "may_fix": [{"id": i, "title": f"Finding {i}", "body": {"what_happened": "word " * 300,
+                                                                      "evidence": [{"quote": "q" * 90}] * 9}}
+                          for i in range(200)]}
+    got = list_answers.ONE_THING[tool](answer)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert got["level"] == "careful" and got["judged"] == 9 and got["levels"] == answer["levels"]
+    assert got["may_fix"][0]["id"] == 0 and got["may_fix"][0]["title"] == "Finding 0"
+    assert "shortened" in got
+
+
 @pytest.mark.parametrize("tool", ["list_machines", "get_machine", "get_workspace_project"])
 def test_a_machine_or_project_that_fits_is_untouched(tool):
     assert list_answers.ONE_THING[tool]({"machines": [{"points": _points(3)}], "tasks": _rows(1)}) is None
+
+
+def _card(notes=60_000, events=80, **fields):
+    said = notes if isinstance(notes, str) else "".join(f"{i:07d}\n" for i in range(notes // 8))
+    return {"key": "DIM-7", "title": "A card worked for months", "next_action": "Check again", "due": None, "notes": said,
+            "events": [{"id": i, "kind": "field", "field": "next_action", "old": "o" * 400, "new": "n" * 400, "comment": ""}
+                       for i in range(events)],
+            "actions": [{"id": i, "action": "reply", "comment": "c" * 1900} for i in range(7, 0, -1)],
+            "subtasks": [], "relations": [], **fields}
+
+
+@pytest.mark.parametrize("tool", list_answers.TASK_TOOLS)
+def test_a_long_card_keeps_its_fields_and_its_newest_notes_and_history(tool):
+    card = _card()
+    got = list_answers.ONE_THING[tool](card)
+    assert _len(got) <= list_answers.MAX_LIST_CHARS
+    assert (got["title"], got["next_action"]) == (card["title"], card["next_action"])
+    assert got["notes"].endswith(card["notes"][-10_000:])
+    assert [e["id"] for e in got["events"]] == list(range(80 - len(got["events"]), 80))
+    assert [a["id"] for a in got["actions"]] == [7, 6, 5, 4, 3, 2, 1]
+
+
+def test_the_older_notes_of_a_long_card_can_be_read_to_the_start_with_none_lost():
+    card, read, end, asked = _card(), "", None, 0
+    while end != 0:
+        page = {**card, "notes": card["notes"][:end]}
+        got = list_answers.shorten_task(page) or page
+        found = re.match(r"\[\d+ earlier characters: `notes_to` (\d+)\] …", got["notes"])
+        read, asked = got["notes"][found.end() if found else 0:] + read, asked + 1
+        end = int(found[1]) if found else 0
+        assert not end or f"`notes_to` {end}" in got["shortened"]
+    assert read == card["notes"] and asked < 8
+
+
+def test_a_card_that_fits_is_untouched():
+    assert list_answers.shorten_task(_card(notes=8000, events=5)) is None
+
+
+@pytest.mark.parametrize("fields", [
+    {"plan": "p" * 60_000, "ask_body": "a" * 60_000}, {"on_approve": [{"prompt": "x" * 90_000}]},
+    {"subtasks": [{"key": f"DIM-{i}", "title": "t" * 200, "notes": "n" * 900} for i in range(200)]},
+    {"notes": "\u2028\"\\" * 20_000, "events": 0},
+    {"notes": "\x01" * 60_000}, {"labels": [f"label-{i}" for i in range(3000)]},
+    {"links": [{"label": f"PR {i}", "url": "https://example.com/" + "u" * 90} for i in range(1000)]},
+    {"relations": [{"kind": "related", "task": {"key": f"DIM-{i}", "title": "t" * 90}} for i in range(400)]},
+    {"status_names": {f"k{i}": "v" * 100 for i in range(900)}}])
+def test_a_card_that_is_long_for_another_reason_fits_too(fields):
+    got = list_answers.shorten_task(_card(**fields))
+    assert _len(got) <= list_answers.MAX_LIST_CHARS and "too long for one answer" in got["shortened"]
+    assert got["title"] == "A card worked for months" and "0 of 0" not in got["shortened"]
 
 
 #: Pages that answer in full, and why.
@@ -241,6 +358,7 @@ IN_FULL = {
 }
 
 
+@pytest.mark.guard
 def test_every_page_is_shortened_or_says_why_not():
     """A route that pages under a name `shorten` does not know would answer past the client's limit."""
     from apps.mcp import api_tools

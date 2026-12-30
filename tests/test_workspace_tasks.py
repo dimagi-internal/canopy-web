@@ -498,6 +498,35 @@ def test_an_admin_can_let_the_lead_agent_publish_its_own_updates(w, project):
     assert bc.post(f"{url}/updates/{again['id']}/publish", {}, content_type=J).status_code == 403
 
 
+def test_a_newer_draft_retires_the_ones_it_names_and_no_others(w, project):
+    """An agent that rewrites its draft says which ones it replaces; they leave the list of
+    drafts to publish, and one that only adds to the last leaves the last alone."""
+    bc = _agent_login(w, w["eva"], "eva-bot")
+    project.member_agents.add(w["hal"])
+    hc = _agent_login(w, w["hal"], "hal-bot")
+    url = "/api/workspace-projects/dimagi/unga"
+
+    def post(client, status=201, **body):
+        r = client.post(f"{url}/updates/", {"health": "on_track", **body}, content_type=J)
+        assert r.status_code == status, r.content
+        return r.json()
+
+    first, second = post(bc, body="Monday"), post(bc, body="Tuesday, after Monday")
+    theirs = post(hc, body="Hal's")
+    # Another agent's draft, one that is not there, and a published one are refused, and nothing is posted.
+    published = w["c"].post(f"{url}/updates/", {"health": "on_track"}, content_type=J).json()
+    for wrong in (theirs["id"], 999999, published["id"]):
+        assert str(wrong) in str(post(bc, status=409, body="x", replaces=[first["id"], wrong]))
+    drafts = lambda: [u["body"] for u in w["c"].get(f"{url}/").json()["draft_updates"]]  # noqa: E731
+    assert drafts() == ["Hal's", "Tuesday, after Monday", "Monday"]
+
+    newest = post(bc, body="The week", replaces=[first["id"], second["id"]])
+    assert newest["status"] == "draft" and drafts() == ["The week", "Hal's"]
+    rows = {u["id"]: u["status"] for u in w["c"].get(f"{url}/updates/").json()}
+    assert rows[first["id"]] == rows[second["id"]] == "superseded"
+    assert w["c"].post(f"{url}/updates/{first['id']}/publish", {}, content_type=J).status_code == 409
+
+
 def test_the_publish_grant_is_a_persons_and_covers_only_the_lead_it_was_given_to(w, project):
     url = "/api/workspace-projects/dimagi/unga"
     bc = _agent_login(w, w["eva"], "eva-bot")
