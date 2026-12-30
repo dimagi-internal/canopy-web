@@ -136,8 +136,9 @@ PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<see
 
 **A clone's first test run puts a check before each push** (`scripts/pre_push.py`, in `.git/hooks/pre-push`):
 the lint, the guards that take seconds, the docs' checks, a published package's version and (where
-`frontend/node_modules` is there) up to 10 changed frontend tests with late answers, 80 seconds at most once another
-test run on the machine has ended (it waits 30 for that). It is installed that way
+`frontend/node_modules` is there) up to 10 changed frontend tests with late answers, 80 seconds at most (150 on a cloud
+machine, where a command may run longer) once another test run on the machine has ended (it waits 30 for that). The
+guards that name a changed file go first, and where more runs than there are cores, one process does it all. It is installed that way
 because git takes no hooks from a repository. `git push --no-verify` goes past it. It also names a changed access rule,
 whose pull request needs a review in its text (`scripts/access_review.py`), and lets that push go.
 

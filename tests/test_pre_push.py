@@ -102,6 +102,37 @@ def test_the_longest_quick_guards_start_first():
     assert "--no-loadscope-reorder" in command          # or pytest-xdist puts them in its own order
 
 
+def test_the_guards_about_a_changed_file_go_before_all_others():
+    """Cut short on a busy machine, the check had not reached the runner file's size, and CI failed on it."""
+    first = pre_push.quick_guards(changed=["runner/ec2/cloud_runner.py"])
+    about = [f for f in first if "cloud_runner.py" in (pre_push.ROOT / f).read_text()]
+    assert about and set(first[:len(about)]) == set(about)
+    assert sorted(first) == sorted(pre_push.quick_guards())
+    command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+    assert next(a for a in command if a.startswith(("tests/test_", "apps/"))) in about
+
+
+def test_a_busy_machine_gets_one_process_that_starts_with_the_guards_about_the_change(monkeypatch):
+    """Seen with eight sessions on four cores: 150 s went by and no worker had run a test."""
+    for load, count in ((0.5, "3"), (20.0, "0")):
+        monkeypatch.setattr(pre_push.os, "getloadavg", lambda load=load: (load, load, load))
+        command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+        assert command[command.index("-n") + 1] == count
+
+
+def test_a_check_cut_short_says_how_far_it_got(clone, capfd):
+    line = "import time; print('tests/test_a.py::test_x PASSED', flush=True); time.sleep(30)"
+    failed, unfinished = pre_push.run({"Guards": [sys.executable, "-c", line]}, limit=3, root=clone[0])
+    assert not failed and unfinished == ["Guards (1 test file(s) done)"]
+
+
+@pytest.mark.parametrize("given,seconds", [("", 80), ("120000", 80), ("270000", 150), ("600000", 150), ("soon", 80)])
+def test_the_check_takes_the_time_the_machine_gives_a_command(monkeypatch, given, seconds):
+    monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", given)
+    assert pre_push.allowed() == seconds
+    assert not given.isdecimal() or pre_push.TURN + seconds < int(given) / 1000
+
+
 def test_a_published_package_changed_without_a_new_version_is_told_before_the_push(clone):
     """Only CI said so, after the pull request had been handed over as finished."""
     work, git, _ = clone
