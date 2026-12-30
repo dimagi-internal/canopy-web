@@ -291,6 +291,10 @@ CREDENTIALS_ADD = "agent_credentials_add"
 #: One exact route: its method, and its path with the workspace it was asked for (`/api/w/<workspace>/…`), if any. A
 #: call runs in that workspace, named or not (`pin_bound`), and never in another. Unlocks nothing an exclusion refuses.
 ROUTE = "route"
+#: Beside a bound route's path: the workspace the path names, noted when it was asked. A stored path that names one
+#: without this note is from before the workspace was kept, when only an address naming TWO workspaces was stored so. No
+#: call could use it then, and none can now.
+_KEPT = "workspace"
 BOUND_KINDS = (CREDENTIALS_ADD, ROUTE)
 BOUND_MAX = 10
 BOUND_KEYS_MAX = 20
@@ -376,15 +380,39 @@ def _normalize_route(a: dict) -> dict:
     routes = middleware.caller_token_routes
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
-    exact = flat if routes(method, flat) else f"{flat}/"
+    exact = _as_the_route_has_it(flat, [p for p in (flat_path(path), flat, f"{flat}/") if routes(method, p)])
     if why := never_as_someone(method, exact):
         _refuse(f"route: no permission makes {method} {path} possible ({why})")
+    view = nearest.view_at(method, exact)
+    if view is not None and never_act_as.body_may_name_any_workspace(view):
+        _refuse(f"route: {method} {path} acts for the whole server and its body may name any workspace, which the "
+                "address the person approves does not show. Ask for a general permission instead (no bound_actions)")
     if not ws and spans_workspaces(flat, method):
         _refuse(f"route: {method} {path} names no workspace, and canopy may refuse that call for it, after the "
                 "person's approval. Name the workspace: bind it, and then make it, as "
                 f"{method} /api/w/<workspace>{path[len('/api'):]}")
     # Kept as it must be called: with its workspace, and with the last slash if the route has one (`exact`).
-    return {"kind": ROUTE, "method": method, "path": f"/api/w/{ws}{exact.removeprefix('/api')}" if ws else exact}
+    if not ws:
+        return {"kind": ROUTE, "method": method, "path": exact}
+    return {"kind": ROUTE, "method": method, "path": f"/api/w/{ws}{exact.removeprefix('/api')}", _KEPT: ws}
+
+
+def _as_the_route_has_it(flat: str, served: list[str]) -> str:
+    """The one of `served` (the address as asked, then without and with a last slash) to call: as asked, unless the
+    other is a route spelled out where this one is a parameter (`…/guide/`, not the view whose id is "guide")."""
+    from django.urls import Resolver404, resolve  # noqa: PLC0415 — only a bound ask pays
+
+    def parameters(path: str) -> int:
+        try:
+            return len(resolve(path).kwargs)
+        except Resolver404:
+            return len(flat)
+    return min(served, key=parameters)
+
+
+def shown_actions(actions) -> list[dict]:
+    """The bound actions as an answer shows them: what was asked, without what canopy notes beside it (`_KEPT`)."""
+    return [{k: v for k, v in a.items() if k != _KEPT} for a in actions or ()]
 
 
 def never_as_someone(method: str, path: str) -> str:
@@ -454,8 +482,13 @@ def _template_match(template: str, flat: str) -> bool:
 
 
 def _route_target(a: dict) -> tuple[str, str]:
-    """(method, flat path without its last slash) of a bound route."""
-    return a.get("method") or "", flat_path(a.get("path") or "").rstrip("/") or "/"
+    """(method, flat path without its last slash) of a bound route; a path that names a workspace canopy did not note
+    (`_KEPT`) stays as stored, and so matches no route."""
+    path = a.get("path") or ""
+    named = path_workspace(path)
+    if named and a.get(_KEPT) != named:
+        return a.get("method") or "", path
+    return a.get("method") or "", flat_path(path).rstrip("/") or "/"
 
 
 def _workspaces_named(method: str, flat: str, path: str, query, body: bytes | None) -> set | None:

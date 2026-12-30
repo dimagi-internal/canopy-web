@@ -23,6 +23,7 @@ import importlib.util
 import inspect
 import textwrap
 import types
+import typing
 from collections.abc import Callable
 from functools import lru_cache
 
@@ -34,8 +35,9 @@ _MARK = "_canopy_refuses_act_as"
 #: whose every label is one of these refuses it.
 NOT_A_PERSONS = frozenset({
     "agent-login", "caller-token", "contact", "device-proof", "host-grant", "invited-role", "license",
-    "owner-token-and-key", "paired-key", "product-key",
+    "owner-token-and-key", "page-viewer", "paired-key", "product-key",
 })
+_AN_AGENTS = frozenset({"agent-login", "page-viewer"})
 _ONLY_AN_AGENT = "only an agent may do this, with its own login: make the call as yourself"
 _NOT_FOR_A_PERSON = "this is not a call a person makes"
 
@@ -56,8 +58,22 @@ def why_never(view) -> str:
     """Why `view` refuses every request made under an act-as-you permission, or "" when it may answer one."""
     declared = gate_of(view)
     if declared is not None and set(declared.labels) <= NOT_A_PERSONS:
-        return _ONLY_AN_AGENT if "agent-login" in declared.labels else _NOT_FOR_A_PERSON
+        return _ONLY_AN_AGENT if _AN_AGENTS & set(declared.labels) else _NOT_FOR_A_PERSON
     return _always_refused(inspect.unwrap(view))
+
+
+def body_may_name_any_workspace(view) -> bool:
+    """Whether `view` acts for the whole server (only a superuser meets its gate) and its body names a workspace: one
+    the person need not be in, and that no address shows."""
+    declared = gate_of(view)
+    if declared is None or set(declared.labels) != {"superuser"}:
+        return False
+    return body_names_a_workspace(view)
+
+
+def body_names_a_workspace(view) -> bool:
+    takes = {k: t for k, t in typing.get_type_hints(inspect.unwrap(view)).items() if k != "return"}
+    return any("workspace" in getattr(t, "model_fields", ()) for t in takes.values())
 
 
 @lru_cache(maxsize=None)

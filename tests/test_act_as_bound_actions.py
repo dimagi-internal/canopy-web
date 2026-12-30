@@ -32,6 +32,7 @@ from apps.contacts import services as contact_services
 from apps.contacts.models import PersonFact
 from apps.events.models import Event
 from apps.approvals.models import ApprovalRequest
+from apps.api import nearest
 from apps.harness import act_as
 from apps.harness.models import ActAsGrant, Runner, RunnerAssignment, Turn
 from apps.mcp import api_tools
@@ -302,7 +303,8 @@ def test_a_bound_write_lands_in_its_workspace_whatever_its_body_names(w, person)
 def test_a_body_may_still_name_a_workspace_that_is_not_where_the_call_is_made():
     """Moving an agent names where it goes, not where the call is."""
     path = "/api/w/dimagi/agents/hal/move"
-    assert act_as.bound_refusal([{"kind": "route", "method": "POST", "path": path}], "POST", path, "write",
+    bound = act_as.normalize_bound([{"kind": "route", "method": "POST", "path": path}], agent=None)
+    assert act_as.bound_refusal(bound, "POST", path, "write",
                                 body=b'{"workspace": "elsewhere"}') is None
 
 
@@ -343,6 +345,45 @@ def test_an_address_naming_two_workspaces_is_refused_when_asked(w):
     r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[_get("/api/w/dimagi/w/elsewhere/people/7/")])
     assert r.status_code == 422 and "one workspace" in r.json()["detail"], r.content
     assert not ActAsGrant.objects.exists()
+
+
+def test_an_address_naming_two_workspaces_asked_for_before_that_was_refused_does_nothing(w, person):
+    """It was stored without the first one, and no call could use it: `/api/w/<second>/…` is what it reads as now."""
+    path = f"/people/{person}/projects/"
+    token, grant = _bound_token(w, [_get(f"/api/w/dimagi{path}")], scope="read")
+    for ws in ("elsewhere", "dimagi"):
+        ActAsGrant.objects.filter(pk=grant.pk).update(bound_actions=[_get(f"/api/w/{ws}{path}".rstrip("/"))])
+        for at in (f"/api{path}", f"/api/w/dimagi{path}", f"/api/w/elsewhere{path}", f"/api{path}?workspace={ws}",
+                   f"/api/w/dimagi/w/elsewhere{path}"):
+            r = Client().get(at, **bearer_headers(token))
+            assert r.status_code == 403, (ws, at, r.content)
+
+
+@pytest.mark.parametrize("asked", ["/api/w/dimagi/dynamic-views/guide/", "/api/w/dimagi/dynamic-views/guide"])
+def test_a_route_beside_one_that_takes_an_id_is_shown_at_the_address_that_works(w, asked):
+    token, grant = _bound_token(w, [_get(asked)], scope="read")
+    shown = act_as.shown_actions(grant.bound_actions)[0]["path"]
+    assert shown == "/api/w/dimagi/dynamic-views/guide/"
+    assert Client().get(shown, **bearer_headers(token)).status_code == 200
+
+
+@pytest.mark.guard
+def test_every_route_is_shown_at_the_address_it_answers():
+    views, seen, wrong = route_views(), 0, {}
+    for template, item in api_tools.tool_spec(api_tools.api_schema())["paths"].items():
+        ids = {p["name"]: {"integer": "1"}.get(p["schema"].get("type"), ONE) for op in item.values()
+               for p in (*item.get("parameters", ()), *op.get("parameters", ())) if p["in"] == "path"}
+        path = f"/api/w/dimagi{template.format(**ids).removeprefix('/api')}"
+        for method, op in item.items():
+            for asked in {path, path.rstrip("/"), f"{path.rstrip('/')}/"}:
+                try:
+                    kept = act_as._normalize_route({"kind": "route", "method": method, "path": asked})["path"]
+                except act_as.Refused:
+                    continue
+                seen += 1
+                if kept != path or nearest.view_at(method, act_as.flat_path(kept)) is not views[op["operationId"]]:
+                    wrong[f"{method} {asked}"] = kept
+    assert seen > 1500 and not wrong, wrong
 
 
 def test_an_address_ending_in_a_newline_is_refused_when_asked(w):

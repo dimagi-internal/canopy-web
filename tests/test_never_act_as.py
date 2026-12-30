@@ -7,6 +7,8 @@ from __future__ import annotations
 
 import ast
 import inspect
+import json
+import re
 import textwrap
 
 import pytest
@@ -16,12 +18,14 @@ from django.test import Client, RequestFactory
 from apps.account_menu import api as account_menu
 from apps.api import never_act_as
 from apps.api.errors import ProblemError
-from apps.api.route_gates import gate
+from apps.api.route_gates import VOCABULARY, gate
 from apps.brain import person
+from apps.contacts import services as contact_services
 from apps.harness import act_as
 from apps.harness.models import ActAsGrant
 from apps.mcp import api_tools
 from apps.passkeys import stepup
+from apps.workspaces.testing import a_workspace
 from tests.fixtures.route_inputs import no_network, sample_input
 from tests.fixtures.route_reach import _uses
 from tests.fixtures.route_views import route_views
@@ -42,7 +46,20 @@ _ITS_OWN_REASON = {
 }
 
 
-def _routes():
+#: Not found because this small world has no such thing, whoever asks.
+_NOT_THERE = {
+    "GET /api/workspace-app-store/{workspace}/detail": "an app in the store",
+    "GET /api/workspace-app-store/{workspace}/screenshot": "an app in the store",
+    "GET /api/harness/runner-releases/current": "a deployed runner",
+    "GET /api/private-runners/used": "the workspace its query names",
+    "GET /api/people/lookup/": "the person its query names",
+    "GET /api/people/{person_id}/conversations/": "the agent its query names",
+}
+#: The addresses the sweep fills with a thing that exists: the agent, the workspace, the person themselves.
+_REAL = re.compile(r"^/api/(?:agents/{slug}|(?:coaching/|brain/)?workspaces/{slug}|people/{person_id}|[^{]*{workspace})(?:/[^{]*)?$|^[^{]*$")
+
+
+def _routes(person: str = "1"):
     """Every tool route no exclusion already refuses: (method, template, an address of it, its view)."""
     views = route_views()
     ids = {"integer": "1", "uuid": "00000000-0000-4000-8000-000000000001"}
@@ -57,7 +74,7 @@ def _routes():
                 if p["in"] == "path":
                     kind, name = p["schema"], p["name"]
                     known = {"slug": "dimagi" if in_a_workspace else "hal", "workspace": "dimagi"}.get(name, "x")
-                    path = path.replace(f"{{{name}}}", ids.get(kind.get("format")) or ids.get(kind.get("type")) or known)
+                    path = path.replace(f"{{{name}}}", person if name == "person_id" else ids.get(kind.get("format")) or ids.get(kind.get("type")) or known)
             if not act_as.excluded(path.rstrip("/"), method.upper()):
                 yield method.upper(), template, path, views[op["operationId"]]
 
@@ -70,7 +87,7 @@ def test_every_route_that_refuses_every_permission_is_refused_at_the_ask(w, monk
     no_network(monkeypatch)
     agent, spec = Client(raise_request_exception=False), api_tools.tool_spec(api_tools.api_schema())
     accepted, answered, never, swept = {}, {}, 0, 0
-    for method, template, path, _view in _routes():
+    for method, template, path, _view in _routes(str(contact_services.person_for(user=w["jj"]).pk)):
         query, body = sample_input(spec, template, method)
         with transaction.atomic():
             r = agent.generic(method, f"/api/w/dimagi{path.removeprefix('/api')}?{query}", body,
@@ -81,13 +98,16 @@ def test_every_route_that_refuses_every_permission_is_refused_at_the_ask(w, monk
         never += bool(why)
         if why and r.status_code < 400:
             answered[f"{method} {template}"] = why
-        if r.status_code == 403 and not why:
+        # "Not found" for things that are all there is a gate that hides itself.
+        hidden = r.status_code == 404 and method == "GET" and _REAL.match(template) is not None
+        if (r.status_code == 403 or hidden) and not why:
             accepted[f"{method} {template}"] = r.json().get("detail") or r.json().get("title")
     assert not answered, f"these answer a permission, and the ask would refuse them: {answered}"
-    assert accepted.keys() == _ITS_OWN_REASON.keys(), (
+    known = {**_ITS_OWN_REASON, **_NOT_THERE}
+    assert accepted.keys() == known.keys(), (
         "a route that refuses every permission says so with a shared check marked `@refuses_act_as` "
-        f"(apps/api/never_act_as.py): {({k: v for k, v in accepted.items() if k not in _ITS_OWN_REASON})}; "
-        f"no longer refused, take off _ITS_OWN_REASON: {_ITS_OWN_REASON.keys() - accepted.keys()}")
+        f"(apps/api/never_act_as.py): {({k: v for k, v in accepted.items() if k not in known})}; "
+        f"no longer refused, take off its list: {known.keys() - accepted.keys()}")
     assert swept > 900 and never > 80
 
 
@@ -154,6 +174,8 @@ _NEVER = [
     ("POST", "/api/w/dimagi/salesforce/meetings"), ("POST", "/api/system/operators"),
     ("POST", "/api/w/dimagi/brain/knowledge/proposals/7"), ("POST", "/api/w/dimagi/brain/runs/7/reread"),
     ("POST", "/api/checkins/runs/7/finished"), ("GET", "/api/slack-ingests/7/transcript"),
+    ("GET", "/api/w/dimagi/canopy-sessions/asked-review/messages"),
+    ("GET", "/api/people/7/page/"), ("GET", "/api/w/dimagi/people/7/page/audit/"), ("GET", "/api/people/7/page/searches/"),
     ("GET", "/api/w/dimagi/brain/progress"), ("PUT", "/api/w/dimagi/brain/autonomy/level"),
 ]
 
@@ -164,6 +186,51 @@ def test_a_call_no_permission_can_make_is_refused_when_asked(w, method, path):  
              bound_actions=[{"kind": "route", "method": method, "path": path}])
     assert r.status_code == 422 and "no permission makes" in r.json()["detail"], r.content
     assert not ActAsGrant.objects.exists()
+
+
+def test_a_call_for_the_whole_server_whose_body_may_name_any_workspace_needs_a_general_permission(w):  # noqa: F811
+    """What the person approves shows one workspace, and the call may change another, so it is not bound; a general
+    permission still makes it."""
+    a_workspace("elsewhere")
+    w["jj"].is_superuser = True
+    w["jj"].save()
+    for path in ("/api/w/dimagi/app-email-server", "/api/app-email-server"):
+        r = _ask(_login(w, _turn(w)), scope="write", bound_actions=[{"kind": "route", "method": "PATCH", "path": path}])
+        assert r.status_code == 422 and "general permission" in r.json()["detail"], r.content
+    assert not ActAsGrant.objects.exists()
+    token, _grant, _login_ = _live_token(w, "write")
+    r = Client().patch("/api/w/dimagi/app-email-server", json.dumps({"workspace": "elsewhere", "limits": {}}),
+                       content_type="application/json", **bearer_headers(token))
+    assert r.status_code == 200, r.content
+
+
+@pytest.mark.guard
+def test_a_body_that_names_a_workspace_the_person_is_not_in_is_refused_or_not_bindable(w, monkeypatch):  # noqa: F811
+    """A bound call is refused when its body names another workspace than the address. So a call that may do that under a
+    general permission is one the ask must refuse, not one refused after the approval."""
+    a_workspace("elsewhere")
+    w["jj"].is_superuser = True
+    w["jj"].save()
+    token, _grant, _login_ = _live_token(w, "write")
+    no_network(monkeypatch)
+    agent, spec, reached, named = Client(raise_request_exception=False), api_tools.tool_spec(api_tools.api_schema()), {}, 0
+    repo = {"repo": "https://github.com/acme/thing", "slug": "thing"}
+    past_validation = {"/api/agents/scaffold": repo, "/api/agents/scaffold/check": repo,
+                       "/api/canopy-sessions/slack/share": {"channel": "#general", "summary": "Done"}}
+    for method, template, path, view in _routes():
+        query, body = sample_input(spec, template, method)
+        if method == "GET" or not never_act_as.body_names_a_workspace(view) or not act_as.spans_workspaces(path.rstrip("/"), method) \
+                or act_as.never_as_someone(method, path):
+            continue
+        named += 1
+        with transaction.atomic():
+            r = agent.generic(method, f"/api/w/dimagi{path.removeprefix('/api')}?{query}",
+                              json.dumps({**json.loads(body or "{}"), **past_validation.get(template, {}), "workspace": "elsewhere"}),
+                              content_type="application/json", **bearer_headers(token))
+            transaction.set_rollback(True)
+        if r.status_code not in (400, 403, 404, 409) and not never_act_as.body_may_name_any_workspace(view):
+            reached[f"{method} {template}"] = (r.status_code, r.content[:300])
+    assert named > 10 and not reached, reached
 
 
 @pytest.mark.parametrize(("method", "path"), [
@@ -260,6 +327,18 @@ def test_a_check_a_call_always_comes_to_counts(view, monkeypatch):
 @pytest.mark.parametrize("view", [_only_sometimes, _after_a_return, _swallowed, _maybe, _handed_on, _another])
 def test_a_check_a_call_may_miss_does_not_count(view):
     assert never_act_as.why_never(view) == ""
+
+
+def test_every_gate_label_says_whether_a_person_can_meet_it():
+    """A new label is put on one side or the other, so a gate that answers "not found" is not missed."""
+    persons = {
+        "anonymous", "token-link", "authenticated", "self", "member", "content.write", "agent.work", "session.drive",
+        "events.write", "logs.read", "members.manage", "integrations", "runners.route", "retention.manage",
+        "admission.manage", "projects.decide", "brain.manage", "sessions.operate", "own", "control", "agent-edit",
+        "agent-admin", "agent-owner", "vault-admin", "project-admin", "project-member", "app-guest", "session-acl",
+        "turn-content", "runner", "runner-admin", "fleet-admin", "runner-holds-agent", "signed-link", "host",
+        "beta-reviewer", "superuser", "fleet-holder", "hcp-grant", "secret-request", "sign-off-approver"}
+    assert persons ^ never_act_as.NOT_A_PERSONS == VOCABULARY
 
 
 def test_a_gate_only_an_agent_meets_counts():
