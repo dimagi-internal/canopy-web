@@ -372,6 +372,7 @@ def test_one_no_person_wrote_in_is_the_reapers_to_judge_and_still_quiet(w, by, w
         Session.objects.filter(pk=child.pk).update(status=Session.ACTIVE, reap_state="")
     Session.objects.filter(pk=child.pk, reported_back_at__isnull=False).update(
         reported_back_at=timezone.now() - timedelta(hours=31))
+    Session.objects.filter(pk=child.pk, reaped_at__isnull=False).update(reaped_at=timezone.now() - timedelta(hours=31))
     child.refresh_from_db()
     assert reopened.by_others(child) and not reopened.taken_up(child)
     _quiet(child, hours=30)
