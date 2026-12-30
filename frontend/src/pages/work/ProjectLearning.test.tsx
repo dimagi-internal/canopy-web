@@ -29,7 +29,7 @@ vi.mock(import('@/api/learning'), async (orig) => ({ ...(await orig()), declareM
 vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...work }))
 vi.mock(import('@/components/people/ActorChip'), async (orig) => ({ ...(await orig()), useAgentName: () => (s: string) => s }))
 
-const { LearnedSection, ProjectLearningTab } = await import('./ProjectLearning')
+const { LearnedSection, ProjectLearningTab, ReadsNothing } = await import('./ProjectLearning')
 const { useProjectLearning } = await import('./useProjectLearning')
 const { Outlet } = await import('react-router-dom')
 
@@ -46,7 +46,7 @@ function Page({ detail }: { detail: ProjectDetail }) {
 function show(at = '/w/dimagi/projects/talk/learning', detail = DETAIL) {
   const router = createMemoryRouter([
     { path: '/w/:workspace/projects/:handle', element: <Page detail={detail} />, children: [
-      { index: true, element: <LearnedSection /> }, { path: 'learning', element: <ProjectLearningTab /> }] },
+      { index: true, element: <><ReadsNothing /><LearnedSection /></> }, { path: 'learning', element: <ProjectLearningTab /> }] },
   ], { initialEntries: [at] })
   render(<RouterProvider router={router} />)
 }
@@ -203,5 +203,51 @@ describe('the overview', () => {
     const all = await screen.findByRole('link', { name: 'All 4' })
     expect(all.getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
     expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual(['Next stepStep 4', 'Next stepStep 3', 'Next stepStep 2'])
+  })
+})
+
+describe('a project whose learning is on and reads nothing', () => {
+  const DAY = 24 * 3600 * 1000
+  const since = (days: number) => ({ ...reader, created_at: new Date(Date.now() - days * DAY).toISOString() })
+  const none = { core: 1, adjacent: 0, candidate: 0, eligible: 0, blocked: [{ reason: 'no_consent', sessions: 1, explanation: 'not everyone in it agreed' }] }
+  const overview = async (over: DeepPartial<ProjectLearning>) => {
+    brain.getProjectLearning.mockResolvedValue(setup(over))
+    brain.listProjectFindings.mockResolvedValue([found({})])
+    show('/w/dimagi/projects/talk')
+    await screen.findByText('Send the outline')
+    await waitFor(() => expect(brain.getProjectLearning).toHaveBeenCalled())
+    return screen.queryByTestId('reads-nothing')
+  }
+
+  it('says so on the overview after a week, with why and the way to change it', async () => {
+    await overview({ targets: [since(8)], sessions: none })
+    const said = await screen.findByTestId('reads-nothing')
+    expect(said.textContent).toContain('1 conversation not read (not everyone in it agreed).')
+    expect(within(said).getByRole('link').getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
+  })
+
+  it('says when no conversation is known to be about it, or only maybe', async () => {
+    await overview({ targets: [since(8)], sessions: { ...none, core: 0, blocked: [] } })
+    expect((await screen.findByTestId('reads-nothing')).textContent).toContain('no conversation is known to be about this project')
+    cleanup()
+    await overview({ targets: [since(8)], sessions: { ...none, core: 0, candidate: 2, blocked: [] } })
+    expect((await screen.findByTestId('reads-nothing')).textContent).toContain('2 conversations might be about this project')
+  })
+
+  it.each([
+    ['in its first week', { targets: [since(6)], sessions: none }],
+    ['when it may read one', { targets: [since(8)], sessions: { ...none, eligible: 1 } }],
+    ['when it is paused', { targets: [{ ...since(8), enabled: false }], sessions: none }],
+    ['to somebody who cannot change it', { can_manage: false, targets: [since(8)], sessions: { ...none, blocked: [] } }],
+    ['when it is off', { targets: [], sessions: none }],
+  ])('says nothing %s', async (_when, over) => {
+    expect(await overview(over)).toBeNull()
+  })
+
+  it('says at once, when it is turned on, that there is nothing to read yet', async () => {
+    brain.getProjectLearning.mockResolvedValue(setup({ targets: [], sessions: none }))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('status')).textContent).toContain('There is nothing it may read yet: 1 conversation not read')
   })
 })
