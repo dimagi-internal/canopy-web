@@ -73,9 +73,6 @@ ARCHIVE_KEEP = dt.timedelta(days=7)
 #: (`closed_work.py`): until a person decides. Its
 #: machine does not wait for them (`held_here_q`), so this is then the only copy.
 KEPT_KEEP = dt.timedelta(days=30)
-#: How the note begins of a transfer turn cancelled because its session moves on again
-#: (`runner_leave.cancel_stale`, `_retarget`): the work it carried is not over.
-MOVED_ON = "cancelled: the session "
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
 RESTORED_KEEP = dt.timedelta(days=1)
 #: How long a transferred-away task stays out of its old box's session list.
@@ -697,6 +694,8 @@ def settle(h: SessionHandoff) -> SessionHandoff:
             h.capture_note = (f"{h.source_runner.name if h.source_runner else 'the source'} "
                               f"did not hand over its work within "
                               f"{min(PATIENT_WAIT, max(CAPTURE_WAIT, timezone.now() - h.created_at)) // dt.timedelta(minutes=1)} minutes")
+        if h.carry_on and session.status == Session.ARCHIVED:
+            carry_on.withdraw(h)   # closed on the way: its files arrive, and nobody starts
         if h.quiet and not Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists():
             return _park(h, session, binding)
         return _launch(h, session, binding)
@@ -841,7 +840,7 @@ def _agent_thread(session: Session) -> bool:
 def _park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
     """Settle `h` with no turn. The caller holds the locks (`lock_session`)."""
     h.parked_at = h.settled_at = timezone.now()
-    h.save(update_fields=["parked_at", "settled_at", "capture_status", "capture_note"])
+    h.save(update_fields=["parked_at", "settled_at", "capture_status", "capture_note", "carry_on", "quiet", "brief"])
     # The move is over as far as anyone watching is concerned (`staleness.transferring_q`).
     binding.transferred_at = None
     binding.save(update_fields=["transferred_at", "updated_at"])
@@ -903,8 +902,7 @@ def _not_started(session: Session, binding: RunnerBinding, source, *, quiet: boo
     if h is None or h.target_runner_id != source.pk:
         return None
     if h.parked_at is None:
-        waits = h.turn is None or h.turn.status == Turn.QUEUED or h.turn.result_note.startswith(MOVED_ON)
-        return h if quiet and h.carry_on and waits and (h.turn is None or h.turn.claimed_at is None) else None
+        return h if quiet and h.carry_on and (h.turn is None or h.turn.status == Turn.QUEUED) else None
     return h if h.parked or (h.turn is not None and h.turn.claimed_at is None) else None
 
 
@@ -914,7 +912,7 @@ def _retarget(h: SessionHandoff, *, target, brief: str, user, initiator, to_cli:
     starts it there as it would a new one."""
     if h.turn_id and h.turn.status == Turn.QUEUED:
         turn_close.close_turn(h.turn, Turn.CANCELLED,
-                              MOVED_ON + "moved on before this machine started it",
+                              "cancelled: the session moved on before this machine started it",
                               from_states=[Turn.QUEUED])
     h.target_runner, h.turn, h.settled_at = target, None, None
     h.restore_status, h.resume_planned = "", False

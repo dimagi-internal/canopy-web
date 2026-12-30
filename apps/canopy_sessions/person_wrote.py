@@ -89,9 +89,14 @@ def stop_carry_on(session: Session) -> int:
     arrives, and does not carry on. How many moves."""
     from . import carry_on  # noqa: PLC0415 — as above
 
-    return SessionHandoff.objects.filter(session=session, settled_at__isnull=True, carry_on=True,
-                                         initiator__via="cap_pause").update(
-        carry_on=False, brief=carry_on.WITHDRAWN_BRIEF)
+    moving = SessionHandoff.objects.filter(session=session, settled_at__isnull=True, carry_on=True)
+    n = moving.filter(initiator__via="cap_pause").update(carry_on=False, brief=carry_on.WITHDRAWN_BRIEF)
+    with transaction.atomic():
+        for h in moving.select_for_update(of=("self",)).select_related("target_runner"):
+            carry_on.withdraw(h)
+            h.save(update_fields=["carry_on", "quiet", "brief"])
+            n += 1
+    return n
 
 
 def _says_when(message) -> bool:

@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.agent_tasks.models import AgentTask
 from apps.agents.models import Agent
-from apps.canopy_sessions import handoff, runner_leave, staleness
+from apps.canopy_sessions import control, handoff, runner_leave, staleness
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import auto_debug, services, triggers
 from apps.harness import initiator as who
@@ -461,3 +461,32 @@ def test_work_a_person_stopped_while_it_waited_on_the_new_box_is_not_handed_on(
     for moved in SessionHandoff.objects.filter(session=s, settled_at__isnull=True):
         handoff.settle(moved)
     assert not Turn.objects.filter(status=Turn.QUEUED).exists()
+
+
+@pytest.mark.parametrize("ended", ["stopped", "closed"])
+def test_a_person_who_ends_it_while_the_old_box_still_packs_is_obeyed(
+        ctx, django_capture_on_commit_callbacks, ended):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if ended == "stopped":
+        assert control.stop_session(s, by="ann") == "turns"
+    else:
+        control.archive_session(s)
+    h = handoff.settle(SessionHandoff.objects.get(pk=h.pk))
+    assert h.parked and not h.carry_on and "do not carry on" in h.brief
+    assert not Turn.objects.filter(status=Turn.QUEUED).exists()
+
+
+def test_the_work_waits_while_the_new_box_leaves_with_nowhere_to_go(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    turn = handoff.settle(h).turn
+    Runner.objects.filter(pk=ctx.old.pk).update(status=Runner.RETIRED)
+    RunnerLeave.objects.create(runner=ctx.new, to_any=True, started_by=ctx.user)
+    RunnerBinding.objects.filter(session=s).update(transferred_at=timezone.now() - dt.timedelta(hours=1))
+    runner_leave.tick()
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED
+    assert not runner_leave.report(RunnerLeave.objects.get(runner=ctx.new))["done"], "the box is kept for it"
+    runner_leave.cancel(ctx.new)
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED and _bound_to(s) == ctx.new.pk

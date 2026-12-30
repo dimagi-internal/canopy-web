@@ -20,7 +20,7 @@ from apps.common import redact
 from apps.harness import initiator as who
 from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
-from apps.harness.models import Turn
+from apps.harness.models import Runner, Turn
 
 from .models import RunnerBinding, Session
 
@@ -54,6 +54,10 @@ CAPPED_BRIEF = (
 WITHDRAWN_BRIEF = (
     "Your last run was cut off by a Claude usage limit, and a person has written here since: their message, not that "
     "run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it got, and wait.")
+#: And what a session is told when a person stopped or closed it on its way to another machine.
+STOPPED_BRIEF = (
+    "Your last run was cut off to move this conversation, and a person then stopped it: do not carry on with it "
+    "unless they ask. Say briefly how far it got, and wait.")
 #: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
 #: the agent takes the move for a no.
 NOT_A_REFUSAL = (
@@ -171,6 +175,13 @@ def still_theirs(session, turn) -> bool:
         return True
     return person.is_active and (turn.initiator_kind != who.USER or turn.chat_session_id != session.pk
                                  or access.can_write(person, session))
+
+
+def withdraw(h) -> None:
+    """The move `h`, not settled yet, brings its session over and starts nobody: a person ended the
+    work it was to carry on. Not saved. On a laptop, which cannot hold a parked session, it reports."""
+    h.carry_on, h.brief = False, STOPPED_BRIEF
+    h.quiet = h.target_runner is not None and h.target_runner.kind == Runner.CLOUD
 
 
 def went_on_before(turn: Turn | None) -> bool:

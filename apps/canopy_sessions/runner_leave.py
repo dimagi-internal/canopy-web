@@ -352,7 +352,9 @@ def cancel_stale(runner: Runner, turns) -> int:
       target is this box): the leave moves the session on, and that turn would
       follow it and tell the next box it is this one, restoring a snapshot meant for
       here. The handoff keeps the snapshot (`restore_late` puts it in on demand), and
-      its source keeps its task open until then."""
+      its source keeps its task open until then. Not one that waits to carry on with a run
+      that was cut off: that work is still owed, so it waits here until the session has
+      somewhere to go, and goes with it (`handoff._not_started`)."""
     from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
 
     n = 0
@@ -360,10 +362,10 @@ def cancel_stale(runner: Runner, turns) -> int:
     for turn in drills.drill_turns().filter(pk__in=queued.values("pk")):
         drills.cancel_for_leaving(turn, runner)
         n += 1
-    inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False).values("turn_id")
+    inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False, carry_on=False).values("turn_id")
     for turn in queued.filter(pk__in=inbound, origin_ref__has_key="transfer_from"):
         if close_turn(turn, Turn.CANCELLED,
-                      f"{handoff.MOVED_ON}was moving onto {runner.name}, which is leaving; "
+                      f"cancelled: the session was moving onto {runner.name}, which is leaving; "
                       "it moves on from there with its own transfer",
                       from_states=[Turn.QUEUED]):
             n += 1
