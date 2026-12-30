@@ -182,10 +182,11 @@ def _sources(p: dict) -> set[int]:
 
 
 def _under_investigation() -> list[tuple[dict, str]]:
-    """The problems recent runs reported whose investigation is not over, newest first, each with what that is filed as."""
+    """The problems recent runs reported whose investigation is not over, newest first, each with what that is filed as.
+    Not one an open pull request fixes: it is only counted there (`_came_from`), and may be another fault's."""
     problems = [p for got in BrainRun.objects.filter(created_at__gte=timezone.now() - SAME_FAULT_WITHIN)
                 .exclude(problems=[]).order_by("-pk").values_list("problems", flat=True)
-                for p in got if p.get("investigation")]
+                for p in got if p.get("investigation") and not p.get("fix")]
     filed = dict(FailureInvestigation.objects.filter(pk__in={p["investigation"] for p in problems})
                  .exclude(status=FailureInvestigation.RESOLVED).values_list("pk", "normalized_note"))
     return [(p, filed[p["investigation"]]) for p in problems
@@ -225,7 +226,9 @@ def _came_from(fix: dict, turn) -> int | None:
     for ids in (before, fix["investigations"]):
         live = list(FailureInvestigation.objects.filter(pk__in=ids, workspace_id=debugger.workspace_id,
                                                         normalized_note__startswith=auto_debug.LEARNING_RUN)
-                    .exclude(status=FailureInvestigation.RESOLVED).values_list("pk", flat=True))
+                    .exclude(status=FailureInvestigation.RESOLVED)
+                    .exclude(normalized_note=f"{auto_debug.LEARNING_RUN}reading")     # any fault can lose sessions
+                    .values_list("pk", flat=True))
         if live:
             return live[0] if len(live) == 1 else None
     return None

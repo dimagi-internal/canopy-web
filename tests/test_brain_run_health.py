@@ -323,6 +323,24 @@ def test_a_fault_being_fixed_starts_nothing_and_changes_nothing_on_its_investiga
     assert len(auto_debug.debug_turns()) == 1
 
 
+def test_a_later_report_that_no_fix_is_open_for_is_not_lost_in_where_the_fixed_one_counted(w, monkeypatch):
+    _read_with_notes(w, NO_ANSWER)
+    _github(monkeypatch, body=f"Unrelated to investigation {FailureInvestigation.objects.get().pk}")
+    _reports_known(w, "more")
+    _chat(w["ws"], w["alice"], "again")
+    _read_with_notes(w, ("read", EMPTY, ()))
+    assert [EMPTY in n for n in _notes()] == [False, True]
+
+
+def test_a_fix_named_in_a_run_that_lost_sessions_does_not_count_on_the_lost_sessions(w, monkeypatch):
+    _github(monkeypatch)
+    run = _blind(w)
+    BrainRun.objects.filter(pk=run.pk).update(problems=[{
+        "kind": "read", "detail": EMPTY, "investigation": FailureInvestigation.objects.get().pk,
+        "fix": {"url": FIX, "investigations": []}}])
+    assert "investigation" not in _reports_known(w, "more").problems[0]
+
+
 def test_a_fix_that_names_two_investigations_counts_on_neither(w, monkeypatch):
     _read_with_notes(w, NO_ANSWER, NEVER_SERVED)
     one, two = FailureInvestigation.objects.order_by("pk")
