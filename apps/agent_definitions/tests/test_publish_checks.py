@@ -99,6 +99,8 @@ LONG = "".join(f"tests/test_more.py line {n} of a long output\n" for n in range(
     "E   urllib.error.URLError: <urlopen error [Errno 111] Connection refused>",
     "Error: connect ECONNREFUSED 127.0.0.1:8123",
     "curl: (7) Failed to connect to localhost port 8123 after 0 ms: Connection refused",
+    "curl: (7) Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
+    "curl: (7) Failed to connect to localhost port 8123 after 0 ms: Could not connect to server",
 ])
 def test_a_refused_local_connection_is_named_though_the_last_lines_miss_it(w, agent, box, error):
     note = _failed_with(w, f"{error}\n{LONG}")

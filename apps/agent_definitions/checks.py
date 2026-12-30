@@ -49,8 +49,8 @@ JOB = "check"
 JOBS_FILE = ".canopy/jobs.yaml"
 _TEST = re.compile(r"tests/(?:.+/)?(?:test_[^/]+|[^/]+_test)\.py")
 _NOTE_CHARS = 2000
-#: What a refused connection prints: Python's, Node's, and curl's and Go's.
-_REFUSED = re.compile(r"ConnectionRefusedError|ECONNREFUSED|[Cc]onnection refused")
+#: What a refused connection prints: Python's, Node's, Go's and curl's (from 8 on, the last).
+_REFUSED = re.compile(r"ConnectionRefusedError|ECONNREFUSED|[Cc]onnection refused|(?:Couldn't|Could not) connect to server")
 #: The box refuses these on purpose (docs/architecture/runner-jobs.md, Network). Said, because the same test passes for its author.
 NO_LOCAL = ("A connection was refused. The machine that runs these tests lets them reach the internet, but nothing on itself "
             "(localhost) or on a private network, so a test cannot start a server and connect to it there. Test without "
