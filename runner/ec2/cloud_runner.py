@@ -18658,11 +18658,6 @@ def _prepare_in_background(slug: str, session_id: str) -> None:
 #: How many run here at once, beside turns: each is one short Claude Code process. 0 turns it off.
 SITE_CALLS_MAX = int(os.environ.get("SITE_CALLS_MAX", "") or 3)
 _SITE_CALL_ROOM = threading.Semaphore(SITE_CALLS_MAX)
-#: How often the answer so far is sent, and how often a quiet one says it is alive.
-SITE_CALL_SEND_SECONDS = 0.1
-SITE_CALL_ALIVE_SECONDS = 15.0
-#: What a call this daemon could not finish before it left is told. Anthropic's SDKs ask again on it.
-SITE_CALL_RESTARTING = {"status": 529, "type": "overloaded_error", "message": "the runner is restarting; try again"}
 #: The reports of the calls being answered now (`_drain_site_calls`).
 _SITE_REPORTS: set = set()
 
@@ -18697,67 +18692,21 @@ def _site_call_fault(error: dict) -> str | None:
     return "dead" if status == 401 or _is_auth_required(text) else None
 
 
-class _SiteCallReport:
-    """Sends a call's events to canopy-web in numbered parts, from a thread of its own so the
-    model's stream never waits on the network."""
-
-    def __init__(self, path: str, post=None):
-        self._post = post or (lambda body: _api("POST", path, body))
-        self._events: list[dict] = []
-        self._lock = threading.Lock()
-        self._over = threading.Event()
-        self._error: dict | None = None
-        self.listening = True
-        self.sent_any = False
-        _SITE_REPORTS.add(self)
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="site-call-report")
-        self._thread.start()
-
-    def emit(self, event: dict) -> bool:
-        self.sent_any = True
-        with self._lock:
-            self._events.append(event)
-        return self.listening
-
-    def finish(self, error: dict | None, wait: float = 60) -> None:
-        with self._lock:
-            if not self._over.is_set():  # the first to end the call says how it ended
-                self._error = error and {k: error[k] for k in ("status", "type", "message")}
-                self._over.set()
-        self._thread.join(wait)
-        _SITE_REPORTS.discard(self)
-
-    def _loop(self) -> None:
-        # The first part goes at once: it tells the site its call was taken.
-        seq, last = 0, float("-inf")
-        while self.listening:
-            over = self._over.wait(SITE_CALL_SEND_SECONDS)
-            with self._lock:
-                events, self._events = self._events, []
-            if not (events or over or time.monotonic() - last >= SITE_CALL_ALIVE_SECONDS):
-                continue
-            status, body = self._post({"seq": seq, "events": events, "done": over,
-                                       "error": self._error if over else None})
-            seq, last = seq + 1, time.monotonic()
-            # Not retried: canopy-web may have had it, and a part twice reads as one lost.
-            self.listening = status == 200 and bool((body or {}).get("listening"))
-            if over:
-                return
-
-
 def _serve_site_call(runner_id: str, call_id: str) -> bool:
     """Take one offered call and answer it. False when there was nothing to take or no login."""
     from canopy_acp import model_call  # noqa: PLC0415 — off the clone, exposed at start
 
     logins = _site_call_logins()
-    if not logins:
+    # No `Report`: the clone is older than this file until the bootstrap syncs it.
+    if not logins or not hasattr(model_call, "Report"):
         return False
     path = f"/runners/{runner_id}/model-calls/{call_id}"
     status, call = _api("POST", f"{path}/take", {}, quiet=True)
     if status != 200 or not call:
         return False  # another runner has it
     started = time.time()
-    report = _SiteCallReport(f"{path}/parts")
+    report = model_call.Report(lambda body: _api("POST", f"{path}/parts", body))
+    _SITE_REPORTS.add(report)
     error: dict | None = {"status": 502, "type": "api_error", "message": "the runner failed"}
     label = ""
     try:
@@ -18775,6 +18724,7 @@ def _serve_site_call(runner_id: str, call_id: str) -> bool:
                      {"status": 503, "type": "api_error", "message": "canopy's Claude login needs attention"})
     finally:
         report.finish(error)
+        _SITE_REPORTS.discard(report)
         _log(f"site call {call_id[:8]}: {(error or {}).get('status', 200)} on {label} "
              f"in {time.time() - started:.1f}s")
     return True
@@ -18805,10 +18755,10 @@ def _drain_site_calls(deadline: float) -> None:
     left = list(_SITE_REPORTS)
     _log(f"stopping: {len(left)} site call(s) not finished; telling their sites to ask again")
     for report in left:
-        report.finish(SITE_CALL_RESTARTING, wait=0)
+        report.restarting()
     until = time.monotonic() + 5
     for report in left:
-        report.finish(None, wait=max(until - time.monotonic(), 0.0))
+        report.join(max(until - time.monotonic(), 0.0))
 
 
 def _model_env(env: dict) -> dict:
