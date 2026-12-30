@@ -1,14 +1,18 @@
-name: Contract tests (nightly, exhaustive)
+name: Contract tests (weekly, exhaustive)
 
 # Contract tests do NOT run on PRs — ci.yml has no live backend, so the suite
 # skips there (schemathesis.from_uri can't reach a server). This job is the only
 # place they actually execute: the EXHAUSTIVE property-based fuzz against a live
-# server, nightly + on demand, off the PR critical path. (A fast in-process smoke
+# server, weekly + on demand, off the PR critical path. (A fast in-process smoke
 # on PRs via schemathesis.from_wsgi is a possible future add.)
+#
+# Weekly, not nightly: it takes about 100 minutes, and what it finds now is mostly an answer
+# the schema does not declare, which can wait days. Its first failed scheduled run reaches an
+# agent (`RED_RUNS` in apps/harness/alerts/nightly_red.py). The file keeps its name so its runs stay in one list.
 
 on:
   schedule:
-    - cron: "0 7 * * *"   # 07:00 UTC daily
+    - cron: "0 7 * * 1"   # Mondays, 07:00 UTC
   workflow_dispatch:
     inputs:
       max_examples:
@@ -23,7 +27,7 @@ permissions:
   issues: write
 
 jobs:
-  contract-tests-nightly:
+  contract-tests:
     name: Contract tests (Schemathesis, exhaustive)
     runs-on: ubuntu-latest
     timeout-minutes: 240
@@ -147,7 +151,7 @@ jobs:
       # dev dependency it shared production's resolution and pinned
       # `starlette<1` — which blocked FastMCP 4, and with it mcp SDK 2.2 and
       # resource subscriptions. Every schemathesis 4.x also wants pytest>=9. A
-      # nightly fuzz tool must not get to pin the production MCP library, so it
+      # scheduled fuzz tool must not get to pin the production MCP library, so it
       # lives in its own environment with its own pytest.
       - name: Install schemathesis (isolated from the project graph)
         run: |
@@ -165,17 +169,17 @@ jobs:
           SCHEMATHESIS_SCHEMA_URL: http://localhost:8000/api/openapi.json
           SCHEMATHESIS_AUTH_BEARER: ${{ steps.pat.outputs.raw }}
           SCHEMATHESIS_MAX_EXAMPLES: ${{ github.event.inputs.max_examples || '100' }}
-      # A red nightly that nobody sees is not a check. On main only (a dispatch on
+      # A red run that nobody sees is not a check. On main only (a dispatch on
       # a branch is someone trying a change, and is watched by whoever ran it),
       # keep ONE open issue with a fixed title: open it on the first failure,
-      # comment on it for each later one. A passing scheduled run closes it.
+      # comment on it for each later one. A passing run on main closes it.
       - name: Open or update the failure issue
         if: failure() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          TITLE="Contract nightly failing"
+          TITLE="Contract tests failing"
           N=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
                 --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
           if [ -n "$N" ]; then
@@ -183,18 +187,18 @@ jobs:
               --body "Failed again ($GITHUB_EVENT_NAME, $(git rev-parse --short HEAD)): $RUN_URL"
           else
             gh issue create --repo "$GITHUB_REPOSITORY" --title "$TITLE" --body "$(printf '%s\n\n%s\n\n%s' \
-              "The nightly contract job (.github/workflows/contract-nightly.yml) failed on main: $RUN_URL" \
+              "The weekly contract job (.github/workflows/contract-nightly.yml) failed on main: $RUN_URL" \
               "Failing endpoints are in the run's \"Run schemathesis\" step log (gh run view <id> --log-failed). Fix the server, or exclude a check per endpoint in tests/contract/test_schemathesis.py with its reason." \
-              "This issue gets a comment on each later failure and is closed by the next passing scheduled run.")"
+              "This issue gets a comment on each later failure and is closed by the next passing run on main.")"
           fi
 
       - name: Close the failure issue
-        if: success() && github.event_name == 'schedule'
+        if: success() && github.ref == 'refs/heads/main'
         env:
           GH_TOKEN: ${{ github.token }}
           RUN_URL: ${{ github.server_url }}/${{ github.repository }}/actions/runs/${{ github.run_id }}
         run: |
-          TITLE="Contract nightly failing"
+          TITLE="Contract tests failing"
           N=$(gh issue list --repo "$GITHUB_REPOSITORY" --state open --search "\"$TITLE\" in:title" \
                 --json number,title --jq "map(select(.title == \"$TITLE\")) | .[0].number // empty")
           if [ -n "$N" ]; then

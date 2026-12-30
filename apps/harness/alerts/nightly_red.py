@@ -1,7 +1,7 @@
 """Alert source `nightly_red`: a scheduled check of canopy-web's own code keeps failing on main.
 
 A scheduled run blocks nobody's merge, so a red one is only an issue or a line in GitHub until someone
-looks. This puts one that has not passed in its last `RED_RUNS` runs in front of the agent that keeps
+looks. This puts one that has not passed in its last `RED_RUNS` runs (one, for a check in `WEEKLY`) in front of the agent that keeps
 canopy running (the one canopy's own organisation named for failures, `auto_debug.debugger_for`), one alert per workflow, in that agent's workspace. The
 alert framework starts that agent's work on it (`alert_work`). No person is told.
 
@@ -40,6 +40,8 @@ WORKFLOWS = (
     "nightly-walks.yml", "runner-release-retry.yml", "runner-windows.yml", "turn-broker-systemd.yml",
 )
 RED_RUNS = 3
+#: A week between runs is long enough to wait: the first red one counts.
+WEEKLY = frozenset({"contract-nightly.yml"})
 #: GitHub allows 60 requests an hour without a login, and one reading takes one per workflow.
 EVERY = timedelta(hours=3)
 RETRY_AFTER = timedelta(minutes=30)
@@ -50,6 +52,10 @@ READING, ASKED = "harness:nightly_red:reading", "harness:nightly_red:asked"
 
 class Unread(Exception):
     """GitHub has not said how the scheduled runs went."""
+
+
+def _runs_needed(workflow: str) -> int:
+    return 1 if workflow in WEEKLY else RED_RUNS
 
 
 def _raw_get(workflow: str):
@@ -65,10 +71,16 @@ def _read() -> dict[str, dict]:
     for workflow in WORKFLOWS:
         resp = _raw_get(workflow)
         resp.raise_for_status()
-        runs = resp.json()["workflow_runs"][:RED_RUNS]
-        if len(runs) == RED_RUNS and all(r["conclusion"] != "success" for r in runs):
+        needed = _runs_needed(workflow)
+        runs = resp.json()["workflow_runs"][:needed]
+        if len(runs) == needed and all(r["conclusion"] != "success" for r in runs):
             red[workflow] = {"name": runs[0]["name"], "url": runs[0]["html_url"]}
     return red
+
+
+def _said(workflow: str) -> str:
+    needed = _runs_needed(workflow)
+    return "scheduled run" if needed == 1 else f"{needed} scheduled runs"
 
 
 def _red(now: datetime) -> dict[str, dict]:
@@ -95,7 +107,7 @@ def reconcile(now) -> list[Raise]:
         return []
     return [Raise(
         subject_key=f"{KIND}:{workflow}", workspace=keeper.workspace_id,
-        title=f"{run['name']}: its last {RED_RUNS} scheduled runs failed", url="",
+        title=f"{run['name']}: its last {_said(workflow)} failed", url="",
         body="Canopy checks its own code on a schedule, and this check keeps failing. Nothing you use has stopped.",
         details=(f"{REPO}, .github/workflows/{workflow}, on main. Newest run: {run['url']} "
                  "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next scheduled run that passes."),

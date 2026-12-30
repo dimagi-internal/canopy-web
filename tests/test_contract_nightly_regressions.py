@@ -1,6 +1,6 @@
-"""Regressions for what the nightly contract fuzz (tests/contract/) found.
+"""Regressions for what the contract fuzz (tests/contract/) found.
 
-That suite only runs nightly against a live server, so each server error it
+That suite only runs weekly against a live server, so each server error it
 finds gets a plain test here that runs on every PR. One test per finding: a
 malformed request is the caller's mistake and answers 4xx, never 500.
 """
