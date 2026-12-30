@@ -510,7 +510,7 @@ MOVED = {"initiator_via": "leave", "initiator_assurance": "", "status": Turn.DON
 
 
 @pytest.mark.parametrize("named", ["them", "nobody"])
-@pytest.mark.parametrize("via", ["leave", "fleet", "transfer"])
+@pytest.mark.parametrize("via", ["leave", "fleet"])
 def test_a_chat_canopy_moved_to_another_machine_is_as_before(w, named, via):
     who = {} if named == "them" else {"initiator_kind": "system", "initiator_user": None}
     for chat in (w.here, w.there):
@@ -518,9 +518,10 @@ def test_a_chat_canopy_moved_to_another_machine_is_as_before(w, named, via):
     _post(w.login(w.turn), w.there.pk)
 
 
-@pytest.mark.parametrize("change", ["somebody else's name", "not a move", "an unproven mail"])
+@pytest.mark.parametrize("change", ["somebody else's name", "not a move", "a move they asked for in words", "an unproven mail"])
 def test_only_canopys_own_move_is_passed_over(w, refused, change):
     w.run(w.there, **MOVED | {"somebody else's name": {"initiator_user": w.sam}, "not a move": {"initiator_via": "chat"},
+                              "a move they asked for in words": {"initiator_via": "transfer"},
                               "an unproven mail": {"origin": Turn.ORIGIN_EMAIL}}[change])
     refused(404, "another channel" if change == "an unproven mail" else "answers to somebody else")
 

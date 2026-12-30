@@ -10,19 +10,21 @@ import datetime as dt
 import json
 import pathlib
 import re
+import uuid
 from types import SimpleNamespace
 
 import pytest
+from allauth.account.models import EmailAddress
 from django.test import RequestFactory
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
 from apps.api.route_gates import gate
-from apps.canopy_sessions import close_policy, content_deletion, schedule_results
+from apps.canopy_sessions import carry_on, close_policy, content_deletion, schedule_results
 from apps.canopy_sessions.models import Message, RunnerBinding, ScheduleResult, Session, SessionParticipant
 from apps.events import audit
 from apps.events.models import SettingChange
-from apps.harness import caller_context, dispatch_approval, schedule_turns, turn_asker
+from apps.harness import caller_context, dispatch_approval, schedule_turns, services, turn_asker
 from apps.harness.models import AgentSchedule, Turn, TurnAgentToken
 from apps.retention import services as retention
 from apps.tokens.models import PersonalToken
@@ -317,36 +319,65 @@ def test_nobody_outside_a_persons_turn_can_ask_for_it(w):
 NOT_FOR_RESULTS = [k for k in UNFIT if not k.startswith("email")]
 
 
-def _mailed(w, **kw):
-    """Jo's chat began as mail Jo sent, proven theirs."""
+def _mail(w, sender="jo@dimagi.com", *, dmarc="pass", **ref):
+    """A mail as it arrives (`channels/email.py`), on the thread this chat began as."""
     Session.objects.filter(pk=w.here.pk).update(metadata={"email_thread_key": "email:t1", "source": "email"})
-    return w.run(w.here, **{"status": Turn.DONE, "origin": Turn.ORIGIN_EMAIL, "initiator_via": "email",
-                            "initiator_assurance": "dmarc"} | kw)
+    for user in (w.jo, w.sam):
+        EmailAddress.objects.get_or_create(user=user, email=user.email, defaults={"verified": True, "primary": True})
+    verdict = f"mx.google.com; dmarc={dmarc} header.from={sender.rpartition('@')[2]}"
+    turn, _ = services.enqueue_turn(
+        agent=w.hal, origin=Turn.ORIGIN_EMAIL, idempotency_key=uuid.uuid4().hex, prompt="mail",
+        origin_ref={"from": sender, "thread_id": "t1", "subject": "x",
+                    "headers": [{"name": "Authentication-Results", "value": verdict}], **ref})
+    assert turn.chat_session_id == w.here.pk
+    return turn
+
+
+def _held(w, turn):
+    """`turn` as its box holds it, when it is the only one the chat runs."""
+    Turn.objects.filter(chat_session=w.here, status=Turn.RUNNING).update(status=Turn.DONE)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING, claimed_by=w.box, claimed_at=timezone.now())
+    turn.refresh_from_db()
+    return caller_context.build(turn)
 
 
 def test_a_chat_that_began_as_their_own_mail_is_reported_to(w):
-    _mailed(w)
+    mail = _mail(w)
+    assert (mail.initiator_user, mail.initiator_assurance) == (w.jo, "dmarc") and mail.initiator_contact_id
     w.make(name="From mail")
     _post(w)
-    w.here.refresh_from_db()
     assert [r["text"] for r in schedule_results.listed(w.here, w.jo)] == [WORDS]
     assert _next(w)["schedule_results"]["results"]
 
 
+def test_the_session_that_did_the_work_of_their_mail_is_reported_to(w):
+    """The mail's turn runs in a session its runner made; the person then writes in that one."""
+    mail = _mail(w)
+    work = w.chat(created_by=None, origin=Session.ORIGIN_RUNNER)
+    SessionParticipant.objects.create(session=work, user=w.jo, role=SessionParticipant.EDITOR)
+    Turn.objects.filter(pk=mail.pk).update(chat_session=None, agent=w.hal, canopy_session=work, status=Turn.DONE)
+    w.run(work, status=Turn.DONE, initiator_via="leave", initiator_assurance="")
+    made = w.make(name="From mail", turn=w.run(work)).json()
+    assert AgentSchedule.objects.get(pk=made["id"]).report_session_id == work.pk
+
+
 def test_a_turn_that_answers_a_mail_is_not_given_it(w):
-    _mailed(w)
+    mail = _mail(w)
     _post(w)
-    mail = {"origin": Turn.ORIGIN_EMAIL, "initiator_via": "email", "initiator_assurance": "dmarc"}
-    assert not _next(w, **mail).get("schedule_results")
+    assert not _held(w, mail).get("schedule_results")
+    Turn.objects.filter(pk=mail.pk).update(status=Turn.FAILED)
+    on = carry_on.after_cut_off(w.here, mail, ref={})
+    assert on.origin != Turn.ORIGIN_EMAIL and not _held(w, on).get("schedule_results")
     assert _next(w)["schedule_results"]["results"]           # it waits for the next one in the chat
 
 
-@pytest.mark.parametrize("mail", ["unproven", "a colleague's", "an outsider's"])
-def test_one_with_a_mail_that_is_not_provably_theirs_is_not(w, mail):
+@pytest.mark.parametrize("sender, dmarc, cc", [
+    ("jo@dimagi.com", "fail", ""), ("sam@dimagi.com", "pass", ""), ("out@example.org", "pass", ""),
+    ("jo@dimagi.com", "pass", "sam@dimagi.com")], ids=["unproven", "a colleague's", "an outsider's", "copied to a colleague"])
+def test_one_with_a_mail_that_is_not_theirs_alone_is_not(w, sender, dmarc, cc):
     turn = w.fire()
-    _mailed(w)
-    _mailed(w, **{"unproven": {"initiator_assurance": "none"}, "a colleague's": {"by": w.sam},
-                  "an outsider's": {"initiator_kind": "contact", "initiator_user": None}}[mail])
+    _mail(w)
+    _mail(w, sender, dmarc=dmarc, **({"people": [cc], "cc": cc, "to": "hal@dimagi-ai.com"} if cc else {}))
     w.make(422, name="No")
     assert STAYS in _refused(w, "he chat it was set up in takes no results now", turn=turn)
 

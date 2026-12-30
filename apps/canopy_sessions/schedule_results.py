@@ -9,7 +9,8 @@ result to it (`post`, the tool `post_schedule_result`). Nothing below rests on w
   the schedule fires for may write in, and an ordinary one with them alone (`own_chat_notes._unfit`): never a contact's,
   sensitive, confined, learning, review, Slack or host-site one, nor one somebody else takes part in. One that began as
   the person's own mail may be one, while every mail that started a turn in it is proven theirs: the result is on the
-  chat's page, is mailed to nobody, and is not given to a turn that answers a mail (`envelope_block`).
+  chat's page, canopy mails it to nobody, and the envelope of a turn that answers a mail leaves it out (`_answers_mail`).
+  An agent that was given it earlier knows it, as it knows the rest of the chat.
 * **Who posts** (`_run_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
   schedule, while the turn runs, or on a laptop, where a turn is done once its session exists, while that session is
   held. A run that ended any other way posts nothing. The run must be as ordinary as the chat.
@@ -36,6 +37,7 @@ from apps.harness import initiator as who
 from apps.harness import sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
 from apps.harness.routing import EXECUTING
+from apps.harness.services import CONTINUES
 
 from . import access
 from .models import ScheduleResult, Session
@@ -185,11 +187,23 @@ HOW_TO_TREAT = ("Automatic. An unattended run of a schedule set up in this chat 
                 "chat's page.")
 
 
+def _answers_mail(turn: Turn | None) -> bool:
+    """`turn` answers a mail, or goes on with one that did and was cut off (`continues_turn`, the server's own)."""
+    seen = set()
+    while turn is not None and turn.pk not in seen:
+        if turn.origin == Turn.ORIGIN_EMAIL:
+            return True
+        seen.add(turn.pk)
+        before = turn.origin_ref.get(CONTINUES) if isinstance(turn.origin_ref, dict) else None
+        turn = Turn.objects.filter(pk=before).first() if before else None
+    return False
+
+
 def envelope_block(turn, reader_user=None) -> dict | None:
     """The results `turn`'s agent has not finished a turn with, for its caller envelope, as `own_chat_notes.envelope_block`.
     None when there are none, and for every other reader."""
     session = session_to_tell(turn, reader_user)
-    if session is None or turn.origin == Turn.ORIGIN_EMAIL:      # its reply may go to others on the thread
+    if session is None or _answers_mail(turn):      # its reply may go to others on the thread
         return None
     now = timezone.now()
     rows = list(ScheduleResult.objects.filter(NOT_TAKEN_IN, session=session, created_at__gt=now - FRESH_FOR)

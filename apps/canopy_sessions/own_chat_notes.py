@@ -86,9 +86,9 @@ _TOO_MANY = f"too many notes: at most {PER_HOUR} an hour from one chat, and {MAX
 
 #: The channels an ordinary chat's turns come in by. Any other (Slack, email, a host site, one added later) is refused.
 _ORIGINS = frozenset({Turn.ORIGIN_CANOPY_WEB_CHAT, Turn.ORIGIN_API, Turn.ORIGIN_CANOPY_SCHEDULER})
-#: How canopy starts a turn that only moves a chat to another machine: its words are canopy's own, and nobody vouched for
-#: whoever is named on it, so it answers to nobody.
-_MOVES = frozenset({"leave", "fleet", "transfer"})
+#: How canopy starts a turn that only moves a chat off a machine that is going away: its words are canopy's own, and nobody
+#: vouched for whoever is named on it, so it answers to nobody. Not `transfer`: whoever asks for one may add words.
+_MOVES = frozenset({"leave", "fleet"})
 #: Marks of a conversation that is not an ordinary one, whatever its turns say.
 _MARKS = (rr.METADATA_KEY, REVIEW_METADATA_KEY, BRAIN_RUN_METADATA_KEY, chat_services.EMBED_APP_KEY,
           chat_services.RELAY_CHANNEL_KEY, chat_services.HOST_GRANTS_KEY, "workspace_app", "capability",
@@ -178,7 +178,10 @@ def _turns_unfit(session: Session, person, *, emailed: bool = False) -> str:
         agent = turn.acting_agent
         if agent is None or agent.pk != session.agent_id:
             return "another agent worked in it"
-        if turn.origin not in origins or turn.capability or turn.initiator_contact_id:
+        # A member's mail names them, and the contact its address is; whether it is proven theirs is asked below.
+        # `initiator_via`, not `origin`: one that goes on with a mail turn that was cut off keeps the first alone.
+        own_mail = emailed and turn.initiator_via == "email" and turn.initiator_kind == who.USER
+        if turn.origin not in origins or turn.capability or (turn.initiator_contact_id and not own_mail):
             return "a turn in it came by another channel, or was confined"
         if turn_access.on_personal_project(turn):
             return "a personal project's work"
