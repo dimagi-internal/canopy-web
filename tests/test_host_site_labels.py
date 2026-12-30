@@ -82,7 +82,7 @@ def test_a_doc_that_names_the_api_field_gives_its_label():
 def test_what_canopy_says_uses_no_other_name():
     """The words a person reads: the page's components, refusals, the connection test and the approval."""
     files = [*PAGE.glob("*.tsx"), ROOT / "frontend/src/pages/HostSitesPage.tsx",
-             *(ROOT / "apps/embedding").glob("*.py"), ROOT / "apps/approvals/kinds/host_site_connect.py",
+             *(ROOT / "apps/embedding").glob("*.py"), *(ROOT / "apps/approvals/kinds").glob("host_site_*.py"),
              *(ROOT / "apps/host_grants").glob("*.py")]
     said = re.compile(r"""(?<!["'])(?:"(?!"")[^"\n]*"|'(?!'')[^'\n]*'|`[^`\n]*`|>[^<>{}\n]+<)""")
     hits = []

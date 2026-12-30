@@ -153,3 +153,22 @@ def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clo
         assert pre_push.run({name: command}, root=clone[0]) == (refused, [])
     monkeypatch.setattr(pre_push.shutil, "which", lambda name: None)
     assert not pre_push.api_types(["apps/agents/api.py"])
+
+
+def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeypatch, capfd):
+    """The pull request's own check was the first to say so, after the push and everything else had passed."""
+    monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
+    monkeypatch.setattr(pre_push, "checks", lambda *args: {})
+    monkeypatch.setattr(pre_push, "run", lambda commands: ([], []))
+    monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {"apps/agents/access.py may_read": "x"})
+    assert pre_push.main() == 0  # the text is not written yet: said, never refused
+    said = capfd.readouterr().err
+    assert "apps/agents/access.py may_read" in said and "scripts/access_review.py" in said
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
+    assert pre_push.main() == 0 and "access_review" not in capfd.readouterr().err
+
+    def cannot(base, head):
+        raise SystemExit("git merge-base: no such commit")
+    monkeypatch.setattr(pre_push.access_review, "compare", cannot)
+    assert pre_push.main() == 0

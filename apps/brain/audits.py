@@ -28,7 +28,7 @@ import datetime as dt
 import random
 
 from django.db import IntegrityError, transaction
-from django.db.models import Exists, F, OuterRef
+from django.db.models import Exists, F, OuterRef, Q
 from django.utils import timezone
 
 from apps.canopy_sessions import access
@@ -102,9 +102,9 @@ def _finding_frame(target: BrainTarget, labeller, start, end) -> list[int]:
 def _session_frame(target: BrainTarget, labeller, start, end, *, person: bool) -> list[int]:
     """The sessions to draw from: with a person's own words in them, or with none."""
     cap, words = target.capability, Message.objects.filter(session=OuterRef("session_id"))
-    rows = list(eligibility.eligible_sources(cap, (cap.purposes or [""])[0]).filter(
+    rows = list(eligibility.eligible_sources(cap, (cap.purposes or [""])[0], among=Q(
         session__workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id},
-        session__created_at__gte=start, session__created_at__lt=end).filter(
+        session__created_at__gte=start, session__created_at__lt=end)).filter(
         Exists(words.filter(turn_index__gte=MIN_ROWS - 1)), Exists(words.filter(typed=True)) if person
         else ~Exists(words.filter(typed=True))).order_by("pk").values_list("pk", "session_id"))
     readable = access.readable_ids(labeller, {sid for _, sid in rows})

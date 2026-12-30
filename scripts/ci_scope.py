@@ -64,7 +64,8 @@ DOC_CHECKS = ("tests/test_docs_evidence.py", "tests/test_docs_current_state.py",
 _EVERY_BROKER = ("runner/ec2/broker_base.py", "runner/ec2/cloud_runner.py")
 BROKERS = {
     "turn_broker": (*_EVERY_BROKER, ".github/workflows/turn-broker-systemd.yml", "runner/ec2/turn_*.py",
-                    "runner/ec2/agent_git.py", "runner/ec2/shared_env.py", "runner/ec2/prune_caches.py",
+                    "runner/ec2/aws_broker.py", "runner/ec2/kms_broker.py", "runner/ec2/agent_git.py",
+                    "runner/ec2/shared_env.py", "runner/ec2/prune_caches.py",
                     "runner/ec2/tests/turn_broker_on_systemd.py"),
     "job_broker": (*_EVERY_BROKER, ".github/workflows/job-broker-systemd.yml", "runner/ec2/job_broker.py",
                    "runner/ec2/tests/job_broker_on_systemd.py"),
