@@ -365,3 +365,19 @@ def test_the_reason_a_person_gives_reaches_the_learners_next_run(w):
     long = put(status="dismissed", why="x" * 900)["status_why"]
     assert len(long) == 900 and "cut; whole in `brain_run`" in context._dismissed_lines(context.document(run))[1]
     assert context.document(run)["dismissed_findings"][0]["why"] == long       # and it is: a run cannot open `get_output`
+
+
+def test_the_reason_that_stood_stays_on_a_finding_set_done(w):
+    """An agent marked an accepted finding done and gave no reason: the note of the owner's yes was gone."""
+    run, _ = _run(w)
+    out = BrainOutput.objects.create(capability=w["sys"], workspace=w["ws"], kind="finding", subject_type="system",
+                                     subject=run.subject, title="Slow page", key="page:slow", body={"severity": "low"})
+    findings.set_status(out, "accepted", by=w["owner"], why="Yes, on the big boards only.")
+    out = findings.set_status(out, "done", by=w["owner"], worth_knowing="Reload once.")
+    assert out.status_why == ""                                              # what was left to do is no reason it is done
+    assert out.body == {"severity": "low", "worth_knowing": "Reload once.", "reason_before": "Yes, on the big boards only."}
+
+    out = findings.set_status(out, "open", by=w["owner"], why="It is slow again.")
+    out = findings.set_status(out, "done", by=w["owner"], why="Faster now.")
+    assert (out.status_why, out.body["reason_before"]) == ("Faster now.", "It is slow again.")
+    assert findings.set_status(out, "done", by=w["owner"], why="Much faster.").body["reason_before"] == "It is slow again."

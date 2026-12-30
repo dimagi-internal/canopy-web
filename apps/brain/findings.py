@@ -391,6 +391,8 @@ def _locked(out: BrainOutput) -> BrainOutput:
 
 #: Where `set_status` keeps the fixer's one line on a finding's body.
 WORTH_KNOWING = "worth_knowing"
+#: Where it keeps the reason that stood before a finding was set done: often the only record of a person's yes.
+REASON_BEFORE = "reason_before"
 #: The work kind of a session asked to fix a finding (`fix_done`, which reads this module).
 FIX_WORK = "brain_finding"
 #: The metadata key naming the finding a conversation was opened about (`fixes.start`), to fix, check or talk about.
@@ -414,7 +416,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
     read it, put on its body (`WORTH_KNOWING`); a new one replaces it, on a finding
-    already done too. `why` is the reason in the person's words (`status_why`): the next status replaces it, and given with the status it already has it only adds the reason. Any call says somebody looked
+    already done too. `why` is the reason in the person's words (`status_why`): the next status replaces it (what `done` replaces
+    is kept on the body, `REASON_BEFORE`), and given with the status it already has it only adds the reason. Any call says somebody looked
     (`checked_at`, `recheck`), so an open finding set open again is one found still true."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
@@ -440,9 +443,12 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
             extra |= _with_signal(row, signal)
             if status == DONE:
                 extra["fix_proof"] = proof or {}               # an earlier fix's says nothing of this one
-            if worth_knowing:
+            on_body = {WORTH_KNOWING: worth_knowing} if worth_knowing else {}
+            if status == DONE and row.status_why and row.status_why != why:
+                on_body[REASON_BEFORE] = row.status_why
+            if on_body:
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
-                extra["body"] = {**body, WORTH_KNOWING: worth_knowing}
+                extra["body"] = {**body, **on_body}
             BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by, status_why=why,
                                                          checked_at=now, **said,
                                                          **({"last_seen_at": now} if keep else {}), **extra)

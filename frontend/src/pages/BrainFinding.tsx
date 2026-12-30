@@ -42,7 +42,7 @@ const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
 const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happened', 'suggested_fix', 'evidence', 'proof',
   'not_checked', 'success_measure', 'next_steps', 'done_when', 'merged_from', 'summary', 'first_step', 'worth_knowing',
-  'uncounted', 'facts'])
+  'reason_before', 'uncounted', 'facts'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
 const fixBelongs = (o: BrainOutput): Record<string, unknown> => {
@@ -356,6 +356,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
         </Field>
       )}
       {!live && o.fix_proof && <Field label={HOW_FIXED[o.fix_proof.how]}>{o.fix_proof.checked}</Field>}
+      {!live && str(body.reason_before) && <Field label="Said before it was fixed"><q>{str(body.reason_before)}</q></Field>}
       {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>
