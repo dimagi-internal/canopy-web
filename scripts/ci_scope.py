@@ -12,9 +12,9 @@ Every suite runs unless EVERY changed file is somewhere listed below as unable t
 new directory, a dependency or a workflow change runs everything. So does any doubt: GitHub not
 answering, too many files to list, a branch that is not simply ahead of main.
 
-The comparison is with main as it is now, never with the queue entry in front. The queue merges
-a whole stack on its last entry's green, so that entry must run what every unmerged change in the
-stack needs. Main itself only moves on a green run, so what is already there is proved.
+The comparison is with main as it is now, never with the queue entry in front: that entry may still
+be running or have failed, so nothing about it is proved yet. Main itself only moves on a green run,
+so what is already there is proved.
 
 ci.yml runs everything on main each night, which is what catches a wrong line here.
 """
