@@ -22,6 +22,9 @@ have failed already, every few minutes (`CHECKS_EVERY_S`). A pull request's own 
 **A failed check** ends the wait when the base branch requires it and it is not being run again (`_by_checks`). Checks
 that have already failed when the watch is set are answered at once, and no watch is set.
 
+**A workflow run** (`register_run`): a test or a build an agent started by hand, in a public repository. The same watch,
+with the run's id for a number, read one by one every `RUN_EVERY_S` until GitHub says it is over.
+
 **A plain time** (`wait_for_a_time`): for what canopy cannot see the end of, or that ends at a known time, like a learning
 run or a job on a clock. The same watch with no pull request: same authority, same single message, no read of GitHub. A
 conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
@@ -60,6 +63,7 @@ VIA = "pr_watch"
 MERGED, CLOSED, CONFLICT, LEFT_QUEUE = "merged", "closed", "conflict", "left_queue"
 CHECK_FAILED, DEPLOYED, DEPLOY_FAILED, NO_DEPLOY, TIMED_OUT = (
     "check_failed", "deployed", "deploy_failed", "no_deploy", "timed_out")
+RUN_PASSED, RUN_FAILED = "run_passed", "run_failed"
 #: The time a conversation asked for has come.
 TIME_UP = "time_up"
 #: Ended with nobody to wake: the conversation was closed, or its agent took the watch back.
@@ -79,11 +83,12 @@ DEPLOY_GRACE = dt.timedelta(minutes=15)
 GIVE_UP_AFTER = dt.timedelta(hours=1)
 
 EVENTS_EVERY_S, RUNS_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 5 * 60, 12 * 60
+RUN_EVERY_S = 6 * 60
 #: A pull request's checks, by what its commit's workflow runs were last seen doing (`_read_runs`).
 GOING, OVER = "going", "over"
 CHECKS_EVERY_S = {GOING: 4 * 60, None: 12 * 60, OVER: 36 * 60}
 #: When there is not enough for all, how many times longer each waits than a read that answers for them all.
-YIELDS = {"checks": 1, "page": 2}
+YIELDS = {"checks": 1, "page": 2, "run": 2}
 #: What a branch requires changes rarely.
 REQUIRED_FOR_S = 6 * 3600
 #: Of the 60 requests an hour GitHub gives, the most this spends, and the most at once.
@@ -113,6 +118,8 @@ class End:
 
 
 def link(watch: PullRequestWatch) -> str:
+    if watch.until == PullRequestWatch.RUN:
+        return f"https://github.com/{watch.repo}/actions/runs/{watch.number}"
     return f"https://github.com/{watch.repo}/pull/{watch.number}"
 
 
@@ -220,6 +227,36 @@ def _keep(watch: PullRequestWatch) -> PullRequestWatch:
     return watch
 
 
+def _named(repo: str) -> str:
+    repo = (repo or "").strip().lower()
+    if not _REPO.fullmatch(repo) or ".." in repo:
+        raise WatchRefused(422, "name the repository as owner/name")
+    return repo
+
+
+def register_run(user, credential, *, repo: str, run_id: int, hours: int = 6,
+                 now=None) -> tuple[PullRequestWatch | None, End | None]:
+    """`register` for a workflow run. Raises WatchRefused."""
+    now = now or timezone.now()
+    turn, session, person = _may_wait(user, credential)
+    repo = _named(repo)
+    watch = PullRequestWatch(session=session, turn=turn, accountable=person, repo=repo, number=run_id,
+                             until=PullRequestWatch.RUN, created_at=now, expires_at=now + dt.timedelta(hours=hours))
+    try:
+        end = _by_run(_get(_run_path(watch), fresh=True))
+    except github_public.NotPublic:
+        raise WatchRefused(422, "canopy can only see workflow runs in public repositories, and this is not one it can "
+                                "see. Set a time instead: canopy wait time") from None
+    except (github_public.Unread, *_NOT_ITS_SHAPE):
+        end = None  # the clock reads it later, and the time limit holds whatever GitHub does
+    else:
+        _mark_read(f"run:{repo}#{run_id}", now)
+    if end is not None:
+        _end_live(session, repo, run_id, STOPPED)
+        return None, end
+    return _keep(watch), None
+
+
 def register(user, credential, *, repo: str, number: int, until: str = PullRequestWatch.MERGED,
              workflow: str = "deploy-labs.yml", hours: int = 6, now=None) -> tuple[PullRequestWatch | None, End | None]:
     """Watch a pull request for the caller's conversation: `(watch, None)`, or `(None, how it stands)` when there is
@@ -227,9 +264,7 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
     Raises WatchRefused."""
     now = now or timezone.now()
     turn, session, person = _may_wait(user, credential)
-    repo = (repo or "").strip().lower()
-    if not _REPO.fullmatch(repo) or ".." in repo:
-        raise WatchRefused(422, "name the repository as owner/name")
+    repo = _named(repo)
     deploys = until == PullRequestWatch.DEPLOYED
     if deploys and not _WORKFLOW.fullmatch(workflow or ""):
         raise WatchRefused(422, "name the deploy workflow by its file, as in deploy-labs.yml")
@@ -293,6 +328,16 @@ def _by_page(watch: PullRequestWatch, page: dict) -> End | None:
     if page.get("mergeable_state") == "dirty":
         return End(CONFLICT)
     return None
+
+
+def _run_path(watch: PullRequestWatch) -> str:
+    return f"/repos/{watch.repo}/actions/runs/{watch.number}"
+
+
+def _by_run(run: dict) -> End | None:
+    if run["status"] != "completed":
+        return None
+    return End(RUN_PASSED if run["conclusion"] in ("success", "neutral", "skipped") else RUN_FAILED)
 
 
 def _by_events(watch: PullRequestWatch, rows: list, now) -> End | None:
@@ -425,6 +470,9 @@ def _due(live: list, now) -> list:
 
     for watch in live:
         repo = watch.repo
+        if watch.until == PullRequestWatch.RUN:
+            add(f"run:{repo}#{watch.number}", RUN_EVERY_S, watch, _read_run)
+            continue
         if watch.merged_at is not None:
             add(f"deploys:{repo}:{watch.workflow}", DEPLOYS_EVERY_S, watch,
                 lambda ws: _read_deploys(ws, now))
@@ -487,6 +535,11 @@ def _read_runs(watches: list, now) -> Iterator[tuple[PullRequestWatch, End | Non
         if watch.merged_at is not None and deploys:
             _mark_read(f"deploys:{repo}:{watch.workflow}", now)  # which would say the same
             yield watch, _by_deploys(watch, deploys, now)
+
+
+def _read_run(watches: list) -> list:
+    end = _by_run(_get(_run_path(watches[0])))
+    return [(w, end) for w in watches]
 
 
 def _read_checks(watches: list) -> list:
@@ -575,6 +628,8 @@ _SAYS = {
     DEPLOYED: "is merged, and a deploy that began after the merge finished.",
     DEPLOY_FAILED: "is merged, and the deploy that began after the merge failed.",
     NO_DEPLOY: "is merged, and no deploy has been started since.",
+    RUN_PASSED: "is over, and it passed.",
+    RUN_FAILED: "is over, and it did not pass.",
     TIMED_OUT: "is not settled as far as canopy could see, and the time you gave the wait is up.",
 }
 
@@ -585,6 +640,8 @@ def message(watch: PullRequestWatch, end: End) -> str:
                 "then go on. Nobody has approved anything by this message. It comes once: set a time again if you still "
                 "need one.")
     flag = f"canopy wait pr {watch.number} --repo {watch.repo} --merged --seconds 0"
+    if watch.until == PullRequestWatch.RUN:
+        flag = f"canopy wait run {watch.number} --repo {watch.repo} --seconds 0"
     if watch.merged_at is not None:
         flag = f"canopy wait deploy {watch.number} --repo {watch.repo} --workflow {watch.workflow} --seconds 0"
     return (f"Automatic message from canopy: the wait you set here is over. {link(watch)} {_SAYS[end.outcome]}"
@@ -635,7 +692,7 @@ def _record_not_woken(session: Session, watch: PullRequestWatch) -> None:
         events.record([{
             "source": "canopy_sessions.pr_watches", "kind": "pr_watch.not_woken", "level": "warn",
             "key": f"pr-watch:{watch.pk}",
-            "summary": f"A conversation waiting for a pull request or a time was not started again: {watch.not_woken}"[:500],
+            "summary": f"A conversation waiting for a pull request, a workflow run or a time was not started again: {watch.not_woken}"[:500],
             "payload": {"session_id": str(session.pk), "outcome": watch.outcome},
         }], workspace=session.workspace)
     except Exception:  # noqa: BLE001 — a log line must never undo the end of the wait
