@@ -22545,7 +22545,8 @@ export interface paths {
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
-         *     shortly.
+         *     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
+         *     `recorded: false`, which needs nothing from you.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
@@ -67729,6 +67730,16 @@ export interface components {
             readonly handback: string;
             /** Handback At */
             readonly handback_at?: string | null;
+            /**
+             * Recorded
+             * @default true
+             */
+            readonly recorded: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
         };
         /**
          * HandbackIn

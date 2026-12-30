@@ -225,7 +225,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   The same settle closes one only when all of these hold: its last turn ended done with nothing running, queued or
   waiting; no session it started is still open; no person wrote in it since it was set (setting it again starts that
   afresh); its agent said `finished` in that turn
-  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`); and its work succeeded. `asks` hands it to the
+  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`; in any other session its own turn runs in, the call marks nothing and answers `recorded: false`); and its work succeeded. `asks` hands it to the
   person who started it. Nothing said never closes it, and words that ask are still handed over.
   **Who sets it**: any starter (`close_when_finished` on the session and turn creates; a turn's is taken by the session
   its runner makes, `close_policy.adopt_from_turn`), then anyone who may write in it
