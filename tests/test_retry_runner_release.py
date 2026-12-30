@@ -129,6 +129,21 @@ def test_an_incomplete_release_asks_for_its_retry():
     assert "wait" in inputs
 
 
+@pytest.mark.parametrize("job", ["macos-arm64", "macos-x86_64", "build-windows", "smoke-windows", "publish"])
+@pytest.mark.parametrize("result, asks", [("success", False), ("failure", True), ("cancelled", True), ("skipped", True)])
+def test_a_retry_is_asked_for_whenever_a_platform_did_not_pass(job, result, asks):
+    """GitHub calls a called workflow neither failed nor cancelled when its build got no machine and
+    its smoke test was skipped for it, so only a success counts as one."""
+    condition = _jobs()["retry"]["if"]
+    results = dict.fromkeys(_needs(_jobs(), "retry"), "success") | {job: result}
+    words = condition.strip().removeprefix("${{").removesuffix("}}").replace("!cancelled()", "True")
+    words = words.replace("needs.resolve.outputs.publish", "'true'")
+    for name, was in results.items():
+        words = words.replace(f"needs.{name}.result", repr(was))
+    assert "needs." not in words, f"not read here: {words}"
+    assert eval(" ".join(words.split()).replace("&&", "and").replace("||", "or")) is asks  # noqa: S307 — our own file
+
+
 def _step(name: str) -> str:
     return next(s["run"] for s in _jobs()["publish"]["steps"] if s.get("name") == name)
 
