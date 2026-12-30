@@ -8,7 +8,8 @@ conversation ONE message saying which, with the link (`_end`). The same conversa
 **Authority.** The woken turn is what a one-off schedule set in that same turn would be: a SYSTEM turn accountable to
 the person the work is for, else to the agent's own login (`_accountable`), bounded by them (`turn_mode`), and started
 only while they could still set such a schedule (`triggers.refusal`) and, in somebody's chat, write in it. Nothing the agent
-or GitHub wrote is in the message, only the pull request's address and canopy's own words.
+or GitHub wrote is in the message, only the pull request's address and canopy's own words. A turn an agent sent to fix
+one record (`harness.sent_to_fix`) waits as itself when no person asked, and the woken turn is still sent to that record.
 
 **Reading GitHub.** canopy-web receives no GitHub webhook and holds no credential, so it reads public repositories
 only (`common.github_public`), on a clock (`tick`). One request answers for every watched pull request of a repository
@@ -33,7 +34,7 @@ from django.utils.dateparse import parse_datetime
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import sensitivity, triggers, turn_asker
+from apps.harness import sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
 from apps.harness.models import AgentSchedule
 
@@ -119,7 +120,7 @@ def _accountable(turn, login):
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     if ref.get("on_behalf_of") or ref.get(turn_asker.READS_FOR):
         return None
-    if turn.initiator_kind == who.AGENT:
+    if turn.initiator_kind == who.AGENT or sent_to_fix.sent_by_an_agent(turn):
         return login
     if turn.initiator_kind == who.SYSTEM and turn.initiator_user_id in (None, login.pk):
         return login
@@ -449,6 +450,7 @@ def _end(watch_id: int, end: End, *, now) -> bool:
                         "canopy", session=session, user=watch.accountable, runner_requirements=(),
                         chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
                         client_id=f"{VIA}-{watch.pk}", text=message(watch, end))
+                    sent_to_fix.carry_on(watch.turn, watch.woke)
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)
             except Exception:

@@ -209,8 +209,8 @@ def enqueue_turn(
     `dispatch_approval`: the person's yes this dispatch carries, already checked by the
     caller (`dispatch_approval.check`). Never taken from `origin_ref`.
 
-    `fixes` (`sent_to_fix.Assignment`): the one record this dispatch is sent to fix, already checked by the
-    caller (`sent_to_fix.check`).
+    `fixes` (`sent_to_fix.Assignment`): the one record this turn is sent to fix or check, already checked by the
+    caller (`sent_to_fix.check`, `of_schedule`). A turn that `continues` another is sent where that one was.
 
     `ownership` (`session_ownership.Declared`) is what the session a runner makes for it is
     born with (`canopy_sessions.ownership.adopt_from_turn`). Every caller whose turn opens a
@@ -411,6 +411,10 @@ def enqueue_turn(
             )
             if fixes is not None:
                 fixes.record(turn)
+            elif continues is not None:
+                from . import sent_to_fix  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services
+
+                sent_to_fix.carry_on(continues, turn)
             if session is not None:
                 # A turn started from a sensitive turn or conversation makes the
                 # conversation it joins sensitive before anything of it lands

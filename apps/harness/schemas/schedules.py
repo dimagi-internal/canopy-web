@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 import datetime as dt
-from typing import Literal
+from typing import Any, Literal
 
 from canopy_cron import validate_cron, validate_timezone
 from ninja import Schema
@@ -14,6 +14,23 @@ from .. import clis as cli_vocab
 PAUSED_UNTIL = ("A repeating schedule fires nothing before this instant, then carries on with its own timing; "
                 "what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. "
                 "Null ends the pause.")
+CHECKS = ("The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may "
+          "open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its "
+          "status yourself. Given only when the schedule is made; an edit with a login that could not have given it drops it.")
+NO_CHECKS = ("Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with "
+             "`create_schedule` (POST /api/agents/{slug}/schedules/).")
+
+
+def _refuse_checks(v: object) -> None:
+    raise ValueError("`checks` is given only when a schedule is made, with POST /api/agents/{slug}/schedules/. To "
+                     "change the finding one checks, delete it and make it again there; leave `checks` out here")
+
+
+class ChecksIn(Schema):
+    """The one finding a schedule checks the fix of (apps/harness/sent_to_fix.py)."""
+
+    kind: Literal["finding"]
+    id: int = Field(ge=1)
 
 
 REPORT_TO_CHAT = ("Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, "
@@ -51,6 +68,7 @@ class ScheduleIn(Schema):
     # The agent CLI its turns run on (one the agent is set up for); "" = the
     # agent's default.
     cli: cli_vocab.CliOrDefault = ""
+    checks: ChecksIn | None = Field(None, description=CHECKS)
 
     @field_validator("cron")
     @classmethod
@@ -110,6 +128,9 @@ class SchedulePatch(Schema):
     report_to_chat: bool | None = Field(None, description=(
         "false stops its runs posting to the chat it was set up in. It cannot be turned on here."))
     cli: cli_vocab.CliOrDefault | None = None
+    checks: Any = Field(None, description=NO_CHECKS)
+
+    _no_checks = field_validator("checks", mode="before")(_refuse_checks)
 
     @field_validator("cron")
     @classmethod
@@ -161,6 +182,8 @@ class ScheduleOut(Schema):
     missed_reason: str = ""
     created_by_email: str | None = None  # who set it up (null for pre-attribution rows)
     created_via_agent: str | None = None  # the agent that set it up for them, in their turn
+    # The one finding whose fix its turns check.
+    checks: ChecksIn | None = None
     # Only on the answer to creating or changing one: what whoever did it should know now ("" = nothing).
     notice: str = ""
     created_at: dt.datetime
@@ -243,6 +266,9 @@ class TriggerIn(Schema):
     notify: list[str] = ["inbox"]
     report_to_chat: bool = Field(False, description=REPORT_TO_CHAT)
     cli: cli_vocab.CliOrDefault = ""
+    checks: Any = Field(None, description=NO_CHECKS)
+
+    _no_checks = field_validator("checks", mode="before")(_refuse_checks)
 
     @field_validator("cron")
     @classmethod

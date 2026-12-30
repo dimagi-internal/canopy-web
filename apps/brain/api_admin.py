@@ -2,9 +2,11 @@
 workspace owner), and what was produced (read by the audience its class allows)."""
 from __future__ import annotations
 
+from contextlib import nullcontext
 from dataclasses import asdict
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.db.models import Q
 from django.http import HttpRequest
 from django.utils import timezone
@@ -362,8 +364,8 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
     """One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
     could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
-    `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
-    sessions it may read."""
+    `fixes`, or a person's `ask_output_fix`), or to check its fix (a schedule's `checks`), reads it inside that turn
+    (`sent_to_fix`), with only the quotes from sessions it may read."""
     as_person = manager_leg_open(request)
     acting, why = (None, "") if as_person else actor_mod.resolve(request)
     acting = acting if acting is not None and acting.is_agent else None
@@ -614,6 +616,11 @@ def settable_or_refuse(actor, output_id: int, slugs) -> BrainOutput:
     return out
 
 
+def _not_sent_for(sent: fixer_mod.Sent, why: str) -> ProblemError:
+    return ProblemError(403, f"You were sent to {'check' if sent.to_check else 'fix'} this finding, nothing else",
+                        type_=TYPE_FORBIDDEN, detail=why)
+
+
 @router.post("/brain/outputs/{output_id}/status", response={200: BrainOutputOut, **refusals(403, 404, 422)},
              summary="Say where a finding stands: open, accepted, dismissed or done")
 # its audience's actors (findings.actor_may_set, actor.of), or the agent sent to fix it, in that turn (fixer.sent)
@@ -631,14 +638,14 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
-    from open or accepted, inside that turn, with the same proof; any other status is refused (403)."""
+    from open or accepted, inside that turn, with the same proof; any other status is refused (403). In a turn of a
+    schedule that `checks` this finding, the agent may set it `done` with that proof, or `open` again with `why`, from
+    open, accepted or done: once for each check, and not after a person set its status since the check started (403)."""
     sent = fixer_mod.sent(request, output_id)
     if sent is not None:
         actor, out = sent.actor, sent.out
-        if payload.status != findings.DONE or out.status not in findings.FOLDS_INTO:
-            raise ProblemError(403, "You were sent to fix this finding, nothing else", type_=TYPE_FORBIDDEN,
-                               detail=f"you may set it `done`, with its proof, while it is open or accepted; it is "
-                                      f"{out.status}. For anything else, report back to whoever sent you")
+        if (why := sent.refusal(payload.status)) is not None:
+            raise _not_sent_for(sent, why)
     else:
         actor = actor_mod.of(request)
         out = _settable_or_refuse(request, actor, output_id)
@@ -651,15 +658,21 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
         if actor.is_agent and payload.status == findings.DONE and not refs and not out.fix_refs:
             raise evidence.RefRefusedError(evidence.AGENT_NEEDS_A_REF)
         shown = None
-        fixing = payload.status == findings.DONE and out.status != findings.DONE
+        checking = sent is not None and sent.to_check
+        if checking and payload.status == findings.OPEN and not (payload.why or "").strip():
+            raise ValueError("a check that sets a finding open again says `why`: what you repeated and what happened")
+        fixing = payload.status == findings.DONE and (checking or out.status != findings.DONE)
         if payload.how or payload.checked or (actor.is_agent and fixing):
             if payload.status != findings.DONE:
                 raise ValueError("`how` and `checked` go with `done`")
             shown = proof.check(payload.how or "", payload.checked or "", refs or out.fix_refs)
-        out = findings.set_status(out, payload.status, by=user, acting=said_by,
-                                  refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
-                                  worth_knowing=" ".join((payload.worth_knowing or "").split()),
-                                  why=" ".join((payload.why or "").split()))
+        with transaction.atomic() if checking else nullcontext():
+            if checking and (why := sent.take_result(payload.status)) is not None:
+                raise _not_sent_for(sent, why)
+            out = findings.set_status(out, payload.status, by=user, acting=said_by,
+                                      refs=refs, initiative=actor.initiative, signal=signal, proof=shown,
+                                      worth_knowing=" ".join((payload.worth_knowing or "").split()),
+                                      why=" ".join((payload.why or "").split()))
     except ValueError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     row = outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]

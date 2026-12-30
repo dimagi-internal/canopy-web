@@ -10704,6 +10704,11 @@ export interface paths {
          *     exactly one of `cron` and `run_once_at`; a non-blank `name`; and a `prompt`,
          *     or a `job` with its `job_repo` (`owner/name`, or a bare name for a repo of the agent's
          *     own GitHub organisation).
+         *
+         *     `checks` names the one finding whose fix it checks, `{"kind": "finding", "id": n}`: in each turn the clock starts
+         *     from it the agent may open that finding and record the result (`set_output_status`: `done` with proof, or `open`
+         *     with `why`), also when no person answers for the schedule. You must be able to set the finding's status yourself
+         *     (else 403 or 404), and the agent must be a member of its workspace (422).
          */
         readonly post: operations["create_schedule"];
         readonly delete?: never;
@@ -10752,7 +10757,9 @@ export interface paths {
         /**
          * Update a recurring schedule
          * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
-         *     repeating schedule until a date, when it resumes by itself; null ends the pause.
+         *     repeating schedule until a date, when it resumes by itself; null ends the pause. The finding it `checks` cannot be
+         *     changed here (422), and is dropped (`notice` says so) when you change more than its pause or notices with a login
+         *     that could not have made it with `checks`.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10800,7 +10807,7 @@ export interface paths {
          *     creator: it fires with no more authority than yours on the agent. The shape
          *     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
          *     one `cron` or `run_once_at` and its prompt or job, an inbound_mail trigger's
-         *     `sender_address`) answer 422.
+         *     `sender_address`) answer 422, and so does `checks`, which only `create_schedule` takes.
          */
         readonly post: operations["create_trigger"];
         readonly delete?: never;
@@ -26135,8 +26142,8 @@ export interface paths {
          * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
          *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
          *     could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
-         *     `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
-         *     sessions it may read.
+         *     `fixes`, or a person's `ask_output_fix`), or to check its fix (a schedule's `checks`), reads it inside that turn
+         *     (`sent_to_fix`), with only the quotes from sessions it may read.
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -26306,7 +26313,9 @@ export interface paths {
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
-         *     from open or accepted, inside that turn, with the same proof; any other status is refused (403).
+         *     from open or accepted, inside that turn, with the same proof; any other status is refused (403). In a turn of a
+         *     schedule that `checks` this finding, the agent may set it `done` with that proof, or `open` again with `why`, from
+         *     open, accepted or done: once for each check, and not after a person set its status since the check started (403).
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -47883,6 +47892,19 @@ export interface components {
                 readonly [key: string]: string;
             };
         };
+        /**
+         * ChecksIn
+         * @description The one finding a schedule checks the fix of (apps/harness/sent_to_fix.py).
+         */
+        readonly ChecksIn: {
+            /**
+             * Kind
+             * @constant
+             */
+            readonly kind: "finding";
+            /** Id */
+            readonly id: number;
+        };
         /** ScheduleOut */
         readonly ScheduleOut: {
             /** Id */
@@ -47965,6 +47987,7 @@ export interface components {
             readonly created_by_email?: string | null;
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
             /**
              * Notice
              * @default
@@ -48092,6 +48115,8 @@ export interface components {
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
+            /** @description The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its status yourself. Given only when the schedule is made; an edit with a login that could not have given it drops it. */
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
         };
         /** SchedulePreviewOut */
         readonly SchedulePreviewOut: {
@@ -48155,6 +48180,11 @@ export interface components {
             readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnershipFields
@@ -48265,6 +48295,7 @@ export interface components {
             readonly created_by_email?: string | null;
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
             /**
              * Notice
              * @default
@@ -48484,6 +48515,11 @@ export interface components {
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnRulesOut
@@ -48570,6 +48606,11 @@ export interface components {
             readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
             /** Kind */
             readonly kind?: ("cron" | "inbound_mail" | "mailbox") | null;
             readonly job_access?: components["schemas"]["JobAccess"] | null;
@@ -55935,7 +55976,7 @@ export interface components {
             readonly may_set_status: boolean;
             /**
              * Sent To Fix
-             * @description You are the agent sent to fix it, in this turn: you may set it `done` with its proof, and nothing else. `body.evidence` then holds only quotes from sessions you may read, and `body.evidence_withheld` counts the rest.
+             * @description You are the agent sent to fix it, in this turn: you may set it `done` with its proof, and nothing else; when a schedule sent you to check its fix, also `open` with `why`. `body.evidence` then holds only quotes from sessions you may read, and `body.evidence_withheld` counts the rest.
              * @default false
              */
             readonly sent_to_fix: boolean;
