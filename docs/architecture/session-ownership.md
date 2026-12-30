@@ -147,9 +147,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   there), and `housekeeping.close_quiet` ends it once long quiet. It is the parent's
   again, reports and all, once a turn comes from the parent conversation (`Turn.parent_session`, `parent_turn`) or it is
   handed back. A turn canopy starts there itself is not the parent's; with no person's since
-  the close (only canopy's, or another agent's) the reaper judges the child as any other. A child whose task was only archived on, or went away with, its
-  machine was not closed and reports as before, until somebody closes or archives it: that counts although it was
-  gone already.
+  the close (only canopy's, or another agent's) the reaper judges the child as any other. A child whose task was only
+  archived on, or went away with, its machine was not closed and reports as before, until somebody closes or archives
+  it: that counts although it was gone already.
 * **The reaper judges a managed child by its progress, and never closes on doubt**
   (`reaper.reap`, on the off-request clock from `harness.sweeps.reap_orphan_sessions`). The end
   of its parent turn alone means nothing. A candidate is `managed`, open, undecided, its parent

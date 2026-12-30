@@ -24,7 +24,7 @@ from apps.canopy_sessions import (
     session_state,
 )
 from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionParticipant
-from apps.harness import caller_context
+from apps.harness import act_as, caller_context
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.harness.turn_close import close_turn
@@ -377,6 +377,14 @@ def test_one_no_person_wrote_in_is_the_reapers_to_judge_and_still_quiet(w, by, w
     _quiet(child, hours=30)
     rows = housekeeping.run_reaper(dry_run=False, workspace_slugs=None, session_ids=[child.pk])
     assert [r.action for r in rows] == [ownership.NEEDS_JUDGMENT]
+
+
+def test_a_persons_approval_there_counts_as_theirs_whoever_the_asking_turn_ran_for(w):
+    child = _close(w, _worked(w))
+    turn = _canopy_writes(w, child)
+    assert not reopened.taken_up(child)
+    Turn.objects.filter(pk=turn.pk).update(origin_ref={"written_by": who.BY_CANOPY, act_as.NEWS_OF: ["1"]})
+    assert reopened.taken_up(child)
 
 
 def test_one_a_person_wrote_in_as_well_is_theirs(w):

@@ -53,9 +53,9 @@ def _last_close(session):
 def _someones_q() -> Q:
     """For a Turn queryset: a person or a contact sent it, not an agent nor canopy by itself. Canopy's message that a
     person approved something is that person's."""
-    written = Q(origin_ref__has_key=who.WRITTEN_BY) & ~Q(origin_ref__has_key=act_as.NEWS_OF)
-    return (Q(initiator_kind__in=[who.USER, who.CONTACT]) & Q(initiator_user__agent_identity__isnull=True)
-            & ~written & ~blocked.moves_q())
+    sent = (Q(initiator_kind__in=[who.USER, who.CONTACT]) & Q(initiator_user__agent_identity__isnull=True)
+            & ~Q(origin_ref__has_key=who.WRITTEN_BY))
+    return (sent | Q(origin_ref__has_key=act_as.NEWS_OF)) & ~blocked.moves_q()
 
 
 def _since_close():
