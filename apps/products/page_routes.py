@@ -67,6 +67,7 @@ PAGES: frozenset[str] = frozenset({
     "/w/:workspace/machines/:key",
     "/w/:workspace/pulse",
     "/w/:workspace/analytics",
+    "/w/:workspace/usage",
     "/w/:workspace/brain",
     "/w/:workspace/network",
     "/w/:workspace/settings/topology",

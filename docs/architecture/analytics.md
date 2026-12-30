@@ -3,7 +3,7 @@
 ## Rule
 
 **Anything worth counting is emitted as a fact through `apps.events.activity.emit`
-(or `activity.for_turn`), and analytics reads only `Activity` and `SessionUsage`.**
+(or `activity.for_turn`), and analytics reads only `Activity` and `SessionUsage`.** (Usage reads `UsageRecord`.)
 Nothing else creates an `Activity` row (`apps/workspaces/tests/test_workspace_health_and_analytics.py::test_activity_has_one_writer`). A new
 metric means: add a kind to `activity.KINDS`, emit it where the thing happens, read
 it in `apps/events/analytics.py`.
@@ -22,7 +22,7 @@ analytics below). It goes to Umami, never to `Activity`, and nothing in
   and swallowed, never undoes the action, and a fact with no workspace is dropped.
 - `SessionUsage` (`apps/events/models.py`, `apps/harness/usage.py`): THE token record.
   A session canopy has no record of is dropped, not kept: canopy counts only the
-  sessions a person's machine sent it and never reaches down for the others. No cost.
+  sessions a person's machine sent it and never reaches down for the others. It has no price: `UsageRecord` does (§ Usage and metering).
 - `Event` (`apps/events/models.py`): the OPERATIONAL log (faults, actions). It
   coalesces repeats into a count, so it is never counted from.
 
@@ -62,6 +62,36 @@ producer by grepping its constant. What the code does not make obvious:
 Every fact and usage row names an agent (`agent_slug`) or, for work no agent ran,
 a repository (`project`, `activity.repo_of`). The analytics tables are one
 aggregation (`analytics._breakdown`) over agents, repositories and people.
+
+## Usage and metering
+
+`UsageRecord` (`apps/events/metering.py`) says who spent which tokens: one row per turn, model and UTC day, with
+the person (a member, a host site's visitor by the site's own id, or an agent), the site, the conversation and
+the price at Anthropic's list rates (`apps/events/pricing.py`). It is what to meter and charge from. The page is
+`/w/:ws/usage`, a tab of Health.
+
+- **It works on a subscription.** The counts come from the machines' transcripts, never from a bill, so the price is
+  what the same calls cost on the API and never what canopy paid.
+- **Written from the same report as `SessionUsage`** (`harness/usage.py::record`), so the two agree
+  (`tests/test_usage_metering.py`). The machine splits its report by prompt and model (`usage_scan._segments`), and each
+  part belongs to the last turn claimed before it was asked for (a subagent's, to the turn that started it). Spend
+  from before a conversation's first turn (a fork's copied history) is nobody's. A runner that sends only days still
+  counts, with `precise` false, and a day two people shared is then charged to neither.
+- **Only a box that ran the session may report it** (`usage._ran_it`), and an older copy of its transcript changes
+  nothing.
+- **A record keeps its id and its owner.** It grows while its turn runs, and one that no longer holds goes to zero. A reader
+  follows `updated_at` through `next_cursor`, keeps the newest copy of each id, and is right without reading all again.
+- **The price is stored** when the record is written. A price change adds a dated list and never edits one. A model
+  with no price has a null price and is counted apart (`unpriced_messages`), never guessed.
+- **Machines report every 10 minutes**, and a turn whose files are deleted reports before that. The numbers lag by as
+  much. canopy enforces no spending limit: whoever charges reads the summary and decides.
+- **What it does not hold:** calls Claude Code makes without writing them to its transcript, and an app page's own AI
+  calls (`workspace_apps/ai.py` keeps its own log).
+
+| Who reads | Route | Rule |
+|---|---|---|
+| A workspace admin | `GET /api/workspaces/{slug}/usage` and `/usage/records` | `logs.read`, tree-wide |
+| A host site, its own visitors only | `POST /api/sites/usage` and `/records` | signed with the site's key ([host-sites.md](host-sites.md)) |
 
 ## Network
 

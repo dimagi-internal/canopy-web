@@ -32,6 +32,7 @@ from django.views.decorators.csrf import csrf_exempt
 
 from apps.embedding import assertions
 from apps.harness import model_calls
+from apps.events import metering
 from apps.tokens.models import AppCredential, SiteClaudeCall
 
 from . import client_identity, site_agents
@@ -171,6 +172,7 @@ def _record(app: AppCredential, status: int, started: float, answer: Answer, err
     SiteClaudeCall.objects.create(
         app=app, app_name=app.name, endpoint=PATH, status=status, model=answer.model, error=error[:60],
         ms=int((time.monotonic() - started) * 1000), **answer.tokens())
+    metering.write_site_call(app, answer.message)
 
 
 async def _log(*args) -> None:
