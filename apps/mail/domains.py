@@ -209,9 +209,9 @@ def refresh(domain: MailDomain, *, force: bool = False, restart: bool = False) -
                 fields += ["dkim_tokens", "verification_restarted_at"]
             domain.verification_error = verification_error(domain, status)
             fields.append("verification_error")
-    mx = dns._resolve(domain.name, "MX")
-    domain.mx_provider = dns.mx_provider(mx)
-    domain.receiving = any(settings.MAIL_INBOUND_MX in h.lower() for h in mx)
+    mx = next(r for r in records(domain) if r.purpose == "mx")  # the row people see: the two never disagree
+    domain.mx_provider = dns.mx_provider(mx.found)
+    domain.receiving = bool(mx.ok)
     domain.checked_at = now
     domain.save(update_fields=fields)
     return domain

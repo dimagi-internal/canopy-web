@@ -31635,6 +31635,11 @@ export interface components {
              * @default []
              */
             readonly found: readonly string[];
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** MailDomainListOut */
         readonly MailDomainListOut: {

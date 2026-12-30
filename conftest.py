@@ -130,6 +130,11 @@ def _no_live_dns(_for_the_whole_run):
     nothing.real = mail_dns._resolve
     _for_the_whole_run.setattr(mail_dns, "_resolve", nothing)
 
+    def unasked(self, name, rtype):
+        raise mail_dns.zones.Unreachable("a test asks no name server")
+    unasked.real = mail_dns.zones.Zones.ask
+    _for_the_whole_run.setattr(mail_dns.zones.Zones, "ask", unasked)
+
 
 @pytest.fixture(autouse=True, scope="session")
 def _requests_leave_the_tests_transaction_open(_for_the_whole_run):
