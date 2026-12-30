@@ -27,6 +27,7 @@ from apps.agents import access as agent_access
 from apps.agents.models import Agent, PreferredAgent
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.route_gates import gate
 from apps.embedding import defaults as agent_defaults
 from apps.passkeys import stepup
@@ -243,6 +244,7 @@ def _memory(person: Person) -> dict:
         for f in hcp.FEATURES}}
 
 
+@refuses_act_as("only the person may do this, as themselves")
 def _the_person_themself(request: HttpRequest) -> Person:
     """Only the person — never an agent's login or a session acting for them (a
     caller token)."""

@@ -17,6 +17,7 @@ from ninja.errors import HttpError
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.pagination import MAX_OFFSET
 from apps.api.route_gates import gate
 from apps.contacts import people
@@ -46,6 +47,7 @@ def _refused(exc: services.Refused) -> HttpError:
     return HttpError(exc.status, str(exc))
 
 
+@refuses_act_as("a meeting is saved or changed by the person, or by an agent with its own login")
 def _actor(request: HttpRequest) -> services.Actor:
     """The person this call is for. An agent gets one only through the login canopy-web issued
     for that person's running turn: it can't name a person, or a turn, to act for."""
@@ -63,6 +65,7 @@ def _actor(request: HttpRequest) -> services.Actor:
     return services.Actor(user=on_behalf.user, login=login, agent=agent)
 
 
+@refuses_act_as("only the person may do this, as themselves")
 def _the_person_themself(request: HttpRequest) -> None:
     if kinds.speaks_for_a_turn(request) or people.agent_of_login(request.user) is not None:
         raise HttpError(403, "Only the person may do this")

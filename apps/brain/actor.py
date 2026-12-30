@@ -25,6 +25,7 @@ from typing import Any
 
 from apps.agents.models import Agent
 from apps.api.errors import TYPE_FORBIDDEN, ProblemError
+from apps.api.never_act_as import refuses_act_as
 from apps.canopy_sessions import access
 from apps.events import audit
 from apps.events import services as events
@@ -218,6 +219,7 @@ def reading_refusal(user, acting: Actor | None, why: str, slugs) -> ProblemError
                                "start the turn themselves, or change the role")
 
 
+@refuses_act_as("only a person may do this, as themselves, or an admin agent in its own turn")
 def of(request) -> Actor:
     """The actor behind `request`, else a 403. A learning run's own turn is told so, and so is an agent in its own turn
     that no person answers for (it can only be told what to change, never who); anyone else is told nothing."""

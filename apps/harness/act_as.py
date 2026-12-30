@@ -61,6 +61,7 @@ by `tests/test_act_as_you_on_canopy.py`:
   again inside the in-process request, `tokens.middleware._authenticate_mcp_call`).
 * **Or bound to named actions** (`bound_actions`, `bound_refusal`). A grant asked for exactly some
   actions shows the person exactly those and does nothing else. Empty is a general grant, unchanged.
+  A `route` that refuses every permission by its own checks is refused at the ask (`never_as_someone`).
   A `route` action unlocks no exclusion; `agent_credentials_add` is the one that does, and only to
   ADD keys it names to the asking agent's own vault — never one already set, never a value kept.
 * **Attributed "<agent> as <person>".** Every request it makes is a row in the MCP call log
@@ -74,6 +75,7 @@ A turn the token starts is not a verified asker's (`act_as` is not a verified as
 from __future__ import annotations
 
 import datetime as dt
+import json
 import logging
 import re
 import secrets
@@ -82,6 +84,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.api import nearest, never_act_as
 from apps.common.token_hash import hash_token
 from apps.events import services as events
 from apps.tokens import kinds
@@ -217,13 +220,19 @@ NEVER_REACHES: tuple[str, ...] = (
     "anything canopy's own tools do not offer",
 )
 
-_TENANT_PATH = re.compile(r"^/api/w/[^/]+(?P<rest>/.*)$")
+_TENANT_PATH = re.compile(r"^/api/w/(?P<ws>[^/]+)(?P<rest>/.*)$")
 _SAFE = frozenset({"GET", "HEAD", "OPTIONS"})
 
 
 def flat_path(path: str) -> str:
     tenant = _TENANT_PATH.match(path or "")
     return "/api" + tenant.group("rest") if tenant else (path or "")
+
+
+def path_workspace(path: str) -> str:
+    """The workspace `path` names (`/api/w/<workspace>/…`), or ""."""
+    tenant = _TENANT_PATH.match(path or "")
+    return tenant.group("ws") if tenant else ""
 
 
 def excluded(path: str, method: str) -> str | None:
@@ -244,21 +253,21 @@ def excluded(path: str, method: str) -> str | None:
 
 
 def route_refusal(method: str, path: str, scope: str, *, is_tool: bool, bound=(),
-                  body: bytes | None = None, precheck: bool = False) -> str | None:
+                  body: bytes | None = None, query=None, precheck: bool = False) -> str | None:
     """Why a request under an act-as-you permission of `scope` may not make `method path`,
     or None when it may. `is_tool`: the route is one canopy's MCP server serves as a tool
     (`mcp.api_tools.is_tool_route`) — the permission covers those and nothing else.
 
     `bound`: the grant's `bound_actions`. Empty (a general grant), nothing below the
     `is_tool` check changes. Otherwise the request must be one of them (`bound_refusal`),
-    which reads `body` for an action that depends on it; `precheck` is the MCP tool filter,
+    which reads `body` and `query` (the request's `GET`) for an action that depends on them; `precheck` is the MCP tool filter,
     which sees a route's template and no body, and leaves those to the in-process request."""
     method = (method or "").upper()
     if not is_tool:
         return ("an act-as-you permission reaches only the routes canopy's MCP server serves "
                 "as tools, and this is not one")
     if bound:
-        return bound_refusal(bound, method, path, scope, body=body, precheck=precheck)
+        return bound_refusal(bound, method, path, scope, body=body, query=query, precheck=precheck)
     why = excluded(path, method)
     if why is not None:
         return f"an act-as-you permission never reaches this ({why})"
@@ -279,8 +288,13 @@ def route_refusal(method: str, path: str, scope: str, *, is_tool: bool, bound=()
 #: with `{"values": {...}, "kv": N}` (each value `zk1` under the vault key at `kv`), the keys a
 #: non-empty subset of `keys`, none of them already set.
 CREDENTIALS_ADD = "agent_credentials_add"
-#: One exact route (method + flat path). Unlocks nothing an exclusion refuses.
+#: One exact route: its method, and its path with the workspace it was asked for (`/api/w/<workspace>/…`), if any. A
+#: call runs in that workspace, named or not (`pin_bound`), and never in another. Unlocks nothing an exclusion refuses.
 ROUTE = "route"
+#: Beside a bound route's path: the workspace the path names, noted when it was asked. A stored path that names one
+#: without this note is from before the workspace was kept, when only an address naming TWO workspaces was stored so. No
+#: call could use it then, and none can now.
+_KEPT = "workspace"
 BOUND_KINDS = (CREDENTIALS_ADD, ROUTE)
 BOUND_MAX = 10
 BOUND_KEYS_MAX = 20
@@ -355,7 +369,9 @@ def _normalize_route(a: dict) -> dict:
     if not isinstance(path, str) or not _PATH_OK.match(path) or "//" in path \
             or any(seg in (".", "..") for seg in path.split("/")):
         _refuse("route: path is one exact canopy API path (/api/…), with no query, wildcard or '..'")
-    flat = flat_path(path).rstrip("/") or "/"
+    flat, ws = flat_path(path).rstrip("/") or "/", path_workspace(path)
+    if path_workspace(f"{flat}/"):
+        _refuse("route: path names at most one workspace, as /api/w/<workspace>/…")
     if (why := excluded(flat, method)) is not None or (why := excluded(flat + "/", method)) is not None:
         _refuse(f"route: a bound route never reaches what an act-as-you permission never reaches ({why}); "
                 f"the only bound exception is {CREDENTIALS_ADD}")
@@ -364,19 +380,54 @@ def _normalize_route(a: dict) -> dict:
     routes = middleware.caller_token_routes
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
-    if flat == path.rstrip("/") and spans_workspaces(flat, method):
+    exact = _as_the_route_has_it(flat, [p for p in (flat_path(path), flat, f"{flat}/") if routes(method, p)])
+    if why := never_as_someone(method, exact):
+        _refuse(f"route: no permission makes {method} {path} possible ({why})")
+    view = nearest.view_at(method, exact)
+    if view is not None and never_act_as.body_may_name_any_workspace(view):
+        _refuse(f"route: {method} {path} acts for the whole server and its body may name any workspace, which the "
+                "address the person approves does not show. Ask for a general permission instead (no bound_actions)")
+    if not ws and spans_workspaces(flat, method):
         _refuse(f"route: {method} {path} names no workspace, and canopy may refuse that call for it, after the "
                 "person's approval. Name the workspace: bind it, and then make it, as "
                 f"{method} /api/w/<workspace>{path[len('/api'):]}")
-    return {"kind": ROUTE, "method": method, "path": flat}
+    # Kept as it must be called: with its workspace, and with the last slash if the route has one (`exact`).
+    if not ws:
+        return {"kind": ROUTE, "method": method, "path": exact}
+    return {"kind": ROUTE, "method": method, "path": f"/api/w/{ws}{exact.removeprefix('/api')}", _KEPT: ws}
+
+
+def _as_the_route_has_it(flat: str, served: list[str]) -> str:
+    """The one of `served` (the address as asked, then without and with a last slash) to call: as asked, unless the
+    other is a route spelled out where this one is a parameter (`…/guide/`, not the view whose id is "guide")."""
+    from django.urls import Resolver404, resolve  # noqa: PLC0415 — only a bound ask pays
+
+    def parameters(path: str) -> int:
+        try:
+            return len(resolve(path).kwargs)
+        except Resolver404:
+            return len(flat)
+    return min(served, key=parameters)
+
+
+def shown_actions(actions) -> list[dict]:
+    """The bound actions as an answer shows them: what was asked, without what canopy notes beside it (`_KEPT`)."""
+    return [{k: v for k, v in a.items() if k != _KEPT} for a in actions or ()]
+
+
+def never_as_someone(method: str, path: str) -> str:
+    """Why the route at `path` refuses every call made under a permission, whoever the person is, or "": what its own
+    gate and checks declare (`apps/api/never_act_as.py`). No list: a new route is covered by the check it uses."""
+    view = nearest.view_at(method, path)
+    return never_act_as.why_never(view) if view is not None else ""
 
 
 #: Calls about one thing that may still be refused for naming no workspace: it is looked up among the caller's lists
 #: (`wsvc.request_workspace_slugs`), means something only inside a workspace (a person), or goes by a name two
 #: workspaces may both use (a recipe). `tests/test_act_as_bound_actions.py` walks every route and names one missing here.
 _LISTS_BY_KEY = re.compile(
-    r"^/api/(?:ddd/.+|harness/machines/.+|vault-waits/\d+|checkins/runs/[^/]+(?:/finished)?|brain/outputs/[^/]+"
-    r"|brain/knowledge/proposals/[^/]+|brain/runs/[^/]+/reread|people/\d+(?:/(?:projects|addresses|facts))?"
+    r"^/api/(?:ddd/.+|harness/machines/.+|vault-waits/(?!mine$)[^/]+|checkins/runs/[^/]+(?:/finished)?|brain/outputs/[^/]+"
+    r"|people/[^/]+(?:/(?:projects|addresses|facts))?"
     r"|recipes/(?!runs(?:/|$))[^/]+(?:/(?:versions|runs))?"
     r"|slack-ingests/[^/]+(?:/(?:transcript|read-mark|revoke))?|canopy-sessions/[^/]+/settle)$")
 #: Addresses with no id that are about the person, whatever workspace is named.
@@ -430,8 +481,68 @@ def _template_match(template: str, flat: str) -> bool:
         (ts.startswith("{") and ts.endswith("}") and fs) or ts == fs for ts, fs in zip(t, f, strict=True))
 
 
+def _route_target(a: dict) -> tuple[str, str]:
+    """(method, flat path without its last slash) of a bound route; a path that names a workspace canopy did not note
+    (`_KEPT`) stays as stored, and so matches no route."""
+    path = a.get("path") or ""
+    named = path_workspace(path)
+    if named and a.get(_KEPT) != named:
+        return a.get("method") or "", path
+    return a.get("method") or "", flat_path(path).rstrip("/") or "/"
+
+
+def _workspaces_named(method: str, flat: str, path: str, query, body: bytes | None) -> set | None:
+    """Every workspace a request names as the one it is made in: in its address, its query, or, for a route that lists,
+    creates or looks up by workspace (`spans_workspaces`), its body, which such a route puts before the address. Any
+    other route's body names a workspace for another reason (where to move an agent). None: the body cannot be read."""
+    named = [path_workspace(path)]
+    if query is not None:
+        named += [v.strip() for key in ("workspace", "ws") for v in query.getlist(key)]
+    if method not in _SAFE and spans_workspaces(flat, method):
+        if body is None:
+            return None
+        try:
+            doc = json.loads(body or b"null")
+        except (ValueError, UnicodeDecodeError):
+            doc = None  # the route refuses it
+        if isinstance(doc, dict):
+            named.append(str(doc.get("workspace") or "").strip())
+    return {ws for ws in named if ws}
+
+
+def _bound_route_workspace(bound, method: str, path: str, *, query=None, body: bytes | None = None) -> tuple[str, str]:
+    """(the workspace a request for a bound route is held to, "") or ("", why it is refused). No workspace for a route
+    bound without one, a permission approved before the workspace was kept included: that call runs as it is made."""
+    flat = flat_path(path).rstrip("/") or "/"
+    approved = {path_workspace(a["path"]): a["path"] for a in bound
+                if isinstance(a, dict) and a.get("kind") == ROUTE and _route_target(a) == (method, flat)}
+    if "" in approved or not approved:
+        return "", ""
+    named = _workspaces_named(method, flat, path, query, body)
+    if named is None:
+        return "", "could not read this request's body to check which workspace it names, so it is refused"
+    if not named and len(approved) == 1:
+        return next(iter(approved)), ""
+    if len(named) == 1 and named <= set(approved):
+        return next(iter(named)), ""
+    calls = " or ".join(f"{method} {p}" for p in approved.values())
+    wrong = f"names the workspace {', '.join(sorted(named))}" if named else "names no workspace"
+    return "", (f"this act-as-you permission is for {calls}, and this call {wrong}. Make it at the address approved, "
+                "naming no other workspace, or ask again for the other one")
+
+
+def pin_bound(request, bound, body: bytes | None) -> None:
+    """Hold an allowed request for a bound route to the workspace the person approved: one that names none in its
+    address is made at the approved one. Before `WorkspaceResolveMiddleware`, which checks the person is in it."""
+    if not bound or path_workspace(request.path_info):
+        return
+    ws, _why = _bound_route_workspace(bound, request.method, request.path_info, query=request.GET, body=body)
+    if ws:
+        request.path_info = request.path = f"/api/w/{ws}{request.path_info.removeprefix('/api')}"
+
+
 def bound_refusal(bound, method: str, path: str, scope: str, *, body: bytes | None = None,
-                  precheck: bool = False) -> str | None:
+                  query=None, precheck: bool = False) -> str | None:
     """Why a BOUND grant may not make `method path` (with `body`), or None when it is one of its
     actions. Fails closed: an unknown action, an unreadable body, a key not bound or already set
     is refused."""
@@ -454,14 +565,16 @@ def bound_refusal(bound, method: str, path: str, scope: str, *, body: bytes | No
                 return None
             return _credentials_add_refusal(a, body)
         if kind == ROUTE:
-            target = a.get("path") or ""
-            if method != a.get("method") or not (flat == target or (precheck and _template_match(flat, target))):
+            verb, target = _route_target(a)
+            if method != verb or not (flat == target or (precheck and _template_match(flat, target))):
                 continue
             if (why := excluded(path, method)) is not None:
                 return f"an act-as-you permission never reaches this ({why})"
             if scope != ActAsGrant.WRITE and method not in _SAFE:
                 return "this act-as-you permission is read-only: it changes nothing"
-            return None
+            if precheck:
+                return None
+            return _bound_route_workspace(bound, method, path, query=query, body=body)[1] or None
         if kind not in BOUND_KINDS:
             return "this act-as-you permission is bound to an action canopy does not know, so it does nothing"
     return (f"this act-as-you permission is bound to: {describe_bound(bound)}. It may do only that, "
@@ -472,8 +585,6 @@ def _credentials_add_refusal(a: dict, body: bytes | None) -> str | None:
     """The body of an `agent_credentials_add` request: `{"values": {...}[, "kv": N]}` whose keys are a
     non-empty subset of the bound keys, none of them already set on the agent. Never echoes a
     value."""
-    import json  # noqa: PLC0415 — only a bound credentials request pays
-
     from apps.agents.models import AgentCredential  # noqa: PLC0415 — harness sits beside agents
 
     if body is None:

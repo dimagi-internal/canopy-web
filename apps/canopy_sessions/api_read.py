@@ -264,7 +264,7 @@ def _decode_cursor(cursor: str) -> tuple[dt.datetime, uuid.UUID]:
 
 @router.get("/asked-review/messages", response=AskedSessionPageOut,
             summary="Read the one session this conversation was asked to review")
-@gate("session-acl")  # the live ask names it; readable_sessions, held to turn_reach
+@gate("caller-token")  # the live ask names it; readable_sessions, held to turn_reach
 def read_asked_session(request: HttpRequest, before: int | None = None,
                        limit: int = transcript_read.SCROLLBACK_PAGE_DEFAULT):
     """For a turn in a chat opened by asking an agent to review one session: that session's

@@ -13,6 +13,7 @@ from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.route_gates import gate
 from apps.contacts import people
 from apps.tokens import kinds
@@ -34,6 +35,7 @@ router = Router(auth=session_auth, tags=["listen"])
 runner_router = Router(auth=session_auth, tags=["listen"])
 
 
+@refuses_act_as("only the person may do this, as themselves")
 def _the_person_themself(request: HttpRequest) -> None:
     # A recording is the person's own act: no agent login or turn token opens one.
     if kinds.speaks_for_a_turn(request) or people.agent_of_login(request.user) is not None:
