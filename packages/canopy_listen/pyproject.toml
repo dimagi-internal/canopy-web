@@ -10,6 +10,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest>=9.1,<10.0"]
 # The models and the microphone: macOS on Apple Silicon only. Without them the package
 # still imports and its logic is testable anywhere (CI is Linux).
 mac = [

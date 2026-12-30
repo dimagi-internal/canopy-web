@@ -1,14 +1,5 @@
 {
-  "files": [],
-  "references": [
-    { "path": "./tsconfig.app.json" },
-    { "path": "./tsconfig.node.json" },
-    { "path": "./packages/canopy-ui" }
-  ],
-  "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["./src/*"]
-    }
-  }
+  // The app and its tests, so that a plain `tsc --noEmit` checks them: with nothing but references here it checked
+  // nothing, and passed. CI's check is `npm run typecheck`: this, vite.config.ts and packages/canopy-ui.
+  "extends": "./tsconfig.app.json"
 }

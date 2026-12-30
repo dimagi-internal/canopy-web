@@ -9,6 +9,10 @@ requires-python = ">=3.11"
 # added here is a dependency that box has to resolve at boot.
 dependencies = []
 
+[project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest>=9.1,<10.0"]
+
 [build-system]
 requires = ["hatchling"]
 build-backend = "hatchling.build"

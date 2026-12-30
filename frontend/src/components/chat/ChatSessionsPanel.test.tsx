@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { openMenu } from '@/testing/interact'
+import { clickClosed, openMenu } from '@/testing/interact'
 import { useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
@@ -529,8 +529,7 @@ describe('ChatSessionsPanel — close a session', () => {
 async function openTransferMenu(id: string) {
   await screen.findByTestId(`transfer-session-${id}`)
   await waitFor(() => {
-    const trigger = screen.getByTestId(`transfer-session-${id}`)
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+    clickClosed(screen.getByTestId(`transfer-session-${id}`))
     expect(screen.getByTestId('transfer-runner-select')).toBeTruthy()
   })
 }

@@ -132,6 +132,8 @@ class GitHub:
 
 @pytest.fixture
 def github(monkeypatch):
+    now = timezone.now()  # stands still but for `_tick`: the seconds a slow machine adds move a read to the next minute
+    monkeypatch.setattr(timezone, "now", lambda: now)
     fake = GitHub()
     monkeypatch.setattr(github_public, "_raw_get", fake)
     monkeypatch.setattr(github_public, "FRESH_S", 0)  # `_tick` moves the clock, not the cache's

@@ -152,7 +152,17 @@ def test_a_sampled_slow_request_logs_its_top_functions_by_name_only(monkeypatch,
     monkeypatch.setattr(request_profile, "EVERY", 1)
     times = iter([0.0, 2.5])
     monkeypatch.setattr(request_timing.time, "perf_counter", lambda: next(times))
-    mw = SlowRequestLogMiddleware(_slow_view)
+    samplers, start = [], request_profile.start
+    monkeypatch.setattr(request_profile, "start", lambda: samplers.append(start()) or samplers[0])
+
+    def view(request):  # until the sampler has seen it: a busy machine may not let it look once in 50 ms
+        end = time.monotonic() + 30
+        while True:
+            response = _slow_view(request)
+            if time.monotonic() > end or any(name == "_slow_view" for _, _, name in list(samplers[0].seen)):
+                return response
+
+    mw = SlowRequestLogMiddleware(view)
     path = "/api/harness/runners/117ee3fb-979c-41d3-988f-58420bc422f3/vault-keeper"
     with caplog.at_level(logging.WARNING, logger="canopy.slow_requests"):
         mw(RequestFactory().get(path, {"t": "query-secret"}))
