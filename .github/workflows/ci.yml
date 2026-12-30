@@ -903,6 +903,10 @@ jobs:
       # beside the script is never imported in place of a module it uses. Nor may the PR choose what
       # `python` is: uv is installed before the checkout, and started outside it, where it finds no
       # uv.toml, .python-version or .venv. 3.13 as everywhere, or the fingerprint would differ.
+      #
+      # In the queue it first asks of every PR, whatever it changes, whether what is queued holds the
+      # newest commit of its branch: GitHub merged four PRs without their last one. Here, in the last
+      # job, so that a push made while the suites ran still counts.
       - name: Install uv
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
@@ -914,7 +918,7 @@ jobs:
         with:
           fetch-depth: 0   # it compares with where the branch left main
 
-      - name: A changed access rule was reviewed before it merges
+      - name: A changed access rule was reviewed, and the queue holds the newest commit
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         env:
           GH_TOKEN: ${{ github.token }}

@@ -771,14 +771,16 @@ def repo(tmp_path, monkeypatch):
     return merged
 
 
-def _ci(monkeypatch, tmp_path, head: str, body: str | None, event_body: str = "", name: str = "pull_request", **event) -> int:
-    """`body`: what GitHub answers now; None when it does not answer."""
+def _ci(monkeypatch, tmp_path, head: str, body: str | None, event_body: str = "", name: str = "pull_request",
+        branch: str = "change", from_: str | None = "o/r", **event) -> int:
+    """`body`: what GitHub answers now; None when it does not answer. `from_`: the repository of its branch."""
     bin_ = tmp_path / "bin"
     bin_.mkdir(exist_ok=True)
     (bin_ / "gh").write_text("#!/bin/sh\nexit 1\n" if body is None else
                              f"#!/bin/sh\ncat '{tmp_path / 'answer.json'}'\n")
     (bin_ / "gh").chmod(0o755)
-    (tmp_path / "answer.json").write_text(json.dumps({"body": body, "head": {"sha": head}}))
+    (tmp_path / "answer.json").write_text(json.dumps(
+        {"body": body, "head": {"sha": head, "ref": branch, "repo": from_ and {"full_name": from_}}}))
     (tmp_path / "event.json").write_text(json.dumps(
         event or {"pull_request": {"number": 7, "body": event_body, "head": {"sha": head}}}))
     monkeypatch.setattr(ar.time, "sleep", lambda seconds: None)
@@ -820,6 +822,10 @@ def test_it_passes_where_there_is_no_pull_request(repo, monkeypatch, tmp_path, e
     assert _ci(monkeypatch, tmp_path, repo(), None, name=event) == 0
 
 
+#: A change to no access rule.
+ORDINARY = {"path": "apps/things/services.py", "text": "def total(): return 1\n"}
+
+
 @pytest.fixture
 def queued(repo, monkeypatch, tmp_path):
     """The same change in the merge queue: one squashed commit on what is in front of it."""
@@ -843,7 +849,7 @@ def queued(repo, monkeypatch, tmp_path):
         git("merge", "-q", "--squash", "change")
         git("commit", "-qm", "the change (#7)")
         group = {"head_ref": ref or f"refs/heads/gh-readonly-queue/main/pr-7-{front}"}
-        return lambda text=body, now=head: _ci(monkeypatch, tmp_path, now, text, name="merge_group", merge_group=group)
+        return lambda text=body, now=head, **pr: _ci(monkeypatch, tmp_path, now, text, name="merge_group", merge_group=group, **pr)
 
     return run
 
@@ -861,55 +867,148 @@ def test_the_queue_reads_the_review_again(queued, capsys):
         check(None)  # GitHub does not answer
 
 
-def test_the_queue_asks_nothing_of_a_change_to_no_rule(queued):
-    assert queued(None, path="apps/things/services.py", text="def total(): return 1\n")() == 0
+def test_the_queue_asks_no_review_of_a_change_to_no_rule(queued):
+    assert queued("", **ORDINARY)() == 0
 
 
-def _pushed(tmp_path, *files: tuple[str, str]) -> str:
-    """A newer commit of the pull request, which the queue does not hold."""
+def _pushed(tmp_path, *files: tuple[str, str], onto: str = "change", merge: str = "") -> str:
+    """A newer commit on the pull request's branch, which the queue does not hold. GitHub's own record of the pull
+    request stays behind: it is brought up to date after the push, at times only once the pull request has merged."""
     def git(*args):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
                               check=True, capture_output=True, text=True).stdout.strip()
 
     queue = git("rev-parse", "HEAD")
-    git("checkout", "-q", "--detach", "change")
+    git("checkout", "-q", "--detach", onto)
+    if merge:
+        git("merge", "-q", "--no-ff", "-m", "Merge branch 'main'", merge)
     for path, text in files:
         (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
         (tmp_path / path).write_text(text)
-    git("add", "-A")
-    git("commit", "-qm", "newer")
+    if files:
+        git("add", "-A")
+        git("commit", "-qm", "newer")
     head = git("rev-parse", "HEAD")
-    git("update-ref", "refs/pull/7/head", head)
+    git("update-ref", "refs/heads/change", head)
     git("checkout", "-q", "--detach", queue)
     return head
 
 
-@pytest.mark.parametrize("path,text", [
-    (RULE, "def may_read(user, thing):\n    return False\n"),   # the same rule, otherwise
-    (RULE, OPEN),                                                # no rule any more
-    ("apps/things/services.py", "def total(): return 1\n"),     # beside the rule
+@pytest.mark.parametrize("change,path,text", [
+    ({}, RULE, "def may_read(user, thing):\n    return False\n"),        # the same rule, otherwise
+    ({}, RULE, OPEN),                                                     # no rule any more
+    ({}, "apps/things/services.py", "def total(): return 1\n"),          # beside the rule
+    (ORDINARY, "apps/things/services.py", "def total(): return 2\n"),    # no rule at all
+    (ORDINARY, RULE, WIDER),                                              # a rule now
 ])
-def test_the_queue_refuses_what_is_not_the_newest_commit(queued, tmp_path, path, text):
-    """GitHub has merged a pull request without its last commit (twice in December 2026), and the text is a review of
-    that last one: here a true one, which says nothing of what is queued."""
-    check = queued("")
+def test_the_queue_refuses_what_is_not_the_newest_commit(queued, tmp_path, change, path, text):
+    """GitHub merged four pull requests without their last commit in December 2026, three of which changed no rule. The
+    review in the text is of that last one: here a true one, which says nothing of what is queued."""
+    check = queued("", **change)
     head = _pushed(tmp_path, (path, text))
     rules = ar.compare("HEAD^1", head)
-    with pytest.raises(SystemExit, match="is not its newest commit"):
+    with pytest.raises(SystemExit) as stopped:
         check(_body(ar.fingerprint(rules)) if rules else "", now=head)
+    said = str(stopped.value)
+    assert said.startswith("::error::") and "\n" not in said
+    assert f"without its newest commit, {head} (newer)" in said and "gh pr merge 7 --auto" in said
+
+
+def test_the_newest_commit_is_the_branchs_not_the_one_github_shows(queued, tmp_path):
+    """In all four, GitHub began the pull request's checks of the last commit only after the merge."""
+    check = queued("", **ORDINARY)
+    _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    with pytest.raises(SystemExit, match="without its newest commit"):
+        check()  # GitHub still answers with the queued commit
+
+
+def test_a_branch_rewritten_after_it_was_queued_is_refused(queued, tmp_path):
+    """As dependabot does: the newest commit does not have the queued one behind it."""
+    check = queued("", **ORDINARY)
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"), onto="change~1")
+    with pytest.raises(SystemExit, match=f"without its newest commit, {head}"):
+        check()
+
+
+def test_a_branch_only_brought_up_to_date_with_main_passes(queued, tmp_path):
+    """Another commit, and the same result: nothing of it is lost, so nobody has to queue it again."""
+    check = queued("", **ORDINARY)
+    _pushed(tmp_path, merge="main")
+    assert check() == 0
 
 
 def test_a_newest_commit_that_no_longer_merges_is_refused(queued, tmp_path):
-    check = queued("")
+    check = queued("", **ORDINARY)
     head = _pushed(tmp_path, ("apps/agents/access.py", WIDER))  # what is in front changed this file too
-    with pytest.raises(SystemExit, match="does not merge.*apps/agents/access.py"):
-        check(now=head)
+    with pytest.raises(SystemExit, match=f"{head}.*does not merge.*apps/agents/access.py"):
+        check()
 
 
-def test_a_newest_commit_that_cannot_be_had_is_refused(queued):
-    check = queued("")
-    with pytest.raises(SystemExit, match="is not in what was fetched"):
-        check(now="0" * 39 + "1")
+def test_a_branch_that_is_gone_leaves_the_commit_github_shows(queued, tmp_path):
+    check = queued("", **ORDINARY)
+    old = subprocess.run(["git", "rev-parse", "change"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    for kept, passes in ((old, True), (head, False)):
+        subprocess.run(["git", "update-ref", "refs/pull/7/head", kept], cwd=tmp_path, check=True)
+        for gone in ({"branch": "deleted"}, {"from_": None}):  # the branch, or the fork it was on
+            if passes:
+                assert check(now=kept, **gone) == 0
+            else:
+                with pytest.raises(SystemExit, match="without its newest commit"):
+                    check(now=kept, **gone)
+
+
+def test_the_branch_of_a_fork_is_read_there(queued, monkeypatch):
+    check, asked, run = queued("", **ORDINARY), [], subprocess.run
+
+    def fetched(args, **kwargs):
+        if args[:2] == ["git", "fetch"]:
+            asked.append(args[-2:])
+            args = [*args[:-2], "origin", args[-1]]
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar.subprocess, "run", fetched)
+    assert check(from_="someone/r") == 0
+    assert asked == [["https://github.com/someone/r.git", "refs/heads/change"]]
+
+
+def _no_answer(check, monkeypatch, tmp_path):
+    return check(None)
+
+
+def _no_fetch(check, monkeypatch, tmp_path):
+    subprocess.run(["git", "remote", "set-url", "origin", str(tmp_path / "away")], cwd=tmp_path, check=True)
+    return check()
+
+
+@pytest.mark.parametrize("away", [_no_answer, _no_fetch])
+def test_when_github_does_not_say_only_a_changed_rule_is_held(queued, monkeypatch, tmp_path, capsys, away):
+    """Or nothing could merge while GitHub is away, its own repair included. The warning says what is not known."""
+    assert away(queued("", **ORDINARY), monkeypatch, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "::error::" not in out and "newest commit" in out
+
+
+@pytest.mark.parametrize("away", [_no_answer, _no_fetch])
+def test_when_github_does_not_say_a_changed_rule_does_not_pass(queued, monkeypatch, tmp_path, away):
+    with pytest.raises(SystemExit, match="is unknown"):
+        away(queued(""), monkeypatch, tmp_path)
+
+
+def test_github_is_asked_again_before_it_is_given_up(queued, monkeypatch, tmp_path):
+    check, run, failed = queued("", **ORDINARY), subprocess.run, []
+    _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+
+    def flaky(args, **kwargs):
+        if (args[0] == "gh" or args[:2] == ["git", "fetch"]) and failed.count(args[0]) < 2:
+            failed.append(args[0])
+            raise subprocess.TimeoutExpired(args, 30)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar.subprocess, "run", flaky)
+    with pytest.raises(SystemExit, match="without its newest commit"):
+        check()
+    assert failed == ["gh", "gh", "git", "git"]
 
 
 def test_a_history_cut_short_is_refused(queued, tmp_path, monkeypatch):
@@ -918,7 +1017,7 @@ def test_a_history_cut_short_is_refused(queued, tmp_path, monkeypatch):
     head = subprocess.run(["git", "rev-parse", "change"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
     (tmp_path / ".git" / "shallow").write_text("".join(f"{c}\n" for c in sorted((head, subprocess.run(
         ["git", "rev-parse", "HEAD^1"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()))))
-    with pytest.raises(SystemExit, match="does not merge"):
+    with pytest.raises(SystemExit, match="is unknown"):
         check()
 
 
@@ -944,6 +1043,12 @@ def test_a_rule_that_only_the_queued_result_changes_is_refused(queued, monkeypat
 def test_a_queue_entry_that_names_no_pull_request_does_not_pass(queued):
     with pytest.raises(SystemExit, match="names no pull request"):
         queued("", ref="refs/heads/gh-readonly-queue/main/other")()
+
+
+def test_an_entry_that_names_none_and_changes_no_rule_is_let_through_with_a_warning(queued, capsys):
+    """GitHub naming its branches otherwise must not stop every merge."""
+    assert queued("", ref="refs/heads/gh-readonly-queue/main/other", **ORDINARY)() == 0
+    assert "::warning::" in capsys.readouterr().out
 
 
 def test_the_required_check_runs_it():
