@@ -549,3 +549,87 @@ def test_cancelling_the_run_that_was_cut_ends_its_work(ctx, django_capture_on_co
     assert not h.carry_on and "do not carry on" in h.brief
     waiting = Turn.objects.filter(status=Turn.QUEUED)
     assert waiting.count() == int(settled) and all("do not carry on" in t.prompt for t in waiting)
+
+
+def _cut_with_nowhere_to_go(ctx, capture):  # noqa: F811
+    """A scheduled run stopped by a leave to any box, and no box is online when it ends: (its session, the run)."""
+    _agent, s, run = _agent_session(ctx, origin=Turn.ORIGIN_CANOPY_SCHEDULER, turn_mode="auto",
+                                    **who.system(via="trigger", accountable=ctx.user).fields())
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    RunnerLeave.objects.filter(runner=ctx.old).update(to_runner=None, to_any=True)
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now() - dt.timedelta(hours=1))
+    _box_reports_stopped(run, capture)
+    assert _bound_to(s) == ctx.old.pk, "the case: it cannot move yet"
+    return s, run
+
+
+@pytest.mark.parametrize("stops", [True, False])
+def test_a_stop_while_the_cut_run_has_nowhere_to_go_holds_when_a_box_is_back(
+        ctx, django_capture_on_commit_callbacks, stops):  # noqa: F811
+    s, run = _cut_with_nowhere_to_go(ctx, django_capture_on_commit_callbacks)
+    if stops:
+        assert ctx.c.post(f"/api/canopy-sessions/{s.pk}/stop").status_code == 200
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now())
+    runner_leave.tick()
+    for h in SessionHandoff.objects.filter(session=s, settled_at__isnull=True):
+        handoff.settle(h)
+    assert Turn.objects.filter(status=Turn.QUEUED, origin_ref__continues_turn=str(run.pk)).exists() is not stops
+
+
+@pytest.mark.parametrize("did", ["nothing", "stop", "cancel", "write"])
+def test_a_leave_called_off_after_the_cut_goes_by_what_a_person_did_since(
+        ctx, django_capture_on_commit_callbacks, did):  # noqa: F811
+    s, run = _cut_with_nowhere_to_go(ctx, django_capture_on_commit_callbacks)
+    if did == "stop":
+        control.stop_session(Session.objects.get(pk=s.pk), by="ann")
+    elif did == "cancel":
+        ctx.c.post(f"/api/harness/turns/{run.pk}/cancel")
+    elif did == "write":
+        _writes(ctx, s)
+    runner_leave.cancel(ctx.old)
+    on = Turn.objects.filter(status=Turn.QUEUED, origin_ref__continues_turn=str(run.pk)).first()
+    assert (on is None) == (did in ("stop", "cancel"))
+    assert on is None or (carry_on.WROTE_HERE in on.prompt) == (did == "write")
+
+
+def test_a_message_taken_back_while_the_old_box_packs_does_not_hold_the_work(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    assert ctx.c.post(f"/api/harness/turns/{_writes(ctx, s).pk}/cancel").status_code == 200
+    assert handoff.settle(h).carry_on
+
+
+def test_an_agent_task_follows_the_turn_that_waits_for_a_message(ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    agent, s, run = _agent_session(ctx, **who.for_user(ctx.user, via="api", assurance=who.PAT).fields())
+    now = timezone.now()
+    task = AgentTask.objects.create(agent=agent, name="x", instructions="do", input={}, output_schema={},
+                                    timeout_s=3600, deadline_at=now + dt.timedelta(hours=1), created_by=ctx.user, turn=run,
+                                    status=AgentTask.RUNNING)
+    Turn.objects.filter(pk=run.pk).update(origin_ref={"agent_task": str(task.pk)})
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    run.refresh_from_db()
+    _box_reports_stopped(run, django_capture_on_commit_callbacks)
+    _writes(ctx, s, "please also cc me")
+    h = handoff.settle(SessionHandoff.objects.get(session=s))
+    task.refresh_from_db()
+    assert not h.carry_on and task.turn_id == h.turn_id
+
+
+def test_files_and_work_go_on_to_a_second_machine_after_a_message_too(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    SessionHandoff.objects.filter(pk=h.pk).update(capture_status=SessionHandoff.CAPTURED, manifest={"branch": "b"})
+    handoff.settle(SessionHandoff.objects.get(pk=h.pk))
+    said = _writes(ctx, s, "also check the tests")
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    RunnerLeave.objects.create(runner=ctx.new, to_runner=third, started_by=ctx.user)
+    runner_leave.tick()
+    turn = handoff.settle(SessionHandoff.objects.get(session=s)).turn
+    assert _bound_to(s) == third.pk and turn.pinned_runner_id == third.pk
+    assert "NO SNAPSHOT" not in turn.prompt and carry_on.WROTE_BRIEF in turn.prompt
+    said.refresh_from_db()
+    assert said.status == Turn.QUEUED and Turn.objects.filter(status=Turn.QUEUED).count() == 2

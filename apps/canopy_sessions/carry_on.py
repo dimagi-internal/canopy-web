@@ -69,6 +69,10 @@ TYPED_BRIEF = (
     "Your last run was cut off to move this conversation, and a person has typed in its terminal since: what they "
     "typed, not that run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it "
     "got, and wait.")
+#: Said first where the session stays after all: what they wrote is a turn before this one.
+WROTE_HERE = (
+    "Somebody has written in this conversation since your last run was stopped. Read that first: if it ends the work "
+    "below or asks for something else instead, do not carry on with it, and say so in one line.")
 #: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
 #: the agent takes the move for a no.
 NOT_A_REFUSAL = (
@@ -237,11 +241,13 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
     }
 
 
-def where_it_is(session: Session, *, source: str, turn: Turn, question: str | None, key: str) -> Turn:
+def where_it_is(session: Session, *, source: str, turn: Turn, question: str | None, key: str,
+                wrote: bool = False) -> Turn:
     """Have a session that was cut off to be moved, and then was not moved, carry on
-    where it is. `key` makes a repeat collapse onto the same turn."""
-    return _here(session, turn=turn, key=key,
-                 prompt=brief(source=source, turn=turn, question=question, moved=False))
+    where it is. `key` makes a repeat collapse onto the same turn. `wrote`: somebody has written here
+    since it was stopped, which is read before this turn and may have ended the work."""
+    prompt = brief(source=source, turn=turn, question=question, moved=False)
+    return _here(session, turn=turn, key=key, prompt=f"{WROTE_HERE}\n\n{prompt}" if wrote else prompt)
 
 
 def after_cut_off(session: Session, turn: Turn, *, ref: dict, capped: bool = False) -> Turn:

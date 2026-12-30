@@ -757,7 +757,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
-        turn, held = None, {}
+        turn, held, goes_on = None, {}, {}
         if h.carries_on_from_id:
             held = repeat.again(h.carries_on_from)[1]
         after_cap = (h.initiator or {}).get("via") == "cap_pause"
@@ -766,8 +766,11 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                          or person_wrote.typed_since(session, h.created_at)):
             h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
         if h.carry_on and not after_cap:
-            if person_wrote.wrote_since(session, carry_on.cut_at(h), by_mail=True):
+            if person_wrote.wrote_since(session, carry_on.cut_at(h), by_mail=True, standing=True):
                 h.carry_on, h.brief = False, carry_on.WROTE_BRIEF
+                if h.carries_on_from_id:   # their message decides, so an agent task it was for is not over
+                    goes_on = {"continues": h.carries_on_from}
+                    held |= {k: v for k, v in carry_on.as_run(h.carries_on_from)[0].items() if k == "agent_task"}
             elif person_wrote.typed_since(session, carry_on.cut_at(h)):
                 h.carry_on, h.brief = False, carry_on.TYPED_BRIEF
         if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
@@ -788,7 +791,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         if turn is None:
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
                            # canopy's words, whatever brief they carry
-                           enqueued_by=h.requested_by,
+                           enqueued_by=h.requested_by, **goes_on,
                            initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
@@ -901,8 +904,8 @@ def _not_started(session: Session, binding: RunnerBinding, source, *, quiet: boo
     snapshot is then the only copy, and `source` has nothing to pack.
 
     And, when `source` is itself being emptied (`quiet`), the one that brought a cut-off run
-    there to be carried on, not started yet: the run goes on where the session lands. Not one
-    whose turn a person stopped."""
+    there, not started yet: its files, and what was to happen with it, go on to where the session
+    lands. Not one whose turn a person stopped."""
     if source is None or binding.session_key:
         return None
     h = (SessionHandoff.objects.select_for_update(of=("self",)).filter(session=session)
@@ -910,7 +913,7 @@ def _not_started(session: Session, binding: RunnerBinding, source, *, quiet: boo
     if h is None or h.target_runner_id != source.pk:
         return None
     if h.parked_at is None:
-        return h if quiet and h.carry_on and (h.turn is None or h.turn.status == Turn.QUEUED) else None
+        return h if quiet and h.carries_on_from_id and (h.turn is None or h.turn.status == Turn.QUEUED) else None
     return h if h.parked or (h.turn is not None and h.turn.claimed_at is None) else None
 
 

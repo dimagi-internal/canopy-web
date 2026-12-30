@@ -76,9 +76,9 @@ def _carries_on_q() -> Q:
 def withdraw_carry_on(session: Session, *, before: dt.datetime, by: str = "", typed: bool = False) -> int:
     """Withdraw what was queued before `before` to carry on with work that was cut off. `typed`: by a line in the
     terminal, which no turn follows. How many were."""
-    from . import carry_on, handoff  # noqa: PLC0415 — both reach send, whose importers reach this module
-
     from apps.harness.turn_close import close_turn  # noqa: PLC0415 — cycle: turn_close -> services
+
+    from . import carry_on, handoff  # noqa: PLC0415 — both reach send, whose importers reach this module
 
     n = 0
     for turn in Turn.objects.filter(_carries_on_q(), chat_session=session, status=Turn.QUEUED, created_at__lt=before):
@@ -108,7 +108,20 @@ def stop_carry_on(session: Session) -> int:
             carry_on.withdraw(h)
             h.save(update_fields=["carry_on", "quiet", "brief"])
             n += 1
-    return n
+    return n + _stop_before_the_move(session)
+
+
+def _stop_before_the_move(session: Session) -> int:
+    """The same while the run is cut off and its move has yet to begin (nowhere to go, say)."""
+    from apps.harness.models import RunnerLeave  # noqa: PLC0415 — as above
+    from apps.harness.services import cut_off_for_move  # noqa: PLC0415 — as above
+
+    leaves = RunnerLeave.objects.filter(runner__session_bindings__session=session)
+    cut = [(x or {}).get(str(session.pk), {}).get("turn") for x in leaves.values_list("stops", flat=True)]
+    turns = [t for t in Turn.objects.filter(pk__in=[c for c in cut if c]) if cut_off_for_move(t)]
+    for turn in turns:
+        end_cut_off(turn)
+    return len(turns)
 
 
 def end_cut_off(turn: Turn, *, by: str = "") -> int:
@@ -181,5 +194,7 @@ def _on_enqueued(sender, turn, session_id, **kwargs) -> None:
         logger.exception("could not withdraw what waited in session %s", session_id)
 
 
-def wrote_since(session: Session, since: dt.datetime | None, *, by_mail: bool = False) -> bool:
-    return bool(messages_since(session, since or timezone.now(), by_mail=by_mail))
+def wrote_since(session: Session, since: dt.datetime | None, *, by_mail: bool = False, standing: bool = False) -> bool:
+    """`standing`: a message they took back before it was read does not count."""
+    return any(not standing or t.status != Turn.CANCELLED or t.claimed_at
+               for t in messages_since(session, since or timezone.now(), by_mail=by_mail))
