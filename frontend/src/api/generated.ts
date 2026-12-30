@@ -6602,7 +6602,8 @@ export interface paths {
          *     route template, REST or MCP, client, address, the client's `X-Canopy-Login-Fallback`
          *     reason and turn id; newest first. `since` is a date (default 30 days ago); `agent` a
          *     slug narrows to one agent. Only agents in workspaces where the caller is an owner or
-         *     superuser; an `agent` outside them is 404. Never a token value.
+         *     superuser. An `agent` the caller can see but does not own the workspace of is 403, saying so;
+         *     one it may not know of is 404. Never a token value.
          */
         readonly get: operations["agent_stored_login_uses"];
         readonly put?: never;

@@ -8,6 +8,7 @@ from __future__ import annotations
 from django.http import HttpRequest, HttpResponse
 from django.views.defaults import page_not_found
 
+from apps.api import nearest
 from apps.api.errors import TYPE_NOT_FOUND, problem_response
 
 _SCALAR_HTML = """<!doctype html>
@@ -62,8 +63,10 @@ def not_found(request: HttpRequest, exception: Exception) -> HttpResponse:
     """``handler404``: an ``/api/`` address no route matches answers problem+json, like every error there.
 
     A malformed ``{uuid:…}`` never reaches its route, so without this a route that declares its 404
-    answered Django's HTML page instead."""
+    answered Django's HTML page instead. The detail names the closest routes (`apps/api/nearest.py`)."""
     if request.path_info.startswith("/api/"):
         return problem_response(404, type=TYPE_NOT_FOUND, title="Not found",
-                                detail="no API route matches this address", instance=request.path)
+                                detail=nearest.said(request.path_info, request.method or "",
+                                                    pinned=bool(getattr(request, "workspace_slug", None))),
+                                instance=request.path)
     return page_not_found(request, exception)

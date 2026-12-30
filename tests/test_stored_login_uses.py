@@ -176,10 +176,33 @@ def test_since_narrows_by_day(agent, stored, owner):
     assert len(_uses(owner, f"?since={since}").json()) == 1
 
 
-def test_an_editor_sees_nothing_and_another_workspaces_agent_is_404(agent, stored):
+def test_who_can_see_an_agent_but_not_open_the_list_is_told_who_may(agent, stored):
     raw, _ = stored
     _get(raw)
     editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")
     wsvc.ensure_member(agent.workspace, editor, WorkspaceMembership.EDITOR)
     assert _uses(editor).json() == []
-    assert _uses(editor, "?agent=echo").status_code == 404
+    refused = _uses(editor, "?agent=echo")
+    assert refused.status_code == 403
+    assert "an owner of its workspace" in refused.json()["detail"]
+    assert "stored" in refused.json()["detail"] and "canopy-pat" not in refused.content.decode()
+
+
+def test_who_may_not_know_of_an_agent_gets_the_answer_for_one_that_does_not_exist(agent, stored):
+    """The same answer to the letter, whether the agent exists, was used or neither: signed in with no
+    workspace of its own, as the owner of another workspace, and through that workspace's address."""
+    raw, _ = stored
+    _get(raw)
+    nobody = User.objects.create_user("nobody", "nobody@dimagi.com", "pw")
+    owner_elsewhere = User.objects.create_user("else", "else@dimagi.com", "pw")
+    wsvc.ensure_member(a_workspace("elsewhere"), owner_elsewhere, WorkspaceMembership.OWNER)
+    for user in (nobody, owner_elsewhere):
+        real, made_up = _uses(user, "?agent=echo"), _uses(user, "?agent=ghost")
+        assert (real.status_code, made_up.status_code) == (404, 404)
+        assert real.json()["detail"].replace("echo", "ghost") == made_up.json()["detail"]
+    editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")
+    wsvc.ensure_member(agent.workspace, editor, WorkspaceMembership.EDITOR)
+    assert _uses(editor, "?agent=ghost").status_code == 404
+    c = Client()
+    c.force_login(owner_elsewhere)
+    assert c.get("/api/w/elsewhere/agents/stored-login-uses?agent=echo").status_code == 404
