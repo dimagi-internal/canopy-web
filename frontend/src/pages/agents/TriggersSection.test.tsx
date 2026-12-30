@@ -44,6 +44,12 @@ function row(over: Record<string, unknown> = {}) {
 }
 
 describe('TriggersSection who set it up', () => {
+  it('says that a schedule posts to the chat it was set up in', async () => {
+    listTriggers.mockResolvedValueOnce(partial([row({ report_to_chat: true }), row({ id: 2, name: 'Quiet' })]))
+    render(<TriggersSection />)
+    expect(await screen.findAllByText('Posts each result to the chat it was set up in')).toHaveLength(1)
+  })
+
   it('names the person, and the agent that set it up for them', async () => {
     listTriggers.mockResolvedValueOnce(partial([
       row({ id: 1, name: 'Mine' }), row({ id: 2, name: 'Asked for', created_via_agent: 'ada' }),

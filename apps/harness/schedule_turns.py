@@ -199,10 +199,20 @@ IF_IT_CANNOT_BE_DONE = (
     "starts a repair. Finding nothing to do is a run that is done.")
 
 
+#: Said after that to a run whose schedule reports to the chat it was set up in (`canopy_sessions/schedule_results.py`).
+REPORT_TO_CHAT = (
+    "(canopy adds this too.) This schedule reports to the chat it was set up in. When you have the result, post it there "
+    "with canopy's `post_schedule_result`: once, whole and in plain words, since a run posts one. It starts nothing there, "
+    "and you cannot read that chat. If it is refused, say so and give the result in your closing message.")
+
+
 def _prompt(schedule) -> str:
     """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
     command is read from the first one."""
-    return "" if schedule.job else f"{schedule.prompt}\n\n{IF_IT_CANNOT_BE_DONE}"
+    if schedule.job:
+        return ""
+    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else [])]
+    return "\n\n".join(said)
 
 
 def _turn_routing(schedule) -> str:

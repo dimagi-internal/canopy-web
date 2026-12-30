@@ -89,6 +89,7 @@ const KIND_LABEL: Record<string, string> = {
   session_handoff: 'Session',
   session_blocked: 'Blocked',
   saved_work: 'Saved work',
+  schedule_result: 'Result',
   session_moved: 'Moved',
   learning_question: 'Yes/no',
 }

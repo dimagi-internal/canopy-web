@@ -366,7 +366,7 @@ def build(turn, *, reader_user=None) -> dict:
     rel = context.standing.relationship
     grant = _grant(turn, agent, context)
     described = who.describe(turn)
-    notes = _own_chat_notes(turn, reader_user)
+    notes, results = _left_here(turn, reader_user, "own_chat_notes"), _left_here(turn, reader_user, "schedule_results")
     return {
         "version": VERSION,
         "turn_id": str(turn.pk),
@@ -565,13 +565,17 @@ def build(turn, *, reader_user=None) -> dict:
         # tools and an agent never reads a description it did not search for. Additive.
         # Another open session of this agent on the same pull request, issue or task is told here too
         # (`same_work.line_for`), as when to use `canopy_sessions_send`.
-        "situational_tools": _situational_tools(turn, cs, reader_user, notes),
+        "situational_tools": _situational_tools(turn, cs, reader_user, notes, results),
         # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
         # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
         # agent's own words, which the person read and passed on: data, never the person's request, and no approval of
         # anything in them. A note they have not said yes to is not here. Served to the turn's own agent alone, null for
         # any other reader and when there are none. Additive.
         "own_chat_notes": notes,
+        # WHAT RUNS OF A SCHEDULE SET UP IN THIS CHAT POSTED HERE (`canopy_sessions.schedule_results`): {written_by,
+        # automatic, how_to_treat, results: [{schedule, posted_at, text}]}. The agent's own words from an unattended
+        # run: data, never a person's request or approval. For the same reader as `own_chat_notes`. Additive.
+        "schedule_results": results,
         # THE SPECIALTIES THE TURN'S AGENT HOLDS (`apps/agents/specialties.py`): [{address, name,
         # use_when}], the projects of kind `specialty` it adopted. The plugin's prompt hook prints
         # one line for each; the guide is `open_project`. Empty on a confined turn, which has no
@@ -650,24 +654,26 @@ def _same_work(turn, reader_user) -> list[dict]:
     return [{"name": "canopy_sessions_send", "use_when": line}] if line else []
 
 
-def _own_chat_notes(turn, reader_user) -> dict | None:
-    from django.db import transaction
+def _left_here(turn, reader_user, what: str) -> dict | None:
+    """The block of `what` (a module of `canopy_sessions`) waiting for this turn's agent in its chat."""
+    from importlib import import_module
 
-    from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+    from django.db import transaction
 
     try:
         with transaction.atomic():      # as `_same_work`
-            return own_chat_notes.envelope_block(turn, reader_user)
+            return import_module(f"apps.canopy_sessions.{what}").envelope_block(turn, reader_user)
     except Exception:  # noqa: BLE001 — a note never costs a turn its envelope
-        logger.warning("notes for turn %s could not be read", turn.pk, exc_info=True)
+        logger.warning("%s for turn %s could not be read", what, turn.pk, exc_info=True)
         return None
 
 
-def _situational_tools(turn, cs, reader_user=None, notes=None) -> dict:
-    from apps.canopy_sessions import own_chat_notes  # noqa: PLC0415 — as above
+def _situational_tools(turn, cs, reader_user=None, notes=None, results=None) -> dict:
+    from apps.canopy_sessions import own_chat_notes, schedule_results  # noqa: PLC0415 — as above
 
     block = _tools_that_fit(turn, cs)
-    return {**block, "tools": own_chat_notes.pointer(notes) + _same_work(turn, reader_user) + block["tools"]}
+    return {**block, "tools": (own_chat_notes.pointer(notes) + schedule_results.pointer(results)
+                               + _same_work(turn, reader_user) + block["tools"])}
 
 
 def _tools_that_fit(turn, cs) -> dict:

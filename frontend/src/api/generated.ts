@@ -21234,7 +21234,8 @@ export interface paths {
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
          *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
          *     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
-         *     whose computer was replaced (`saved_work`), a few yes-or-no
+         *     whose computer was replaced (`saved_work`), a scheduled run's result
+         *     in a chat you have not opened since (`schedule_result`), a few yes-or-no
          *     questions from learning that are yours to answer (`learning_question`) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
@@ -22753,6 +22754,36 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/schedule-results": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Post a scheduled run's result to the chat the schedule was set up in
+         * @description For a run of a schedule made with `report_to_chat`, with the login canopy gave its turn. canopy knows the chat: you
+         *     name none, and cannot read it. One result a run, so post it when you have it all.
+         *
+         *     The person sees it on that chat's page as automatic, from you, with the schedule's name; that chat's agent is given
+         *     it on its next turn as data, never as a request or an approval. It starts no turn there. Secrets and invisible
+         *     characters are taken out.
+         *
+         *     403 when this is not such a run or it has ended, or the chat no longer takes results: the schedule was changed by
+         *     somebody else, or the chat was deleted, is shared with somebody else, or is another kind of conversation now. 409
+         *     when this run posted already, or canopy does not know its session yet (try again shortly). 422 when empty or too
+         *     long. When it is refused, the result stays in this run: say it in full in your closing message.
+         */
+        readonly post: operations["post_schedule_result"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/{session_id}/own-chat-notes": {
         readonly parameters: {
             readonly query?: never;
@@ -22761,9 +22792,9 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * The notes you passed on to your chat from the agent's other chats with you
-         * @description Newest first. Only the person who passed them on is shown any: the list is empty for everybody else who may read
-         *     the session.
+         * What the agent's other sessions left for you in your chat
+         * @description The notes you passed on from the agent's other chats with you, and the results of schedules you set up here. Newest
+         *     first. Only that person is shown any: the lists are empty for everybody else who may read the session.
          */
         readonly get: operations["list_own_chat_notes"];
         readonly put?: never;
@@ -47794,6 +47825,11 @@ export interface components {
             /** Notify */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              */
@@ -47940,6 +47976,12 @@ export interface components {
              */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @description Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, in a turn a person asked for in a chat; refused (422, saying why) otherwise.
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              * @enum {string}
@@ -48001,6 +48043,11 @@ export interface components {
             readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
+            /**
+             * Report To Chat
+             * @description false stops its runs posting to the chat it was set up in. It cannot be turned on here.
+             */
+            readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
         };
@@ -48077,6 +48124,11 @@ export interface components {
             readonly finish_first: boolean;
             /** Notify */
             readonly notify: readonly string[];
+            /**
+             * Report To Chat
+             * @default false
+             */
+            readonly report_to_chat: boolean;
             /**
              * Cli
              * @default
@@ -48316,6 +48368,12 @@ export interface components {
              */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @description Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, in a turn a person asked for in a chat; refused (422, saying why) otherwise.
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              * @enum {string}
@@ -48400,6 +48458,11 @@ export interface components {
             readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
+            /**
+             * Report To Chat
+             * @description false stops its runs posting to the chat it was set up in. It cannot be turned on here.
+             */
+            readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
             /** Kind */
@@ -67944,6 +68007,29 @@ export interface components {
              */
             readonly text: string;
         };
+        /** ScheduleResultPostedOut */
+        readonly ScheduleResultPostedOut: {
+            /**
+             * Status
+             * @constant
+             */
+            readonly status: "posted";
+            /**
+             * Secrets Removed
+             * @default 0
+             */
+            readonly secrets_removed: number;
+            /** Note */
+            readonly note: string;
+        };
+        /** ScheduleResultIn */
+        readonly ScheduleResultIn: {
+            /**
+             * Text
+             * @description The result, in at most 4000 characters: what you found or did, in plain words
+             */
+            readonly text: string;
+        };
         /**
          * OwnChatNoteOut
          * @description A note from another chat of the same agent with you, which you passed on. `state`: waiting (its agent has not
@@ -67998,6 +68084,30 @@ export interface components {
              * @default []
              */
             readonly waiting_for_you: readonly components["schemas"]["OwnChatNoteToAnswerOut"][];
+            /**
+             * Schedule Results
+             * @default []
+             */
+            readonly schedule_results: readonly components["schemas"]["ScheduleResultOut"][];
+        };
+        /**
+         * ScheduleResultOut
+         * @description What a run of a schedule you set up in this chat posted here: automatic, written by the agent.
+         */
+        readonly ScheduleResultOut: {
+            /** Id */
+            readonly id: number;
+            /** Schedule Name */
+            readonly schedule_name: string;
+            /** Text */
+            readonly text: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            readonly posted_at: string;
+            /** Shown At */
+            readonly shown_at?: string | null;
         };
         /**
          * ConversationKeyIn
@@ -107996,6 +108106,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["OwnChatNoteAskedOut"];
+                };
+            };
+        };
+    };
+    readonly post_schedule_result: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ScheduleResultIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ScheduleResultPostedOut"];
                 };
             };
         };
