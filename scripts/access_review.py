@@ -1034,6 +1034,7 @@ def in_the_queue(event: dict) -> int:
     # Of the pull request's own commits, as its review was: on top of another change to the same rule the
     # fingerprint would be one that nobody could have written down.
     _git("fetch", "--quiet", "origin", f"refs/pull/{number[1]}/head")
+    _is_queued(now["head"])
     rules = compare("HEAD^1", now["head"])
     if unasked := sorted(queued.keys() - rules.keys()):
         print("::error::What is queued changes access rules that the pull request's newest commit does not, so no review "
@@ -1042,6 +1043,23 @@ def in_the_queue(event: dict) -> int:
         return 1
     return _judge(rules, now["body"],
                   "Then put it in the pull request's text, and queue it again.")
+
+
+def _is_queued(head: str) -> None:
+    """Stops unless what is queued is the pull request's newest commit, merged onto what is in front of it: the review in
+    its text is of that commit. GitHub has merged a pull request without its last one."""
+    if not _git("rev-parse", "--verify", "--quiet", f"{head}^{{commit}}", ok_missing=True):
+        raise SystemExit(f"::error::The pull request's newest commit, {head}, is not in what was fetched, so whether its "
+                         "review is of what is queued is unknown. Queue it again.")
+    merged = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "HEAD^1", head], cwd=ROOT,
+                            capture_output=True, text=True, encoding="utf-8")
+    if merged.returncode:
+        raise SystemExit(f"::error::The pull request's newest commit, {head}, does not merge onto what is in front of it "
+                         f"in the queue: {' '.join((merged.stderr + merged.stdout).split())[:500]}. Bring its branch up to "
+                         "date with main, and queue it again.")
+    if merged.stdout.split("\n")[0] != _git("rev-parse", "HEAD^{tree}").strip():
+        raise SystemExit(f"::error::What is queued of this pull request is not its newest commit, {head}, which its review "
+                         "is of. Queue it again, so that the newest commit is what merges.")
 
 
 def _judge(rules: dict[str, str], body: str, again: str) -> int:

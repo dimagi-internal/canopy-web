@@ -827,12 +827,19 @@ def queued(repo, monkeypatch, tmp_path):
         return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
                               check=True, capture_output=True, text=True).stdout.strip()
 
-    def run(body, ref=None, **change):
+    def run(body, ref=None, in_front=None, **change):
         head = repo(**change)
         front = git("rev-parse", "HEAD^1")
         git("update-ref", "refs/pull/7/head", head)
         git("remote", "add", "origin", str(tmp_path))
         git("reset", "-q", "--hard", front)
+        for path, text in (in_front or {}).items():
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text(text)
+        if in_front:
+            git("add", "-A")
+            git("commit", "-qm", "another pull request (#6)")
+            front = git("rev-parse", "HEAD")
         git("merge", "-q", "--squash", "change")
         git("commit", "-qm", "the change (#7)")
         group = {"head_ref": ref or f"refs/heads/gh-readonly-queue/main/pr-7-{front}"}
@@ -858,11 +865,78 @@ def test_the_queue_asks_nothing_of_a_change_to_no_rule(queued):
     assert queued(None, path="apps/things/services.py", text="def total(): return 1\n")() == 0
 
 
-def test_a_rule_the_queue_holds_and_the_newest_commit_does_not_is_refused(queued, tmp_path, capsys):
-    """Its review was never asked for: the text can only be judged for the rules of the newest commit."""
+def _pushed(tmp_path, *files: tuple[str, str]) -> str:
+    """A newer commit of the pull request, which the queue does not hold."""
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    queue = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", "change")
+    for path, text in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-qm", "newer")
+    head = git("rev-parse", "HEAD")
+    git("update-ref", "refs/pull/7/head", head)
+    git("checkout", "-q", "--detach", queue)
+    return head
+
+
+@pytest.mark.parametrize("path,text", [
+    (RULE, "def may_read(user, thing):\n    return False\n"),   # the same rule, otherwise
+    (RULE, OPEN),                                                # no rule any more
+    ("apps/things/services.py", "def total(): return 1\n"),     # beside the rule
+])
+def test_the_queue_refuses_what_is_not_the_newest_commit(queued, tmp_path, path, text):
+    """GitHub has merged a pull request without its last commit (twice in December 2026), and the text is a review of
+    that last one: here a true one, which says nothing of what is queued."""
     check = queued("")
-    before = subprocess.run(["git", "rev-parse", "change~1"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
-    assert check(now=before) == 1
+    head = _pushed(tmp_path, (path, text))
+    rules = ar.compare("HEAD^1", head)
+    with pytest.raises(SystemExit, match="is not its newest commit"):
+        check(_body(ar.fingerprint(rules)) if rules else "", now=head)
+
+
+def test_a_newest_commit_that_no_longer_merges_is_refused(queued, tmp_path):
+    check = queued("")
+    head = _pushed(tmp_path, ("apps/agents/access.py", WIDER))  # what is in front changed this file too
+    with pytest.raises(SystemExit, match="does not merge.*apps/agents/access.py"):
+        check(now=head)
+
+
+def test_a_newest_commit_that_cannot_be_had_is_refused(queued):
+    check = queued("")
+    with pytest.raises(SystemExit, match="is not in what was fetched"):
+        check(now="0" * 39 + "1")
+
+
+def test_a_history_cut_short_is_refused(queued, tmp_path, monkeypatch):
+    """Where the branch left main is not in a shallow clone, so nothing can be compared."""
+    check = queued("")
+    head = subprocess.run(["git", "rev-parse", "change"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    (tmp_path / ".git" / "shallow").write_text("".join(f"{c}\n" for c in sorted((head, subprocess.run(
+        ["git", "rev-parse", "HEAD^1"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()))))
+    with pytest.raises(SystemExit, match="does not merge"):
+        check()
+
+
+def test_an_entry_behind_another_is_judged_on_what_is_in_front_of_it(queued, tmp_path, capsys):
+    """`HEAD^1` is then the other pull request's squashed commit, which is not on main yet."""
+    check = queued("", in_front={"apps/other/access.py": WIDER, "apps/things/services.py": "def total(): return 1\n"})
+    assert check() == 1
+    out = capsys.readouterr().out
+    assert f"{RULE}: may_read" in out and "apps/other" not in out
+    mark = re.search(r"^Fingerprint: (\w+)", out, re.M)[1]
+    assert check(_body(mark)) == 0
+
+
+def test_a_rule_that_only_the_queued_result_changes_is_refused(queued, monkeypatch, capsys):
+    """Its review was never asked for: the pull request alone does not change it."""
+    check = queued("")
+    monkeypatch.setattr(ar, "compare", lambda base, head: {})
+    assert check() == 1
     out = capsys.readouterr().out
     assert f"{RULE}: may_read" in out and "Bring its branch up to date" in out
 
