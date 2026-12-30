@@ -3,8 +3,9 @@
     uv run python scripts/access_review.py                 # what this branch changed, and the section to fill in
     uv run python scripts/access_review.py --history 200   # which of the last 200 merged changes it would stop
 
-CI runs it on every pull request (`PR fast checks`, which the required `Backend tests` waits for). In the
-merge queue, on a push and on a schedule it passes: the pull request had to pass to get there.
+CI runs it in the required job itself, `Backend tests`: on every pull request, and again in the merge queue, where the
+text may have changed since. Each run reads the text as it is then. An edit of the review runs that one job again
+(scripts/rerun_access_review.py). On a push and on a schedule it passes: the change had to pass to get there.
 
 What is an access rule is declared below:
   - RULE_FILES, and every `access.py` and `gates.py` under apps/;
@@ -20,7 +21,7 @@ What is an access rule is declared below:
   - the `auth=` of a router that exists, and a new router with `auth=None`;
   - the settings that decide who gets in (SETTING), where the deployment sets them, and in every CloudFormation template
     the roles, the policies, the security groups and which of them a machine wears;
-  - the CI jobs that run this check and wait for it, and a file in scripts/ that would be imported in place of a module
+  - the CI job that runs this check, and a file in scripts/ that would be imported in place of a module
     this check uses.
 Only code counts: a comment, a docstring or a moved line is no change. So a new rule in a new file is caught by its
 name or by its refusal: call it `may_…`, or list its file.
@@ -33,9 +34,8 @@ takes neither `request` nor `user`, or that comes after other arguments, a 401, 
 change (it is a new one), a setting put in place by something else than an assignment or an import, or changed
 through another name, a data migration that changes who holds what, a value set outside this repository, and how the
 required CI job weighs the jobs it waits for. Nor can this check guard itself in CI: a pull request that takes its
-step out of the workflow, or whose own code (a test, a local action) rewrites this file in an earlier step, is not
-checked there, only by running this script on the branch and by tests/test_access_review.py, which holds the step in
-place.
+step out of the workflow is not checked there, only by running this script on the branch and by
+tests/test_access_review.py, which holds the step in place.
 
 The review is a section of the pull request's text that carries a fingerprint of the changed rules as they are
 now. Change a rule again and the fingerprint moves, so a review of an earlier version does not count; a rebase
@@ -56,6 +56,7 @@ import os
 import re
 import subprocess
 import sys
+import time
 from collections.abc import Callable, Iterator
 from pathlib import Path
 
@@ -478,8 +479,9 @@ def _plain(value: object, but: tuple[str, ...] = ()) -> object:
 
 
 def _workflow_rules(source: str) -> dict[str, str]:
-    """The job that runs this check, and the required one that waits for it: what makes the check count. Of the job, all
-    but the steps that cannot change what the check reads; the step itself refuses to run a script that was altered."""
+    """The job that runs this check, and the required one: what makes the check count. Of the job, all but the steps
+    that cannot change what the check reads (the step itself refuses to run a script that was altered) and the other
+    jobs it waits for."""
     flow = _yaml(WORKFLOW, source)
     jobs = flow.get("jobs") or {}
     runs = {name for name, job in jobs.items()
@@ -490,11 +492,11 @@ def _workflow_rules(source: str) -> dict[str, str]:
         steps = [s for s in jobs[name]["steps"] if reaches.search(json.dumps(s))]
         found[f"CI job {name}"] = json.dumps([
             *(flow.get(k) for k in (True, "on", "defaults", "env")),  # YAML reads a bare `on` as true
-            {k: v for k, v in jobs[name].items() if k not in ("steps", "outputs")}, steps])
+            {k: v for k, v in jobs[name].items() if k not in ("steps", "outputs", "needs")}, steps])
     for name, job in jobs.items():
         if job.get("name") == REQUIRED_CHECK:
-            found[f"CI job {name}"] = json.dumps(
-                [sorted(runs & set(job.get("needs", ()))), job.get("if"), job.get("continue-on-error")])
+            found[f"CI job {name}"] = found.get(f"CI job {name}", "") + json.dumps(
+                [sorted(runs & {name, *job.get("needs", ())}), job.get("if"), job.get("continue-on-error")])
     return found
 
 
@@ -983,19 +985,20 @@ What to do, before this merges:
 # ── CI ──────────────────────────────────────────────────────────────────────────
 
 
-def _body_now(event: dict) -> str:
-    """The pull request's text as it is now: a job run again gets the text of the first run in its event."""
-    number, repo = event["pull_request"]["number"], os.environ.get("GITHUB_REPOSITORY", "")
-    try:
-        out = subprocess.run(["gh", "api", f"repos/{repo}/pulls/{number}"], capture_output=True, text=True,
-                             encoding="utf-8", timeout=30, check=True).stdout
-        body = json.loads(out)["body"] or ""
-        print("Read the pull request's text from GitHub.")
-        return body
-    except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
-        print(f"::warning::GitHub did not give the pull request's text ({type(exc).__name__}); using the text from "
-              "when this run began. If you have edited it since, push again.")
-        return event["pull_request"].get("body") or ""
+def _pull_request_now(number: int) -> dict:
+    """The pull request as it is now. Never what the run's event says of it: that is from when the run began, so a
+    review taken out since would still count. When GitHub does not answer, the check fails."""
+    for wait in (5, 15, 0):
+        try:
+            out = subprocess.run(["gh", "api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/pulls/{number}"],
+                                 capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+            found = json.loads(out)
+            return {"body": found["body"] or "", "head": found["head"]["sha"]}
+        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+            print(f"GitHub did not give the pull request's text ({type(exc).__name__}).")
+            time.sleep(wait)
+    raise SystemExit("::error::GitHub does not say what the pull request's text is now, so whether its changed access "
+                     "rules were reviewed is unknown. Run this job again.")
 
 
 def _report(rules: dict[str, str]) -> None:
@@ -1009,15 +1012,36 @@ def in_ci(event: dict) -> int:
     if not rules:
         print("No access rule is added or altered.")
         return 0
+    return _judge(rules, _pull_request_now(event["pull_request"]["number"])["body"],
+                  "Then put it in the pull request's text: the check reads it again by itself.")
+
+
+def in_the_queue(event: dict) -> int:
+    """The same question of the entry this run is for, one squashed commit on the entry (or the main) in front of it."""
+    if not between("HEAD^1", "HEAD"):
+        print("No access rule is added or altered.")
+        return 0
+    ref = event["merge_group"]["head_ref"]
+    number = re.search(r"/pr-(\d+)-[0-9a-f]+$", ref)
+    if number is None:
+        raise SystemExit(f"::error::{ref} names no pull request, so the review of its changed access rules cannot be read.")
+    now = _pull_request_now(int(number[1]))
+    # Of the pull request's own commits, as its review was: on top of another change to the same rule the
+    # fingerprint would be one that nobody could have written down.
+    _git("fetch", "--quiet", "origin", f"refs/pull/{number[1]}/head")
+    return _judge(compare("HEAD^1", now["head"]), now["body"],
+                  "Then put it in the pull request's text, and queue it again.")
+
+
+def _judge(rules: dict[str, str], body: str, again: str) -> int:
     _report(rules)
-    wrong = problems(_body_now(event), rules)
+    wrong = problems(body, rules)
     if not wrong:
         print("The review made before the merge is of these rules as they are now.")
         return 0
     print("::error::This pull request changes an access rule, and what its text says of that is missing something.")
     print("\n".join(f"  - {w}" for w in wrong))
-    run = os.environ.get("GITHUB_RUN_ID", "<this run>")
-    print(how(rules, f"Then `gh run rerun {run} --failed` (it reads the new text), or push."))
+    print(how(rules, again))
     return 1
 
 
@@ -1043,8 +1067,9 @@ def main(argv: list[str]) -> int:
     if args.history:
         return history(args.history, args.base)
     event = os.environ.get("GITHUB_EVENT_NAME", "")
-    if event == "pull_request":
-        return in_ci(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")))
+    ask = {"pull_request": in_ci, "merge_group": in_the_queue}.get(event)
+    if ask:
+        return ask(json.loads(Path(os.environ["GITHUB_EVENT_PATH"]).read_text(encoding="utf-8")))
     if event:
         print(f"Nothing to check on {event}: the pull request passed this before it could get here.")
         return 0
