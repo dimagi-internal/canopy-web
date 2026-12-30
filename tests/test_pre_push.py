@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -118,6 +119,32 @@ def test_a_busy_machine_gets_one_process_that_starts_with_the_guards_about_the_c
         monkeypatch.setattr(pre_push.os, "getloadavg", lambda load=load: (load, load, load))
         command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
         assert command[command.index("-n") + 1] == count
+
+
+@pytest.mark.parametrize("line", ["tests/test_a.py::test_x FAILED  [ 5%]", "[gw0] [ 5%] FAILED tests/test_a.py::test_x"])
+def test_a_rule_that_broke_before_the_cut_stops_the_push_with_workers_or_without(clone, capfd, line):
+    code = f"import time; print({line!r}, flush=True); time.sleep(30)"
+    failed, unfinished = pre_push.run({"Guards": [sys.executable, "-c", code]}, limit=3, root=clone[0])
+    assert failed == ["Guards"] and unfinished == ["Guards"]
+    assert "tests/test_a.py::test_x" in capfd.readouterr().err
+
+
+def test_a_push_that_is_stopped_leaves_no_check_running(clone):
+    code = ("import signal, sys; sys.path.insert(0, %r); from scripts import pre_push; "
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(1)); "
+            "pre_push.run({'Guards': ['sh', '-c', 'echo $$ > pid; exec sleep 60']}, 50, root=pre_push.Path('.'))")
+    push = subprocess.Popen([sys.executable, "-c", code % str(pre_push.ROOT)], cwd=clone[0])
+    pid = clone[0] / "pid"
+    for _ in range(300):
+        if pid.exists() and pid.read_text().strip():
+            break
+        time.sleep(0.1)
+    push.terminate()
+    push.wait(20)
+    with pytest.raises(ProcessLookupError):
+        for _ in range(50):   # its new parent may take a moment to clear it
+            os.kill(int(pid.read_text()), 0)
+            time.sleep(0.1)
 
 
 def test_a_check_cut_short_says_how_far_it_got(clone, capfd):
