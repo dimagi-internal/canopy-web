@@ -70,12 +70,15 @@ def _why_nobody(k, p, d) -> str:
     return ""
 
 
-def _filed_under(idempotency_key: str | None, kind: str) -> ApprovalRequest | None:
-    """The request a replayed key names. One of another kind is no replay: handed back, it would be taken for the one
-    asked for, and shown to somebody it is not for."""
+def _filed_under(idempotency_key: str | None, kind: str, agent, user) -> ApprovalRequest | None:
+    """The request a replayed key names. One of another kind, or that somebody else filed, is no replay: handed back,
+    it would be taken for the one asked for, and shown to somebody it is not for."""
     existing = ApprovalRequest.objects.filter(idempotency_key=idempotency_key).first()
-    if existing is not None and existing.kind != kind:
-        raise ApprovalError("that idempotency_key was already used for another kind of request. Choose another", 409)
+    if existing is None:
+        return None
+    if existing.kind != kind or (existing.requested_by_agent_id, existing.requested_by_user_id) != (
+            getattr(agent, "pk", None), getattr(user, "pk", None)):
+        raise ApprovalError("that idempotency_key was already used for another request. Choose another", 409)
     return existing
 
 
@@ -86,7 +89,8 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
     flight says it was made from (`caller_session`). `asked_in` is that conversation when canopy-web proved it from the
     turn's own login (`api._asked_in`): only there may a kind bring the yes back, and only then is its parent told.
     The kind validates the params and renders the preview; nothing is filed that nobody could approve. Returns (request, created) — a replayed idempotency key returns the original."""
-    if idempotency_key and (existing := _filed_under(idempotency_key, kind)) is not None:
+    if idempotency_key and (
+            existing := _filed_under(idempotency_key, kind, requested_by_agent, requested_by_user)) is not None:
         return existing, False
     try:
         k, p = kinds.parse(kind, params)
@@ -124,7 +128,7 @@ def create(*, kind: str, params: dict, requested_by_agent=None, requested_by_use
             transaction.on_commit(lambda: _after_create(pk))
     except IntegrityError:
         # A concurrent filing with the same key won.
-        existing = _filed_under(idempotency_key, kind)
+        existing = _filed_under(idempotency_key, kind, requested_by_agent, requested_by_user)
         if existing is None:
             raise
         return existing, False
