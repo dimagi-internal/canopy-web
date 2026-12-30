@@ -68924,7 +68924,7 @@ export interface components {
         readonly WakeUpIn: {
             /**
              * Minutes
-             * @description How long from now, 5 minutes to 24 hours. 0 takes back the time you set
+             * @description How long from now, 5 minutes to 24 hours; wait for less than that in this turn. 0 takes back the time you set
              */
             readonly minutes: number;
         };

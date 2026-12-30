@@ -399,3 +399,11 @@ def test_a_missing_file_outside_the_api_still_answers_a_page(client):
     r = client.get("/assets/gone.js")
     assert r.status_code == 404
     assert r["content-type"].startswith("text/html")
+
+
+@pytest.mark.guard
+def test_a_wake_up_the_schema_admits_is_one_the_route_takes():
+    """1 to 4 minutes fitted the declared range and was then refused by the route."""
+    schema = api.get_openapi_schema()["components"]["schemas"]["WakeUpIn"]
+    fits = {m for m in range(-1, 1442) if jsonschema.Draft202012Validator(schema).is_valid({"minutes": m})}
+    assert fits == {0, *range(5, 1441)}

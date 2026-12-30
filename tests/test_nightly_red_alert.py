@@ -23,6 +23,8 @@ from tests.fixtures.repair_agent import looks_into_failures
 
 NIGHTLY = "nightly-walks.yml"
 WEEKLY = "contract-nightly.yml"
+#: conftest.py replaces it in every test.
+REAL_GET = src._raw_get
 
 
 @pytest.fixture
@@ -101,12 +103,23 @@ def test_a_weekly_check_reaches_the_agent_at_its_first_red_run(github, keeper):
     github["runs"][WEEKLY] = ["failure", "success", "success"]
     _later()
     a = Alert.objects.get()
-    assert a.handler_agent == keeper and a.title == "The contract-nightly.yml checks: its last scheduled run failed"
+    assert a.handler_agent == keeper and a.title == "The contract-nightly.yml checks: its last run failed"
 
     github["runs"][WEEKLY] = ["success", "failure", "failure"]
     _later(hours=4)
     a.refresh_from_db()
     assert a.status == Alert.RESOLVED
+
+
+def test_a_run_started_by_hand_counts_only_for_a_weekly_check(monkeypatch):
+    """A fix to a weekly check, proved by hand on main, closes the alert that day."""
+    asked = []
+    monkeypatch.setattr(src.requests, "get", lambda url, params, timeout: asked.append(params))
+    REAL_GET(WEEKLY)
+    REAL_GET(NIGHTLY)
+    weekly, nightly = asked
+    assert "event" not in weekly and nightly["event"] == "schedule"
+    assert weekly["branch"] == nightly["branch"] == "main"
 
 
 @pytest.mark.guard
