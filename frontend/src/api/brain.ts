@@ -234,7 +234,7 @@ export async function mergeOutputs(ws: string, id: number, duplicate: number): P
   return unwrap(res, 'Could not merge them') as BrainOutput
 }
 
-/** Say two findings that look alike are different problems, so they are not offered as one again. */
+/** Say two findings are different problems: one merged into the other is taken out, and they are never one again. */
 export async function keepOutputsApart(ws: string, id: number, other: number): Promise<BrainOutput> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/apart', {
     params: { path: { output_id: id } }, body: { other }, headers: pin(ws),

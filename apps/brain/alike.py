@@ -1,16 +1,18 @@
-"""One problem found by two learners: told to runs, offered to people for merging, never merged by itself.
+"""One problem found by two learners: told to runs, merged by itself, and taken apart again when somebody says so.
 
 Several learners read the same sessions for the same project (what to do next, how its people work together) and can
 each find the same problem. Two findings may be one only where nothing changes for a reader: the same workspace, the
 same subject, and learners of the `project` class with the same audience, so whoever reads the one reads the other
-(`same_readers`). A project's finding and its learning group's have different readers and are never offered.
+(`same_readers`). A project's finding and its learning group's have different readers and are never one.
 
 * **Told to a run** (`for_run`): the open findings of the other learners on its subject, by id, kind and title, so it
   names one (`brain_emit`'s `same_as`) instead of filing it again. Only those resting wholly on sessions the run's own
   learner may read: consent may name a learner (`eligibility.rule_denies`), and a title carries what was read.
-* **Offered to people** (`look`, each tick; `LookAlike`): two open findings that share at least half the sessions of the
-  one that cites fewer, and enough of their words. Shown on each of the two to whoever may read both (`offered`). They
-  merge them (`findings.merge`) or say they are different (`apart`), and then the pair is not offered again.
+* **Merged** (`look`, each tick): two open findings that share at least half the sessions of the one that cites fewer, and
+  enough of their words. The kept one names what it took in (`merged_in`), and whoever may set both takes it out again
+  (`findings.split`): then the two are never merged again (`never_one`).
+* **Offered to people** (`LookAlike`, `offered`): the pairs that may not merge by themselves, both taken up already or
+  resting on sessions the other's learner may not read. They merge them or say they are different (`apart`).
 
 A finding fed by another learner's reads keeps saying so (`OutputLineage.learners`): someone who stops THAT learner
 reading their sessions still reaches it (`cascade`)."""
@@ -23,7 +25,7 @@ from itertools import combinations
 from django.db.models import Q
 from django.utils import timezone
 
-from . import eligibility, needs
+from . import eligibility, judgment, needs
 from .models import PROJECT, BrainCapability, BrainOutput, BrainRun, BrainRunRead, LookAlike, OutputLineage
 
 #: Of the sessions the finding with fewer cites, how many the other must cite too.
@@ -121,20 +123,48 @@ def pairs(outs: list[BrainOutput], cited: dict[int, set[int]]) -> list[tuple[Bra
 
 
 def look() -> int:
-    """Offer each new pair that looks like one problem, and take back one nobody decided that no longer does. Returns
-    how many are new."""
+    """Merge each pair that looks like one problem and that nobody said is two; offer the ones that cannot merge by
+    themselves, and take back an offer that no longer holds. Returns how many merged."""
     outs = list(BrainOutput.objects.filter(capability__purpose_class=PROJECT, state=BrainOutput.ACTIVE, status__in=_LIVE)
-                .exclude(kind__in=needs.READING).select_related("capability"))
+                .exclude(kind__in=needs.READING).select_related("capability", "run"))
     cited = defaultdict(set)
     for oid, src in OutputLineage.objects.filter(output_kind="brain.output", cited=True,
                                                  output_id__in=[str(o.pk) for o in outs]).values_list("output_id", "source_id"):
         cited[int(oid)].add(src)
-    now = {(a.pk, b.pk): score for a, b, score in pairs(outs, cited)}
-    have = {(p.older_id, p.newer_id): p for p in LookAlike.objects.all()}
-    LookAlike.objects.filter(pk__in=[p.pk for k, p in have.items() if p.apart_at is None and k not in now]).delete()
-    new = [LookAlike(older_id=a, newer_id=b, score=score) for (a, b), score in now.items() if (a, b) not in have]
-    LookAlike.objects.bulk_create(new, ignore_conflicts=True)
-    return len(new)
+    apart_already = set(LookAlike.objects.filter(apart_at__isnull=False).values_list("older_id", "newer_id"))
+    left, gone = {}, set()
+    # The likest first. One that took another in, or went into one, waits for the next look: it is not what was compared.
+    for a, b, score in sorted(pairs(outs, cited), key=lambda p: -p[2]):
+        if (a.pk, b.pk) in apart_already or {a.pk, b.pk} & gone:
+            continue
+        if _join(a, b):
+            gone |= {a.pk, b.pk}
+        else:
+            left[a.pk, b.pk] = score
+    have = {(p.older_id, p.newer_id): p.pk for p in LookAlike.objects.filter(apart_at__isnull=True)}
+    LookAlike.objects.filter(pk__in=[pk for k, pk in have.items() if k not in left]).delete()
+    LookAlike.objects.bulk_create([LookAlike(older_id=a, newer_id=b, score=score) for (a, b), score in left.items()
+                                   if (a, b) not in have], ignore_conflicts=True)
+    return len(gone) // 2
+
+
+def _join(a: BrainOutput, b: BrainOutput) -> bool:
+    """Merge two into the one somebody took up, else the one learning is surer of, else the older. False when both were
+    taken up (two pieces of work are a person's to join) or neither may take the other in (consent)."""
+    from . import findings  # noqa: PLC0415 — cycle: findings -> alike
+
+    taken = [o for o in (a, b) if o.status == findings.ACCEPTED]
+    if len(taken) == 2:
+        return False
+    now = timezone.now()
+    ranked = taken or sorted((a, b), key=lambda o: (-(judgment.sure_now(o, o.last_seen_at, now) or 0), o.pk))
+    for keep in ranked:
+        try:
+            findings.merge(keep, b if keep is a else a, by=None, acting={"by_itself": True})
+        except findings.MergeRefusedError:
+            continue
+        return True
+    return False
 
 
 def offered(visible, rows) -> dict[int, list[BrainOutput]]:
@@ -156,6 +186,22 @@ def offered(visible, rows) -> dict[int, list[BrainOutput]]:
 
 
 def apart(a: BrainOutput, b: BrainOutput, *, by) -> bool:
-    """Say two findings are different problems, for good. False if they were not offered as one."""
+    """Say two findings offered as one are different problems, for good. False if they were not offered as one."""
     older, newer = sorted((a.pk, b.pk))
     return bool(LookAlike.objects.filter(older=older, newer=newer).update(apart_at=timezone.now(), apart_by=by))
+
+
+def never_one(a: BrainOutput, b: BrainOutput, *, by) -> None:
+    """Keep two that were merged, and are not one problem, from being merged or offered again."""
+    older, newer = sorted((a, b), key=lambda o: o.pk)
+    LookAlike.objects.update_or_create(older=older, newer=newer, defaults={"apart_at": timezone.now(), "apart_by": by},
+                                       create_defaults={"score": 0, "apart_at": timezone.now(), "apart_by": by})
+
+
+def merged_in(visible, rows) -> dict[int, list[BrainOutput]]:
+    """output id -> the findings merged into it that can be taken out again (`findings.split`), of those in `visible`."""
+    got = defaultdict(list)
+    for o in (visible.filter(merged_into__in=[o.pk for o in rows], status="duplicate").exclude(merge_took={})
+              .select_related("capability").order_by("pk")):
+        got[o.merged_into_id].append(o)
+    return got

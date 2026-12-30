@@ -211,6 +211,14 @@ class BrainConcern(StrictModel):
     url: str = Field("", description="Its page, for a project and for the specialty a skill belongs to.")
 
 
+class BrainTookIn(StrictModel):
+    id: int
+    learner: str = Field(description="The learner that found it.")
+    title: str
+    by_itself: bool = Field(description="canopy merged it, not a person.")
+    may_split: bool = Field(False, description="Whether you may take it out again.")
+
+
 class BrainLookAlike(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that found it.")
@@ -307,7 +315,10 @@ class BrainOutputOut(StrictModel):
                                          "projects, agents, repos, product areas, a specialty's skills.")
     looks_like: list[BrainLookAlike] = Field(default_factory=list, description="Open findings another learner made that "
                                              "look like the same problem. Merge one into this (`/merge`) or say they "
-                                             "differ (`/apart`); nothing merges by itself.")
+                                             "differ (`/apart`). Most repeats merge by themselves; these could "
+                                             "not.")
+    took_in: list[BrainTookIn] = Field(default_factory=list, description="Findings merged into this one as the same "
+                                       "problem. Take one out again with `/apart`.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
     sent_to_fix: bool = Field(False, description="You are the agent sent to fix it, in this turn: you may set it `done` "
                               "with its proof, and nothing else; when a schedule sent you to check its fix, also `open` "
@@ -838,7 +849,7 @@ class BrainTargetBudgetIn(StrictModel):
 class BrainOutputApartIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
-    other: int = Field(description="The id of the finding in `looks_like` that is a different problem.")
+    other: int = Field(description="The id of the finding in `looks_like` or `took_in` that is a different problem.")
 
 
 class BrainOutputMergeIn(StrictModel):

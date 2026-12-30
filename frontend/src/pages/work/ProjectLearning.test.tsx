@@ -98,7 +98,7 @@ describe('a project’s Learning tab', () => {
       brain.listProjectFindings.mockResolvedValue([one])
       show()
       fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
-      return screen.findByRole('region', { name: 'Looks like the same problem' })
+      return screen.findByRole('region', { name: 'Same problem found again' })
     }
 
     it('is merged into this one when somebody says so', async () => {
@@ -108,7 +108,7 @@ describe('a project’s Learning tab', () => {
       expect(offer.textContent).toContain('Outline never went out')
       brain.listProjectFindings.mockResolvedValue([{ ...one, looks_like: [] }])
       fireEvent.click(within(offer).getByRole('button', { name: 'Merge into this one: Outline never went out' }))
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Looks like the same problem' })).toBeNull())
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
       expect(brain.mergeOutputs).toHaveBeenCalledWith('dimagi', 1, 9)
     })
 
@@ -117,13 +117,36 @@ describe('a project’s Learning tab', () => {
       brain.keepOutputsApart.mockResolvedValue({ ...one, looks_like: [] })
       const offer = await open(one)
       fireEvent.click(within(offer).getByRole('button', { name: 'Not the same: Outline never went out' }))
-      await waitFor(() => expect(screen.queryByRole('region', { name: 'Looks like the same problem' })).toBeNull())
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
       expect(brain.keepOutputsApart).toHaveBeenCalledWith('dimagi', 1, 9)
     })
 
     it('is only shown to somebody who may not decide', async () => {
       expect(within(await open(twin(false))).queryByRole('button')).toBeNull()
     })
+  })
+
+  it('says what canopy merged into a finding, and takes it out again when somebody says it is another problem', async () => {
+    const one = found({ took_in: [{ id: 9, learner: 'team-learning', title: 'Outline never went out', by_itself: true, may_split: true }] })
+    brain.listProjectFindings.mockResolvedValue([one])
+    brain.keepOutputsApart.mockResolvedValue({ ...one, took_in: [] })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+    const merged = await screen.findByRole('region', { name: 'Same problem found again' })
+    expect(merged.textContent).toContain('Merged by canopy as the same problem: Outline never went out')
+    brain.listProjectFindings.mockResolvedValue([{ ...one, took_in: [] }])
+    fireEvent.click(within(merged).getByRole('button', { name: 'Not the same: Outline never went out' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
+    expect(brain.keepOutputsApart).toHaveBeenCalledWith('dimagi', 1, 9)
+  })
+
+  it('asks only about what learning is sure enough of, and keeps the rest apart', async () => {
+    brain.listProjectFindings.mockResolvedValue([found({}), found({ id: 2, title: 'Seen once, long ago', needs: 'wait' })])
+    show()
+    expect(await screen.findByText('Send the outline')).toBeTruthy()
+    expect(screen.queryByText('Seen once, long ago')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Not sure yet/ }))
+    expect(await screen.findByText('Seen once, long ago')).toBeTruthy()
   })
 
   it('says what else a finding is about, and lists on a specialty what names it without offering to read it', async () => {
@@ -198,6 +221,7 @@ describe('the overview', () => {
   it('shows the best three nobody decided on, never an update', async () => {
     brain.listProjectFindings.mockResolvedValue([
       ...[1, 2, 3, 4].map((n) => found({ id: n, title: `Step ${n}`, rank: n })), found({ id: 9, title: 'Draft', needs: 'read', kind: 'update_draft', rank: 99 }),
+      found({ id: 10, title: 'Unsure', needs: 'wait', rank: 98 }),
     ])
     show('/w/dimagi/projects/talk')
     const all = await screen.findByRole('link', { name: 'All 4' })

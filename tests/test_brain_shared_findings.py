@@ -1,5 +1,5 @@
 """One finding for one problem, shown wherever it belongs: two project learners' findings about one subject are told to
-each other's runs and offered to people for merging (`apps/brain/alike.py`), and a finding names the other projects and
+each other's runs and merged, until somebody says they are two (`apps/brain/alike.py`), and a finding names the other projects and
 the specialty's skills it is about (`apps/brain/concerns.py`). Neither lets anybody read more than they could."""
 from __future__ import annotations
 
@@ -20,6 +20,7 @@ from apps.brain.models import (
     RevocationNotice,
 )
 from apps.canopy_sessions.models import Session, SessionParticipant
+from apps.events.models import Activity
 from apps.harness.models import Turn
 from apps.mcp.models import MCPAuditLog
 from apps.workspaces.models import Workspace
@@ -104,33 +105,98 @@ def _post(u, out, what, **body):
     return _client(u).post(f"{OUTPUTS}{out.pk}/{what}", body, content_type="application/json")
 
 
-# ---- offered to people --------------------------------------------------------------------------------------------
+# ---- merged by itself, and taken apart ----------------------------------------------------------------------------
 
-def test_two_learners_findings_of_one_problem_are_offered_on_both_and_merge_only_when_someone_says_so(w):
+def _now(*outs):
+    for o in outs:
+        o.refresh_from_db()
+    return outs
+
+
+def _rests_on(out):
+    return {(r.source_id, r.cited) for r in OutputLineage.objects.filter(output_id=str(out.pk))}
+
+
+def test_two_learners_findings_of_one_problem_merge_by_themselves_and_say_so(w):
     _, a, b = _pair(w)
-    assert _get(w["editor"], a)["looks_like"] == []
     assert alike.look() == 1 and alike.look() == 0
-    [on_a], [on_b] = _get(w["editor"], a)["looks_like"], _get(w["editor"], b)["looks_like"]
-    assert (on_a["id"], on_a["learner"], on_a["may_merge"], on_b["id"]) == (b.pk, "team-learning", True, a.pk)
-    b.refresh_from_db()
-    assert b.status == "open" and b.merged_into_id is None
-    got = _post(w["editor"], a, "merge", duplicate=b.pk)
-    assert got.status_code == 200, got.content
-    assert got.json()["looks_like"] == [] and [m["id"] for m in got.json()["body"]["merged_from"]] == [b.pk]
-    b.refresh_from_db()
-    assert (b.status, b.merged_into_id) == ("duplicate", a.pk)
-    alike.look()
-    assert not LookAlike.objects.exists()
+    _now(a, b)
+    assert (a.status, b.status, b.merged_into_id, a.seen, b.status_by) == ("open", "duplicate", a.pk, 2, None)
+    got = _get(w["editor"], a)
+    assert got["took_in"] == [{"id": b.pk, "learner": "team-learning", "title": b.title, "by_itself": True, "may_split": True}]
+    assert got["looks_like"] == [] and not LookAlike.objects.exists()
+    assert not Activity.objects.filter(kind="brain.finding.decided").exists()         # nobody decided anything
 
 
-def test_a_pair_said_to_be_different_is_not_offered_again(w):
-    _, a, b = _pair(w)
-    alike.look()
+def test_one_taken_out_again_is_as_it_was_and_never_merged_again(w):
+    s, other = _session(w, w["alice"], w["water"]), _session(w, w["bob"], w["water"])
+    a = _emit(_run(w, "project-learning", w["water"]), "The weekly export stops on a site with no visits", "task", SAY, cite=[s])
+    b = _emit(_run(w, "team-learning", w["water"]), "Weekly export stops when a site has no visits", "risk", SAY)
+    for out, mine in ((a, "a"), (b, "b")):
+        BrainOutput.objects.filter(pk=out.pk).update(body={**out.body, "examples": ["both", mine]})
+    _now(a, b)
+    before = [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _rests_on(o)) for o in (a, b)]
+    assert alike.look() == 1
+    _now(a, b)
+    assert a.body["examples"] == ["both", "a", "b"] and _rests_on(a) != before[0][5]
     stranger = user("stranger")
     assert _post(stranger, a, "apart", other=b.pk).status_code == 404
-    assert _post(w["editor"], b, "apart", other=a.pk).json()["looks_like"] == []
+    got = _post(w["editor"], a, "apart", other=b.pk)
+    assert got.status_code == 200 and got.json()["took_in"] == []
+    _now(a, b)
+    assert [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _rests_on(o)) for o in (a, b)] == before
+    assert (b.merged_into_id, b.merge_took) == (None, {}) and other
     assert alike.look() == 0 and _get(w["editor"], a)["looks_like"] == []
     assert LookAlike.objects.get().apart_by == w["editor"]
+
+
+def test_what_was_seen_after_the_merge_stays_when_one_is_taken_out(w):
+    first = _session(w, w["alice"], w["water"])
+    a = _emit(_run(w, "project-learning", w["water"]), "The weekly export stops on a site with no visits", "task", SAY, key="export")
+    b = _emit(_run(w, "team-learning", w["water"]), "Weekly export stops when a site has no visits", "risk", SAY)
+    alike.look()
+    BrainRun.objects.update(state=BrainRun.DONE)
+    later = _session(w, w["bob"], w["water"])
+    again = _emit(_run(w, "project-learning", w["water"]), "The weekly export still stops", "task", SAY, key="export", cite=[later])
+    assert again.pk == a.pk
+    findings.split(a, b, by=w["editor"])
+    _now(a, b)
+    assert (a.title, a.seen, b.seen, b.status) == ("The weekly export still stops", 2, 1, "open")
+    assert {x for x, cited in _rests_on(a) if cited} == {sources.for_session(first).pk, sources.for_session(later).pk}
+
+
+def test_taking_one_out_leaves_what_another_merged_one_rests_on(w):
+    """A session both brought still reaches the finding, or its people could not take their words out of it."""
+    s, a, b = _pair(w)
+    findings.merge(a, b, by=w["jj"])
+    extra = _session(w, w["bob"], w["water"])
+    BrainRun.objects.update(state=BrainRun.DONE)
+    c = _emit(_run(w, "team-learning", w["water"]), "Export dies", "risk", SAY, cite=[extra])
+    findings.merge(a, c, by=w["jj"])
+    findings.split(a, b, by=w["jj"])
+    assert (sources.for_session(extra).pk, True) in _rests_on(a)
+    with pytest.raises(findings.MergeRefusedError):
+        findings.split(a, b, by=w["jj"])
+
+
+def test_the_one_taken_up_is_kept_else_the_surer_and_two_taken_up_are_offered(w):
+    _, a, b = _pair(w)
+    BrainOutput.objects.filter(pk=b.pk).update(judgment={"confidence": 0.9})
+    alike.look()
+    assert [o.status for o in _now(a, b)] == ["duplicate", "open"]
+    findings.split(b, a, by=w["jj"])
+    LookAlike.objects.all().delete()
+    BrainOutput.objects.filter(pk=a.pk).update(status="accepted")
+    alike.look()
+    assert [o.status for o in _now(a, b)] == ["accepted", "duplicate"]
+    findings.split(a, b, by=w["jj"])
+    LookAlike.objects.all().delete()
+    BrainOutput.objects.filter(pk=b.pk).update(status="accepted")
+    assert alike.look() == 0
+    [on_a], [on_b] = _get(w["editor"], a)["looks_like"], _get(w["editor"], b)["looks_like"]
+    assert (on_a["id"], on_a["learner"], on_a["may_merge"], on_b["id"]) == (b.pk, "team-learning", True, a.pk)
+    assert _post(w["editor"], b, "apart", other=a.pk).json()["looks_like"] == []
+    assert alike.look() == 0 and _get(w["editor"], a)["looks_like"] == []
 
 
 def test_keeping_apart_two_that_were_never_offered_is_refused(w):
