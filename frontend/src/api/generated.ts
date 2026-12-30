@@ -22836,6 +22836,34 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/wake-up": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * End your turn and be started again at a time
+         * @description Instead of holding your turn open for something that takes a while and that no other wait covers: a learning run
+         *     you started, a job that runs every fifteen minutes. Set this, then end your turn: canopy starts your next turn in
+         *     this same conversation then, once. Setting it again moves it. For a pull request or its deploy use
+         *     `watch_pull_request`, which knows when it is over; for something that repeats, a schedule.
+         *
+         *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
+         *     answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
+         *     set one up. 409 when this conversation was started so twelve times in a day already, waits for ten things, or is not
+         *     known to canopy yet.
+         */
+        readonly post: operations["wake_me_later"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/own-chat-notes": {
         readonly parameters: {
             readonly query?: never;
@@ -68582,6 +68610,21 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /** WakeUpOut */
+        readonly WakeUpOut: {
+            /** At */
+            readonly at?: string | null;
+            /** Note */
+            readonly note: string;
+        };
+        /** WakeUpIn */
+        readonly WakeUpIn: {
+            /**
+             * Minutes
+             * @description How long from now, 5 minutes to 24 hours. 0 takes back the time you set
+             */
+            readonly minutes: number;
+        };
         /** OwnChatNoteAskedOut */
         readonly OwnChatNoteAskedOut: {
             /**
@@ -108851,6 +108894,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly wake_me_later: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WakeUpIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WakeUpOut"];
                 };
             };
         };

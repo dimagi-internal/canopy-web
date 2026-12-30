@@ -677,3 +677,93 @@ def test_the_wake_asks_no_more_of_the_person_than_their_schedule_would(w):
     assert pr_watches.triggers.refusal(unsaved) is None is pr_watches.refusal(turn.chat_session, w.editor)
     assert pr_watches.triggers.refusal(AgentSchedule(agent=w.hal, created_by=w.viewer, kind=AgentSchedule.CRON))
     assert pr_watches.refusal(turn.chat_session, w.viewer)
+
+
+# -- a plain time ------------------------------------------------------------------
+
+WAKE_UP = "/api/canopy-sessions/wake-up"
+
+
+def _wake_in(client, minutes, status=200):
+    r = client.post(WAKE_UP, json.dumps({"minutes": minutes}), content_type="application/json")
+    assert r.status_code == status, r.content
+    return r.json()
+
+
+def test_a_time_starts_the_same_conversation_once_and_asks_github_nothing(w, github):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _wake_in(client, 15)
+    assert _wake_in(client, 30)["at"] and PullRequestWatch.objects.count() == 1      # set again: it moves
+    _done(turn)
+    assert _tick(20) == []
+    _tick(31)
+    _tick(60)
+    [woken] = _wakes(turn)
+    assert "the time you set here has come" in woken.prompt and "github.com" not in woken.prompt
+    assert (woken.initiator_kind, woken.initiator_user) == ("system", w.editor)
+    assert (PullRequestWatch.objects.get().outcome, github.asked) == ("time_up", [])
+
+
+def test_a_time_stands_beside_a_pull_request_and_is_taken_back_with_zero(w, github):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _watch(client)
+    _wake_in(client, 15)
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=turn.chat_session_id).exists()
+    assert _wake_in(client, 0)["at"] is None
+    _done(turn)
+    _tick(20)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get(ended_at=None).number == 7
+
+
+@pytest.mark.parametrize("minutes", [1, 4])
+def test_a_time_too_near_to_end_a_turn_for_is_refused(w, minutes):
+    _wake_in(w.login(w.turn(w.editor)), minutes, status=422)
+
+
+def test_no_conversation_keeps_itself_going_with_times(w, github):
+    turn = w.turn(w.editor)
+    PullRequestWatch.objects.bulk_create(PullRequestWatch(
+        session=turn.chat_session, repo="", number=0, until="time", expires_at=timezone.now(), ended_at=timezone.now(),
+        outcome="time_up") for _ in range(pr_watches.MAX_TIMES))
+    assert "12 times in a day" in json.dumps(_wake_in(w.login(turn), 15, status=409))
+    PullRequestWatch.objects.update(ended_at=timezone.now() - dt.timedelta(hours=25))
+    _wake_in(w.login(turn), 15)
+
+
+def test_a_time_is_set_by_whoever_could_set_a_schedule_and_only_from_the_agents_turn(w, github):
+    _wake_in(w.login(w.turn(w.viewer)), 15, status=403)
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    _wake_in(bearer_client(raw), 15, status=403)
+    turn = w.turn(w.editor)
+    _wake_in(w.login(turn), 15)
+    Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
+    _tick(16)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == "session_closed"
+
+
+def test_a_time_moved_as_it_comes_due_is_not_told_early(w, github, monkeypatch):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _wake_in(client, 5)
+    end = pr_watches._end
+
+    def late(watch_id, how, *, now):
+        monkeypatch.setattr(pr_watches, "_end", end)
+        _wake_in(client, 60)
+        return end(watch_id, how, now=now)
+
+    monkeypatch.setattr(pr_watches, "_end", late)
+    _tick(6)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().ended_at is None
+
+
+def test_what_is_said_of_a_time_is_not_said_of_a_pull_request(w, github):
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    assert "pull request" not in json.dumps(_wake_in(bearer_client(raw), 15, status=403))
+    turn = w.turn(turn_mode="auto")
+    _wake_in(w.login(turn), 15)
+    _wake_in(w.login(turn), False, status=422)          # not a 0: nothing is taken back
+    _done(turn)
+    assert "or a time" in housekeeping._why_not(Session.objects.get(pk=turn.chat_session_id))

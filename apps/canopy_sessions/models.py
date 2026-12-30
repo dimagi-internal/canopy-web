@@ -1494,6 +1494,8 @@ class PullRequestWatch(models.Model):
     none. Set only by the agent's own running turn."""
 
     MERGED, DEPLOYED = "merged", "deployed"
+    #: No pull request (`repo` "", `number` 0): it waits until `expires_at` (`pr_watches.wait_for_a_time`).
+    TIME = "time"
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="pull_request_watches")
     #: The turn that set it, and whose authority the woken turn has: never more than a schedule set in that turn.
@@ -1526,7 +1528,7 @@ class PullRequestWatch(models.Model):
 
     @classmethod
     def live_in_session(cls):
-        """Under a Session queryset: it is waiting for a pull request."""
+        """Under a Session queryset: it is waiting for a pull request, or for a time."""
         return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
 
 
