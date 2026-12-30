@@ -12854,10 +12854,8 @@ def _rider_refusal(turn: dict, agent) -> str:
 
 
 def deliver_rider(turn: dict) -> bool:
-    """Deliver a claimed rider into its running turn. True if it was delivered.
-
-    Never raises. A rider not delivered is finished `failed` with nothing reported
-    as typed, which canopy-web reads as "run it when the turn ends"."""
+    """Deliver a claimed rider into its running turn. True if it was delivered. Never raises. One not delivered is
+    finished `failed` with nothing reported as typed, which canopy-web reads as "run it when the turn ends"."""
     turn_id = str(turn["id"])
     _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
@@ -12880,8 +12878,7 @@ def deliver_rider(turn: dict) -> bool:
     _log(f"rider {turn_id[:8]} delivered into turn {host[:8]} {_provenance_brief(turn)}")
     with _STOP_LOCK:
         session = _TURN_SESSIONS.get(host, "")
-    # Never reported started, it is run again when its turn ends, and answered twice.
-    for attempt in range(3):
+    for attempt in range(3):   # never reported started, it is run again when its turn ends, and answered twice
         if not _finish_retryable(_api("POST", f"/turns/{turn_id}/start", {"session_id": session})[0]):
             break
         time.sleep(attempt + 1)
