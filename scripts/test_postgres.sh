@@ -7,9 +7,10 @@
 #   scripts/test_postgres.sh --run 4 COMMAND...                 # any command, with databases for 4 test workers
 #   scripts/test_postgres.sh --run 0 bash -c 'cd frontend && npx playwright test e2e/x.spec.ts'   # the browser suite
 #
-# The first run builds everything (a few minutes, nearly all of it the migrations) and later ones reuse it. The
-# build is always a process of its own, so a command that times out loses nothing: run it again. When it is not
-# finished within CANOPY_TEST_PG_WAIT seconds (default 100) the script says so and exits 75.
+# The first run builds everything and later ones reuse it. Its database starts from the one CI made on main (the
+# artifact `pg-testdb`, read with `gh`), so only newer migrations run here. Without `gh` every migration does: a few
+# minutes, or twenty on a busy machine. The build is always a process of its own, so a command that times out loses
+# nothing: run it again. When it is not finished within CANOPY_TEST_PG_WAIT seconds (default 100) the script says so and exits 75.
 #
 # Kept in CANOPY_TEST_PG_HOME (default ~/.cache/canopy-web-tests), shared by every checkout; delete it to start over:
 #   server-<hash>  PostgreSQL from conda-forge, pgvector built from its own release
@@ -120,6 +121,34 @@ closest() { # The newest migrated database whose every migration this checkout h
   done
 }
 
+from_ci() ( # Main's newest migrated database whose commit this checkout has, as one of ours. Without one, no harm done.
+  command -v gh >/dev/null || exit
+  made=$ROOT/from-ci
+  repo=dimagi-internal/canopy-web   # whatever `origin` is: every checkout on this machine shares what comes from here
+  # Only what a push to main of that repository made: a pull request, a fork's too, may upload one of this name.
+  runs=$(timeout 30 gh api "repos/$repo/actions/artifacts?name=pg-testdb&per_page=100" --jq '.artifacts[]
+    | select((.expired | not) and .workflow_run.head_branch == "main"
+      and .workflow_run.head_repository_id == .workflow_run.repository_id)
+    | "\(.workflow_run.id) \(.workflow_run.head_sha)"') || exit
+  found=
+  while read -r run sha; do
+    if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+      [ "$(timeout 30 gh api "repos/$repo/actions/runs/$run" --jq .event </dev/null)" = push ] && found=$run && break
+    fi
+  done <<<"$runs"
+  [ -n "$found" ] || exit
+  rm -rf "$made"
+  timeout 60 gh run download "$found" --repo "$repo" --name pg-testdb --dir "$made" || exit
+  name=$(hash_of <"$made/testdb.schema") || exit
+  sql "DROP DATABASE IF EXISTS building WITH (FORCE)" 2>/dev/null
+  sql "CREATE DATABASE building" || exit
+  "$server/bin/pg_restore" -h "$socket" -U postgres -d building --no-owner --exit-on-error "$made/testdb.dump" || exit
+  sql "DROP DATABASE IF EXISTS \"migrated_$name\" WITH (FORCE)" 2>/dev/null
+  sql "ALTER DATABASE building RENAME TO \"migrated_$name\"" || exit
+  mv "$made/testdb.schema" "$ROOT/schema-$name"
+  rm -rf "$made"
+)
+
 migrate_from() { # DATABASE
   sql "DROP DATABASE IF EXISTS building WITH (FORCE)" 2>/dev/null
   sql "CREATE DATABASE building TEMPLATE \"$1\""
@@ -135,6 +164,11 @@ build() { # Each step is skipped when done, and one that was interrupted leaves 
   exists "$migrated" && return
   local from
   from=$(closest)
+  if [ -z "$from" ]; then
+    echo "2/2 The test database: asking for the one CI made"
+    from_ci || true
+    from=$(closest)
+  fi
   if [ -n "$from" ]; then echo "2/2 The test database: the migrations $from lacks"; else
     echo "2/2 The test database: every migration, a few minutes"
   fi
@@ -153,6 +187,10 @@ ready() { [ -e "$server/.done" ] && [ -e "$ROOT/pg/PG_VERSION" ] && start_postgr
 mkdir -p -m 700 "$ROOT"
 
 case "${1:-}" in
+  --migrations) # for scripts/ci_postgres_test_db.sh: what the database it saves was made from
+    echo "$migrations"
+    exit
+    ;;
   --stop)
     for lock in "$ROOT"/cw_*.lock; do
       [ ! -e "$lock" ] || flock -n "$lock" true || { echo "A test run is using it; not stopped." >&2; exit 1; }
