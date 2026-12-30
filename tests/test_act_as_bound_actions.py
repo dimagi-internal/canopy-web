@@ -21,12 +21,14 @@ import re
 import pytest
 from asgiref.sync import async_to_sync
 from django.contrib.auth.models import User
+from django.db import transaction
 from django.test import Client
 from django.utils import timezone
 from fastmcp.exceptions import ToolError
 
 from apps.agents.models import Agent, AgentCredential
 from apps.agents.services import set_agent_credentials
+from apps.contacts import services as contact_services
 from apps.events.models import Event
 from apps.approvals.models import ApprovalRequest
 from apps.harness import act_as
@@ -44,7 +46,8 @@ from tests.fixtures.passkey_confirm import give_passkey
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
 from tests.fixtures.mcp_calls import as_token as _mcp_as, tool_names as _tool_names
-from tests.fixtures.route_reach import asks_for_a_workspace
+from tests.fixtures.route_inputs import sample_input
+from tests.fixtures.route_reach import asks_for_a_workspace, refuses_itself
 from tests.fixtures.route_views import route_views
 from tests.fixtures.turns import asked_turn, box_login as _login
 
@@ -210,7 +213,14 @@ def test_a_bad_bound_action_is_refused_when_asked(w, action, says):
     ("GET", "/api/vault-waits/7"), ("GET", "/api/checkins/runs/7"), ("POST", "/api/checkins/runs/7/finished"),
     ("GET", "/api/brain/outputs/7"), ("GET", f"/api/slack-ingests/{ONE}"), ("POST", f"/api/slack-ingests/{ONE}/revoke"),
     ("GET", f"/api/slack-ingests/{ONE}/transcript"), ("POST", f"/api/slack-ingests/{ONE}/read-mark"),
-    ("POST", f"/api/canopy-sessions/{ONE}/settle"), ("POST", "/api/local-apps/submissions/")])
+    ("POST", f"/api/canopy-sessions/{ONE}/settle"), ("POST", "/api/local-apps/submissions/"),
+    # One thing that means nothing outside a workspace: the route's own helper refuses without one.
+    ("GET", "/api/people/7/"), ("GET", "/api/people/7/projects/"), ("GET", "/api/people/7/addresses/"),
+    ("GET", "/api/people/7"), ("POST", "/api/people/7/facts/"),
+    ("POST", "/api/brain/knowledge/proposals/7"), ("POST", "/api/brain/runs/7/reread"),
+    # A name two workspaces may both use.
+    ("GET", "/api/recipes/weekly/"), ("PATCH", "/api/recipes/weekly/"), ("DELETE", "/api/recipes/weekly/"),
+    ("POST", "/api/recipes/weekly/versions"), ("GET", "/api/recipes/weekly/runs/"), ("POST", "/api/recipes/weekly/runs/")])
 def test_a_bound_list_or_create_names_its_workspace_before_anyone_is_asked(w, method, path):
     """Naming none, it would be refused for a person in two organisations, once they had approved."""
     login = _login(w, _turn(w))
@@ -225,10 +235,27 @@ def test_a_bound_list_or_create_names_its_workspace_before_anyone_is_asked(w, me
 
 @pytest.mark.parametrize("path", ["/api/me/", "/api/agents/hal/", f"/api/canopy-sessions/{ONE}",
                                   "/api/workspaces/", "/api/vault-grants/mine", "/api/vault-waits/mine",
-                                  "/api/local-apps/submissions/"])
+                                  "/api/local-apps/submissions/", "/api/recipes/runs/r1/"])
 def test_a_bound_read_of_one_thing_or_of_the_person_needs_no_workspace(w, path):
     r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[{"kind": "route", "method": "GET", "path": path}])
     assert r.status_code == 201, r.content
+
+
+def test_a_person_read_bound_with_its_workspace_answers_for_somebody_in_two_organisations(w):
+    wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
+    path = f"/api/w/{w['ws'].slug}/people/{contact_services.person_for(user=w['jj']).pk}/projects/"
+    token, _grant = _bound_token(w, [{"kind": "route", "method": "GET", "path": path}], scope="read")
+    r = Client().get(path, **bearer_headers(token))
+    assert r.status_code == 200, r.content
+
+
+def test_an_address_ending_in_a_newline_is_refused_when_asked(w):
+    """No call has such an address, so its approval could never be used."""
+    login = _login(w, _turn(w))
+    for path in ("/api/me/\n", "/api/people/7/\n"):
+        r = _ask(login, scope="read", bound_actions=[{"kind": "route", "method": "GET", "path": path}])
+        assert r.status_code == 422 and "one exact canopy API path" in r.json()["detail"], r.content
+    assert not ActAsGrant.objects.exists()
 
 
 def _bindable(w):
@@ -266,13 +293,92 @@ def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_namin
 
 
 @pytest.mark.guard
+def test_naming_the_workspace_changes_no_refusal_of_a_call_that_may_be_bound_without_it(w):
+    """Every call, writes included, made twice by a person in two organisations: naming no workspace, then naming one. A
+    call refused only when it names none is one `spans_workspaces` must know, whatever helper refuses and in what words."""
+    wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
+    browser = _browser(w["jj"])
+    browser.raise_request_exception = False
+    spec, differ, reached = api_tools.tool_spec(api_tools.api_schema()), {}, 0
+
+    def answer(method, path, query, body):
+        with transaction.atomic():
+            r = browser.generic(method, f"{path}?{query}", body, content_type="application/json")
+            transaction.set_rollback(True)
+        return r.status_code, r.json().get("detail") if r.status_code >= 400 and "json" in r.get("Content-Type", "") else ""
+
+    for method, template, path, _view in _bindable(w):
+        query, body = sample_input(spec, template, method)
+        named = f"/api/w/{w['ws'].slug}{path.removeprefix('/api')}"
+        none, one = answer(method, path, query, body), answer(method, named, query, body)
+        reached += none[0] != 422
+        if none[0] >= 400 and none != one:
+            differ[f"{method} {template}"] = none
+    assert reached > 500 and not differ, f"add these to act_as._LISTS_BY_KEY: {differ}"
+
+
+#: Reached only with an agent named, whose workspace is then the one used.
+_NEVER_ASKS = {"POST /api/recipes/runs/{ext_id}/copy": "resolve_target"}
+
+
+@pytest.mark.guard
 def test_no_call_that_may_be_bound_naming_no_workspace_asks_for_one(w):
-    """The writes too, and the reads a made-up id never gets far enough in: from each route's code. A read with no id is
-    left to the test above, which makes it."""
+    """The writes too, and the calls a made-up id never gets far enough in: from each route's code. A read with no id is
+    left to the tests above, which make it."""
     asked = {f"{method} {t}": way for method, t, _path, view in _bindable(w)
              if (method != "GET" or "{" in t) and (way := asks_for_a_workspace(view))}
+    for call, helper in _NEVER_ASKS.items():
+        assert asked.pop(call, "").endswith(helper), f"{call} no longer reaches {helper}: take it off _NEVER_ASKS"
     assert not asked, f"add these to act_as._LISTS_BY_KEY: {asked}"
-    assert asks_for_a_workspace(route_views()["get_channel_ingest"]).endswith("_ingest_or_404 > request_workspace_slugs")
+    views = route_views()
+    assert asks_for_a_workspace(views["get_channel_ingest"]).endswith("_ingest_or_404 > request_workspace_slugs")
+    assert asks_for_a_workspace(views["get_person"]) == "get_person > _workspace"
+    assert asks_for_a_workspace(views["recipes_get"]) == "recipes_get > recipe_or_404"
+
+
+def _pin(request):
+    return getattr(request, "workspace_slug", None)
+
+
+def _refuses_by_name(request, explicit):
+    slug = (explicit or "").strip() or getattr(request, "workspace_slug", None) or ""
+    if not slug:
+        raise ValueError("no")
+
+
+def _refuses_by_none(request):
+    ws = request.workspace_slug
+    if ws is None:
+        raise ValueError("no")
+
+
+def _refuses_by_else(request):
+    if ws := getattr(request, "workspace_slug", None):
+        return ws
+    else:
+        raise ValueError("no")
+
+
+def _refuses_by_getter(request):
+    if not _pin(request):
+        raise ValueError("no")
+
+
+def _refuses_in_words(found):
+    if len(found) > 1:
+        raise ValueError("it is in two of yours; name one: /api/w/<workspace>/things/")
+
+
+def _checks_the_one_named(request, row):
+    ws = getattr(request, "workspace_slug", None)
+    if ws and row.workspace_id != ws:
+        raise ValueError("not found")
+
+
+def test_the_route_reader_knows_each_way_a_helper_refuses():
+    for fn in (_refuses_by_name, _refuses_by_none, _refuses_by_else, _refuses_by_getter, _refuses_in_words):
+        assert refuses_itself(fn), fn.__name__
+    assert not refuses_itself(_checks_the_one_named)
 
 
 def test_a_bound_write_cannot_be_asked_read_only(w):

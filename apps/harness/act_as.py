@@ -289,7 +289,7 @@ KEY_RE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _METHODS = frozenset({"GET", "POST", "PUT", "PATCH", "DELETE"})
 _CREDENTIALS = re.compile(r"^/api/agents/(?P<slug>[^/]+)/credentials$")
 _CREDENTIALS_METHOD = "PUT"
-_PATH_OK = re.compile(r"^/api/[A-Za-z0-9._~/@:-]+$")
+_PATH_OK = re.compile(r"^/api/[A-Za-z0-9._~/@:-]+\Z")
 
 
 def _refuse(msg: str):
@@ -365,15 +365,19 @@ def _normalize_route(a: dict) -> dict:
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
     if flat == path.rstrip("/") and spans_workspaces(flat, method):
-        _refuse(f"route: {method} {path} names no workspace, and for a person in more than one organisation canopy refuses "
-                "that call, after their approval. Bind it, and then make it, as "
+        _refuse(f"route: {method} {path} names no workspace, and canopy may refuse that call for it, after the "
+                "person's approval. Name the workspace: bind it, and then make it, as "
                 f"{method} /api/w/<workspace>{path[len('/api'):]}")
     return {"kind": ROUTE, "method": method, "path": flat}
 
 
-#: Calls about one thing that still look it up among the caller's lists (`wsvc.request_workspace_slugs`).
+#: Calls about one thing that may still be refused for naming no workspace: it is looked up among the caller's lists
+#: (`wsvc.request_workspace_slugs`), means something only inside a workspace (a person), or goes by a name two
+#: workspaces may both use (a recipe). `tests/test_act_as_bound_actions.py` walks every route and names one missing here.
 _LISTS_BY_KEY = re.compile(
     r"^/api/(?:ddd/.+|harness/machines/.+|vault-waits/\d+|checkins/runs/[^/]+(?:/finished)?|brain/outputs/[^/]+"
+    r"|brain/knowledge/proposals/[^/]+|brain/runs/[^/]+/reread|people/\d+(?:/(?:projects|addresses|facts))?"
+    r"|recipes/(?!runs(?:/|$))[^/]+(?:/(?:versions|runs))?"
     r"|slack-ingests/[^/]+(?:/(?:transcript|read-mark|revoke))?|canopy-sessions/[^/]+/settle)$")
 #: Addresses with no id that are about the person, whatever workspace is named.
 _ABOUT_THE_PERSON = re.compile(r"^/api/(?:me|people/me|workspaces|push|account-menu|local-apps|browser)(?:/|$)|/mine$")
@@ -382,9 +386,9 @@ _FILED_FOR_ONE = ("POST", "/api/local-apps/submissions")
 
 
 def spans_workspaces(flat: str, method: str) -> bool:
-    """Whether `method` on `flat` is one canopy may refuse for naming no workspace (`wsvc.read_scope`, `creation_workspace`):
-    a list, or a create. Told from the address alone, never from whose request it is, so the agent asking learns
-    nothing about the person's workspaces."""
+    """Whether `method` on `flat` is one canopy may refuse for naming no workspace (`wsvc.read_scope`,
+    `creation_workspace`, or a refusal of the route's own): a list, a create, or one of `_LISTS_BY_KEY`. Told from the
+    address alone, never from whose request it is, so the agent asking learns nothing about the person's workspaces."""
     from django.urls import Resolver404, resolve  # noqa: PLC0415 — only a bound ask pays
 
     if (method, flat) == _FILED_FOR_ONE or _LISTS_BY_KEY.search(flat):
