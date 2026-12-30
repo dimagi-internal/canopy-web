@@ -27,9 +27,10 @@ class SentToFix(models.Model):
                                     related_name="+")
     #: A schedule sent it to say whether the fix holds (`ScheduleCheck`), not to fix it.
     to_check = models.BooleanField(default=False, db_default=False)
-    #: A check that goes on from a turn that was cut off or waited: when that one started. Null: when `turn` did.
-    check_began_at = models.DateTimeField(null=True, blank=True)
-    #: When the check recorded its one result.
+    #: The link of the turn a check's schedule started, on every later turn that goes on with the same check. Null on
+    #: that first link itself.
+    first = models.ForeignKey("self", null=True, blank=True, on_delete=models.CASCADE, related_name="later")
+    #: When the check recorded its one result: kept on its first link only.
     result_at = models.DateTimeField(null=True, blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
 

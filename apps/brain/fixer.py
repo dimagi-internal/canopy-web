@@ -71,15 +71,16 @@ class Sent:
 
     def take_result(self, status: str) -> str | None:
         """Take this check's one result, or say why it may not set `status`. Call it in the transaction that sets it:
-        both rows are held until then, so of two calls one is refused, and a refused status leaves the result to give."""
-        link = SentToFix.objects.select_for_update(of=("self",)).select_related("turn").get(pk=self.check.pk)
+        both rows are held until then, so of two calls one is refused, and a refused status leaves the result to give.
+        The result, and when the check began, are on its first link: every turn that goes on with it shares that one, and
+        canopy wrote it as the first turn was made, where a turn's own times are partly its agent's word."""
+        link = SentToFix.objects.select_for_update(of=("self",)).get(pk=self.check.first_id or self.check.pk)
         if link.result_at is not None:
             return ("this check has recorded its result, and a check records one. If it was wrong, report back to "
                     "whoever answers for the check")
-        now = BrainOutput.objects.select_for_update(of=("self",)).select_related("status_by").get(pk=self.out.pk)
-        if (now.status_at is not None and now.status_at > sent_to_fix.check_began(link) and now.status_by is not None
-                and actor_mod.agent_of_login(now.status_by) is None):
-            return (f"a person set it {now.status} after this check started, and their word stands. Report what you "
+        now = BrainOutput.objects.select_for_update().get(pk=self.out.pk)
+        if now.person_said_at is not None and now.person_said_at > link.created_at:
+            return (f"a person said it is {now.status} after this check started, and their word stands. Report what you "
                     "found to whoever answers for the check")
         self.out.status = now.status
         if (why := self.refusal(status)) is None:

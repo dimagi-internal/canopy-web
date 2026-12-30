@@ -422,12 +422,13 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
             raise ValueError(f"output {out.pk} was merged into {row.merged_into_id}; set that one's status")
         keep = status in FOLDS_INTO and faded(row, fade_days_of(row))
         was, now = row.status, timezone.now()
+        said = {} if acting else {"person_said_at": now}       # `acting` names an agent
         same = status == was and not keep
         if same:
             body = row.body if isinstance(row.body, dict) else {}
             noted = bool(worth_knowing) and body.get(WORTH_KNOWING) != worth_knowing
             BrainOutput.objects.filter(pk=out.pk).update(
-                checked_at=now, **({"status_why": why} if why else {}), **({"fix_proof": proof} if proof else {}),
+                checked_at=now, **said, **({"status_why": why} if why else {}), **({"fix_proof": proof} if proof else {}),
                 **({"body": {**body, WORTH_KNOWING: worth_knowing}} if noted else {}))
         if not same:
             why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
@@ -439,7 +440,7 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
                 extra["body"] = {**body, WORTH_KNOWING: worth_knowing}
             BrainOutput.objects.filter(pk=out.pk).update(status=status, status_at=now, status_by=by, status_why=why,
-                                                         checked_at=now,
+                                                         checked_at=now, **said,
                                                          **({"last_seen_at": now} if keep else {}), **extra)
     if same:
         out.refresh_from_db()

@@ -21,7 +21,6 @@ Each kind of record says who may send for it (`register`): findings in `apps.bra
 """
 from __future__ import annotations
 
-import datetime as dt
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -112,15 +111,9 @@ def carry_on(was: Turn | None, turn: Turn) -> None:
     row = SentToFix.objects.select_related("sent_by", "answers_for", "turn").filter(turn=was).first() if was else None
     if row is not None and turn_asker.turn_agent(was) == turn_asker.turn_agent(turn):
         link = Assignment(row.kind, row.record_id, row.sent_by, row.answers_for, to_check=row.to_check).record(turn)
-        if row.to_check:                       # the same check: one result, judged from when it first started
-            link.check_began_at, link.result_at = check_began(row), row.result_at
-            link.save(update_fields=["check_began_at", "result_at"])
-
-
-def check_began(link: SentToFix) -> dt.datetime:
-    """When the check `link` is part of started, in this turn or in the one it goes on from."""
-    turn = link.turn
-    return link.check_began_at or turn.started_at or turn.claimed_at or turn.created_at
+        if row.to_check:                       # the same check: one result between them all (`fixer.take_result`)
+            link.first_id = row.first_id or row.pk
+            link.save(update_fields=["first"])
 
 
 def sent_by_an_agent(turn: Turn) -> bool:

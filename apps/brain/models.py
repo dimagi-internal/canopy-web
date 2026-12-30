@@ -320,6 +320,8 @@ class BrainOutput(models.Model):
                                   related_name="+")
     #: When somebody last looked at it and said where it stands or said it again: what `recheck` counts from.
     checked_at = models.DateTimeField(null=True, blank=True)
+    #: When a person last set its status, or said again the one it has, themselves: a check never goes against that.
+    person_said_at = models.DateTimeField(null=True, blank=True)
     #: What makes two outputs the same thing, as the run that emitted it names it (a short slug); "" never folds.
     key = models.CharField(max_length=200, blank=True, default="", db_default="")
     #: How many emits folded into it (the first counts), and when the last one did.

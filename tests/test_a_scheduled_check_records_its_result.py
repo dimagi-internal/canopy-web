@@ -164,6 +164,35 @@ def test_a_check_carried_on_has_no_second_result(w):  # noqa: F811
     _refused(_set(_login(w, _cut_off(w, turn)), w["finding"]), "records one")
 
 
+def test_turns_that_went_on_before_any_result_share_the_one(w):  # noqa: F811
+    first = _fires(w, _planned(w))
+    second = _cut_off(w, first)
+    third = _cut_off(w, second)
+    assert _set(_login(w, third), w["finding"], status="open", why=WHY).status_code == 200
+    for turn in (first, second):
+        Turn.objects.filter(pk=third.pk).update(status=Turn.DONE)
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+        _refused(_set(_login(w, turn), w["finding"]), "records one")
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+
+
+@pytest.mark.parametrize("status", ["open", "accepted", "done"])
+def test_a_person_who_says_the_same_status_again_is_heard(w, status):  # noqa: F811
+    _stands(w, status)
+    turn = _fires(w, _planned(w))
+    assert _set(logged_in(w["owner"]), w["finding"], status=status).status_code == 200
+    for body in (PROOF, {"status": "open", "why": WHY}):
+        _refused(_set(_login(w, turn), w["finding"], **body), "a person said")
+
+
+def test_a_later_start_time_on_the_turn_changes_nothing(w):  # noqa: F811
+    turn = _fires(w, _planned(w))
+    assert _set(logged_in(w["owner"]), w["finding"], status="accepted").status_code == 200
+    later = timezone.now() + dt.timedelta(hours=1)
+    Turn.objects.filter(pk=turn.pk).update(started_at=later, claimed_at=later)       # its agent reports these
+    _refused(_set(_login(w, turn), w["finding"]), "a person said")
+
+
 @pytest.mark.parametrize("cut", [False, True])
 @pytest.mark.parametrize("said", ["accepted", "done", "open"])
 def test_what_a_person_set_since_the_check_started_stands(w, said, cut):  # noqa: F811
@@ -172,7 +201,7 @@ def test_what_a_person_set_since_the_check_started_stands(w, said, cut):  # noqa
     assert _set(logged_in(w["owner"]), w["finding"], status=said).status_code == 200
     ada = _login(w, _cut_off(w, turn) if cut else turn)
     for body in (PROOF, {"status": "open", "why": WHY}):
-        _refused(_set(ada, w["finding"], **body), "a person set it")
+        _refused(_set(ada, w["finding"], **body), "a person said")
     w["finding"].refresh_from_db()
     assert (w["finding"].status, w["finding"].status_by) == (said, w["owner"])
 
