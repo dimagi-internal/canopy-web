@@ -170,10 +170,14 @@ DISK_FULL = 0.8
 def _late_starts(ran, rows: list[RunnerFleetMinute]) -> dict:
     """Why runs started late. Only `no_machine` is about the number of machines: more of them
     does nothing for a message sent while its own chat was still working on the one before."""
+    # A run an agent was sent on, or a scheduled one, names its chat in `canopy_session`, not in
+    # `chat_session`. One that ended within `LATE` of the message did not make it late.
     before = Turn.objects.filter(
-        Q(finished_at__isnull=True) | Q(finished_at__gt=OuterRef("created_at")),
-        chat_session=OuterRef("chat_session"), created_at__lt=OuterRef("created_at"), claimed_at__isnull=False)
-    late = (ran.filter(claimed_at__gt=F("created_at") + LATE).annotate(behind=Exists(before))
+        Q(finished_at__isnull=True) | Q(finished_at__gt=OuterRef("created_at") + LATE),
+        created_at__lt=OuterRef("created_at"), claimed_at__isnull=False)
+    late = (ran.filter(claimed_at__gt=F("created_at") + LATE)
+            .annotate(behind=Exists(before.filter(chat_session=OuterRef("chat_session")))
+                      | Exists(before.filter(canopy_session=OuterRef("chat_session"))))
             .values_list("created_at", "claimed_at", "behind"))
     short = [r.at for r in rows if r.starving or r.stuck]
     out = {"runs": 0, "own_chat_busy": 0, "no_machine": 0, "other": 0, "longest_no_machine_s": 0}
