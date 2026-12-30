@@ -16300,7 +16300,8 @@ export interface paths {
         /**
          * Whether a runner fleet has the right number and size of machines
          * @description Over the last `hours` (up to 180 days): how often no machine had room, how often one could
-         *     have been done without, how long turns waited, what a turn used, every change of size and
+         *     have been done without, how long turns waited (`late_starts.longest` names the longest waits, to
+         *     a reader who may read that turn's log), what a turn used, every change of size and
          *     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
          *     own minutes, kept 30 days).
          */
@@ -58071,6 +58072,35 @@ export interface components {
             readonly other: number;
             /** Longest No Machine S */
             readonly longest_no_machine_s: number;
+            /**
+             * Longest
+             * @default []
+             */
+            readonly longest: readonly components["schemas"]["RunnerFleetLongWaitOut"][];
+        };
+        /**
+         * RunnerFleetLongWaitOut
+         * @description One of the runs that waited longest. `withheld`: the reader may not read that run's log, so it is not named.
+         */
+        readonly RunnerFleetLongWaitOut: {
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /** Sent At */
+            readonly sent_at?: string | null;
+            /** Waited S */
+            readonly waited_s: number;
+            /**
+             * Why
+             * @enum {string}
+             */
+            readonly why: "own_chat_busy" | "no_machine" | "other";
+            /**
+             * Said
+             * @default
+             */
+            readonly said: string;
+            /** Withheld */
+            readonly withheld: boolean;
         };
         /**
          * RunnerFleetMachinesOut

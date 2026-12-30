@@ -710,12 +710,13 @@ def withdraw_runner_fleet_charter(request: HttpRequest, fleet_id: uuid.UUID, pay
 @gate("fleet-admin")
 def get_runner_fleet_report(request: HttpRequest, fleet_id: uuid.UUID, hours: float = Query(168, gt=0, le=4320)):
     """Over the last `hours` (up to 180 days): how often no machine had room, how often one could
-    have been done without, how long turns waited, what a turn used, every change of size and
+    have been done without, how long turns waited (`late_starts.longest` names the longest waits, to
+    a reader who may read that turn's log), what a turn used, every change of size and
     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
     own minutes, kept 30 days)."""
     fleet = _fleet_or_404(request, fleet_id)
     now = timezone.now()
-    return fleet_minutes.report(fleet, now - dt.timedelta(hours=hours), now)
+    return fleet_minutes.report(fleet, now - dt.timedelta(hours=hours), now, reader=request.user)
 
 
 @router.get("/{fleet_id}/replacements", response=list[RunnerFleetReplacementOut],
