@@ -29,6 +29,7 @@ from fastmcp.exceptions import ToolError
 from apps.agents.models import Agent, AgentCredential
 from apps.agents.services import set_agent_credentials
 from apps.contacts import services as contact_services
+from apps.contacts.models import PersonFact
 from apps.events.models import Event
 from apps.approvals.models import ApprovalRequest
 from apps.harness import act_as
@@ -217,7 +218,9 @@ def test_a_bad_bound_action_is_refused_when_asked(w, action, says):
     # One thing that means nothing outside a workspace: the route's own helper refuses without one.
     ("GET", "/api/people/7/"), ("GET", "/api/people/7/projects/"), ("GET", "/api/people/7/addresses/"),
     ("GET", "/api/people/7"), ("POST", "/api/people/7/facts/"),
-    ("POST", "/api/brain/knowledge/proposals/7"), ("POST", "/api/brain/runs/7/reread"),
+    # An id that is not written in plain digits, which the route still reads as a number.
+    ("GET", "/api/people/1.0/"), ("GET", "/api/people/-1/"), ("GET", "/api/people/1_0/projects/"),
+    ("GET", "/api/vault-waits/1.0"),
     # A name two workspaces may both use.
     ("GET", "/api/recipes/weekly/"), ("PATCH", "/api/recipes/weekly/"), ("DELETE", "/api/recipes/weekly/"),
     ("POST", "/api/recipes/weekly/versions"), ("GET", "/api/recipes/weekly/runs/"), ("POST", "/api/recipes/weekly/runs/")])
@@ -241,12 +244,106 @@ def test_a_bound_read_of_one_thing_or_of_the_person_needs_no_workspace(w, path):
     assert r.status_code == 201, r.content
 
 
-def test_a_person_read_bound_with_its_workspace_answers_for_somebody_in_two_organisations(w):
+def _get(path):
+    return {"kind": "route", "method": "GET", "path": path}
+
+
+@pytest.fixture
+def person(w):
+    """The person's own id, once they are in a second organisation."""
     wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
-    path = f"/api/w/{w['ws'].slug}/people/{contact_services.person_for(user=w['jj']).pk}/projects/"
-    token, _grant = _bound_token(w, [{"kind": "route", "method": "GET", "path": path}], scope="read")
-    r = Client().get(path, **bearer_headers(token))
-    assert r.status_code == 200, r.content
+    return contact_services.person_for(user=w["jj"]).pk
+
+
+def test_a_bound_route_is_shown_everywhere_with_the_workspace_it_names(w, person):
+    path = f"/api/w/dimagi/people/{person}/projects/"
+    login = _login(w, _turn(w))
+    asked = _ask(login, scope="read", bound_actions=[_get(path)]).json()
+    page = _browser(w["jj"]).get(f"/api/approvals/{_approval(asked['id']).pk}").json()
+    for said in (asked, _status(login, asked["id"]).json()):
+        assert said["bound_actions"] == [_get(path)] and said["bound_summary"] == f"GET {path}"
+    assert f"GET {path}" in page["summary"] and f"Only this: GET {path}" in page["plan"]
+    # The address shown is one that works, slash and all, however it was asked.
+    r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[_get(path.rstrip("/"))])
+    assert r.json()["bound_summary"] == f"GET {path}"
+
+
+def test_a_bound_route_answers_in_its_workspace_named_or_not_and_in_no_other(w, person):
+    path = f"/people/{person}/projects/"
+    token, _grant = _bound_token(w, [_get(f"/api/w/dimagi{path}")], scope="read")
+    h = bearer_headers(token)
+    for ok in (f"/api/w/dimagi{path}", f"/api{path}", f"/api{path}?workspace=dimagi",
+               f"/api/w/dimagi{path}?workspace=dimagi"):
+        r = Client().get(ok, **h)
+        assert r.status_code == 200 and r.json()["workspace"] == "dimagi", (ok, r.content)
+    for other in (f"/api/w/elsewhere{path}", f"/api{path}?workspace=elsewhere",
+                  f"/api/w/dimagi{path}?workspace=elsewhere", f"/api{path}?workspace=dimagi&workspace=elsewhere"):
+        r = Client().get(other, **h)
+        assert r.status_code == 403 and f"GET /api/w/dimagi{path}" in r.json()["detail"], (other, r.content)
+
+
+def test_a_bound_write_lands_in_its_workspace_whatever_its_body_names(w, person):
+    path = f"/people/{person}/facts/"
+    token, _grant = _bound_token(w, [{"kind": "route", "method": "POST", "path": f"/api/w/dimagi{path}"}])
+
+    def post(at, **body):
+        return Client().post(at, json.dumps({"kind": "preference", "statement": "Prefers short mail", **body}), content_type="application/json",
+                             **bearer_headers(token))
+
+    for at in (f"/api/w/dimagi{path}", f"/api{path}"):
+        r = post(at, workspace="elsewhere")
+        assert r.status_code == 403 and "elsewhere" in r.json()["detail"], r.content
+    assert not PersonFact.objects.exists()
+    for body in ({}, {"workspace": "dimagi"}):
+        r = post(f"/api{path}", **body)
+        assert r.status_code == 201, r.content
+    assert set(PersonFact.objects.values_list("workspace", flat=True)) == {"dimagi"}
+
+
+def test_a_body_may_still_name_a_workspace_that_is_not_where_the_call_is_made():
+    """Moving an agent names where it goes, not where the call is."""
+    path = "/api/w/dimagi/agents/hal/move"
+    assert act_as.bound_refusal([{"kind": "route", "method": "POST", "path": path}], "POST", path, "write",
+                                body=b'{"workspace": "elsewhere"}') is None
+
+
+def test_one_route_bound_in_two_workspaces_must_be_called_in_one_of_them(w, person):
+    path = f"/people/{person}/projects/"
+    token, _grant = _bound_token(w, [_get(f"/api/w/{ws}{path}") for ws in ("dimagi", "elsewhere")], scope="read")
+    h = bearer_headers(token)
+    for ws in ("dimagi", "elsewhere"):
+        for at in (f"/api/w/{ws}{path}", f"/api{path}?workspace={ws}"):
+            assert Client().get(at, **h).json()["workspace"] == ws
+    r = Client().get(f"/api{path}", **h)
+    assert r.status_code == 403
+    assert all(f"/api/w/{ws}{path}" in r.json()["detail"] for ws in ("dimagi", "elsewhere"))
+
+
+def test_a_permission_approved_before_routes_kept_their_workspace_still_works(w, person):
+    path = f"/people/{person}/projects/"
+    token, grant = _bound_token(w, [_get(f"/api/w/dimagi{path}")], scope="read")
+    ActAsGrant.objects.filter(pk=grant.pk).update(bound_actions=[_get(f"/api{path}".rstrip("/"))])
+    for ws in ("dimagi", "elsewhere"):
+        r = Client().get(f"/api/w/{ws}{path}", **bearer_headers(token))
+        assert r.status_code == 200 and r.json()["workspace"] == ws, r.content
+    assert Client().get(f"/api{path}", **bearer_headers(token)).status_code == 400
+
+
+def test_a_bound_route_works_the_same_over_mcp(w, person):
+    path = f"/api/w/dimagi/people/{person}/projects/"
+    token, _grant = _bound_token(w, [_get(path)], scope="read")
+    with _mcp_as(token):
+        assert "list_person_projects" in _tool_names() and "get_person" not in _tool_names()
+        for named in ({}, {"workspace": "dimagi"}):
+            async_to_sync(mcp.call_tool)("list_person_projects", {"person_id": person, **named})
+        with pytest.raises(ToolError, match=re.escape(path)):
+            async_to_sync(mcp.call_tool)("list_person_projects", {"person_id": person, "workspace": "elsewhere"})
+
+
+def test_an_address_naming_two_workspaces_is_refused_when_asked(w):
+    r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[_get("/api/w/dimagi/w/elsewhere/people/7/")])
+    assert r.status_code == 422 and "one workspace" in r.json()["detail"], r.content
+    assert not ActAsGrant.objects.exists()
 
 
 def test_an_address_ending_in_a_newline_is_refused_when_asked(w):
