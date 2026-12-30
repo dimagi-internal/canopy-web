@@ -57,6 +57,8 @@ class SyncBox:
         self._read_at: float | None = None
         self._streams: list[dict] = []
         self._fresh: dict[str, list] = {}
+        #: What other apps record for this box (`sections`), once per answer like the drains.
+        self._sections: dict[str, list] = {}
         #: The keeper version of the newest answer (None: it carried none).
         self._keeper_version: int | None = None
         #: Highest `v` seen on a reply, ack or frame.
@@ -142,6 +144,8 @@ class SyncBox:
             kv = body.get("keeper_version")
             self._keeper_version = kv if isinstance(kv, int) and not isinstance(kv, bool) else None
             self._fresh = {k: list(body.get(k) or []) for k in EDGE_KEYS}
+            sections = body.get("sections")
+            self._sections = {k: list(v or []) for k, v in sections.items()} if isinstance(sections, dict) else {}
         return True
 
     # ---- what the drains read -------------------------------------------------
@@ -160,3 +164,8 @@ class SyncBox:
         """The rows of `key` from the newest answer, once."""
         with self._lock:
             return self._fresh.pop(key, [])
+
+    def take_section(self, name: str) -> list:
+        """The rows of `sections[name]` from the newest answer, once."""
+        with self._lock:
+            return self._sections.pop(name, [])

@@ -18,8 +18,8 @@ from apps.api.errors import refusals
 from apps.api.pagination import DEFAULT_LIMIT_CAP, clamp_limit
 from apps.api.route_gates import gate
 from apps.events import audit
-from apps.harness import turn_status
-from apps.harness.models import Turn
+from apps.harness import task_computers, turn_status
+from apps.harness.models import Runner, Turn
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import base_url
@@ -69,6 +69,7 @@ from .schemas import (
     SavedViewPatch,
     SpawnIn,
     TaskBriefOut,
+    TaskComputerIn,
     TaskDetailOut,
     TaskEventOut,
     TaskRelationIn,
@@ -153,6 +154,47 @@ def patch_task_by_key(request: HttpRequest, key: str, payload: AgentTaskPatch) -
     if not may_edit_task(request, task):
         raise HttpError(403, "changing a task requires the editor role, being its assignee, or being its agent")
     return AgentTaskOut.model_validate(apply_task_patch(request, task, payload.model_dump(exclude_unset=True)))
+
+
+def _with_computer(task: AgentTask) -> AgentTaskOut:
+    return AgentTaskOut.model_validate(work.task_rows(AgentTask.objects.filter(pk=task.pk)).get())
+
+
+@router.put("/tasks/{key}/computer", response={200: AgentTaskOut, **refusals(409, 422)},
+            summary="Have a task wait for a person's own computer, which asks them to start it")
+@gate("agent.work", "agent-login", "self", kind="content")
+def put_task_on_computer(request: HttpRequest, key: str, payload: TaskComputerIn) -> AgentTaskOut:
+    """For work that has to be done on one person's own computer (their sign-in, a file on it). The task stays on the
+    board, and when that computer is on, its canopy runner shows its owner a dialog: Start runs the task's agent there,
+    Later and no answer ask again later. Only the computer's owner may, themself or an agent in a turn they asked for
+    (404 for a computer that is not theirs). The task needs an agent as its assignee, no open question and no
+    `on_approve` (422). It is done in the words it has now: after changing them, send this again."""
+    task = task_or_404(request, key)
+    if not may_edit_task(request, task):
+        raise HttpError(403, "putting a task on a computer requires being able to change it")
+    person, asked = task_computers.person_of(request.user)
+    runner = Runner.objects.filter(pk=payload.runner_id, owner=person).first() if person is not None else None
+    if runner is None:
+        raise HttpError(404, "no such computer of yours: a task is put on a computer by its owner, or by an agent in a "
+                             "turn its owner asked for")
+    try:
+        task_computers.put(task, runner, person=person, asked=asked)
+    except task_computers.NotPut as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+    return _with_computer(task)
+
+
+@router.delete("/tasks/{key}/computer", response=AgentTaskOut, summary="Stop a task waiting for a computer")
+@gate("agent.work", "agent-login", "self", kind="content")
+def take_task_off_computer(request: HttpRequest, key: str) -> AgentTaskOut:
+    """The task is ordinary work again, and the computer stops asking. It does not stop a turn that already started."""
+    task = task_or_404(request, key)
+    person, asked = task_computers.person_of(request.user)
+    try:
+        task_computers.take_off(task, person=person, asked=asked, may_edit=may_edit_task(request, task))
+    except task_computers.NotPut as exc:
+        raise HttpError(exc.status, str(exc)) from exc
+    return _with_computer(task)
 
 
 @router.post("/tasks/{key}/actions", response=ActOut,

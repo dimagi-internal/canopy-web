@@ -37,6 +37,17 @@ Tasks and projects belong to a **workspace**, not to an agent. Every route: `api
 - **A template is not work.** Every count of a project's scope and done leaves templates out (`work.WORK_Q`: `progress_of`, `milestones_of`, the list's task counts), or a project of chores could never be done. An instance names its template by `template_key` and `template_title`.
 - **A personal project's template** spawns into that project, and only to an assignee who may still have work there (`_refuse_outsiders`); its instances are as private as any of its tasks.
 
+## A task that waits for one computer
+
+Some work needs one person's own computer: a sign-in only it holds, a file on it. Such a task is put on that computer (`PUT /api/tasks/{key}/computer`, the card's Computer field) and stays on the board; when the computer is on, its runner shows its owner a dialog (Start, Later, Open the card). Start makes the assignee agent's turn, pinned there. The rules are the docstring of `apps/harness/task_computers.py`; the ones to keep:
+
+- **Only the computer's owner puts work on it**, themself or through an agent in a turn they asked for, and only they, or an act-as grant to write as them, start or nudge it from the board (`on_board_action`); an editor may take it off. A task a turn is working on is not put there.
+- **The dialog and the turn carry the card's words as they stood then** (`TaskComputer.title`, `.brief`), so nobody can change what runs on somebody's computer by editing the card. After changing it, put it there again. A start from the board uses the same words and the same checks (`_start`).
+- **Start decides when, never what.** The press arrives through the runner's login, so the turn has a schedule's authority (canopy's, accountable to that person), not a person's word. A start that is refused says why in a second dialog.
+- **Once it was started,** its person's reply or answer goes on there; somebody else's answer or hand-back makes the computer ask again, after its turn has ended.
+- **An agent that sees `computer` on a card does not work it from anywhere else.** No board turn of it goes to another machine while it is set.
+- The row is the delivery (`/sync`, `sections.computer_tasks`): a runner older than this shows nothing, and the card says it has not asked yet. Until it starts it is also on that person's Home (`computer_task`). `tests/test_task_computers.py`, `runner/canopy_runner/tests/test_computer_tasks.py`.
+
 ## A project's main screen
 
 A project may name ONE main screen: a link of `kind: "primary"`, a page of its own workspace (`/w/<workspace>/…`, an app page or a view), shown as the page's main button. `services.projects.clean_project_links` is the rule on every write; a task never carries one.

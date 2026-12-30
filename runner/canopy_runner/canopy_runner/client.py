@@ -577,6 +577,15 @@ class Client:
         self._call("POST", f"/runners/{runner_id}/session-interrupt-result",
                    {"session_id": session_id, "interrupt_id": interrupt_id, "outcome": outcome})
 
+    def sync_section(self, name: str) -> list[dict]:
+        """What `/sync` newly answered under `sections`; nothing from a server without `/sync`."""
+        return self.sync_box.take_section(name) if self._syncing() else []
+
+    def answer_computer_task(self, runner_id: str, waiting_id: str, answer: str) -> dict:
+        """What this computer's owner answered about a task waiting for it (computer_tasks.py)."""
+        _, payload = self._call("POST", f"/runners/{runner_id}/tasks/{waiting_id}/answer", {"answer": answer})
+        return payload or {}
+
     def sync_backfills(self, runner_id: str) -> list[dict]:
         """Sessions the server asked this runner to ship full history for."""
         if self._syncing():

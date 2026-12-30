@@ -6,6 +6,8 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.harness import task_computers
+from apps.harness.dispatch import _dispatch_initiator as dispatch_initiator
 from apps.harness.dispatch import dispatch, enqueue_task_turn
 from apps.harness.models import Turn
 
@@ -203,7 +205,8 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         or (action == AgentTaskAction.HANDBACK and not by_agent_itself)
         or (action == AgentTaskAction.REPLY and closes and not by_agent_itself)
         or (action == AgentTaskAction.REPLY and not closes and may_start_turns))
-    if runs_on_approve and task.on_approve:
+    on_computer = task_computers.open_on(task)   # then nothing starts it anywhere else, `on_approve` neither
+    if runs_on_approve and task.on_approve and on_computer is None:
         turns = dispatch(task, action=row, actor_workspace_ids=actor_workspace_ids)
         task.dispatched_at = timezone.now()
         follow_up = False  # the dispatched turn IS the follow-up
@@ -216,10 +219,19 @@ def act(task: AgentTask, *, action: str, comment: str = "", by: str, by_user=Non
         row.save()
         answers = action == AgentTaskAction.REPLY and closes
         kind = "answer" if answers else ("handback" if action == AgentTaskAction.HANDBACK else None)
-        turn, _created = enqueue_task_turn(task, action=row, kind=kind)
-        turns = [turn]
-        task.dispatched_at = timezone.now()
-        follow_up = False
+        if on_computer is not None:
+            try:
+                turn = task_computers.on_board_action(
+                    on_computer, task, kind=kind or action, words=comment, by=by, initiator=dispatch_initiator(task, row),
+                    by_user=None if by_agent_itself or by_agent is not None or acting_agent is not None else by_user)
+            except task_computers.NotPut as exc:
+                raise ClosedAskError(f"{name}: {exc}") from exc
+        else:
+            turn, _created = enqueue_task_turn(task, action=row, kind=kind)
+        if turn is not None:
+            turns = [turn]
+            task.dispatched_at = timezone.now()
+            follow_up = False
     if closes and task.ask_is_open:
         task.ask_closed_at = timezone.now()
         # Answered: nobody is waiting on a person any more.

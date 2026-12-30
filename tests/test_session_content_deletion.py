@@ -772,6 +772,7 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionSeen",  # who last opened a session, and when
     "harness.AgentSchedule",  # the chat its runs may post their result to; the results are `ScheduleResult`
     "harness.TurnAgentToken", "harness.SentToFix",
+    "harness.TaskComputer",  # the turn a board task started on a computer; its words are the card's
     "harness.MailboxArrival",  # which mail thread waits for, or went to, a trigger's turn: ids and a count
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",

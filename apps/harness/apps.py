@@ -10,6 +10,9 @@ class HarnessConfig(AppConfig):
         from . import departure  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         departure.register()
+        from . import runner_sync, task_computers  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        runner_sync.register_section(task_computers.SECTION, task_computers.owed)
         # A readiness check's session closes itself once the check passed.
         from apps.canopy_sessions import close_policy  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
