@@ -447,7 +447,7 @@ def test_taking_the_check_out_of_ci_is_a_change(alter, found):
 
 @pytest.mark.parametrize("path,old,new,name", [
     (ar.EDITED, "actions: write ", "contents: write ", "CI job rerun"),
-    (ar.EDITED, "pull_request_target:", "pull_request:", "CI job rerun"),
+    (ar.EDITED, "  pull_request:", "  pull_request_target:", "CI job rerun"),
     (ar.EDITED, "ref: main", "ref: ${{ github.event.pull_request.head.sha }}", "CI job rerun"),
     ("scripts/rerun_access_review.py", '!= "open"', '== "open"', "look"),
 ])

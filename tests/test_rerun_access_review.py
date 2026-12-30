@@ -108,10 +108,10 @@ def test_it_runs_the_job_the_ruleset_requires():
     assert access_review.WORKFLOW.endswith(f"/{rerun.WORKFLOW}")
 
 
-def test_the_workflow_runs_mains_code_only_with_the_least_rights():
+def test_the_workflow_starts_and_runs_mains_script_only_with_the_least_rights():
     flow = yaml.safe_load(WORKFLOW.read_text())
-    # `pull_request` would take this file, and the script, from the pull request, with a token that writes.
-    assert flow[True] == {"pull_request_target": {"types": ["edited"], "branches": ["main"]}}
+    # Not `pull_request_target`: GitHub ended each of its runs here at once, "Startup failure", as on any public repository.
+    assert flow[True] == {"pull_request": {"types": ["edited"], "branches": ["main"]}}
     assert flow["permissions"] == {}
     (job,) = flow["jobs"].values()
     assert job["permissions"] == {"actions": "write", "contents": "read", "pull-requests": "read"}
@@ -122,5 +122,7 @@ def test_the_workflow_runs_mains_code_only_with_the_least_rights():
     for text in ("changes.body", "pull_request.body", "changes.body.from"):
         assert f"github.event.{text}" in job["if"]
     assert access_review.HEADING in job["if"]
+    # A fork's token cannot run a job again: no red check for it.
+    assert "github.event.pull_request.head.repo.full_name == github.repository &&" in job["if"]
     # A name of its own: two checks of the required name on one commit, and GitHub's choice is anybody's guess.
     assert job["name"] != access_review.REQUIRED_CHECK
