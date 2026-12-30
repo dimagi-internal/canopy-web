@@ -391,6 +391,9 @@ def _locked(out: BrainOutput) -> BrainOutput:
 
 #: Where `set_status` keeps the fixer's one line on a finding's body.
 WORTH_KNOWING = "worth_knowing"
+#: Where it keeps, on `fix_proof` (which no run writes), the reason that stood before a finding was set done: often the
+#: only record of a person's yes.
+REASON_BEFORE = "reason_before"
 #: The work kind of a session asked to fix a finding (`fix_done`, which reads this module).
 FIX_WORK = "brain_finding"
 #: The metadata key naming the finding a conversation was opened about (`fixes.start`), to fix, check or talk about.
@@ -414,7 +417,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     change was started, on its decided and done facts. A done finding set back to open or accepted is reopened
     (`facts.reopened`): the people saying a fix did not do it. `worth_knowing` is the fixer's one line for the people who
     read it, put on its body (`WORTH_KNOWING`); a new one replaces it, on a finding
-    already done too. `why` is the reason in the person's words (`status_why`): the next status replaces it, and given with the status it already has it only adds the reason. Any call says somebody looked
+    already done too. `why` is the reason in the person's words (`status_why`): the next status replaces it (what `done` replaces
+    is kept beside the proof, `REASON_BEFORE`), and given with the status it already has it only adds the reason. Any call says somebody looked
     (`checked_at`, `recheck`), so an open finding set open again is one found still true."""
     if status not in STATUSES:
         raise ValueError(f"status must be one of {', '.join(STATUSES)}")
@@ -430,9 +434,10 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         same = status == was and not keep
         if same:
             body = row.body if isinstance(row.body, dict) else {}
+            before = {k: v for k, v in (row.fix_proof or {}).items() if k == REASON_BEFORE}
             noted = bool(worth_knowing) and body.get(WORTH_KNOWING) != worth_knowing
             BrainOutput.objects.filter(pk=out.pk).update(
-                checked_at=now, **said, **({"status_why": why} if why else {}), **({"fix_proof": proof} if proof else {}),
+                checked_at=now, **said, **({"status_why": why} if why else {}), **({"fix_proof": {**before, **proof}} if proof else {}),
                 **({"body": {**body, WORTH_KNOWING: worth_knowing}} if noted else {}))
         if not same:
             why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
@@ -440,6 +445,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
             extra |= _with_signal(row, signal)
             if status == DONE:
                 extra["fix_proof"] = proof or {}               # an earlier fix's says nothing of this one
+                if row.status_why and row.status_why != why:
+                    extra["fix_proof"] = {**extra["fix_proof"], REASON_BEFORE: row.status_why}
             if worth_knowing:
                 body = extra.get("body") or (row.body if isinstance(row.body, dict) else {})
                 extra["body"] = {**body, WORTH_KNOWING: worth_knowing}

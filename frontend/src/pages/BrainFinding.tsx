@@ -356,6 +356,7 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
         </Field>
       )}
       {!live && o.fix_proof && <Field label={HOW_FIXED[o.fix_proof.how]}>{o.fix_proof.checked}</Field>}
+      {statusOf(o) === 'done' && o.reason_before && <Field label="Said before it was fixed"><q>{o.reason_before}</q></Field>}
       {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}
       {evidence.length > 0 && (
         <div ref={evidenceRef}>

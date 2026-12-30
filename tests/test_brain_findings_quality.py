@@ -7,7 +7,7 @@ import datetime as dt
 
 import pytest
 
-from apps.brain import budget, context, emit, findings, grounding, runs, scorecard, sources
+from apps.brain import budget, cascade, context, emit, findings, grounding, runs, scorecard, sources
 from apps.brain.models import BrainOutput, BrainRunRead, BrainSource, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.brain_findings import LINES, finding_world, start_run as _run, tied_chat as _chat
@@ -365,3 +365,28 @@ def test_the_reason_a_person_gives_reaches_the_learners_next_run(w):
     long = put(status="dismissed", why="x" * 900)["status_why"]
     assert len(long) == 900 and "cut; whole in `brain_run`" in context._dismissed_lines(context.document(run))[1]
     assert context.document(run)["dismissed_findings"][0]["why"] == long       # and it is: a run cannot open `get_output`
+
+
+def test_the_reason_that_stood_stays_on_a_finding_set_done(w):
+    """An agent marked an accepted finding done and gave no reason: the note of the owner's yes was gone."""
+    run, _ = _run(w)
+    out = BrainOutput.objects.create(capability=w["sys"], workspace=w["ws"], kind="finding", subject_type="system",
+                                     subject=run.subject, title="Slow page", key="page:slow", body={"reason_before": "A run's."})
+    findings.set_status(out, "accepted", by=w["owner"], why="Yes, on the big boards only.")
+    proof = {"how": "prevents", "checked": "Opened it."}
+    out = findings.set_status(out, "done", by=w["owner"], proof=proof)
+    out = findings.set_status(out, "done", by=w["owner"], proof={**proof, "checked": "Opened it twice."})
+    got = _c(w["owner"]).get(f"/api/brain/outputs/{out.pk}").json()
+    assert got["status_why"] == ""                                           # what was left to do is no reason it is done
+    assert got["reason_before"] == "Yes, on the big boards only."             # and no run can write it
+    assert got["fix_proof"] == {"how": "prevents", "checked": "Opened it twice."}
+
+    out = findings.set_status(out, "open", by=w["owner"])
+    out = findings.set_status(out, "done", by=w["owner"])
+    assert out.fix_proof == {}                                               # an earlier decision's is not this one's
+    findings.set_status(out, "open", by=w["owner"], why="It is slow again.")
+    out = findings.set_status(out, "done", by=w["owner"], why="Faster now.")
+    assert (out.status_why, out.fix_proof) == ("Faster now.", {"reason_before": "It is slow again."})
+    cascade.withdraw(BrainOutput.objects.filter(pk=out.pk))
+    out.refresh_from_db()
+    assert out.fix_proof == {}
