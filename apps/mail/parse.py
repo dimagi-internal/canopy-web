@@ -36,6 +36,8 @@ class Parsed:
     headers: list[tuple[str, str]] = field(default_factory=list)
     automated: bool = False
     reply_to: list[str] = field(default_factory=list)
+    headers_whole: bool = False
+    """The header block read to its end: a malformed line ends it early, and the headers after it are lost to the body."""
 
 
 _IDS = re.compile(r"<[^<>\s]+>")
@@ -201,4 +203,5 @@ def parse(raw: bytes) -> Parsed:
         headers=[(_clean(str(k)), _clean(str(v))) for k, v in _safe_items(msg)],
         automated=_is_automated(msg),
         reply_to=[a for a in _addrs(msg, "Reply-To") if len(a) <= 320][:50],
+        headers_whole=not msg.defects,
     )

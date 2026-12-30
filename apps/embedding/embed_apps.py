@@ -185,7 +185,7 @@ def _clean_origins(origins) -> list[str]:
         raise EmbedAppError("bad_origin", f"{site_fields.SITE_URLS}: expected a list of URLs")
     cleaned: list[str] = []
     for raw in origins:
-        value = (raw or "").strip().rstrip("/") if isinstance(raw, str) else raw
+        value = (raw or "").strip().rstrip("/").strip() if isinstance(raw, str) else raw
         if not value:
             continue
         if not is_valid_frame_origin(value):
@@ -430,6 +430,34 @@ def update(*, user, app: AppCredential, workspace_slug: str, origins=None, agent
     if default_agent is not None:
         set_default_agent(app, default_agent)
     return app
+
+
+def add(*, user, app: AppCredential, workspace_slug: str, origins=(), agents=(), default_agent: str = "") -> None:
+    """Add Site URLs and agents to a site, and name its Default agent when it has none.
+
+    For a yes given some time after it was asked for: unlike `update`, whose lists replace what is there, it never
+    drops a value set meanwhile. Agents are linked one by one, so one added at the same moment by another request
+    stays. The caller holds the row's lock.
+    """
+    from apps.agents.models import Agent
+
+    require(user, workspace_slug, perms.OWN)
+    if app.workspace_id != workspace_slug:
+        raise EmbedAppError("not_found", "no such host site in this workspace")
+    if origins:
+        app.allowed_frame_origins = _clean_origins([*app.frame_origins(), *origins])
+        app.save(update_fields=["allowed_frame_origins"])
+    for slug in agents:
+        agent = Agent.objects.filter(slug=slug, workspace_id=workspace_slug).first()
+        if agent is None:
+            raise EmbedAppError("unknown_agent", f"not an agent in this workspace: {slug}")
+        AppCredentialAgent.objects.get_or_create(app=app, agent=agent)
+    if default_agent:
+        if default_agent_slug(app) not in ("", default_agent):
+            raise EmbedAppError("default_agent_set", "the site was given another Default agent after this was asked for")
+        if not Agent.objects.filter(slug=default_agent, workspace_id=workspace_slug).exists():
+            raise EmbedAppError("unknown_agent", f"not an agent in this workspace: {default_agent}")
+        set_default_agent(app, default_agent)
 
 
 def revoke(app: AppCredential) -> AppCredential:

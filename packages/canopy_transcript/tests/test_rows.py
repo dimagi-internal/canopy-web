@@ -361,7 +361,8 @@ def test_record_usage_reads_one_model_call():
            "message": {"id": "msg_1", "model": "claude-opus-5-5", "usage": usage, "content": "hi"}}
     assert record_usage(rec) == {
         "message_id": "msg_1", "model": "claude-opus-5-5", "input_tokens": 3, "output_tokens": 40,
-        "cache_read_tokens": 900, "cache_creation_tokens": 12, "at": "2026-10-01T10:00:00Z"}
+        "cache_read_tokens": 900, "cache_creation_tokens": 12, "cache_1h_tokens": 0, "web_searches": 0, "fast": False,
+        "at": "2026-10-01T10:00:00Z"}
     synthetic = {"type": "assistant", "message": {"model": "<synthetic>", "usage": usage, "content": "x"}}
     assert record_usage(synthetic) == {} and record_usage({"type": "user", "message": {}}) == {}
 

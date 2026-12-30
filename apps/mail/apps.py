@@ -1,3 +1,5 @@
+import uuid
+
 from django.apps import AppConfig
 
 from apps.common import ticks
@@ -22,6 +24,11 @@ class MailConfig(AppConfig):
         from apps.brain import lineage  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
 
         lineage.register_undo("mail.maildraft", _undo_draft)
+
+        # Whether a thread holds mail that started no turn, before learning reads a session started by email.
+        from apps.brain import participants  # noqa: PLC0415 — ready(): wiring after the app registry is loaded
+
+        participants.register_hosted_counts(_message_counts)
 
         # Hosted mailboxes for agents, and domain sign-in, through the framework's seams
         # (apps/agents/mailbox.py, workspaces.login_gate.register_verified_domain_owner).
@@ -65,3 +72,15 @@ class MailConfig(AppConfig):
 def _undo_draft(draft) -> bool:
     draft.delete()
     return True
+
+
+def _message_counts(thread_ids) -> dict[str, int]:
+    from .models import MailThread  # noqa: PLC0415 — models load after the app registry
+
+    known = set()
+    for value in thread_ids:
+        try:
+            known.add(uuid.UUID(value))
+        except ValueError:
+            continue
+    return {str(pk): n for pk, n in MailThread.objects.filter(uuid__in=known).values_list("uuid", "message_count")}

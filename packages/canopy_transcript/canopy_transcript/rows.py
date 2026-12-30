@@ -480,7 +480,8 @@ def conversational_messages(
 def record_usage(rec: dict) -> dict:
     """What one assistant record's model call spent, as {"message_id", "model",
     "input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens",
-    "at"}, or {} for anything else. `at` is the record's own timestamp, so a report
+    "cache_1h_tokens" (the part of the cache writes kept an hour, which costs more),
+    "web_searches", "fast", "at"}, or {} for anything else. `at` is the record's own timestamp, so a report
     sent long after the call still counts on the day it happened. THE reader of a
     record's `message.usage`: the box's usage report (`usage_scan`) is built on it.
     Claude Code's
@@ -492,9 +493,10 @@ def record_usage(rec: dict) -> dict:
         return {}
     u = msg["usage"]
 
-    def n(key: str) -> int:
+    def n(key: str, within: str = "") -> int:
+        held = u.get(within) if within else u
         try:
-            return int(u.get(key) or 0)
+            return int(held.get(key) or 0) if isinstance(held, dict) else 0
         except (TypeError, ValueError):
             return 0
 
@@ -503,6 +505,8 @@ def record_usage(rec: dict) -> dict:
         "input_tokens": n("input_tokens"), "output_tokens": n("output_tokens"),
         "cache_read_tokens": n("cache_read_input_tokens"),
         "cache_creation_tokens": n("cache_creation_input_tokens"),
+        "cache_1h_tokens": n("ephemeral_1h_input_tokens", "cache_creation"),
+        "web_searches": n("web_search_requests", "server_tool_use"), "fast": u.get("speed") == "fast",
         "at": str(rec.get("timestamp") or ""),
     }
 

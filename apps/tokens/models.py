@@ -225,7 +225,7 @@ def is_valid_frame_origin(value) -> bool:
     It is a weaker origin, but refusing it would push people to disable the
     header in dev, which is worse than allowing it in a value an admin typed.
     """
-    return isinstance(value, str) and bool(_FRAME_ORIGIN.match(value.strip()))
+    return isinstance(value, str) and bool(_FRAME_ORIGIN.fullmatch(value))
 
 
 class AppCredential(models.Model):

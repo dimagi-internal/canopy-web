@@ -62,6 +62,7 @@ from broker_base import (
     Server,
     bundle_code,
     install_daemon,
+    leave_turn_note,
     listen,
     logger,
     peer_uid,
@@ -448,6 +449,7 @@ class TurnBroker:
             user, home, uid, gid = self._agent(runner, slug)
             own_clone(self.root, rid, slug, uid, gid)
             n, attempt = self._new_attempt(runner, turn)
+            leave_turn_note(attempt.parent, slug, env.get("CANOPY_CHAT_SESSION") or "")
             env, argv = shared_overlay(env, req["argv"], runner_home, runner_home)
             env = git_safe_env(env)
             self.host.egress(uid, int(runner.get("uid") or 0), runner_locked(rid))

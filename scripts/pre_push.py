@@ -7,8 +7,9 @@ in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), 
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
-frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. The slow guards are
-left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
+frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
+changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
+are left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
 not finished by then is named and the push goes on.
 """
 from __future__ import annotations
@@ -26,7 +27,7 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts import ci_scope, gen_api_types, guards  # noqa: E402 — the path above finds them
+from scripts import access_review, ci_scope, gen_api_types, guards  # noqa: E402 — the path above finds them
 
 #: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
 LIMIT = 80
@@ -143,6 +144,19 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     }
 
 
+def review_needed(base: str) -> str:
+    """What to say when the push changes an access rule: its pull request fails without a review in its text."""
+    try:
+        rules = access_review.compare(base, "HEAD")
+    except (SystemExit, SyntaxError, ValueError) as exc:  # CI has the word
+        return f"Could not tell whether an access rule changes ({type(exc).__name__}): run scripts/access_review.py."
+    if not rules:
+        return ""
+    return "\n  ".join((
+        "This changes an access rule, so the pull request's text needs a review section, or CI fails it:", *rules,
+        "What it must say: uv run --extra dev python scripts/access_review.py (with --body <file> it checks the text)."))
+
+
 def run(commands: dict[str, list[str]], limit: float = LIMIT, root: Path = ROOT) -> tuple[list[str], list[str]]:
     """Run them together. (those that failed, those the limit cut short)"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -184,6 +198,8 @@ def main() -> int:
     if same := unbumped(base, changed):
         failed.append("Published packages need a new version")
         print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
+    if review := review_needed(base):
+        print(f"\n{review}\n", file=sys.stderr)
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",

@@ -4,8 +4,8 @@ import type { AnalyticsDayOut } from '@/api/workspaces'
 
 /** One stacked layer of a day's column. `className` is a token fill
  *  (`fill-primary`, `fill-success`…), never a raw palette colour. */
-export interface BarLayer {
-  key: keyof AnalyticsDayOut
+export interface BarLayer<Day = AnalyticsDayOut> {
+  key: keyof Day & string
   label: string
   className: string
 }
@@ -14,10 +14,10 @@ const W = 600, H = 120, PAD = 18
 
 /** Daily columns: one series, or a few stacked status layers. Hovering a day shows
  *  its values; a legend names the layers when there is more than one. */
-export function DailyBars({ title, days, layers, format = (n) => n.toLocaleString(), rangeTotal }: {
+export function DailyBars<Day extends { day: string } = AnalyticsDayOut>({ title, days, layers, format = (n) => n.toLocaleString(), rangeTotal }: {
   title: string
-  days: readonly AnalyticsDayOut[]
-  layers: BarLayer[]
+  days: readonly Day[]
+  layers: BarLayer<Day>[]
   format?: (n: number) => string
   /** The range's figure when the days do not add up to it — distinct people
    *  over 30 days is not the sum of each day's distinct people. Pass the
@@ -33,7 +33,7 @@ export function DailyBars({ title, days, layers, format = (n) => n.toLocaleStrin
   // Until a day is hovered, the caption is the whole range: defaulting to the last
   // column showed today's partial UTC day, all zeros early on, as "nothing happened".
   const day = hover === null ? null : days[hover]
-  const sum = (key: keyof AnalyticsDayOut) => days.reduce((n, d) => n + Number(d[key] ?? 0), 0)
+  const sum = (key: keyof Day & string) => days.reduce((n, d) => n + Number(d[key] ?? 0), 0)
 
   return (
     <figure className="m-0 rounded-lg border border-border bg-card p-3">

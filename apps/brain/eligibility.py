@@ -238,20 +238,23 @@ def _user(user_id):
 
 # ---- the same question for many sources at once -------------------------------------------------------
 
-def eligible_sources(capability, purpose: str, subject=None):
+def eligible_sources(capability, purpose: str, subject=None, among: Q | None = None):
     """The `BrainSource`s `eligible` says yes to, as ONE queryset, for a read that lists (the project
     leg, a feature's reach). The structure is SQL; what is not (a consent's classes and workspaces, a
     standing rule, who is a member where) is judged in Python over the people who consented, once, and
     handed to the query as sets: still nothing cached, and `tests/test_brain_eligible_sources.py` holds it
-    to `eligible` over a whole world. A subject is a user (or id) for `individual`/`memory`."""
+    to `eligible` over a whole world. A subject is a user (or id) for `individual`/`memory`. `among` narrows it to the
+    sources the caller is asking about: pass it when they are few, since each session started by email is asked about
+    in Python (`_live_people_agree`)."""
     cap = _capability(capability)
     if (cap is None or not cap.enabled or cap.purpose_class not in CLASSES
             or purpose not in (cap.purposes or [])):
         return BrainSource.objects.none()
-    return _sources(cap.purpose_class, slug=cap.slug, purpose=purpose, kinds=cap.source_kinds or [], subject=subject)
+    return _sources(cap.purpose_class, slug=cap.slug, purpose=purpose, kinds=cap.source_kinds or [], subject=subject,
+                    among=among)
 
 
-def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
+def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None, among: Q | None = None):
     """`eligible_sources` once the capability is known to run: `explain`'s rules for class `cls`, with `slug` and
     `purpose` the capability's, as SQL plus sets judged once in Python."""
     none = BrainSource.objects.none()
@@ -264,6 +267,8 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
                                      session__content_deleted_at__isnull=True)
           .exclude(session__metadata__has_key=rr.METADATA_KEY)
           .exclude(session__metadata__has_key=BRAIN_RUN_KEY))                # `participants.sealed_reason`
+    if among is not None:
+        qs = qs.filter(among)
     consents = [c for c in LearningConsent.objects.filter(revoked_at__isnull=True)
                 if agrees(c.classes, cls)]
     if cls in ABOUT_A_PERSON:
@@ -310,8 +315,9 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None):
 def _live_people_agree(qs, consenting: set[int], bad_in: dict[str, set[int]]):
     """The session's own rows, read live, so a person added to it or starting a turn in it since the last
     `sources.refresh` is asked too: no one added (`SessionParticipant`) or who started a turn (`Turn`
-    initiator) may be without consent, and a contact starting a turn is a no. An agent's login is never
-    asked. Indexed foreign keys only; a line written outside a turn is caught by `refresh`."""
+    initiator) may be without consent, and a contact starting a turn is a no, unless each is only the
+    entry of the person whose own email it is (`participants.own_mail_only`, asked here and now for the sessions every
+    other rule lets through). An agent's login is never asked. A line written outside a turn is caught by `refresh`."""
     agents = Agent.objects.filter(user__isnull=False).values("user_id")
     added = SessionParticipant.objects.filter(session=OuterRef("session_id")).exclude(user_id__in=agents)
     by_chat = Turn.objects.filter(chat_session=OuterRef("session_id"))
@@ -321,9 +327,8 @@ def _live_people_agree(qs, consenting: set[int], bad_in: dict[str, set[int]]):
         return turns.filter(initiator_user_id__in=people)
 
     def unconsented_starter(turns):
-        return turns.filter(Q(initiator_contact__isnull=False)
-                            | (Q(initiator_user__isnull=False) & ~Q(initiator_user_id__in=sorted(consenting))
-                               & ~Q(initiator_user_id__in=agents)))
+        return turns.filter(initiator_user__isnull=False).exclude(
+            Q(initiator_user_id__in=sorted(consenting)) | Q(initiator_user_id__in=agents))
 
     qs = qs.filter(~Exists(added.exclude(user_id__in=sorted(consenting))),
                    ~Exists(unconsented_starter(by_chat)), ~Exists(unconsented_starter(by_canopy)))
@@ -331,7 +336,10 @@ def _live_people_agree(qs, consenting: set[int], bad_in: dict[str, set[int]]):
         people = sorted(people)
         qs = qs.exclude(Q(session__workspace_id=ws) & (Exists(added.filter(user_id__in=people))
                                               | Exists(started(by_chat, people)) | Exists(started(by_canopy, people))))
-    return qs
+    by_contact = (Exists(by_chat.filter(initiator_contact__isnull=False))
+                  | Exists(by_canopy.filter(initiator_contact__isnull=False)))
+    own = participants.own_mail_only(qs.filter(by_contact).values_list("session_id", flat=True))
+    return qs.filter(~by_contact | Q(session_id__in=own))
 
 
 def _users(ids):

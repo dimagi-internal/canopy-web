@@ -777,7 +777,7 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionOwnershipEvent",
     # a repository, a pull request number, how it ended and canopy's own refusal; nothing said in it
     "canopy_sessions.PullRequestWatch",
-    "events.SessionUsage", "contacts.SessionAgentMemory", "contacts.PersonAccess",
+    "events.SessionUsage", "events.UsageRecord", "contacts.SessionAgentMemory", "contacts.PersonAccess",
     "slack.SlackAudienceMember", "slack.SlackTranscriptPost", "slack.SlackRelayPost",
     "capabilities.CapabilityLease",
     "brain.BrainSource",  # points at a session; every seal is read live from the session, never copied
