@@ -7,6 +7,9 @@ CI runs it in the required job itself, `Backend tests`: on every pull request, a
 text may have changed since. Each run reads the text as it is then. An edit of the review runs that one job again
 (scripts/rerun_access_review.py). On a push and on a schedule it passes: the change had to pass to get there.
 
+In the merge queue it first asks of EVERY pull request, whatever it changes, that what is about to merge holds the newest
+commit of its branch (`_is_queued`): GitHub merges the commit it queued, and says nothing of one pushed since.
+
 What is an access rule is declared below:
   - RULE_FILES, and every `access.py` and `gates.py` under apps/;
   - anything under apps/ whose name asks who may (RULE_NAME: `may_…`, `visible_to`, `_require_superuser`, …);
@@ -989,20 +992,65 @@ What to do, before this merges:
 # ── CI ──────────────────────────────────────────────────────────────────────────
 
 
+#: Seconds one question to GitHub may hang, and the waits between the three times it is asked. Two questions are asked,
+#: so a GitHub that hangs costs a queue entry 80 seconds at most, and those behind it as much.
+HANGS, WAITS = 10, (3, 7, 0)
+
+
+class Unknown(SystemExit):
+    """What GitHub was asked could not be learned."""
+
+
+def _on_one_line(text: str, most: int = 300) -> str:
+    """Words of a commit, or of a tool, for a line of the job's log: GitHub obeys a line that starts with `::`, and turns
+    `%0A` in such a line into a new one."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:most].replace("%", "%25")
+
+
 def _pull_request_now(number: int) -> dict:
     """The pull request as it is now. Never what the run's event says of it: that is from when the run began, so a
     review taken out since would still count. When GitHub does not answer, the check fails."""
-    for wait in (5, 15, 0):
+    for wait in WAITS:
         try:
             out = subprocess.run(["gh", "api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/pulls/{number}"],
-                                 capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+                                 capture_output=True, text=True, encoding="utf-8", timeout=HANGS, check=True).stdout
             found = json.loads(out)
-            return {"body": found["body"] or "", "head": found["head"]["sha"]}
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+            now = {"body": found["body"] or "", "branch": found["head"]["ref"],
+                   "repo": found["head"]["repo"] and found["head"]["repo"]["full_name"]}  # none: a fork that was deleted
+            if not (isinstance(now["body"], str) and isinstance(now["branch"], str) and isinstance(now["repo"], str | None)):
+                raise ValueError("not a pull request")
+            return now
+        except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as exc:
             print(f"GitHub did not give the pull request's text ({type(exc).__name__}).")
             time.sleep(wait)
-    raise SystemExit("::error::GitHub does not say what the pull request's text is now, so whether its changed access "
-                     "rules were reviewed is unknown. Run this job again.")
+    raise Unknown("::error::GitHub does not say what the pull request's text is now, so whether its changed access "
+                  "rules were reviewed is unknown. Run this job again.")
+
+
+def _newest_commit(number: str, now: dict) -> str:
+    """The newest commit of the pull request's branch, fetched. Read from the branch: what GitHub shows of the pull
+    request, `refs/pull/<n>/head` too, follows a push later, and that delay is how the queue came to miss one. A branch
+    that is gone takes no more pushes, so what GitHub shows is the newest then."""
+    mine = now["repo"] == os.environ.get("GITHUB_REPOSITORY")
+    where = "origin" if mine else f"https://github.com/{now['repo']}.git"
+    said = ""
+    for wait in WAITS:
+        until = time.monotonic() + HANGS
+        try:
+            for source in ([(where, f"refs/heads/{now['branch']}")] if now["repo"] else []) + [("origin", f"refs/pull/{number}/head")]:
+                got = subprocess.run(["git", "fetch", "--quiet", *source], cwd=ROOT, capture_output=True, text=True,
+                                     encoding="utf-8", errors="replace", timeout=max(0.1, until - time.monotonic()), env={**os.environ, "LC_ALL": "C"})
+                if not got.returncode:
+                    return _git("rev-parse", "FETCH_HEAD").strip()
+                said = _on_one_line(got.stderr)
+                if "couldn't find remote ref" not in said:
+                    break
+        except (OSError, subprocess.SubprocessError) as exc:
+            said = type(exc).__name__
+        print(f"GitHub did not give the pull request's branch ({said}).")
+        time.sleep(wait)
+    raise Unknown(f"::error::GitHub does not give the pull request's branch ({said}), so whether its newest commit is what is "
+                  "queued is unknown. Queue it again.")
 
 
 def _report(rules: dict[str, str]) -> None:
@@ -1021,21 +1069,31 @@ def in_ci(event: dict) -> int:
 
 
 def in_the_queue(event: dict) -> int:
-    """The same question of the entry this run is for, one squashed commit on the entry (or the main) in front of it."""
+    """Whether the entry this run is for holds its pull request's newest commit, and the same question of its review.
+    One squashed commit on the entry (or the main) in front of it. That one has a run of its own, which must pass too
+    before either merges (the ruleset's ALLGREEN), so only this run's own pull request is asked about."""
     queued = between("HEAD^1", "HEAD")
-    if not queued:
-        print("No access rule is added or altered.")
-        return 0
     ref = event["merge_group"]["head_ref"]
-    number = re.search(r"/pr-(\d+)-[0-9a-f]+$", ref)
-    if number is None:
-        raise SystemExit(f"::error::{ref} names no pull request, so the review of its changed access rules cannot be read.")
-    now = _pull_request_now(int(number[1]))
+    try:
+        number = re.search(r"/pr-(\d+)-[0-9a-f]+$", ref)
+        if number is None:
+            raise Unknown(f"::error::{ref} names no pull request, so neither its newest commit nor its review can be read.")
+        now = _pull_request_now(int(number[1]))
+        head = _newest_commit(number[1], now)
+        _is_queued(head, number[1])
+    except Unknown as why:
+        if queued:
+            raise
+        # Held back, nothing could merge until GitHub answers, nor could what repairs this check. The loss is rare.
+        print(f"::warning::It is not known whether this holds the pull request's newest commit. It changes no access rule, "
+              f"so it is let through: see that main has that commit. {str(why).removeprefix('::error::')}")
+        return 0
+    if not queued:
+        print("It holds the pull request's newest commit. No access rule is added or altered.")
+        return 0
     # Of the pull request's own commits, as its review was: on top of another change to the same rule the
     # fingerprint would be one that nobody could have written down.
-    _git("fetch", "--quiet", "origin", f"refs/pull/{number[1]}/head")
-    _is_queued(now["head"])
-    rules = compare("HEAD^1", now["head"])
+    rules = compare("HEAD^1", head)
     if unasked := sorted(queued.keys() - rules.keys()):
         print("::error::What is queued changes access rules that the pull request's newest commit does not, so no review "
               "of them was asked for. Bring its branch up to date with main, and queue it again.")
@@ -1045,21 +1103,25 @@ def in_the_queue(event: dict) -> int:
                   "Then put it in the pull request's text, and queue it again.")
 
 
-def _is_queued(head: str) -> None:
-    """Stops unless what is queued is the pull request's newest commit, merged onto what is in front of it: the review in
-    its text is of that commit. GitHub has merged a pull request without its last one."""
-    if not _git("rev-parse", "--verify", "--quiet", f"{head}^{{commit}}", ok_missing=True):
-        raise SystemExit(f"::error::The pull request's newest commit, {head}, is not in what was fetched, so whether its "
-                         "review is of what is queued is unknown. Queue it again.")
+def _is_queued(head: str, number: str) -> None:
+    """Stops unless what is queued is `head`, the pull request's newest commit, merged onto what is in front of it.
+    By what they hold: GitHub squashes a pull request in the queue and records nowhere which commit it took. So a newest commit
+    that changes nothing here (main merged into the branch) passes, for nothing is lost without it."""
     merged = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "HEAD^1", head], cwd=ROOT,
-                            capture_output=True, text=True, encoding="utf-8")
-    if merged.returncode:
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
+    if merged.returncode == 1:
         raise SystemExit(f"::error::The pull request's newest commit, {head}, does not merge onto what is in front of it "
-                         f"in the queue: {' '.join((merged.stderr + merged.stdout).split())[:500]}. Bring its branch up to "
-                         "date with main, and queue it again.")
+                         f"in the queue: {_on_one_line(merged.stderr + merged.stdout, 500)}. Bring its branch up to date with "
+                         "main (merge main into it, or rebase it) and queue it again: that settles it, once what is in "
+                         "front of it has merged.")
+    if merged.returncode:
+        raise Unknown(f"::error::git could not merge the pull request's newest commit, {head}, so whether it is what is queued "
+                      f"is unknown: {_on_one_line(merged.stderr)}")
     if merged.stdout.split("\n")[0] != _git("rev-parse", "HEAD^{tree}").strip():
-        raise SystemExit(f"::error::What is queued of this pull request is not its newest commit, {head}, which its review "
-                         "is of. Queue it again, so that the newest commit is what merges.")
+        title = _on_one_line(subprocess.run(["git", "log", "-1", "--format=%s", head], cwd=ROOT, capture_output=True, text=True,
+                                            encoding="utf-8", errors="replace").stdout)
+        raise SystemExit(f"::error::The queue was about to merge pull request #{number} without its newest commit, {head} "
+                         f"({title}), so queue it again: `gh pr merge {number} --auto`.")
 
 
 def _judge(rules: dict[str, str], body: str, again: str) -> int:
