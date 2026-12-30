@@ -13,6 +13,7 @@ import uuid
 import pytest
 from allauth.account.models import EmailAddress
 from django.apps import apps as django_apps
+from django.db.models import F
 from django.utils import timezone
 
 from apps.agents.models import Agent
@@ -178,7 +179,11 @@ def test_the_migration_looks_again_and_opens_only_what_the_rule_opens(w):
     SourceParticipant.objects.create(source=w["source"], contact=w["entry"])         # as it was stored
     BrainSource.objects.filter(pk=w["source"].pk).update(associate_due_at=None, associated_at=timezone.now())
     assert not eligible(w["source"], w["proj"], "learn")
-    importlib.import_module("apps.brain.migrations.0055_own_email_sources_due").look_again(django_apps, None)
+    again = importlib.import_module("apps.brain.migrations.0056_own_email_sources_due_after_the_rollout")
+    again.look_again(django_apps, None)
+    associate.run_due()                                            # a tick of the version still serving
+    assert not eligible(w["source"], w["proj"], "learn")
+    BrainSource.objects.filter(associate_due_at__isnull=False).update(associate_due_at=F("associate_due_at") - again.AFTER)
     associate.run_due()
     w["source"].refresh_from_db()
     assert eligible(w["source"], w["proj"], "learn")
@@ -333,3 +338,27 @@ def test_mail_held_for_later_on_the_thread_shuts_it(w):
     assert answers(w) == (True, True)
     PendingMail.objects.create(session=w["session"], payload={}, keys=["k"], due_at=timezone.now())
     assert live(w) == SHUT
+
+
+def test_a_real_email_and_the_chat_after_it_are_read(w):
+    """Through the door the runner posts mail to: the turn, its thread's conversation and the work session it is linked to."""
+    from apps.harness import services as harness
+
+    turn, _ = harness.enqueue_turn(
+        agent=w["agent"], origin=Turn.ORIGIN_EMAIL, idempotency_key="real", prompt="/helper:turn --thread t9", initiator=None,
+        authserv_id="mx.example.net",
+        origin_ref={"to": f"Helper AI <{AGENT}>", "from": "Alice <alice@example.com>", "backend": "gmail", "mailbox": AGENT,
+                    "subject": "Hello", "inbox_row": "person", "thread_id": "t9", "message_id": "t9", "discovered_by": "push",
+                    "message_count": 1, "headers": [{"name": "Authentication-Results", "value":
+                                                     "mx.example.net; dmarc=pass (p=QUARANTINE) header.from=example.com"}]})
+    turn.refresh_from_db()
+    assert turn.initiator_user == w["alice"] and turn.initiator_contact_id
+    session, source = _work(w)
+    assert session_sync.link_turn_session(turn, session)
+    session_sync._admit_mail_people(turn, session)
+    Turn.objects.create(origin="canopy_web_chat", prompt="and?", idempotency_key="chat", chat_session=session,
+                        initiator_kind=who.USER, initiator_user=w["alice"])
+    Turn.objects.create(origin="canopy_web_chat", prompt="wait over", idempotency_key="watch", chat_session=session,
+                        initiator_kind=who.SYSTEM, initiator_user=w["alice"])
+    sources.refresh(source)
+    assert live(w, source) == (True, True)
