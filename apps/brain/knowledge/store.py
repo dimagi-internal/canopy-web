@@ -141,6 +141,9 @@ class GraphStore(Protocol):
     def merge(self, alias: Ref, into: Ref) -> None:
         """Say `alias` and `into` are one thing (entity resolution); reads follow `into`."""
 
+    def unmerge(self, alias: Ref, *, origin: str) -> None:
+        """Undo `merge`: `alias` is a thing of its own again, with what `origin` says of it."""
+
     def merges(self, types) -> set[tuple[Ref, Ref]]:
         """Every (alias, what it was merged into) among entities of `types`."""
 

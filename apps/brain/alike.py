@@ -22,6 +22,7 @@ import re
 from collections import defaultdict
 from itertools import combinations
 
+from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -131,11 +132,11 @@ def look() -> int:
     for oid, src in OutputLineage.objects.filter(output_kind="brain.output", cited=True,
                                                  output_id__in=[str(o.pk) for o in outs]).values_list("output_id", "source_id"):
         cited[int(oid)].add(src)
-    apart_already = set(LookAlike.objects.filter(apart_at__isnull=False).values_list("older_id", "newer_id"))
+    said, holds = _said_apart(), _holds()
     left, gone = {}, set()
     # The likest first. One that took another in, or went into one, waits for the next look: it is not what was compared.
     for a, b, score in sorted(pairs(outs, cited), key=lambda p: -p[2]):
-        if (a.pk, b.pk) in apart_already or {a.pk, b.pk} & gone:
+        if {a.pk, b.pk} & gone or any((min(x, y), max(x, y)) in said for x in holds(a.pk) for y in holds(b.pk)):
             continue
         if _join(a, b):
             gone |= {a.pk, b.pk}
@@ -146,6 +147,26 @@ def look() -> int:
     LookAlike.objects.bulk_create([LookAlike(older_id=a, newer_id=b, score=score) for (a, b), score in left.items()
                                    if (a, b) not in have], ignore_conflicts=True)
     return len(gone) // 2
+
+
+def _said_apart() -> set[tuple[int, int]]:
+    return set(LookAlike.objects.filter(apart_at__isnull=False).values_list("older_id", "newer_id"))
+
+
+def _holds():
+    """output id -> it and every finding merged into it, however deep: two said to be different never meet in a third."""
+    under = defaultdict(list)
+    for pk, into in BrainOutput.objects.filter(merged_into__isnull=False).values_list("pk", "merged_into_id"):
+        under[into].append(pk)
+
+    def of(pk: int) -> set[int]:
+        found, todo = set(), [pk]
+        while todo:
+            if (one := todo.pop()) not in found:
+                found.add(one)
+                todo += under[one]
+        return found
+    return of
 
 
 def _join(a: BrainOutput, b: BrainOutput) -> bool:
@@ -160,7 +181,11 @@ def _join(a: BrainOutput, b: BrainOutput) -> bool:
     ranked = taken or sorted((a, b), key=lambda o: (-(judgment.sure_now(o, o.last_seen_at, now) or 0), o.pk))
     for keep in ranked:
         try:
-            findings.merge(keep, b if keep is a else a, by=None, acting={"by_itself": True})
+            with transaction.atomic():
+                locked = BrainOutput.objects.select_for_update().filter(pk__in=[a.pk, b.pk]).order_by("pk")
+                if [o.status for o in locked] != [o.status for o in sorted((a, b), key=lambda o: o.pk)]:
+                    return False                               # somebody decided one of them meanwhile
+                findings.merge(keep, b if keep is a else a, by=None, acting={"by_itself": True})
         except findings.MergeRefusedError:
             continue
         return True

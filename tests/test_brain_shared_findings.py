@@ -7,12 +7,14 @@ import pytest
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import alike, associate, cascade, concerns, context, emit, findings, outputs, reading, registry, sources
+from apps.brain.knowledge import project
 from apps.brain.models import (
     BrainCapability,
     BrainOutput,
     BrainRun,
     BrainRunRead,
     BrainSource,
+    KnowledgeAssertion,
     KnowledgeEntity,
     LearningConsent,
     LookAlike,
@@ -117,6 +119,10 @@ def _rests_on(out):
     return {(r.source_id, r.cited) for r in OutputLineage.objects.filter(output_id=str(out.pk))}
 
 
+def _counts(out):
+    return {source for source, cited in _rests_on(out) if cited}
+
+
 def test_two_learners_findings_of_one_problem_merge_by_themselves_and_say_so(w):
     _, a, b = _pair(w)
     assert alike.look() == 1 and alike.look() == 0
@@ -135,16 +141,17 @@ def test_one_taken_out_again_is_as_it_was_and_never_merged_again(w):
     for out, mine in ((a, "a"), (b, "b")):
         BrainOutput.objects.filter(pk=out.pk).update(body={**out.body, "examples": ["both", mine]})
     _now(a, b)
-    before = [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _rests_on(o)) for o in (a, b)]
+    before = [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _counts(o)) for o in (a, b)]
     assert alike.look() == 1
     _now(a, b)
-    assert a.body["examples"] == ["both", "a", "b"] and _rests_on(a) != before[0][5]
+    assert a.body["examples"] == ["both", "a", "b"] and _counts(a) != before[0][5]
     stranger = user("stranger")
     assert _post(stranger, a, "apart", other=b.pk).status_code == 404
     got = _post(w["editor"], a, "apart", other=b.pk)
     assert got.status_code == 200 and got.json()["took_in"] == []
     _now(a, b)
-    assert [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _rests_on(o)) for o in (a, b)] == before
+    assert [(o.status, o.seen, o.body, o.sightings, o.last_seen_at, _counts(o)) for o in (a, b)] == before
+    assert len(_rests_on(a)) == 2                          # words written meanwhile may be from the other: it still bounds it
     assert (b.merged_into_id, b.merge_took) == (None, {}) and other
     assert alike.look() == 0 and _get(w["editor"], a)["looks_like"] == []
     assert LookAlike.objects.get().apart_by == w["editor"]
@@ -177,6 +184,58 @@ def test_taking_one_out_leaves_what_another_merged_one_rests_on(w):
     assert (sources.for_session(extra).pk, True) in _rests_on(a)
     with pytest.raises(findings.MergeRefusedError):
         findings.split(a, b, by=w["jj"])
+    findings.merge(b, a, by=w["jj"])
+    with pytest.raises(findings.MergeRefusedError):                             # `a` is in `b` now: `b` first
+        findings.split(a, c, by=w["jj"])
+
+
+def test_two_said_to_be_different_never_meet_in_a_third(w):
+    _, a, b = _pair(w)
+    alike.look()
+    findings.split(a, b, by=w["jj"])
+    c = BrainOutput.objects.create(capability=b.capability, workspace=b.workspace, subject_type=b.subject_type,
+                                   subject=b.subject, kind="practice", title=b.title, body=b.body, run=b.run)
+    for row in OutputLineage.objects.filter(output_id=str(b.pk)):
+        OutputLineage.objects.create(output_kind="brain.output", output_id=str(c.pk), source=row.source, cited=True)
+    findings.merge(c, b, by=w["jj"])
+    assert alike.look() == 0 and _now(a, c)[0].status == "open"
+
+
+def test_a_session_out_of_the_count_is_out_of_it_again_after_a_merge_is_undone(w):
+    s, a, b = _pair(w)
+    source = sources.for_session(s).pk
+    note = {"source": source, "why": "only read the finding", "at": "2026-01-01", "through": 1}
+    BrainOutput.objects.filter(pk=a.pk).update(body={**a.body, "uncounted": [note]})
+    OutputLineage.objects.filter(output_id=str(a.pk)).update(cited=False)
+    findings.merge(a, b, by=w["jj"])
+    assert _counts(a) == {source} and "uncounted" not in _now(a)[0].body
+    findings.split(a, b, by=w["jj"])
+    assert _counts(a) == set() and _now(a)[0].body["uncounted"] == [note]
+
+
+def test_a_sighting_uncounted_while_merged_is_not_taken_away_twice(w):
+    _, a, b = _pair(w)
+    findings.merge(a, b, by=w["jj"])
+    _now(a, b)
+    BrainOutput.objects.filter(pk=a.pk).update(seen=1, sightings=[x for x in a.sightings if x not in b.sightings])
+    findings.split(a, b, by=w["jj"])
+    assert [o.seen for o in _now(a, b)] == [1, 1]
+
+
+def test_the_graph_knows_them_as_two_again(w):
+    _, a, b = _pair(w)
+    BrainOutput.objects.filter(pk__in=[a.pk, b.pk]).update(kind="pattern")           # a kind the graph holds
+    _now(a, b)
+    project.sync()
+    findings.merge(a, b, by=w["jj"])
+    project.sync()
+    entity = KnowledgeEntity.objects.get(merged_into__isnull=False)
+    findings.split(a, b, by=w["jj"])
+    project.sync()
+    entity.refresh_from_db()
+    assert entity.merged_into_id is None
+    said = KnowledgeAssertion.objects.filter(origin=f"output:{b.pk}", superseded_at__isnull=True)
+    assert said and {x.subject_id for x in said} == {entity.pk}
 
 
 def test_the_one_taken_up_is_kept_else_the_surer_and_two_taken_up_are_offered(w):

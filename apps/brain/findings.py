@@ -597,7 +597,7 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
         for o in (a, b):
             if o.state != BrainOutput.ACTIVE or o.status == DUPLICATE:
                 raise MergeRefusedError(f"output {o.pk} is not one to merge (withdrawn, stale or merged already)")
-        took = {"by_itself": by is None, "status": b.status, "seen": b.seen, "sources": [], "cited": []}
+        took = {"by_itself": by is None, "status": b.status, "seen": b.seen, "cited": []}
         crosses, purpose = a.capability_id != b.capability_id, a.run.purpose if a.run_id else ""
         for row in OutputLineage.objects.filter(output_kind="brain.output", output_id=str(b.pk)).select_related(
                 "source__session"):
@@ -609,10 +609,9 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
             got, made = OutputLineage.objects.get_or_create(
                 output_kind="brain.output", output_id=str(a.pk), source_id=row.source_id,
                 defaults={"participant_scope": row.participant_scope, "cited": row.cited})
-            if made:
-                took["sources"].append(row.source_id)
-            elif row.cited and not got.cited:
+            if row.cited and (made or not got.cited):
                 took["cited"].append(row.source_id)
+            if not made and row.cited and not got.cited:
                 OutputLineage.objects.filter(pk=got.pk).update(cited=True)
             add_people(got, row.participant_scope or [])
             own = [[b.capability.slug, b.run.purpose if b.run_id else ""]] if crosses else []
@@ -636,6 +635,9 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
             body[reviewing.UNCOUNTED] = list(notes.values())
         else:
             body.pop(reviewing.UNCOUNTED, None)
+        own = reviewing.notes(a.body)
+        took["notes"] = [n for n in own if n["source"] in cited]                    # it counts again, for `b` cites it
+        took["notes_added"] = [_mark(n) for n in notes.values() if n not in own]
         seen_at = max([t for t in (a.last_seen_at or a.created_at, b.last_seen_at or b.created_at) if t])
         both = [s for o in (a, b) for s in _sightings(o)]
         a.seen, a.last_seen_at, a.body = a.seen + b.seen, seen_at, body
@@ -666,41 +668,38 @@ def _sightings(out: BrainOutput) -> list[dict]:
 
 def split(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None) -> BrainOutput:
     """Undo `merge`: `dup` is a finding of its own again, with the status it had, and `keep` gives back what it took
-    (`merge_took`): its sightings, quotes, what it is about and the sessions only it came from. What `keep` came to rest
-    on since stays. The caller has checked `by` may set both."""
+    (`merge_took`): its sightings, quotes and what it is about, and the sessions only it cited stop counting. They still
+    bound `keep` (consent): words written while the two were one may have come from them. What `keep` came to say and
+    cite since stays. The caller has checked `by` may set both."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
 
     with transaction.atomic():
         a = BrainOutput.objects.select_for_update().get(pk=keep.pk)
         b = BrainOutput.objects.select_for_update().get(pk=dup.pk)
         took = b.merge_took
-        if b.status != DUPLICATE or b.merged_into_id != a.pk or not took or BrainOutput.ACTIVE not in (a.state, b.state):
+        if (b.status != DUPLICATE or b.merged_into_id != a.pk or not took or a.status == DUPLICATE
+                or {a.state, b.state} != {BrainOutput.ACTIVE}):
             raise MergeRefusedError(f"output {b.pk} is not merged into {a.pk} in a way that can be undone")
         others = list(BrainOutput.objects.filter(merged_into=a).exclude(pk=b.pk))
-        theirs = set(OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(o.pk) for o in others])
-                     .values_list("source_id", flat=True))
         rows, gone = _sightings(a), _sightings(b)
-        for s in gone:
-            if s in rows:
-                rows.remove(s)
+        removed = [s for s in gone if s in rows]
+        for s in removed:
+            rows.remove(s)
         merged_at = b.status_at.isoformat() if b.status_at else ""
-        since = {s.get("run") for s in rows if s["at"] > merged_at} - {None}
-        read_since = set(BrainRunRead.objects.filter(run__in=since).values_list("source_id", flat=True))
+        brought = [s for o in others for s in _sightings(o)]
+        since = {s.get("run") for s in rows if s["at"] > merged_at and s not in brought} - {None}
+        # A run of its own learner writes a finding's words again: what it says now is that run's.
         rewritten = BrainRun.objects.filter(pk__in=since, capability=a.capability_id).exists()
+        still = set(BrainRunRead.objects.filter(run__in=since).values_list("source_id", flat=True)) | set(
+            OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(o.pk) for o in others], cited=True)
+            .values_list("source_id", flat=True))
         of_a = OutputLineage.objects.filter(output_kind="brain.output", output_id=str(a.pk))
-        only_b = set(took.get("sources") or []) - theirs
-        # A run that saw it merged may have used what `dup` rests on in its own words: those sessions still bound it
-        # (consent), and only stop counting.
-        if since:
-            of_a.filter(source__in=only_b - read_since).update(cited=False)
-        else:
-            of_a.filter(source__in=only_b).delete()
-        of_a.filter(source__in=set(took.get("cited") or []) - theirs - read_since).update(cited=False)
+        of_a.filter(source__in=set(took.get("cited") or []) - still).update(cited=False)
 
         body = dict(a.body or {})
         for k in ("evidence", "examples", "facts"):
-            if not isinstance(body.get(k), list) or (rewritten and k != "facts"):
-                continue                                        # a later run wrote its own quotes over them
+            if rewritten or not isinstance(body.get(k), list):
+                continue
             held = {_mark(x) for o in others if isinstance(o.body, dict) and isinstance(o.body.get(k), list) for x in o.body[k]}
             back = set(took.get(k) or []) - held
             body[k] = [x for x in body[k] if _mark(x) not in back]
@@ -709,18 +708,23 @@ def split(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
         body["merged_from"] = [n for n in body.get("merged_from") or [] if not (isinstance(n, dict) and n.get("id") == b.pk)]
         if not body["merged_from"]:
             body.pop("merged_from")
-        left = set(of_a.values_list("source_id", flat=True))
-        if notes := [n for n in reviewing.notes(a.body) if n["source"] in left]:
-            body[reviewing.UNCOUNTED] = notes
+        counted = set(of_a.filter(cited=True).values_list("source_id", flat=True))
+        notes = {n["source"]: n for n in [*(took.get("notes") or []), *reviewing.notes(a.body)]
+                 if n["source"] not in counted and _mark(n) not in (took.get("notes_added") or [])}
+        if notes:
+            body[reviewing.UNCOUNTED] = list(notes.values())
         else:
             body.pop(reviewing.UNCOUNTED, None)
-        a.seen, a.sightings, a.body = max(1, a.seen - (took.get("seen") or 0)), rows, body
+        # A sighting of `dup` already taken out of the count (`uncount`) is not taken out twice.
+        a.seen = max(1, len(rows), a.seen - (took.get("seen") or 0) + len(gone) - len(removed))
+        a.sightings, a.body = rows, body
         a.last_seen_at = parse_datetime(rows[-1]["at"]) if rows else a.created_at
         a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "updated_at"])
         BrainOutput.objects.filter(pk=b.pk).update(status=took.get("status") or OPEN, merged_into=None, merge_took={},
                                                    status_at=timezone.now(), status_by=by)
         b.refresh_from_db()
         alike.never_one(a, b, by=by)
+        knowledge.unmerged(b)
     _record(b, DUPLICATE, by, {**(acting or {}), "split_from": a.pk}, kind="output.split",
             summary=f"{b.capability.slug} output {b.pk} taken out of {a.pk}: a different problem")
     knowledge.after_commit(output_ids=[a.pk, b.pk])

@@ -330,8 +330,8 @@ class BrainOutput(models.Model):
     #: The output this one was merged into as the same problem (`findings.merge`, status `duplicate`): a repeat of its
     #: key folds there.
     merged_into = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="merged")
-    #: On a duplicate, what the merge moved into the other one, so it can be undone (`findings.split`): ids and hashes,
-    #: never a quote. {} otherwise, and on one merged before this was kept.
+    #: On a duplicate, what the merge moved into the other one, so it can be undone (`findings.split`): ids, hashes and
+    #: the other one's notes of sessions out of its count, never a quote. {} otherwise, and on one merged before this was kept.
     merge_took = models.JSONField(default=dict, blank=True, db_default={})
     #: The `done` finding of the same kind and key this one is a repeat of (`findings.came_back_of`): it came back after
     #: it was acted on, which is how a learner's fixes are measured.

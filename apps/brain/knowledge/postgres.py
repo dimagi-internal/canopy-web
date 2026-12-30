@@ -76,6 +76,15 @@ class PostgresGraphStore:
         if a.pk != b.pk:
             KnowledgeEntity.objects.filter(pk=a.pk).update(merged_into=b)
 
+    @transaction.atomic
+    def unmerge(self, alias: Ref, *, origin: str) -> None:
+        a = KnowledgeEntity.objects.filter(type=alias.type, key=alias.key, namespace=alias.namespace).first()
+        if a is None or a.merged_into_id is None:
+            return
+        into = self._resolve(alias)
+        KnowledgeEntity.objects.filter(pk=a.pk).update(merged_into=None)
+        KnowledgeAssertion.objects.filter(origin=origin, subject=into, superseded_at__isnull=True).update(subject=a)
+
     def merges(self, types) -> set[tuple[Ref, Ref]]:
         rows = KnowledgeEntity.objects.filter(type__in=sorted(types), merged_into__isnull=False).values_list(
             "type", "key", "namespace", "merged_into__type", "merged_into__key", "merged_into__namespace")
