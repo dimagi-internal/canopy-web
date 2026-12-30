@@ -98,6 +98,46 @@ def test_a_release_still_being_built_is_given_time(release, keeper, settings):
     assert src.reconcile(timezone.now()) == []
 
 
+def _releases_every_80_minutes(settings, release, hours, *, building=30, lacking=("macos-arm64",)):
+    """Tick every 5 minutes while a new version comes every 80, each `building` for a while and then out without
+    `lacking`. The minutes after the first commit at which the alert was open, and what it named then."""
+    start, seen = timezone.now(), {}
+    for minute in range(0, hours * 60, 5):
+        n, age = divmod(minute, 80)
+        settings.RUNNER_CODE_SHA = f"{n:040x}"
+        settings.RUNNER_CODE_COMMITTED_AT = int((start + timedelta(minutes=80 * n)).timestamp())
+        release["out"] = _s3_said(404) if age < building else [p for p in rel.PLATFORMS if p not in lacking]
+        alerts.tick(start + timedelta(minutes=minute, seconds=1))
+        for a in Alert.objects.filter(status=Alert.OPEN):
+            seen[minute] = a.fingerprint
+    return seen
+
+
+def test_a_platform_no_release_has_is_counted_from_the_first_that_lacked_it_and_stays_open(release, keeper, settings):
+    seen = _releases_every_80_minutes(settings, release, 8)
+    assert seen == dict.fromkeys(range(90, 480, 5), "macos-arm64")
+    assert Alert.objects.get().occurrences == 1
+
+
+def test_releases_that_all_come_out_whole_raise_nothing_however_often_they_come(release, keeper, settings):
+    assert _releases_every_80_minutes(settings, release, 8, building=60, lacking=()) == {}
+
+
+def test_a_new_release_still_being_built_does_not_close_it(release, keeper, settings):
+    release["out"] = ["windows-x86_64", "macos-x86_64"]
+    alerts.tick()
+    settings.RUNNER_CODE_SHA = "b" * 40
+    settings.RUNNER_CODE_COMMITTED_AT = int(timezone.now().timestamp())
+    release["out"] = _s3_said(404)
+    alerts.tick(timezone.now() + timedelta(minutes=1))
+    a = Alert.objects.get()
+    assert a.status == Alert.OPEN and a.fingerprint == "macos-arm64"
+    release["out"] = list(rel.PLATFORMS)
+    alerts.tick(timezone.now() + timedelta(minutes=2))
+    a.refresh_from_db()
+    assert a.status == Alert.RESOLVED
+
+
 def test_a_deployment_without_releases_raises_nothing(release, keeper, settings):
     settings.CANOPY_RUNNER_RELEASES_BUCKET = ""
     assert src.reconcile(timezone.now()) == []

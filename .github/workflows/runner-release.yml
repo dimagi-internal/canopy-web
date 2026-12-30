@@ -53,7 +53,7 @@ on:
   workflow_dispatch:
     inputs:
       force:
-        description: 'Re-upload (and overwrite) this sha''s release even if it was already published.'
+        description: 'Overwrite this sha''s release even if it was already published. Refused when a platform that is out did not pass.'
         type: boolean
         required: false
         default: false
@@ -269,10 +269,10 @@ jobs:
   # publishers would race for it and the loser's platform would never be listed.
   # A platform that failed is left out of that sha's manifest (manifest.py
   # --allow-partial) and canopy-web serves no download for it at that sha; the next
-  # runner commit publishes all of them again. Re-running the failed platform's jobs adds
-  # it: a re-run that adds a platform to what this run published rewrites the whole
-  # release (a platform that was not re-run uploads the same bytes, from this run's own
-  # artifact), and one that adds none leaves it alone (manifest.py `next_step`).
+  # runner commit publishes all of them again. Re-running the failed platform's jobs, or
+  # another run for the same sha, adds it: one that has a platform more than is out and
+  # none less rewrites the whole release, and any other leaves it alone
+  # (manifest.py `next_step`).
   publish:
     name: Publish to S3
     needs: [resolve, macos-arm64, macos-x86_64, build-windows, smoke-windows]
@@ -285,6 +285,7 @@ jobs:
     permissions:
       id-token: write
       contents: read
+      actions: read   # the record of what is out, kept by an earlier run
     # Two runs for one sha (a re-run, a dispatch racing a push) must not interleave
     # their uploads.
     concurrency:
@@ -299,23 +300,31 @@ jobs:
         ${{ needs.smoke-windows.result == 'success' && 'windows-x86_64' || '' }}
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-      # What an earlier attempt of this run published; none on a first attempt.
-      - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
-        if: github.run_attempt > 1
-        continue-on-error: true
-        with:
-          name: published-platforms
-          path: published
+      # The deploy role may not read the bucket, so what is out is what the last run that published
+      # this sha recorded. Only main's own runs: a fork's branch may be called main too. No answer
+      # from GitHub fails the step: guessing could take a platform away.
       - name: Decide what to publish
         id: step
         env:
+          GH_TOKEN: ${{ github.token }}
+          GH_REPO: ${{ github.repository }}
           FORCE_INPUT: ${{ inputs.force == true }}
         run: |
-          before="$(cat published/platforms.txt 2>/dev/null || true)"
-          step="$(python3 runner/packaging/manifest.py next-step --attempt "$GITHUB_RUN_ATTEMPT" \
-            --before "$before" --ready "$READY")"
-          [ "$FORCE_INPUT" != true ] || step=replace
-          echo "This attempt has: $READY. Published before: ${before:-nothing}. So: $step"
+          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=published-$SHA&per_page=100" --jq '
+            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+              and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+            | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          before=""
+          if [ -n "$run" ]; then
+            gh run download "$run" -n "published-$SHA" -D published
+            before="$(cat published/platforms.txt)"
+          fi
+          echo "This attempt has:" $READY
+          echo "Out now:" ${before:-nothing on record}
+          force=()
+          [ "$FORCE_INPUT" != true ] || force=(--force)
+          step="$(python3 runner/packaging/manifest.py next-step --sha "$SHA" --before "$before" --ready "$READY" "${force[@]}")"
+          echo "So: $step"
           echo "step=$step" >> "$GITHUB_OUTPUT"
       # Only what passed its smoke test is downloaded, so only that is uploaded.
       - uses: actions/download-artifact@9000827ccba6bdab643e8b6fd33ac0654aef8333 # v8.0.2
@@ -366,8 +375,8 @@ jobs:
           # list (deploy/aws/deploy_roles.py) — so "already published?" is asked with
           # a conditional write: If-None-Match: * refuses (412) to replace an object
           # that exists. Builds are not byte-reproducible, so a release is never
-          # half-replaced: the first existing object stops the run (green), and only
-          # `force` overwrites — every artifact AND the manifest, together.
+          # half-replaced: the first existing object stops the run (green), and only a
+          # `replace` step overwrites — every artifact AND the manifest, together.
           put() {  # <file> <key> <content-type>
             local args=(--bucket "$RELEASES_BUCKET" --key "$2" --body "$1" --content-type "$3")
             [ "$FORCE" = true ] || args+=(--if-none-match '*')
@@ -394,7 +403,7 @@ jobs:
             esac
             rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
             if [ "$rc" -eq 3 ] && [ "$uploaded" -eq 0 ]; then
-              echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. Dispatch with force=true to rebuild and overwrite it."
+              echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. A run in which every platform passes replaces it."
               echo "### Skipped: \`$SHA\` already published" >> "$GITHUB_STEP_SUMMARY"
               exit 0
             fi
@@ -402,7 +411,7 @@ jobs:
               # A platform that failed its smoke test the first time passed on a re-run:
               # its files are new, but the published manifest does not list them, so
               # laptops on that platform get no update until it is rewritten.
-              echo "::error::$SHA was already published without some platforms ($(basename "$f") exists, but this run uploaded $uploaded new file(s)). Dispatch this workflow with force=true so manifest.json lists every platform."
+              echo "::error::$SHA was already published without some platforms ($(basename "$f") exists, but this run uploaded $uploaded new file(s)). A run in which every platform passes replaces it: re-run the failed jobs, or dispatch this workflow."
               exit 1
             fi
             [ "$rc" -eq 0 ] || exit 1
@@ -411,7 +420,7 @@ jobs:
           # LAST: until this exists the server treats the sha as unbuilt (404).
           rc=0; put manifest.json "$prefix/manifest.json" application/json || rc=$?
           if [ "$rc" -eq 3 ]; then
-            echo "::error::artifacts were new but manifest.json already existed for $SHA — re-run with force=true so the manifest matches the uploaded bytes."
+            echo "::error::artifacts were new but manifest.json already existed for $SHA. A run in which every platform passes replaces both."
             exit 1
           fi
           [ "$rc" -eq 0 ] || exit 1
@@ -424,14 +433,14 @@ jobs:
             cat manifest.json
             echo '```'
           } >> "$GITHUB_STEP_SUMMARY"
-      # For the next attempt of this run: "Decide what to publish" reads it.
+      # "Decide what to publish" reads it, in this run's next attempt or in another run.
       - uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         if: steps.upload.outputs.published == 'true'
         with:
-          name: published-platforms
+          name: published-${{ needs.resolve.outputs.sha }}
           path: platforms.txt
           overwrite: true
-          retention-days: 14
+          retention-days: 90
 
   # GitHub runs the retry's half-hourly schedule only every 3 to 11 hours, so an
   # incomplete release asks for its own retry. A dispatch is an event a workflow's own

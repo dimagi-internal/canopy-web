@@ -1,6 +1,7 @@
 """Which failed runner releases are re-run (`scripts/retry_runner_release.py`)."""
 from __future__ import annotations
 
+import json
 import os
 import subprocess
 
@@ -132,31 +133,99 @@ def _step(name: str) -> str:
     return next(s["run"] for s in _jobs()["publish"]["steps"] if s.get("name") == name)
 
 
-def _decide(tmp_path, *, attempt: int, ready: tuple, before: tuple = (), force=False) -> str:
-    """Run the publish job's own step."""
-    (tmp_path / "published").mkdir(exist_ok=True)
-    (tmp_path / "published/platforms.txt").write_text(" ".join(before))
-    (tmp_path / "runner").exists() or (tmp_path / "runner").symlink_to(ROOT / "runner")
+SHA, REPO = "f" * 40, 7
+
+
+def _record(run, platforms, *, branch="main", repo=REPO, sha=SHA, expired=False, at="2026-12-30T01:00:00Z"):
+    """What a run says it published, as GitHub lists it, and the file in it."""
+    return {"name": f"published-{sha}", "expired": expired, "created_at": at, "platforms": " ".join(platforms),
+            "workflow_run": {"id": run, "head_branch": branch, "repository_id": REPO, "head_repository_id": repo}}
+
+
+GH = """#!/usr/bin/env python3
+import json, os, pathlib, re, subprocess, sys
+a = sys.argv[1:]
+rows = json.loads(os.environ["RECORDS"])
+if rows is None:
+    sys.exit("HTTP 502")
+if a[0] == "api":
+    name = re.search(r"[?&]name=([^&]+)", a[1]).group(1)
+    page = {"artifacts": [r for r in rows if r["name"] == name]}
+    sys.exit(subprocess.run(["jq", "-r", a[a.index("--jq") + 1]], input=json.dumps(page), text=True).returncode)
+assert a[:2] == ["run", "download"], a
+row = next(r for r in rows if str(r["workflow_run"]["id"]) == a[2] and r["name"] == a[a.index("-n") + 1])
+out = pathlib.Path(a[a.index("-D") + 1])
+out.mkdir()
+(out / "platforms.txt").write_text(row["platforms"] + "\\n")
+"""
+
+
+def _decide(tmp_path, *, ready: tuple, records=(), force=False) -> tuple[int, str, str]:
+    """Run the publish job's own step against a stand-in for GitHub: its exit code, its answer and what it said."""
+    (tmp_path / "runner").symlink_to(ROOT / "runner")
+    (tmp_path / "bin").mkdir()
+    (tmp_path / "bin/gh").write_text(GH)
+    (tmp_path / "bin/gh").chmod(0o755)
     out = tmp_path / "out"
     out.write_text("")
-    subprocess.run(["bash", "-e", "-c", _step("Decide what to publish")], cwd=tmp_path, check=True, env=os.environ | {
-        "GITHUB_RUN_ATTEMPT": str(attempt), "READY": " ".join(ready), "GITHUB_OUTPUT": str(out),
-        "FORCE_INPUT": str(force).lower()})
-    return out.read_text().strip()
+    ran = subprocess.run(["bash", "-e", "-c", _step("Decide what to publish")], cwd=tmp_path, text=True,
+                         capture_output=True, env=os.environ | {
+        "PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "RECORDS": json.dumps(None if records is None else list(records)),
+        "SHA": SHA, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": "1", "READY": "  ".join(ready),
+        "GITHUB_OUTPUT": str(out), "FORCE_INPUT": str(force).lower()})
+    return ran.returncode, out.read_text().strip(), ran.stdout + ran.stderr
 
 
-@pytest.mark.parametrize("attempt, before, ready, step", [
-    (1, (), (WINDOWS,), "publish"),
-    (1, (), (ARM, INTEL, WINDOWS), "publish"),
-    (2, (WINDOWS,), (INTEL, WINDOWS), "replace"),            # one of the two missing came: say so now
-    (3, (INTEL, WINDOWS), (ARM, INTEL, WINDOWS), "replace"),
-    (2, (INTEL, WINDOWS), (INTEL, WINDOWS), "skip"),         # still no machine
-    (2, (INTEL, WINDOWS), (ARM, WINDOWS), "skip"),           # all jobs re-run, and another failed
-    (2, (), (WINDOWS,), "publish"),                          # nothing had passed before
+ALL = (ARM, INTEL, WINDOWS)
+
+
+@pytest.mark.parametrize("before, ready, step", [
+    (None, (WINDOWS,), "publish"),
+    ((WINDOWS,), (INTEL, WINDOWS), "replace"),       # one of the two missing came: say so now
+    ((INTEL, WINDOWS), ALL, "replace"),              # also in another run, after a change to the workflow alone
+    (None, ALL, "replace"),                          # over a partial release from before there was a record of it
+    ((INTEL, WINDOWS), (INTEL, WINDOWS), "skip"),    # still no machine
+    ((INTEL, WINDOWS), (ARM, WINDOWS), "skip"),      # all jobs re-run, and another failed
+    (ALL, ALL, "skip"),
 ])
-def test_a_re_run_replaces_the_release_only_with_more_platforms(tmp_path, attempt, before, ready, step):
-    assert _decide(tmp_path, attempt=attempt, before=before, ready=ready) == f"step={step}"
+def test_a_release_is_replaced_only_with_more_platforms(tmp_path, before, ready, step):
+    records = [] if before is None else [_record(1, before)]
+    assert _decide(tmp_path, records=records, ready=ready)[:2] == (0, f"step={step}")
 
 
-def test_a_dispatch_with_force_replaces_it(tmp_path):
-    assert _decide(tmp_path, attempt=1, ready=(WINDOWS,), force=True) == "step=replace"
+def test_the_newest_record_on_main_is_the_one_believed(tmp_path):
+    late = "2026-12-30T09:00:00Z"
+    records = [
+        _record(1, (WINDOWS,)), _record(2, (INTEL, WINDOWS), at="2026-12-30T02:00:00Z"),
+        _record(3, ALL, at=late, branch="feature"), _record(4, ALL, at=late, repo=99),  # a pull request, a fork's main
+        _record(5, ALL, at=late, expired=True), _record(6, ALL, at=late, sha="e" * 40),
+    ]
+    code, step, said = _decide(tmp_path, records=records, ready=(INTEL, WINDOWS))
+    assert (code, step) == (0, "step=skip") and f"Out now: {INTEL} {WINDOWS}" in said
+
+
+def test_with_no_answer_about_what_is_out_nothing_is_published(tmp_path):
+    code, step, _ = _decide(tmp_path, records=None, ready=ALL)
+    assert code != 0 and step == ""
+
+
+@pytest.mark.parametrize("before, ready, step", [
+    (ALL, ALL, "replace"),
+    ((WINDOWS,), (WINDOWS,), "replace"),
+    (None, (WINDOWS,), "publish"),                   # nobody knows what is out: never over it
+])
+def test_force_replaces_what_it_has_all_of(tmp_path, before, ready, step):
+    records = [] if before is None else [_record(1, before)]
+    assert _decide(tmp_path, records=records, ready=ready, force=True)[:2] == (0, f"step={step}")
+
+
+def test_force_does_not_take_away_a_platform_that_is_out(tmp_path):
+    code, step, said = _decide(tmp_path, records=[_record(1, ALL)], ready=(INTEL, WINDOWS), force=True)
+    assert code != 0 and step == "" and f"::error::{SHA} is out for {ARM}" in said
+
+
+def test_what_was_published_is_recorded_under_the_name_it_is_looked_up_by():
+    publish = _jobs()["publish"]
+    kept = next(s["with"] for s in publish["steps"] if "platforms.txt" in str(s.get("with")))
+    assert kept["name"] == "published-${{ needs.resolve.outputs.sha }}" and kept["retention-days"] == 90
+    assert publish["permissions"]["actions"] == "read"

@@ -98,7 +98,7 @@ installed last runs it, and switching never re-pairs.
 - **`publish`:** runs on `main` only, with every platform that passed:
   - Assumes `secrets.AWS_ROLE_ARN`.
   - Uploads to `s3://labs-jj-canopy-web-attachments-858923557655/runner-releases/<sha>/` and writes `manifest.json` last.
-  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. Dispatching with `force` rebuilds and overwrites everything, manifest included, and so does re-running a run's failed jobs when that adds a platform.
+  - The role can only `PutObject`, so it uses conditional writes (`If-None-Match: *`). If any file for that sha already exists, the run ends green with a notice. A run that has a platform more than is out for that sha, and none less, overwrites everything, manifest included: a re-run of the failed jobs, or another run for the same sha. What is out is what the last run recorded in its `published-<sha>` artifact (kept 90 days). Dispatching with `force` overwrites without a platform more, and is refused when it would take one away.
   - GitHub sometimes has no Mac machine free, and the release goes out without that platform, never without the others. The release then starts `runner-release-retry.yml`, which re-runs the missing jobs until a machine is free; past an hour and a half the `runner_release` alert names what is missing.
   - An `AccessDenied` fails with an error naming the IAM grant in `deploy/aws/deploy_roles.py`, which a human applies.
 
