@@ -123,7 +123,7 @@ def _serving(user, credential):
     from anything the caller says."""
     served = turn_asker.serving(user, credential)
     if served is None:
-        raise WatchRefused(403, "only an agent's own running turn waits for a pull request, with the login canopy "
+        raise WatchRefused(403, "only an agent's own running turn sets this wait, with the login canopy "
                                 "gave that turn")
     turn, session_id = served
     session = (Session.objects.select_related("agent").filter(pk=session_id).first() if session_id
@@ -600,7 +600,7 @@ def _end(watch_id: int, end: End, *, now) -> bool:
     close between the look and the send."""
     with transaction.atomic():
         watch = PullRequestWatch.objects.select_for_update().filter(pk=watch_id, ended_at__isnull=True).first()
-        if watch is None:
+        if watch is None or (end.outcome in (TIME_UP, TIMED_OUT) and watch.expires_at > now):   # moved meanwhile
             return False
         session = Session.objects.select_for_update().get(pk=watch.session_id)
         watch.ended_at, watch.outcome = now, end.outcome

@@ -741,3 +741,29 @@ def test_a_time_is_set_by_whoever_could_set_a_schedule_and_only_from_the_agents_
     Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
     _tick(16)
     assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == "session_closed"
+
+
+def test_a_time_moved_as_it_comes_due_is_not_told_early(w, github, monkeypatch):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _wake_in(client, 5)
+    end = pr_watches._end
+
+    def late(watch_id, how, *, now):
+        monkeypatch.setattr(pr_watches, "_end", end)
+        _wake_in(client, 60)
+        return end(watch_id, how, now=now)
+
+    monkeypatch.setattr(pr_watches, "_end", late)
+    _tick(6)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().ended_at is None
+
+
+def test_what_is_said_of_a_time_is_not_said_of_a_pull_request(w, github):
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    assert "pull request" not in json.dumps(_wake_in(bearer_client(raw), 15, status=403))
+    turn = w.turn(turn_mode="auto")
+    _wake_in(w.login(turn), 15)
+    _wake_in(w.login(turn), False, status=422)          # not a 0: nothing is taken back
+    _done(turn)
+    assert "or a time" in housekeeping._why_not(Session.objects.get(pk=turn.chat_session_id))

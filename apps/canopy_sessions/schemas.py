@@ -1091,7 +1091,7 @@ class PullRequestWatchOut(Schema):
 
 
 class WakeUpIn(Schema):
-    minutes: int = Field(ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
+    minutes: int = Field(strict=True, ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
                                                        "you set")
 
 

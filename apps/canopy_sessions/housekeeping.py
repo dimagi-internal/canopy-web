@@ -338,7 +338,7 @@ def _why_not(session: Session) -> str:
     if access.is_brain_conversation(session):
         return "a learning run's own conversation: the run closes it, and no one is handed it"
     if session.pull_request_watches.filter(ended_at__isnull=True).exists():
-        return "waiting for a pull request: canopy starts its next turn when that is over"
+        return "waiting for a pull request or a time: canopy starts its next turn when that is over"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
     if session.reaped_at and not staleness.driving_turns_of(session).filter(created_at__gt=session.reaped_at).exists():
