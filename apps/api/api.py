@@ -20,6 +20,7 @@ from ninja.errors import AuthenticationError, HttpError, ValidationError
 
 from apps.api.route_gates import gate
 
+from . import nearest
 from .auth import session_auth
 from .errors import (
     TYPE_AUTH,
@@ -170,6 +171,7 @@ api = CanopyNinjaAPI(
     docs_url=None,  # Scalar is mounted separately in config/urls.py
     openapi_url="/openapi.json",
 )
+nearest.names_routes_of(api)
 
 # Every route is wrapped by the settings audit (`apps/events/audit.py`): a no-op
 # except on the routes declared `@gate(..., setting=True)`, where the change and its

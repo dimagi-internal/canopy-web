@@ -6602,7 +6602,8 @@ export interface paths {
          *     route template, REST or MCP, client, address, the client's `X-Canopy-Login-Fallback`
          *     reason and turn id; newest first. `since` is a date (default 30 days ago); `agent` a
          *     slug narrows to one agent. Only agents in workspaces where the caller is an owner or
-         *     superuser; an `agent` outside them is 404. Never a token value.
+         *     superuser. An `agent` the caller can see but does not own the workspace of is 403, saying so;
+         *     one it may not know of is 404. Never a token value.
          */
         readonly get: operations["agent_stored_login_uses"];
         readonly put?: never;
@@ -11672,7 +11673,8 @@ export interface paths {
          * Give an agent a task and get a structured result
          * @description Ask an agent to do one task and answer with JSON that validates against
          *     `output_schema`. Queues one turn for the agent; poll `get_agent_task` (with
-         *     `wait_s`) until `status` is done (read `result`), failed or cancelled (read
+         *     `wait_s`) until `status` is done (read `result`, and `notes`: what the agent said
+         *     beside it, such as a doubt about a figure), failed or cancelled (read
          *     `error`). The task is done ONLY when the agent submits a valid result — a turn
          *     that ends without one is followed up, and the task fails after `timeout_s`
          *     (30–3600, default 900). `name` (e.g. `gmail-triage.review`) tells the agent which
@@ -11702,7 +11704,7 @@ export interface paths {
         };
         /**
          * Read an agent task (long-poll with wait_s)
-         * @description An agent task's status, its `result` once done and `error` once failed or
+         * @description An agent task's status, its `result` and `notes` once done and `error` once failed or
          *     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
          *     changes from the one it had, else after `wait_s`.
          *
@@ -11736,7 +11738,9 @@ export interface paths {
          *     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
          *     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
          *     of it), and the task stays open — fix every path and submit again. Valid → the
-         *     task is `done`. Only the agent itself (its own login, or the confined turn that
+         *     task is `done`. `notes` (optional, at most 8000 characters) is for what the caller
+         *     must know that the schema has no field for, such as a figure you doubt: it reaches
+         *     whoever reads the result, and nothing else you write does. Only the agent itself (its own login, or the confined turn that
          *     holds this task), while the task is queued or running
          *     (409 once it has ended); at most 1 MiB as JSON (413).
          */
@@ -16297,7 +16301,8 @@ export interface paths {
         /**
          * Whether a runner fleet has the right number and size of machines
          * @description Over the last `hours` (up to 180 days): how often no machine had room, how often one could
-         *     have been done without, how long turns waited, what a turn used, every change of size and
+         *     have been done without, how long turns waited (`late_starts.longest` names the longest waits, to
+         *     a reader who may read that turn's log), what a turn used, every change of size and
          *     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
          *     own minutes, kept 30 days).
          */
@@ -49884,6 +49889,11 @@ export interface components {
             /** Result */
             readonly result?: unknown;
             /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
+            /**
              * Error
              * @default
              */
@@ -49991,6 +50001,11 @@ export interface components {
         readonly AgentTaskResultIn: {
             /** Result */
             readonly result: unknown;
+            /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
         };
         /**
          * RecipeLastRunOut
@@ -58059,6 +58074,35 @@ export interface components {
             readonly other: number;
             /** Longest No Machine S */
             readonly longest_no_machine_s: number;
+            /**
+             * Longest
+             * @default []
+             */
+            readonly longest: readonly components["schemas"]["RunnerFleetLongWaitOut"][];
+        };
+        /**
+         * RunnerFleetLongWaitOut
+         * @description One of the runs that waited longest. `withheld`: the reader may not read that run's log, so it is not named.
+         */
+        readonly RunnerFleetLongWaitOut: {
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /** Sent At */
+            readonly sent_at?: string | null;
+            /** Waited S */
+            readonly waited_s: number;
+            /**
+             * Why
+             * @enum {string}
+             */
+            readonly why: "own_chat_busy" | "no_machine" | "other";
+            /**
+             * Said
+             * @default
+             */
+            readonly said: string;
+            /** Withheld */
+            readonly withheld: boolean;
         };
         /**
          * RunnerFleetMachinesOut

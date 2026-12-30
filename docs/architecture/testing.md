@@ -149,7 +149,8 @@ Leave the whole suite to CI.
 SQLite ignores row locks, runs one writer at a time and is loose about types and lengths, so a test
 can pass here and fail in CI. Run it on PostgreSQL as CI does. On Linux `scripts/test_postgres.sh` needs
 neither Docker nor root: it builds a private server with pgvector and a migrated database once per
-machine, and gives each run its own copies. Once it is there, `scripts/ci_local.py` uses it too.
+machine (starting from main's own, which CI offers as the artifact `pg-testdb`, when `gh` can read it), and
+gives each run its own copies. Once it is there, `scripts/ci_local.py` uses it too.
 
 ```bash
 scripts/test_postgres.sh tests/test_x.py -n 2   # --setup builds in the background; --stop stops the server
