@@ -40,6 +40,8 @@ ASKS, FINISHED = "asks", "finished"
 #: lost box, the brief a button sends, a child's report. None of them is that person writing here.
 CANOPYS_OWN_VIAS = ("brain-fix", "cap_pause", "fleet", "leave", "transfer")
 _CHILD_NEWS = "report_back"
+#: A wait set in this conversation is over (`pr_watches.VIA`).
+PR_WATCH = "pr_watch"
 
 
 @dataclass(frozen=True)
@@ -160,17 +162,20 @@ def judge(session: Session) -> tuple[str, str]:
 
 def judge_answered_mail(session: Session) -> tuple[str, str]:
     """`(verdict, why)` for a person's mail its agent says it finished (`staleness.answered_mail_q`), with no
-    `close_when_finished` set. INERT needs all of: its last turn was mail, ran in auto mode, ended cleanly and said
-    `finished`; nothing queued, waiting or at work under it, and no newer mail on the thread; no person typed in it;
+    `close_when_finished` set. INERT needs all of: its last turn was mail, or the end of a wait that mail's work
+    set (`pr_watches`), ran in auto mode, ended cleanly and said `finished`; nothing queued, waiting or at work under it, and no newer mail on the thread; no person typed in it;
     and its last words, readable, ask nothing. A question beside a `finished` is a doubt, and stays open. Never ASKS: the person already has the reply, so there is no one
     to hand it to."""
     busy, last = judging.unsettled(session)
     if busy:
         return judging.UNSURE, busy
-    if last.origin != Turn.ORIGIN_EMAIL or last.turn_mode != "auto" or last.handback != FINISHED:
+    mail = last
+    if last.initiator_via == PR_WATCH:
+        mail = staleness.driving_turns_of(session).exclude(initiator_via=PR_WATCH).order_by("-created_at").first()
+    if (mail is None or mail.origin != Turn.ORIGIN_EMAIL or last.turn_mode != "auto" or last.handback != FINISHED):
         return judging.UNSURE, "its agent has not said it finished answering the newest email"
-    if last.chat_session_id and Turn.objects.filter(     # mail with no thread id has no anchor
-            chat_session=last.chat_session_id, status__in=list(Turn.NON_TERMINAL)).exists():
+    if mail.chat_session_id and Turn.objects.filter(     # mail with no thread id has no anchor
+            chat_session=mail.chat_session_id, status__in=list(Turn.NON_TERMINAL)).exists():
         return judging.UNSURE, "a newer email on its thread is waiting"
     if _child_at_work(session):
         return judging.UNSURE, "a session it started is still open"

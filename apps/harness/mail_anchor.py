@@ -30,9 +30,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.canopy_sessions import lifecycle
+from apps.canopy_sessions import access, lifecycle
 from apps.canopy_sessions.models import RunnerBinding, Session
 
+from . import sensitivity
 from .models import PendingMail, Turn
 from .session_sync import EMAIL_THREAD_KEY, EMAIL_THREAD_PREFIX, fire_sessions_closed
 
@@ -58,6 +59,21 @@ def is_anchor(session) -> bool:
             EMAIL_THREAD_PREFIX):
         return False
     return not RunnerBinding.objects.filter(session_id=session.pk).exists()
+
+
+def is_unlinked_mail(turn, session) -> bool:
+    """`session` is only the anchor of the mail `turn` answers: its runner has not told canopy yet which session it runs in."""
+    return turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id is None and is_anchor(session)
+
+
+def answers_in(turn):
+    """The conversation that something asked for in `turn` comes back to: an approval's outcome, a schedule's result. An
+    email turn's is the session it runs in, which holds the thread's earlier messages, when the person it is for may write
+    there; else the thread's anchor, where they may. Any other turn's is its own (`sensitivity.conversation_of`)."""
+    if turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id and turn.initiator_user_id:
+        if access.can_write(turn.initiator_user, turn.canopy_session):
+            return turn.canopy_session
+    return sensitivity.conversation_of(turn)
 
 
 def thread_id_of(session) -> str:

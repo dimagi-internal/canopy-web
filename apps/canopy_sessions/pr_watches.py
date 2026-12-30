@@ -26,6 +26,10 @@ that have already failed when the watch is set are answered at once, and no watc
 run or a job on a clock. The same watch with no pull request: same authority, same single message, no read of GitHub. A
 conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
 
+**A conversation that began as an email** is the session its turn runs in, which holds the earlier messages, never the
+thread's anchor, which holds none. Whoever asked reads their mail, not that session, so the message names the thread to
+answer on (`_answer_on`). canopy itself mails nobody.
+
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
 """
@@ -47,11 +51,11 @@ from django.utils.dateparse import parse_datetime
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import sensitivity, sent_to_fix, triggers, turn_asker
+from apps.harness import mail_anchor, sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
-from apps.harness.models import AgentSchedule
+from apps.harness.models import AgentSchedule, Turn
 
-from . import access, caller_conversation, ownership, send_paths
+from . import access, caller_conversation, ownership, send_paths, staleness
 from .models import PullRequestWatch, Session
 
 logger = logging.getLogger(__name__)
@@ -91,6 +95,7 @@ PER_HOUR, BURST = 48, 6
 _ALLOWANCE = "pr-watch:allowance"
 
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
+_THREAD = re.compile(r"[\w-]{1,100}")
 _WORKFLOW = re.compile(r"[\w.-]+\.ya?ml")
 _FAILED = {"failure", "timed_out", "cancelled", "startup_failure", "action_required"}
 #: What an answer that is not the shape GitHub documents raises.
@@ -127,8 +132,8 @@ def _serving(user, credential):
                                 "gave that turn")
     turn, session_id = served
     session = (Session.objects.select_related("agent").filter(pk=session_id).first() if session_id
-               else sensitivity.conversation_of(turn))
-    if session is None:
+               else turn.home_session)
+    if session is None or mail_anchor.is_unlinked_mail(turn, session):
         raise WatchRefused(409, "this turn's conversation is not known in canopy yet: its runner links it shortly "
                                 "after the turn starts. Try again shortly")
     return turn, session
@@ -593,6 +598,22 @@ def message(watch: PullRequestWatch, end: End) -> str:
             "anything by this message. It comes once: set the wait again if you still need one.")
 
 
+def _answer_on(session: Session) -> str:
+    """Where the person reads the answer, when what they last asked here came by email. Nothing once they have written
+    in the session itself, or a program has."""
+    turns = staleness.driving_turns_of(session).order_by("-created_at")
+    last = turns.exclude(initiator_via=VIA).first()
+    if last is None or not (last.origin == Turn.ORIGIN_EMAIL or last.initiator_via == "email"):
+        return ""
+    mail = turns.filter(origin=Turn.ORIGIN_EMAIL).first()
+    ref = mail.origin_ref if mail is not None and isinstance(mail.origin_ref, dict) else {}
+    thread = str(ref.get("thread_id") or "")
+    if not _THREAD.fullmatch(thread):
+        return ""
+    return (f" This work was asked for by email (thread {thread}), and what you write here is not mailed to anyone: what "
+            "you have to tell them goes in a reply on that thread.")
+
+
 def _end(watch_id: int, end: End, *, now) -> bool:
     """End a live watch and start its conversation's next turn, together or not at all. False when it had ended.
 
@@ -611,7 +632,7 @@ def _end(watch_id: int, end: End, *, now) -> bool:
                     _message, watch.woke = send_paths.send_from(
                         "canopy", session=session, user=watch.accountable, runner_requirements=(),
                         chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
-                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end))
+                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end) + _answer_on(session))
                     sent_to_fix.carry_on(watch.turn, watch.woke)
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)

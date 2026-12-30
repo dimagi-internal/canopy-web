@@ -34,7 +34,7 @@ from django.utils import timezone
 
 from apps.common.redact import redact_text
 from apps.harness import initiator as who
-from apps.harness import sensitivity, triggers, turn_asker
+from apps.harness import mail_anchor, sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.services import CONTINUES
@@ -82,7 +82,7 @@ def chat_of(agent, asked) -> Session:
     if asked is None:
         raise NotPosted(422, "report_to_chat needs a chat: only an agent, in a turn a person asked for, sets it, and the "
                              "schedule must be one that person may set up themselves")
-    chat = sensitivity.conversation_of(asked.turn)
+    chat = mail_anchor.answers_in(asked.turn)
     if chat is None:
         raise NotPosted(422, "canopy does not know this turn's conversation yet: its runner links it shortly after the "
                              "turn starts. Try again shortly")

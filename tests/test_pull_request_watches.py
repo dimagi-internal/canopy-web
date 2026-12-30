@@ -15,10 +15,10 @@ import pytest
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import child_signals, housekeeping, pr_watches, reaper
-from apps.canopy_sessions.models import PullRequestWatch, Session, SessionParticipant
+from apps.canopy_sessions import child_signals, close_policy, housekeeping, judging, pr_watches, reaper
+from apps.canopy_sessions.models import Message, PullRequestWatch, Session, SessionParticipant
 from apps.common import github_public
-from apps.harness import turn_mode
+from apps.harness import session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -55,8 +55,8 @@ class World:
         asked = (dict(initiator_kind="user", initiator_via="chat", initiator_assurance="session", initiator_user=by)
                  if by is not None else dict(initiator_kind="system", initiator_via="schedule:1"))
         return Turn.objects.create(chat_session=chat, prompt="x", idempotency_key=uuid.uuid4().hex,
-                                   status=Turn.RUNNING, claimed_by=self.box, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
-                                   **(asked | kw))
+                                   status=Turn.RUNNING, claimed_by=self.box,
+                                   **({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT} | asked | kw))
 
     def login(self, turn):
         raw, token = PersonalToken.create_for_user(user=self.login_user, label="turn")
@@ -767,3 +767,89 @@ def test_what_is_said_of_a_time_is_not_said_of_a_pull_request(w, github):
     _wake_in(w.login(turn), False, status=422)          # not a 0: nothing is taken back
     _done(turn)
     assert "or a time" in housekeeping._why_not(Session.objects.get(pk=turn.chat_session_id))
+
+
+# -- work that began as an email -----------------------------------------------------------
+
+MAIL = "1a2c32b76bdb2426"
+
+
+def _mailed(w, by, *, linked=True, **kw):
+    """`by`'s email, in a turn as its box runs it: its `chat_session` is the thread's anchor, which holds nothing."""
+    anchor = session_sync.email_thread_session(w.hal, MAIL, "The site is down")
+    turn = w.turn(by, chat=anchor, origin=Turn.ORIGIN_EMAIL, turn_mode="auto", initiator_via="email",
+                  claimed_at=timezone.now(), origin_ref={"thread_id": MAIL, "subject": "The site is down"}, **kw)
+    if linked:
+        work = session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=turn).session
+        assert work.pk != anchor.pk
+        at = work.messages.count()
+        Message.objects.create(session=work, role=Message.USER, plaintext="mail", turn_index=at)
+        Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="I will tell you when it is live.",
+                               turn_index=at + 1)
+    turn.refresh_from_db()
+    return turn
+
+
+@pytest.mark.parametrize("wait", ["merge", "deploy", "time"])
+def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, github, wait):
+    turn = _mailed(w, w.owner)
+    client = w.login(turn)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client, **({"until": "deployed"} if wait == "deploy" else {}))
+    work = turn.canopy_session
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=work.pk).exists()   # it waits, so it stays open
+    _done(turn)
+    if wait != "time":
+        github.page(state="closed", merged=wait == "deploy", merged_at=timezone.now().isoformat())
+        github.deploys(_run(9, timezone.now() + dt.timedelta(minutes=1)))
+        _tick(16)
+    _tick(40)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == work.pk and work.messages.count() == 2
+    assert woken.origin_ref["thread_key"] == MAIL           # the box resumes the conversation it kept for the thread
+    assert (woken.initiator_user, MAIL in woken.prompt) == (w.owner, True)
+    assert "reply on that thread" in woken.prompt
+
+
+def test_the_next_wait_of_that_work_still_answers_by_email_until_the_person_writes_in_it(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken = Turn.objects.get(initiator_via=pr_watches.VIA)
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+    _wake_in(w.login(woken), 15)
+    _done(woken)
+    _tick(17)
+    again = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert again.pk != woken.pk and again.chat_session_id == turn.canopy_session_id and MAIL in again.prompt
+    typed = w.turn(w.owner, chat=turn.canopy_session)
+    _wake_in(w.login(typed), 15)
+    _done(typed)
+    _done(again)
+    _tick(18)
+    last = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert last.pk != again.pk and MAIL not in last.prompt
+
+
+def test_a_wait_set_before_canopy_knows_the_emails_session_is_asked_for_again(w, github):
+    client = w.login(_mailed(w, w.owner, linked=False))
+    assert "not known in canopy yet" in json.dumps(_watch(client, status=409))
+    assert "not known in canopy yet" in json.dumps(_wake_in(client, 15, status=409))
+    assert not PullRequestWatch.objects.exists()
+
+
+def test_an_email_answered_after_a_wait_closes_as_one_answered_at_once_does(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken, work = Turn.objects.get(initiator_via=pr_watches.VIA), turn.canopy_session
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.DONE, handback="finished", turn_mode="auto")
+    Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="It is live, and I told you.", turn_index=5)
+    assert close_policy.judge_answered_mail(work)[0] == judging.INERT
+    newer = _mailed(w, w.owner, linked=False)
+    Turn.objects.filter(pk=newer.pk).update(status=Turn.QUEUED, claimed_by=None)
+    assert "newer email" in close_policy.judge_answered_mail(work)[1]

@@ -21,7 +21,7 @@ from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.canopy_sessions import ownership
-from apps.harness import dispatch_approval, sensitivity, turn_asker
+from apps.harness import dispatch_approval, mail_anchor, sensitivity, turn_asker
 from apps.harness.session_ownership import MANAGED
 
 from . import cards, kinds, live_yes, services
@@ -97,7 +97,7 @@ def create_work_request(request: HttpRequest, payload: WorkRequestIn):
     except turn_asker.Refused as exc:
         raise HttpError(403, f"there is nobody to ask: {exc}") from exc
     covers = dispatch_approval.clean_scope(payload.covers)
-    session = ob.login.session if ob.login is not None and ob.login.session_id else sensitivity.conversation_of(ob.turn)
+    session = ob.login.session if ob.login is not None and ob.login.session_id else mail_anchor.answers_in(ob.turn)
     if sensitivity.any_sensitive(ob.turn, session):
         raise HttpError(422, "this conversation is sensitive, so its words cannot go into a request: ask the person "
                              "to give the work to that agent themselves")
