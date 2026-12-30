@@ -127,6 +127,8 @@ dev = [
     # Deliberately in `dev` and nowhere near the runtime dependency list: this
     # must never become a way for apps/* to import canopy_runner.
     "canopy-runner",
+    # TEST-ONLY: what packages/canopy_listen's own tests need to run from the top of the repo.
+    "canopy-listen",
     # dev-only: channels.testing.WebsocketCommunicator imports daphne's live
     # test harness at package import time. Prod serves WS via uvicorn, not daphne.
     "daphne>=4.1,<5.0",
@@ -176,6 +178,7 @@ dimagi-canopy = { path = "sdk/python", editable = true }
 canopy-runtime = { path = "packages/canopy_runtime", editable = true }
 # Test-only (see the dev extra): the cross-seam menu test imports it.
 canopy-runner = { path = "runner/canopy_runner", editable = true }
+canopy-listen = { path = "packages/canopy_listen", editable = true }
 
 [tool.setuptools.packages.find]
 include = ["apps*", "config*"]

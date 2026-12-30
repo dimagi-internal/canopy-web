@@ -132,8 +132,6 @@ class GitHub:
 
 @pytest.fixture
 def github(monkeypatch):
-    now = timezone.now()  # stands still but for `_tick`: the seconds a slow machine adds move a read to the next minute
-    monkeypatch.setattr(timezone, "now", lambda: now)
     fake = GitHub()
     monkeypatch.setattr(github_public, "_raw_get", fake)
     monkeypatch.setattr(github_public, "FRESH_S", 0)  # `_tick` moves the clock, not the cache's
@@ -323,8 +321,10 @@ def test_a_failed_check_is_told_within_minutes_whatever_github_says_of_the_merge
 
 @pytest.mark.parametrize("ended", [True, False])
 @pytest.mark.parametrize("waits", [2, 4, 9])
-def test_a_failed_check_is_told_within_minutes_on_a_busy_evening(w, github, waits, ended):
+def test_a_failed_check_is_told_within_minutes_on_a_busy_evening(w, github, waits, ended, monkeypatch):
     """With other waits and a deploy, whether its run has ended or not: what answers for everyone is read first."""
+    now = timezone.now()        # only `_tick` moves it: the seconds a slow machine adds put a read in the next minute
+    monkeypatch.setattr(timezone, "now", lambda: now)
     _others(w, github, waits)
     turn = w.turn(w.owner)
     _watch(w.login(turn))
