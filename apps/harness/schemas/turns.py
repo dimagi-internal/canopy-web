@@ -669,6 +669,10 @@ class LiveTextOut(Schema):
 
 class TurnStartIn(Schema):
     session_id: str = ""
+    # The `claimed_at` of the claim that started, as the claim returned it: any other claim of the turn is left
+    # alone (409). For a message delivered into a running turn it is also the proof that lets the report arrive
+    # after that turn ended and the message was queued again (`riders.delivered_late`).
+    claimed_at: dt.datetime | None = None
 
 
 class TurnAbortIn(Schema):

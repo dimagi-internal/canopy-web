@@ -211,13 +211,26 @@ def close_riders(turn: Turn, status: str | None = None, *, now=None) -> None:
     agent answered them in this turn's reply, or the turn's failure/stop took
     them with it. Closed here rather than through `finish_turn`, whose
     sessionless requeue would re-type a message that was already delivered.
-    No chat hooks (the turn they rode already armed the push and retracted the
-    ask) and no debugger (its failure is the turn's, already reported)."""
+    No chat hooks: the turn they rode already armed the push and retracted the
+    ask. An agent or project turn has no chat to do that for, so there the newest
+    rider runs them, once. No debugger (its failure is the turn's, already reported).
+
+    One its box never put in (still CLAIMED: both runners start a rider before or as the
+    agent gets it) was waiting for this turn to start, so it goes back to the queue: ended
+    here, a person's message would be lost. Not one a person stopped with the turn: that ends
+    cancelled, however the turn itself ended (`riders.stopped`)."""
+    from . import riders  # noqa: PLC0415 — cycle: riders -> turn_agent_tokens -> services -> this
     from .routing import EXECUTING
 
     status = status or turn.status
-    note = f"delivered into the running turn {str(turn.pk)[:8]} — {status}"
-    for rider in Turn.objects.filter(rides_turn=turn, status__in=EXECUTING):
-        close_turn(rider, status, note, from_states=EXECUTING, now=now,
-                   event={"rode": str(turn.pk)}, riders=False, chat_hooks=False,
+    riders.queue_undelivered(turn, status)
+    rode = str(turn.pk)[:8]
+    ending = list(Turn.objects.filter(rides_turn=turn, status__in=EXECUTING).order_by("created_at"))
+    for rider in ending:
+        ends, note = ((Turn.CANCELLED, f"stopped before it reached the running turn {rode}")
+                      if riders.undelivered(rider) else
+                      (status, f"delivered into the running turn {rode} — {status}"))
+        close_turn(rider, ends, note, from_states=EXECUTING, now=now,
+                   event={"rode": str(turn.pk)}, riders=False,
+                   chat_hooks=turn.chat_session_id is None and rider is ending[-1],
                    auto_debug=False)

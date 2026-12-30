@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from apps.agents.holding import runner_may_hold_agent
 from apps.agents.models import Agent
@@ -759,9 +759,9 @@ def agent_held_session_ids():
 
     Such a turn has no `chat_session` (one target only), but its runner records the
     conversation it drives as `canopy_session`, and a reply sent there resumes the
-    same Claude session. That reply waits until the turn ends: a second process
-    resuming a session another process still holds ends the first one. It never
-    rides either (`may_ride` asks for the same `chat_session`)."""
+    same Claude session. That reply rides the turn (`may_ride`) or waits until it
+    ends, and never runs beside it: a second process resuming a session another
+    process still holds ends the first one."""
     return Turn.objects.filter(status__in=EXECUTING, chat_session__isnull=True,
                                canopy_session__isnull=False,
                                rides_turn__isnull=True).values("canopy_session_id")
@@ -823,6 +823,18 @@ def _dialog_up(session_id) -> bool:
 MIDTURN_FAILED = "midturn_failed"
 
 
+def ridden_conversation(holder: Turn):
+    """The id of the conversation a follow-up is delivered into while `holder` runs,
+    or None. An agent or project turn's is its `canopy_session`, and only on a cloud
+    box: that box delivers a rider into the running process or hands it back, and
+    never starts one for it. A laptop follows no agent turn it has started, so there
+    a rider would be typed or created as an ordinary send."""
+    if holder.chat_session_id is not None:
+        return holder.chat_session_id
+    runner = holder.claimed_by
+    return holder.canopy_session_id if runner is not None and runner.kind == Runner.CLOUD else None
+
+
 def may_ride(turn: Turn, holder: Turn) -> bool:
     """Can queued `turn` be delivered INTO `holder`, its conversation's running
     turn, instead of waiting for it to end?
@@ -830,30 +842,42 @@ def may_ride(turn: Turn, holder: Turn) -> bool:
     The one rule both `claim_next_turn` and `blocking_turn` ask, so "queued
     behind" and "not claimable" still cannot disagree. Only full-profile turns
     on both sides: a confined turn runs in its own `cx-` session, so it has no
-    business in the owner's, and the owner's has none in a caller's.
+    business in the owner's, and the owner's has none in a caller's. A dispatched
+    turn's authority came with its dispatch, so it also takes only a message whose
+    sender gains none by it (`rider_standing.may_join`).
     """
+    from . import rider_standing  # noqa: PLC0415 — cycle: rider_standing -> turn_asker -> routing -> this
+
     return (turn.chat_session_id is not None
             and not (turn.origin_ref or {}).get(MIDTURN_FAILED)
-            and holder.chat_session_id == turn.chat_session_id
+            and ridden_conversation(holder) == turn.chat_session_id
             and holder.status in (Turn.CLAIMED, Turn.RUNNING)
             and holder.rides_turn_id is None
             and not turn.capability and not holder.capability
             and turn.pinned_runner_id in (None, holder.claimed_by_id)
             and holder.claimed_by_id is not None
             and delivers_midturn(holder.claimed_by)
-            and not _dialog_up(turn.chat_session_id))
+            and not _dialog_up(turn.chat_session_id)
+            and (holder.chat_session_id is not None or rider_standing.may_join(turn, holder)))
 
 
 def ridable_sessions(runner: Runner) -> dict:
-    """{chat_session_id: running turn id} for conversations this runner is
-    running now and can deliver a follow-up into."""
+    """{chat session id: running turn id} for conversations this runner is
+    running now and can deliver a follow-up into (`may_ride`, holder-side)."""
     if not delivers_midturn(runner):
         return {}
-    held = Turn.objects.filter(
-        status__in=[Turn.CLAIMED, Turn.RUNNING], claimed_by=runner, chat_session__isnull=False,
-        rides_turn__isnull=True, capability="",
-    ).values_list("chat_session_id", "pk")
-    return {sid: pk for sid, pk in held if not _dialog_up(sid)}
+    running = Turn.objects.filter(status__in=[Turn.CLAIMED, Turn.RUNNING], claimed_by=runner,
+                                  rides_turn__isnull=True, capability="")
+    held = dict(running.filter(chat_session__isnull=False).values_list("chat_session_id", "pk"))
+    if runner.kind == Runner.CLOUD:   # `ridden_conversation`
+        # A chat turn in the same conversation, on any box, is the one a follow-up rides or waits for;
+        # with two dispatched turns in it there is no one turn to ride, and it waits for both.
+        mine = dict(running.filter(chat_session__isnull=True, canopy_session__isnull=False)
+                    .exclude(canopy_session_id__in=busy_session_ids()).values_list("canopy_session_id", "pk"))
+        shared = set(agent_held_session_ids().filter(canopy_session_id__in=list(mine)).order_by()
+                     .annotate(n=Count("pk")).filter(n__gt=1).values_list("canopy_session_id", flat=True))
+        held |= {sid: pk for sid, pk in mine.items() if sid not in shared}
+    return {sid: pk for sid, pk in held.items() if not _dialog_up(sid)}
 
 
 def blocking_turn(turn: Turn) -> Turn | None:
@@ -883,10 +907,10 @@ def blocking_turn(turn: Turn) -> Turn | None:
             return None if may_ride(turn, held) else held
         # An agent or project turn still running in this conversation
         # (`agent_held_session_ids`).
-        held = executing.filter(canopy_session_id=turn.chat_session_id, chat_session__isnull=True,
-                                rides_turn__isnull=True).first()
-        if held is not None:
-            return held
+        held = list(executing.filter(canopy_session_id=turn.chat_session_id, chat_session__isnull=True,
+                                     rides_turn__isnull=True))
+        if held:
+            return None if len(held) == 1 and may_ride(turn, held[0]) else held[0]
     return None
 
 

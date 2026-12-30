@@ -180,7 +180,8 @@ def test_a_follow_up_already_queued_again_once_ends_with_the_turn():
     turn = _running(session, runner)
     _send(session, "k2", "skip the PR checks")
     rider = claim.claim_next_turn(runner)
-    Turn.objects.filter(pk=rider.pk).update(origin_ref={services.CAPPED_ATTEMPT: "earlier"})
+    Turn.objects.filter(pk=rider.pk).update(
+        status=Turn.RUNNING, origin_ref={services.CAPPED_ATTEMPT: "earlier"})   # its runner typed it in
     _pause(runner)
     _report(user, turn)
     turn.refresh_from_db()
