@@ -7,7 +7,7 @@ import pytest
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import alike, associate, cascade, concerns, context, emit, findings, outputs, reading, registry, sources
-from apps.brain.knowledge import project
+from apps.brain.knowledge import project as graph
 from apps.brain.models import (
     BrainCapability,
     BrainOutput,
@@ -226,12 +226,12 @@ def test_the_graph_knows_them_as_two_again(w):
     _, a, b = _pair(w)
     BrainOutput.objects.filter(pk__in=[a.pk, b.pk]).update(kind="pattern")           # a kind the graph holds
     _now(a, b)
-    project.sync()
+    graph.sync()
     findings.merge(a, b, by=w["jj"])
-    project.sync()
+    graph.sync()
     entity = KnowledgeEntity.objects.get(merged_into__isnull=False)
     findings.split(a, b, by=w["jj"])
-    project.sync()
+    graph.sync()
     entity.refresh_from_db()
     assert entity.merged_into_id is None
     said = KnowledgeAssertion.objects.filter(origin=f"output:{b.pk}", superseded_at__isnull=True)
