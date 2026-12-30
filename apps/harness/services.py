@@ -862,8 +862,9 @@ def mark_running(turn: Turn, *, session_id: str = "", claimed_at: dt.datetime | 
 
 
 #: How a box begins the note of a run it stopped because canopy-web asked it to
-#: (`runner/ec2/cloud_runner.py`), and what the note says when canopy asked, to move the session.
-ON_REQUEST = "stopped on request"
+#: (`cloud_runner.py`; a laptop's `chat_pump.py`), and what the note says when canopy asked, to
+#: move the session.
+ON_REQUEST = ("stopped on request", "cancelled by user")
 MOVED_NOTE = "stopped by canopy to move this session to another machine, not by a person"
 
 
@@ -1028,9 +1029,9 @@ def finish_turn(
         # It ran to the end on this CLI, so its conversation's history is there,
         # whether or not the box ever reported the session (`clis.pin_conversation`).
         cli_vocab.pin_conversation([turn.chat_session_id, turn.canopy_session_id], turn.cli)
-    if (status == Turn.CANCELLED and result_note.startswith(ON_REQUEST)
-            and _only_for_move(turn)):
-        result_note = MOVED_NOTE + result_note[len(ON_REQUEST):]
+    if status == Turn.CANCELLED and result_note.startswith(ON_REQUEST) and _only_for_move(turn):
+        said = next(x for x in ON_REQUEST if result_note.startswith(x))
+        result_note = MOVED_NOTE + result_note[len(said):]
     from_states = [Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN]
     if allow_queued:
         from_states.append(Turn.QUEUED)

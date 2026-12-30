@@ -73,6 +73,9 @@ ARCHIVE_KEEP = dt.timedelta(days=7)
 #: (`closed_work.py`): until a person decides. Its
 #: machine does not wait for them (`held_here_q`), so this is then the only copy.
 KEPT_KEEP = dt.timedelta(days=30)
+#: How the note begins of a transfer turn cancelled because its session moves on again
+#: (`runner_leave.cancel_stale`, `_retarget`): the work it carried is not over.
+MOVED_ON = "cancelled: the session "
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
 RESTORED_KEEP = dt.timedelta(days=1)
 #: How long a transferred-away task stays out of its old box's session list.
@@ -164,7 +167,7 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
 
     A session that never started on `source` (`_not_started`) has nothing there: the
     handoff that brought it is pointed at the new target instead of making another."""
-    held = _not_started(session, binding, source)
+    held = _not_started(session, binding, source, quiet=quiet)
     if held is not None:
         return _retarget(held, target=target, brief=brief, user=user, initiator=initiator,
                          to_cli=to_cli, quiet=quiet)
@@ -731,8 +734,10 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         if captured:
             origin_ref["handoff"] = {"id": str(h.id), "resume": resume}
 
-        # A parked session moved on again before its transfer turn started needs another.
-        again = f":{int(timezone.now().timestamp() * 1000)}" if h.parked_at else ""
+        # A session moved on again before its transfer turn started needs another.
+        key = f"transfer:{session.id.hex}:{h.id.hex}"
+        moved_on = h.parked_at or Turn.objects.filter(idempotency_key__in=[key, key + ":report"]).exists()
+        again = f":{int(timezone.now().timestamp() * 1000)}" if moved_on else ""
 
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
@@ -882,16 +887,24 @@ def wake(session_id) -> SessionHandoff | None:
         return _launch(h, Session.objects.get(pk=session_id), binding)
 
 
-def _not_started(session: Session, binding: RunnerBinding, source) -> SessionHandoff | None:
+def _not_started(session: Session, binding: RunnerBinding, source, *, quiet: bool = False
+                 ) -> SessionHandoff | None:
     """The handoff that brought `session` to `source` parked and never put its work in
     there: still parked, or woken with a transfer turn no machine claimed. canopy-web's
-    snapshot is then the only copy, and `source` has nothing to pack."""
+    snapshot is then the only copy, and `source` has nothing to pack.
+
+    And, when `source` is itself being emptied (`quiet`), the one that brought a cut-off run
+    there to be carried on, not started yet: the run goes on where the session lands. Not one
+    whose turn a person stopped."""
     if source is None or binding.session_key:
         return None
     h = (SessionHandoff.objects.select_for_update(of=("self",)).filter(session=session)
          .order_by("-created_at").first())
-    if h is None or h.parked_at is None or h.target_runner_id != source.pk:
+    if h is None or h.target_runner_id != source.pk:
         return None
+    if h.parked_at is None:
+        waits = h.turn is None or h.turn.status == Turn.QUEUED or h.turn.result_note.startswith(MOVED_ON)
+        return h if quiet and h.carry_on and waits and (h.turn is None or h.turn.claimed_at is None) else None
     return h if h.parked or (h.turn is not None and h.turn.claimed_at is None) else None
 
 
@@ -901,13 +914,13 @@ def _retarget(h: SessionHandoff, *, target, brief: str, user, initiator, to_cli:
     starts it there as it would a new one."""
     if h.turn_id and h.turn.status == Turn.QUEUED:
         turn_close.close_turn(h.turn, Turn.CANCELLED,
-                              "cancelled: the session moved on before this machine started it",
+                              MOVED_ON + "moved on before this machine started it",
                               from_states=[Turn.QUEUED])
     h.target_runner, h.turn, h.settled_at = target, None, None
     h.restore_status, h.resume_planned = "", False
     h.to_cli = to_cli or h.to_cli
     h.want_transcript = h.want_transcript and target.kind == Runner.CLOUD and not h.to_cli
-    h.quiet = quiet and target.kind == Runner.CLOUD
+    h.quiet = quiet and target.kind == Runner.CLOUD and not h.carry_on
     if not quiet:
         # Someone's own move: their words, as them.
         h.brief, h.initiator = brief, _initiator_fields(initiator)

@@ -363,7 +363,7 @@ def cancel_stale(runner: Runner, turns) -> int:
     inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False).values("turn_id")
     for turn in queued.filter(pk__in=inbound, origin_ref__has_key="transfer_from"):
         if close_turn(turn, Turn.CANCELLED,
-                      f"cancelled: the session was moving onto {runner.name}, which is leaving; "
+                      f"{handoff.MOVED_ON}was moving onto {runner.name}, which is leaving; "
                       "it moves on from there with its own transfer",
                       from_states=[Turn.QUEUED]):
             n += 1
