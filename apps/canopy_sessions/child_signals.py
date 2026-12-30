@@ -20,7 +20,7 @@ remember to look:
   heard the end of that work, so the parent is told as soon as the child's closing words are
   stored (`_reply_landed`: they can trail the turn's end) rather than after
   `SESSION_ORPHAN_TTL`, with the child's last reply (clipped), its asking line when that asks
-  something (and not again while it waits for the same, `_told_already`), and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
+  something (and not again when it ends with the same words, `_told_already`), and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
   A child that DID report finished is closed at once when it is clearly done
   (`reaper.reap` for that one session, the reaper's own rule).
@@ -73,8 +73,8 @@ VIA_ASKED, VIA_ANSWERED, VIA_IDLE = "child_asked", "child_answered", "child_idle
 #: to, newest last (`side_send_note`); and the turn whose going idle its parent was told of.
 SIDE_SENDS_KEY = "side_sends"
 IDLE_TOLD_KEY = "idle_told_turn"
-#: And what it asked when its parent was last told it went idle: {turn: the parent's, ask, reply: digests} (`_told_already`).
-IDLE_ASKED_KEY = "idle_asked"
+#: And what the parent was told when it last went idle: {turn: the parent's, reply, held: as `lineage.said`} (`_told_already`).
+IDLE_SAID_KEY = "idle_said"
 _SIDE_SENDS_KEPT = 20
 
 #: How far back the backstop looks for a child turn whose end it has not judged yet.
@@ -83,6 +83,7 @@ IDLE_BATCH = 50
 _QUESTION_MAX, _OPTION_MAX, _OPTIONS_SHOWN = 600, 160, 8
 #: How much of a quiet child's last reply its parent is told (`tell_idle`).
 _REPLY_MAX = 3000
+_HELD_QUOTED = 5
 
 
 # -- who to tell -----------------------------------------------------------------------
@@ -329,22 +330,41 @@ def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
         plaintext="").exists()
 
 
-def _digest(text: str) -> str:
-    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16]
-
-
-def _told_already(child: Session, reply: str, *, held: bool) -> bool:
-    """Whether the parent read, in an earlier idle message, just what `reply` asks now. The child must have said that
-    nothing is new for the person (`held`), or its whole reply be the same. Not once somebody wrote in the child since:
-    they wait to hear what came of it."""
-    last = (child.metadata or {}).get(IDLE_ASKED_KEY) or {}
-    same = last.get("ask") == _digest(judging.ask_from(reply)) if held else last.get("reply") == _digest(reply)
-    if not same:
-        return False
-    told = Turn.objects.filter(pk=last.get("turn"), chat_session_id=child.parent_session_id,
+def _heard(child: Session, turn_id):
+    """The parent's turn `turn_id` told it of `child`, when the parent read it and nobody has written in the child since:
+    whoever wrote waits to hear what came of it. Else None."""
+    if not turn_id:
+        return None
+    told = Turn.objects.filter(pk=turn_id, chat_session_id=child.parent_session_id,
                                status__in=[Turn.DONE, *EXECUTING]).first()
-    return told is not None and not staleness.driving_turns_of(child).filter(
-        created_at__gt=told.created_at, initiator_kind__in=[who.USER, who.CONTACT, who.AGENT]).exists()
+    if told is None or staleness.driving_turns_of(child).filter(
+            created_at__gt=told.created_at, initiator_kind__in=[who.USER, who.CONTACT, who.AGENT]).exists():
+        return None
+    return told
+
+
+def repeats_last_report(child: Session, words: list[str] | None) -> bool:
+    """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said."""
+    last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
+    return lineage.same_words(last.get("said"), words) and _heard(child, last.get("turn")) is not None
+
+
+def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bool:
+    """Whether the parent read all of this in the last idle message: the whole closing reply, and every update held
+    during the turn. Not when the child reported anything since."""
+    last = (child.metadata or {}).get(IDLE_SAID_KEY) or {}
+    if not lineage.same_words(last.get("reply"), reply):
+        return False
+    known = [last["reply"], *(last.get("held") or [])]
+    if not all(any(lineage.same_words(old, new) for old in known) for new in held):
+        return False
+    told = _heard(child, last.get("turn"))
+    return told is not None and not _reports_since(child, told.created_at)
+
+
+def _quoted(texts: list[str]) -> str:
+    """The newest few of `texts`, each once and clipped."""
+    return ", ".join(f"“{_clip(text, _QUESTION_MAX)}”" for text in list(dict.fromkeys(texts))[-_HELD_QUOTED:])
 
 
 def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
@@ -384,15 +404,17 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     if not _reply_landed(child, turn, reply):
         return None  # told when the rest arrives (`_on_rows`), or by the backstop
     asking = why if verdict == judging.ASKS else ""
-    if asking and _told_already(child, reply, held=held):
-        _note_idle(child, turn, (child.metadata or {}).get(IDLE_ASKED_KEY))
+    said = lineage.said(reply) if reply else None
+    held_said = [lineage.said(text) for text in held]
+    if _told_already(child, said, held_said):
+        _note_idle(child, turn, (child.metadata or {}).get(IDLE_SAID_KEY))
         return None
     others = _side_sends_since(child, turn.created_at)
     unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, "
-        + ("and it sent this conversation only an update with nothing new for the person (`held_reports` in "
-           "who_is_asking). " if held else "but it sent this conversation no report. ")
+        + (f"and it sent this conversation only {len(held)} update(s) with nothing new for the person (`held_reports` "
+           f"in who_is_asking has them whole): {_quoted(held)}. " if held else "but it sent this conversation no report. ")
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
         + (f"Its last reply: “{_clip(reply, _REPLY_MAX)}” " if reply else "")
@@ -404,16 +426,15 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
            "said by then is in that session." if unread else "")))
     if told is not None:
         _withdraw(unread, "withdrawn: a newer message about the same session replaces it")
-    _note_idle(child, turn, {"turn": str(told.pk), "ask": _digest(judging.ask_from(reply)), "reply": _digest(reply)}
-               if told is not None and asking else None)
+    _note_idle(child, turn, {"turn": str(told.pk), "reply": said, "held": held_said} if told is not None else None)
     return told
 
 
 @transaction.atomic
-def _note_idle(child: Session, turn: Turn, asked: dict | None) -> None:
-    """The end of `turn` is judged; `asked` is what the parent knows `child` waits for."""
+def _note_idle(child: Session, turn: Turn, said: dict | None) -> None:
+    """The end of `turn` is judged; `said` is what the parent was told of it, or of an earlier one like it."""
     locked = Session.objects.select_for_update().get(pk=child.pk)
-    locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk), IDLE_ASKED_KEY: asked}
+    locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk), IDLE_SAID_KEY: said}
     locked.save(update_fields=["metadata", "updated_at"])
 
 

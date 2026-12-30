@@ -1982,9 +1982,10 @@ class ReportBackIn(Schema):
     #: What this report is: `progress` (the work carries on), `blocked` (it cannot go on until
     #: someone decides), `decided` (a call was made) or `final` (finished). "" — from `final`.
     kind: Literal["progress", "blocked", "decided", "final", ""] = ""
-    #: This update has nothing the person must know, do or answer. A `progress` one is then kept for that
-    #: conversation's next turn instead of starting one. Any other kind, and one that asks for something, is sent.
-    nothing_new_for_person: bool = False
+    nothing_new_for_person: bool = Field(default=False, description=(
+        "This `progress` update has nothing the person must know, do or answer: it is kept for that conversation's next "
+        "turn instead of starting one, whatever its words. Never mark an update that holds a new request or news the "
+        "person needs. Any other kind is sent whatever this says."))
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""

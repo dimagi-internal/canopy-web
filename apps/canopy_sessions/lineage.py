@@ -33,6 +33,7 @@ import time
 
 from django.db import transaction
 from django.utils import timezone
+from django.utils.crypto import salted_hmac
 
 from .exports import BRANCH_SEED_CHARS, build_branch_seed
 from .models import Session
@@ -81,13 +82,35 @@ def link(child: Session, parent: Session, *, relation: str, claude_session: str 
         ownership.born(child, actor=by)
 
 
+_STEP = re.compile(r"\bstep #?\d+(?:\s*(?:of|/)\s*\d+)?")
+
+
+def said(text: str) -> list[str]:
+    """What `text` says, kept to compare without keeping the words (`same_words`): once as it stands but for case and
+    spacing, and once also without the numbers of its steps ("step 3 of 7"). No second one when every sentence names a
+    step: then its number may be the news."""
+    plain = " ".join((text or "").split()).casefold()
+    general = _STEP.sub("step #", plain)
+    beside = any("step #" not in part and re.search(r"\w", part) for part in re.split(r"(?<=[.!?]) ", general))
+    return [_digest(plain), _digest(general) if beside else ""]
+
+
+def _digest(words: str) -> str:
+    return salted_hmac("canopy_sessions.lineage.said", words).hexdigest()[:20]
+
+
+def same_words(one: list[str] | None, other: list[str] | None) -> bool:
+    """Whether two texts say the same, by what `said` kept of each. Never judged by meaning: other words are news."""
+    return bool(one and other) and (one[0] == other[0] or bool(one[1]) and one[1] == other[1])
+
+
 def record_report(child: Session, *, kind: str, final: bool, by=None, turn=None, agent_slug: str = "",
-                  relayed: bool = False, still_blocked: bool = False, replaces: int = 0) -> None:
+                  relayed: bool = False, still_blocked: bool = False, replaces: int = 0, words: list[str] | None = None) -> None:
     """Keep on `child` that its parent has heard from it. A final one stamps
     `Session.reported_back_at`, which tells the reaper the work is done; a blocked one stamps
     `Session.blocked_at` (`blocked.py`), which a decision or a final one clears. `still_blocked`:
     words that came after a blocked report nobody has answered, so the wait goes on. `replaces`: the
-    unread interim updates it stands for (`child_signals.updates_in`)."""
+    unread interim updates it stands for (`child_signals.updates_in`). `words`: what it says (`said`)."""
     entry = {"at": time.time(), "by": getattr(by, "pk", None), "final": bool(final), "kind": kind,
              "turn": str(turn.pk) if turn is not None else ""}
     if agent_slug:
@@ -96,6 +119,8 @@ def record_report(child: Session, *, kind: str, final: bool, by=None, turn=None,
         entry["relayed"] = True
     if replaces:
         entry["replaces"] = replaces
+    if words:
+        entry["said"] = words
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=child.pk)
         meta = dict(locked.metadata or {})

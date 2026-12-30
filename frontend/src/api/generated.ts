@@ -22508,9 +22508,9 @@ export interface paths {
          *     is `progress` and anything else `final`.
          *
          *     Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
-         *     person must know, do or answer. It then starts no turn there and nobody is written to: the answer's `status` is
-         *     `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent. Any
-         *     other kind is sent at once whatever this says, and so is an update that asks for something.
+         *     person must know, do or answer. Never mark one with a new request or with news the person needs. It then starts no turn there and nobody is written to: the answer's `status` is
+         *     `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent: an
+         *     update that says word for word what your last one said is held too. Any other kind is sent at once whatever this says.
          *
          *     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
          *     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
@@ -67997,6 +67997,7 @@ export interface components {
             readonly kind: "progress" | "blocked" | "decided" | "final" | "";
             /**
              * Nothing New For Person
+             * @description This `progress` update has nothing the person must know, do or answer: it is kept for that conversation's next turn instead of starting one, whatever its words. Never mark an update that holds a new request or news the person needs. Any other kind is sent whatever this says.
              * @default false
              */
             readonly nothing_new_for_person: boolean;

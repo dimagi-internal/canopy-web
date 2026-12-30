@@ -616,8 +616,8 @@ def _managed_child(turn) -> dict | None:
                         "answer to: report_back_to_parent with this turn_id, a summary and its `kind` — "
                         "`blocked` the moment you need a decision (say what, and the options) rather than "
                         "asking a person on this session's own page, `decided` when a call is made, "
-                        "`progress` for an update (with nothing_new_for_person: true when the person need not "
-                        "hear it: it then writes to nobody), `final` when the work is finished. Messages to other "
+                        "`progress` for an update (with nothing_new_for_person: true when it has no new request and "
+                        "no news for the person: it then writes to nobody), `final` when the work is finished. Messages to other "
                         "sessions are not reports." if parent_id else ""),
     }
 

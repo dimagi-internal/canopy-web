@@ -117,9 +117,9 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     is `progress` and anything else `final`.
 
     Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
-    person must know, do or answer. It then starts no turn there and nobody is written to: the answer's `status` is
-    `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent. Any
-    other kind is sent at once whatever this says, and so is an update that asks for something.
+    person must know, do or answer. Never mark one with a new request or with news the person needs. It then starts no turn there and nobody is written to: the answer's `status` is
+    `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent: an
+    update that says word for word what your last one said is held too. Any other kind is sent at once whatever this says.
 
     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
@@ -657,7 +657,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     child waits for an answer to a blocked report (`blocked.py`) does not: it goes to the parent as
     still blocked, and the child stays open.
 
-    `nothing_new`: it says it has nothing new for the person. An interim update may then wait for the parent's next
+    `nothing_new`: it says it has nothing new for the person. An interim update may then, or when it says just what the
+    last one the parent was given said, wait for the parent's next
     turn (`held_reports.holds`): it starts none, and None is returned.
 
     One report of a child at a time: the row is held from reading what this one overtakes until it is
@@ -686,8 +687,9 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     # A person who reports it themselves may: that is their own message to the parent.
     if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
         raise ReportRefusedError(409, TAKEN_UP)
-    if nothing_new and held_reports.holds(child, parent, kind=kind, summary=summary, asker=asker,
-                                             initiator=initiator):
+    words = lineage.said(summary) if not sensitivity.is_sensitive(child) else None
+    if ((nothing_new or child_signals.repeats_last_report(child, words))
+            and held_reports.holds(child, parent, kind=kind, asker=asker, initiator=initiator)):
         try:
             held_reports.keep(child, parent, asker=asker, initiator=initiator, summary=summary)
         except send_paths.NotInIt as e:
@@ -714,7 +716,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
         return turn  # the same report sent again (`client_id`): it overtakes nothing, itself least of all
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,
                           still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "",
-                          replaces=replaces)
+                          replaces=replaces, words=words)
     child_signals.withdraw_updates(overtaken)
     return turn
 

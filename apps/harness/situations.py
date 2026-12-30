@@ -87,7 +87,7 @@ TOOLS: tuple[SituationalTool, ...] = (
         "report_back_to_parent", (CHILD_SESSION,),
         "you need a decision, a call was made, the work is finished, or the person says to report back: "
         "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final "
-        "(a progress update the person need not hear: nothing_new_for_person: true, which writes to nobody)",
+        "(progress with no new request and no news for the person: nothing_new_for_person: true, which writes to nobody)",
         "report back outcome parent conversation channel thread blocked decision"),
     SituationalTool(
         "answer_menu", (MANAGING,),

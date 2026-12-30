@@ -81,22 +81,22 @@ def test_a_report_that_says_nothing_about_it_goes_as_before(w):
     assert r.json()["status"] == "sent" and _reports_in_parent(w).count() == 1
 
 
-@pytest.mark.parametrize("body", [{"kind": "blocked"}, {"kind": "decided"}, {"kind": "final"}, {"kind": "", "final": True},
-                                  *({"words": x} for x in (
-                                      "Half done.\n\nShall I delete the old table?", "May I delete it？", "Shall I go on?!",
-                                      "Go on?, or stop", "Which one?<br>x", "Merge https://x.test/pr/3?", "هل أحذفه؟",
-                                      "Please send me the API key.", "I need the API key from jj to go on.",
-                                      "Step 2 done. Waiting for your approval of the budget."))])
-def test_what_the_parent_waits_for_or_must_answer_is_never_held(w, body):
+@pytest.mark.parametrize("body", [{"kind": "blocked"}, {"kind": "decided"}, {"kind": "final"}, {"kind": "", "final": True}])
+def test_what_the_parent_waits_for_is_never_held(w, body):
     r = _say(w, _managed_child(w), **body)
     assert r.json()["status"] == "sent" and _reports_in_parent(w).count() == 1
 
 
-@pytest.mark.parametrize("words", ["Still at it: https://x.test/a?b=1", "The approval is still open, nothing changed.",
-                                   "Step 3 done. Both requests are still open, nothing changed.",
-                                   "I still need the key from jj, as said."])
-def test_a_link_or_an_open_request_named_again_is_not_a_question(w, words):
-    assert _say(w, _managed_child(w), words).json()["status"] == "held"
+ASK = "Waiting on jj for two things: approve the budget, and send the API key."
+
+
+@pytest.mark.parametrize("words", [ASK, "Shall I delete the old table?", "Please send me the API key.", "Need the API key.",
+                                   "Blocked on DNS access from the admin."])
+def test_the_mark_decides_whatever_the_words(w, words):
+    child = _managed_child(w)
+    for _ in range(7):
+        assert _say(w, child, words).json()["status"] == "held"
+    assert not _reports_in_parent(w).exists()
 
 
 def test_with_nobody_behind_the_dispatch_it_is_recorded_as_any_report(w):
@@ -309,9 +309,6 @@ def test_the_child_is_told_of_it_beside_every_prompt(w):
 
 # -- a stopped child does not repeat its question -----------------------------------------------
 
-ASK = "Waiting on jj for two things: approve the budget, and send the API key."
-
-
 def _stops(w, child, capture, reply, i, *, update="step done"):
     """One turn of the child: a marked update (or none), its closing words, its end. How often its parent was woken."""
     turn = _child_turn(child)
@@ -326,41 +323,100 @@ def _read(w, status=Turn.DONE):
     Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).update(status=status)
 
 
-def test_the_same_question_wakes_the_parent_once(w, django_capture_on_commit_callbacks):
+@pytest.mark.parametrize("update", ["", "Step {i} done. Both requests are still open, nothing changed."])
+@pytest.mark.parametrize("reply", ["Step {i} done. " + ASK, "STEP {i} of 4 done.\n\nBoth requests are still open, nothing changed."])
+def test_a_child_that_stops_with_the_same_words_wakes_its_parent_once(w, django_capture_on_commit_callbacks, update, reply):
     child = _managed_child(w)
     for i in range(4):
-        assert _stops(w, child, django_capture_on_commit_callbacks, f"Step {i} done. {ASK}", i) == 1
+        assert _stops(w, child, django_capture_on_commit_callbacks, reply.format(i=i), i, update=update.format(i=i)) == 1
         _read(w)
-    child_signals.idle_tick()
-    said = _told(w, child_signals.VIA_IDLE).get().prompt
-    assert "approve the budget" in said and "is not said again" in said
-    # Another question, or the same after somebody answered, is news.
-    assert _stops(w, child, django_capture_on_commit_callbacks, f"Step 5 done. {ASK} And a domain.", 5) == 2
-    _read(w)
-    Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="approved", status=Turn.DONE,
-                        idempotency_key="answered", initiator_kind="user", initiator_user=w["jj"])
-    assert _stops(w, child, django_capture_on_commit_callbacks, f"Step 6 done. {ASK} And a domain.", 6) == 3
+        child_signals.idle_tick()
+    assert _told(w, child_signals.VIA_IDLE).count() == 1
+    assert "is not said again" in _told(w, child_signals.VIA_IDLE).get().prompt
 
 
 @pytest.mark.parametrize("status", [Turn.FAILED, Turn.LOST, Turn.CANCELLED])
-def test_a_question_the_parent_never_heard_wakes_it_again(w, django_capture_on_commit_callbacks, status):
+def test_words_the_parent_never_heard_wake_it_again(w, django_capture_on_commit_callbacks, status):
     child = _managed_child(w)
     _stops(w, child, django_capture_on_commit_callbacks, ASK, 0)
     _read(w, status)
     assert _stops(w, child, django_capture_on_commit_callbacks, ASK, 1) == 2
 
 
-@pytest.mark.parametrize("first,then,update", [
-    ("Step 1 done.", "Step 2 done.", "step done"),                                      # it asks nothing: it just stopped
-    (f"Step 1 done. {ASK}", f"Step 2 done. {ASK}", ""),                                 # it did not say nothing is new
-    ("Needs you:\n- the budget\n- approve it", "Needs you:\n- the domain\n- approve it", "step done"),
-    ("I want two things:\n- the budget\n- your approval", "I want two things:\n- a domain\n- your approval", "step done"),
+@pytest.mark.parametrize("update", ["", "same"])
+@pytest.mark.parametrize("first,then", [
+    ("Shall I delete table A?", "Table A is live with customer data. Shall I delete table A?"),
+    ("Approve 50 dollars.", "Approve 500 dollars."),
+    ("Step 1 done.", "Step 2 done."),                       # nothing but the step: that is the news
+    ("Step 1: may I run it?", "Step 2: may I run it?"),     # another question
 ])
-def test_when_in_doubt_the_parent_is_woken(w, django_capture_on_commit_callbacks, first, then, update):
+def test_new_words_beside_old_ones_wake_it_and_are_given_to_it(w, django_capture_on_commit_callbacks, first, then, update):
     child = _managed_child(w)
     _stops(w, child, django_capture_on_commit_callbacks, first, 0, update=update)
     _read(w)
     assert _stops(w, child, django_capture_on_commit_callbacks, then, 1, update=update) == 2
+    assert then in _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED).prompt
+
+
+def test_new_words_in_the_held_update_wake_it_too(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    _stops(w, child, django_capture_on_commit_callbacks, "Stopping here.", 0)
+    _read(w)
+    assert _stops(w, child, django_capture_on_commit_callbacks, "Stopping here.", 1, update="Need the API key.") == 2
+    assert "Need the API key." in _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED).prompt
+
+
+def _written_in(child, w):
+    Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="go on", status=Turn.DONE,
+                        idempotency_key=f"answer-{child.pk}", initiator_kind="user", initiator_user=w["jj"])
+
+
+def test_after_an_answer_or_a_report_the_same_words_are_news(w, django_capture_on_commit_callbacks):
+    answered, reported = _managed_child(w), _managed_child(w)
+    for child in (answered, reported):
+        _stops(w, child, django_capture_on_commit_callbacks, ASK, 0)
+        _read(w)
+    _written_in(answered, w)
+    assert _say(w, reported, "The form is live", nothing_new_for_person=False).json()["status"] == "sent"
+    _read(w)
+    assert _stops(w, answered, django_capture_on_commit_callbacks, ASK, 1) == 3
+    assert _stops(w, reported, django_capture_on_commit_callbacks, ASK, 1) == 4
+
+
+# -- the same report again, unmarked ------------------------------------------------------------
+
+def _unmarked(w, child, words, **body):
+    return _say(w, child, words, nothing_new_for_person=False, **body).json()["status"]
+
+
+def test_an_unmarked_update_with_the_same_words_is_held(w):
+    child, other = _managed_child(w), _managed_child(w)
+    assert _unmarked(w, child, f"Step 1 done. {ASK}") == "sent"
+    _read(w)
+    assert _unmarked(w, child, f"step 2 done.\n{ASK}") == "held"
+    assert _unmarked(w, other, f"Step 2 done. {ASK}") == "sent"     # its parent never heard it from this one
+
+
+@pytest.mark.parametrize("first,then", [(ASK, f"{ASK} And a domain."), ("Step 1 done.", "Step 2 done."),
+                                        ("40 rows moved", "400 rows moved")])
+def test_an_unmarked_update_with_other_words_is_sent(w, first, then):
+    child = _managed_child(w)
+    _unmarked(w, child, first)
+    _read(w)
+    assert _unmarked(w, child, then) == "sent"
+
+
+def test_the_same_words_are_sent_when_the_parent_waits_for_them_or_did_not_hear(w):
+    child = _managed_child(w)
+    _unmarked(w, child, ASK)
+    assert _unmarked(w, child, ASK) == "sent"                       # the first is unread: this replaces it
+    _read(w, Turn.FAILED)
+    assert _unmarked(w, child, ASK) == "sent"
+    _read(w)
+    assert _unmarked(w, child, ASK, kind="blocked") == "sent"
+    _read(w)
+    _written_in(child, w)
+    assert _unmarked(w, child, ASK) == "sent"                       # somebody asked it something since
 
 
 # -- the sender's own access, and a conversation made private -----------------------------------
