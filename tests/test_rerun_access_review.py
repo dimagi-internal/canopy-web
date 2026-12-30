@@ -83,6 +83,18 @@ def test_a_refused_run_is_asked_for_again_and_one_never_given_is_a_failure(githu
     assert github(ended, refuses=1000) == (1, [])
 
 
+@pytest.mark.parametrize("jobs, again", [([_gate(conclusion="failure")], AGAIN), ([], [])])
+def test_the_summary_says_when_ci_was_cancelled_and_must_be_run_again(github, monkeypatch, tmp_path, jobs, again):
+    """The job alone cannot pass then, whatever the text says."""
+    monkeypatch.setenv("GITHUB_STEP_SUMMARY", str(tmp_path / "summary"))
+    cancelled = {"id": 12, "name": "PR frontend checks", "status": "completed", "conclusion": "cancelled"}
+    assert github(([_run(conclusion="cancelled")], [*jobs, cancelled])) == (0, again)
+    said = (tmp_path / "summary").read_text()
+    assert "PR frontend checks" in said and "gh run rerun 1 --failed" in said
+    github(([_run()], [_gate()]))
+    assert "cancelled" not in (tmp_path / "summary").read_text().removeprefix(said)
+
+
 def test_a_closed_pull_request_and_anothers_run_are_left_alone(github):
     assert github(([_run()], [_gate()]), state="closed") == (0, [])
     assert github(([_run(number=8)], [_gate()])) == (0, [])

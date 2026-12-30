@@ -900,18 +900,19 @@ jobs:
       # (access-review-edited.yml), and a missing one stops no test. In the queue too: the text may
       # have changed since the PR passed. always(): said beside whatever else failed. The text is
       # read from GitHub with this token, which any reader of a public repo may do. -P: a file
-      # beside the script is never imported in place of a module it uses; --no-project: nor is
-      # anything of the PR's installed for it. 3.13 as everywhere, or the fingerprint would differ.
-      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
-        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
-        with:
-          fetch-depth: 0   # it compares with where the branch left main
-
+      # beside the script is never imported in place of a module it uses. Nor may the PR choose what
+      # `python` is: uv is installed before the checkout, and started outside it, where it finds no
+      # uv.toml, .python-version or .venv. 3.13 as everywhere, or the fingerprint would differ.
       - name: Install uv
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
         uses: astral-sh/setup-uv@1db35dd8eee11c5894872e0b383ae6c406cf738d # v10.4.0
         with:
           enable-cache: false
+
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
+        with:
+          fetch-depth: 0   # it compares with where the branch left main
 
       - name: A changed access rule was reviewed before it merges
         if: always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')
@@ -919,7 +920,8 @@ jobs:
           GH_TOKEN: ${{ github.token }}
         run: |
           git diff --exit-code HEAD -- scripts/access_review.py
-          uv run --no-project --python 3.13 --with pyyaml==6.0.5 python -P scripts/access_review.py
+          cd "$RUNNER_TEMP"
+          uv run --no-config --no-project --python 3.13 --with pyyaml==6.0.5 python -P "$GITHUB_WORKSPACE/scripts/access_review.py"
 
   # A secret committed in a PR is public to everyone who can read the repo the
   # moment it is pushed, and "rotate it" is the only real remedy — so the point

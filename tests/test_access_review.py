@@ -415,8 +415,14 @@ GATE_NAMED = "    name: Backend tests\n"
 
 
 @pytest.mark.parametrize("alter,found", [
-    (lambda t: re.sub(r"      - name: A changed access rule.*?python -P scripts/access_review\.py\n", "", t, flags=re.S), True),
-    (lambda t: t.replace("python -P scripts/access_review.py", "python -P scripts/access_review.py || true"), True),
+    (lambda t: re.sub(r"      - name: A changed access rule.*?scripts/access_review\.py\"\n", "", t, flags=re.S), True),
+    (lambda t: t.replace('scripts/access_review.py"\n', 'scripts/access_review.py" || true\n'), True),
+    # What runs the check, taken from the pull request:
+    (lambda t: re.sub(rf"({GATE_NAMED}.*?)uses: astral-sh/setup-uv\S+", r"\1uses: ./.github/actions/uv", t, count=1, flags=re.S), True),
+    (lambda t: t.replace("uv run --no-config --no-project", "uv run --no-project"), True),
+    (lambda t: t.replace('          cd "$RUNNER_TEMP"\n', ""), True),
+    # How it weighs the other jobs:
+    (lambda t: t.replace('if result != "success" and (', 'if result == "failure" and ('), True),
     (lambda t: t.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", 1), True),
     (lambda t: t.replace("\njobs:\n", "\nenv:\n  GITHUB_EVENT_NAME: push\njobs:\n", 1), True),
     (lambda t: t.replace("  pull_request:\n", "  pull_request:\n    paths-ignore: ['apps/**']\n", 1), True),
@@ -437,6 +443,19 @@ def test_taking_the_check_out_of_ci_is_a_change(alter, found):
     text = (ROOT / ar.WORKFLOW).read_text()
     assert alter(text) != text
     assert _changed({ar.WORKFLOW: text}, {ar.WORKFLOW: alter(text)}) == [f"{ar.WORKFLOW}: CI job test-backend-gate"] * found
+
+
+@pytest.mark.parametrize("path,old,new,name", [
+    (ar.EDITED, "actions: write ", "contents: write ", "CI job rerun"),
+    (ar.EDITED, "pull_request_target:", "pull_request:", "CI job rerun"),
+    (ar.EDITED, "ref: main", "ref: ${{ github.event.pull_request.head.sha }}", "CI job rerun"),
+    ("scripts/rerun_access_review.py", '!= "open"', '== "open"', "look"),
+])
+def test_what_runs_the_check_again_is_a_rule_too(path, old, new, name):
+    text = (ROOT / path).read_text()
+    assert old in text
+    assert _changed({path: text}, {path: text.replace(old, new)}) == [f"{path}: {name}"]
+    assert _changed({path: text}, {path: "# a comment\n" + text}) == []
 
 
 @pytest.mark.guard
@@ -817,7 +836,7 @@ def queued(repo, monkeypatch, tmp_path):
         git("merge", "-q", "--squash", "change")
         git("commit", "-qm", "the change (#7)")
         group = {"head_ref": ref or f"refs/heads/gh-readonly-queue/main/pr-7-{front}"}
-        return lambda text=body: _ci(monkeypatch, tmp_path, head, text, name="merge_group", merge_group=group)
+        return lambda text=body, now=head: _ci(monkeypatch, tmp_path, now, text, name="merge_group", merge_group=group)
 
     return run
 
@@ -839,6 +858,15 @@ def test_the_queue_asks_nothing_of_a_change_to_no_rule(queued):
     assert queued(None, path="apps/things/services.py", text="def total(): return 1\n")() == 0
 
 
+def test_a_rule_the_queue_holds_and_the_newest_commit_does_not_is_refused(queued, tmp_path, capsys):
+    """Its review was never asked for: the text can only be judged for the rules of the newest commit."""
+    check = queued("")
+    before = subprocess.run(["git", "rev-parse", "change~1"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    assert check(now=before) == 1
+    out = capsys.readouterr().out
+    assert f"{RULE}: may_read" in out and "Bring its branch up to date" in out
+
+
 def test_a_queue_entry_that_names_no_pull_request_does_not_pass(queued):
     with pytest.raises(SystemExit, match="names no pull request"):
         queued("", ref="refs/heads/gh-readonly-queue/main/other")()
@@ -858,9 +886,26 @@ def test_the_required_check_runs_it():
     assert {s["if"] for s in mine} == {
         "always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"}
     assert "GH_TOKEN" in step["env"]
-    assert "python -P scripts/" in step["run"]  # nothing beside the script is imported in place of a module it uses
+    assert "python -P " in step["run"]  # nothing beside the script is imported in place of a module it uses
     assert step["run"].startswith("git diff --exit-code HEAD -- scripts/access_review.py\n")  # nor was it altered on the way
-    assert "actions/checkout" in mine[0]["uses"] and mine[0]["with"]["fetch-depth"] == 0  # where the branch left main
+    # uv comes before the checkout, so that nothing of the pull request is there to choose it. No action is the pull request's.
+    assert [s["uses"].partition("@")[0] for s in mine[:-1]] == ["astral-sh/setup-uv", "actions/checkout"]
+    assert mine[1]["with"]["fetch-depth"] == 0  # where the branch left main
+
+
+def test_uv_reads_nothing_of_the_pull_request(tmp_path):
+    """Where it is started it takes its settings, a Python version and a `.venv`, and so what runs as `python`."""
+    step = workflow()["test-backend-gate"]["steps"][-1]
+    checkout, elsewhere, bin_ = (tmp_path / n for n in ("checkout", "temp", "bin"))
+    for d in (checkout, elsewhere, bin_):
+        d.mkdir()
+    for name, does in (("git", "exit 0"), ("uv", 'pwd; echo "$@"')):
+        (bin_ / name).write_text(f"#!/bin/sh\n{does}\n")
+        (bin_ / name).chmod(0o755)
+    where, args = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=checkout, check=True, capture_output=True, text=True, env={
+        "PATH": f"{bin_}:{os.environ['PATH']}", "RUNNER_TEMP": str(elsewhere), "GITHUB_WORKSPACE": str(checkout)}).stdout.splitlines()
+    assert where == str(elsewhere)
+    assert {"--no-config", "--no-project"} <= set(args.split()) and args.endswith(f"python -P {checkout}/scripts/access_review.py")
 
 
 REAL = "https://canopy.dimagi.com/approvals/3f2a9c1e-0000-4000-8000-000000000001"
