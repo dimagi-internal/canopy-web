@@ -366,7 +366,9 @@ def update_host_site(request: HttpRequest, slug: str, app_id: int,
     """Change what a host site may do. A change to what it may sign — its
     Signing keys URL (`jwks_url`), Public key (`public_keys`) or Sign-in issuer
     (`host_issuer`) — or to its Reply webhook URL (`reply_webhook_url`) needs a person at a browser who just confirmed with their
-    passkey (403 `step_up_required` otherwise); a token is refused it."""
+    passkey (403 `step_up_required` otherwise); a token is refused it. Not an owner?
+    To add Site URLs or agents, or set a first Default agent, file the approval
+    `workspace.host_site.change` (`file_approval`) and an owner says yes."""
     app = _app_or_404(request, slug, app_id)
     if _changes_signer(app, payload) or _changes_reply_url(app, payload):
         stepup.require_recent_step_up(request)
