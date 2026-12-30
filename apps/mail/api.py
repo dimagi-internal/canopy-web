@@ -163,7 +163,7 @@ def _refuse_keeping(request, exc: domains.DomainError):
 @gate("member")
 def list_mail_domains(request: HttpRequest, workspace: str) -> dict:
     ws = workspace_for(request.user, workspace)
-    items = [_domain_out(domains.refresh(d) if d.workspace_id == ws.pk else d, request.user, ws)
+    items = [_domain_out(domains.refresh(d), request.user, ws)
              for d in domains.usable_domains(ws)]
     team = MailRoute.objects.filter(workspace=ws, kind=MailRoute.TEAM).select_related("domain").first()
     return {"enabled": settings.MAIL_ENABLED, "items": items,

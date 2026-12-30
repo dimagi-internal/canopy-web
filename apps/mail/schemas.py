@@ -16,7 +16,7 @@ class DnsRecordOut(Schema):
     ok: bool | None = None
     found: list[str] = []
     note: str = ""
-    """On a record that is not ok: why that may be an old answer; "" when the domain's own name servers gave it."""
+    """Why this may be an old answer; "" when the domain's own name servers gave it."""
 
 
 class MailRouteOut(Schema):

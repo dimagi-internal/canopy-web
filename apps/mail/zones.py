@@ -18,8 +18,8 @@ import dns.resolver
 
 _SERVERS_TRIED = 4
 _SERVER_SECONDS = 1.5
-_NAME_SECONDS = 3
-_ALL_SECONDS = 8  # for every question of one check: past it, nobody waits longer for slow name servers
+_NAME_SECONDS = 5
+_ALL_SECONDS = 10  # for every question of one check: past it, nobody waits longer for slow name servers
 _CNAMES_FOLLOWED = 5
 _DELEGATIONS = 8
 
@@ -62,6 +62,7 @@ class Zones:
 
     def __init__(self):
         self._servers: dict[dns.name.Name, list[str]] = {}
+        self._silent: set[str] = set()
         self._answered: set[dns.name.Name] = set()
         self._failed: dict[dns.name.Name, int] = {}
         self._until = time.monotonic() + _ALL_SECONDS
@@ -118,13 +119,15 @@ class Zones:
         question = dns.message.make_query(name, want, use_edns=0, payload=1232)
         question.flags &= ~dns.flags.RD
         until = min(self._until, time.monotonic() + _NAME_SECONDS)
-        for server in self._servers[zone][:_SERVERS_TRIED]:
+        # One that let an earlier question wait goes last, so it costs a check its wait once and not for every name.
+        for server in sorted(self._servers[zone], key=self._silent.__contains__):
             left = until - time.monotonic()
             if left <= 0:
                 break
             try:
                 answer = _send(question, server, min(_SERVER_SECONDS, left))
             except (dns.exception.DNSException, OSError, EOFError):
+                self._silent.add(server)
                 continue
             if answer.rcode() not in (dns.rcode.NOERROR, dns.rcode.NXDOMAIN):
                 continue

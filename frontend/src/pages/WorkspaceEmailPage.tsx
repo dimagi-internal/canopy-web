@@ -180,7 +180,7 @@ function DomainSection({ workspace, domain, agents, members, team, teamAddress, 
                   {!r.ok && r.found.length > 0 && (
                     <span className="ml-1 break-all text-muted-foreground">found: {r.found.join(', ')}</span>
                   )}
-                  {!r.ok && r.note && <span className="ml-1 text-muted-foreground">{r.note}</span>}
+                  {r.note && <span className="ml-1 text-muted-foreground">{r.note}</span>}
                 </Td>
               </Tr>
             ))}

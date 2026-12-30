@@ -8,7 +8,7 @@ from django.core.cache import cache
 
 from apps.mail import dns as mail_dns
 from apps.mail import domains, zones
-from apps.mail.models import MailDomain
+from apps.mail.models import MailDomain, MailDomainShare
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_user
 from tests.fixtures.accounts import logged_in
@@ -182,3 +182,43 @@ def test_every_answer_about_a_domain_agrees_with_itself(internet, domain):
 def test_a_name_too_long_to_look_up_is_an_answer_not_a_crash(internet):
     with pytest.raises(zones.Unreachable):
         zones.Zones().ask("_dmarc." + "a" * 60 + ("." + "b" * 60) * 3 + ".com", "TXT")
+
+
+def test_a_silent_name_server_costs_a_check_its_wait_once(internet, domain, monkeypatch):
+    """Two of four never answer: the others are asked first from then on, and no row falls back to an old answer."""
+    _switch(internet)
+    silent = ["97.74.100.1", "97.74.100.2"]
+    internet.down.update(silent)
+    internet.delegates[TLD]["example.com."] = [(f"ns{n}.newhost.net.", a) for n, a in enumerate([*silent, NEW])]
+    clock = [0.0]
+    monkeypatch.setattr(zones.time, "monotonic", lambda: clock[0])
+
+    def send(question, server, timeout):
+        if server in silent:
+            clock[0] += timeout
+        return internet.send(question, server, timeout)
+    monkeypatch.setattr(zones, "_send", send)
+    d = domains.refresh(domain, force=True)
+    assert d.receiving and {r.note for r in _rows(d).values()} == {""}
+    assert clock[0] == 2 * zones._SERVER_SECONDS
+
+
+def test_a_change_made_just_after_the_page_was_opened_is_seen_by_the_next_refresh(internet, domain):
+    owner = domain.workspace.created_by
+    shared = Workspace.objects.create(slug="sister", display_name="Sister", created_by=owner)
+    WorkspaceMembership.objects.create(workspace=shared, user=owner, role="owner")
+    MailDomainShare.objects.create(domain=domain, workspace=shared, daily_send_cap=10)
+    c = logged_in(owner)
+    assert not c.get("/api/mail/domains/mailers").json()["items"][0]["receiving"]
+    _switch(internet)
+    assert c.post(f"/api/mail/domains/mailers/{domain.pk}/refresh").json()["receiving"]
+    assert c.get("/api/mail/domains/sister").json()["items"][0]["receiving"]
+
+
+def test_a_workspace_a_domain_is_shared_with_does_not_wait_for_its_owner_to_look(internet, domain):
+    owner = domain.workspace.created_by
+    shared = Workspace.objects.create(slug="sister", display_name="Sister", created_by=owner)
+    WorkspaceMembership.objects.create(workspace=shared, user=owner, role="owner")
+    MailDomainShare.objects.create(domain=domain, workspace=shared, daily_send_cap=10)
+    _switch(internet)
+    assert logged_in(owner).get("/api/mail/domains/sister").json()["items"][0]["receiving"]

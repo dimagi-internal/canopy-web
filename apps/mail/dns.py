@@ -131,6 +131,6 @@ def check(domain) -> list[DnsRecord]:
     for rec in expected_records(domain, look):
         rec.found, maybe_old = look.up(rec.name, rec.type)
         rec.ok = _matches(rec, rec.found)
-        rec.note = MAYBE_OLD if maybe_old and not rec.ok else ""
+        rec.note = MAYBE_OLD if maybe_old else ""
         out.append(rec)
     return out
