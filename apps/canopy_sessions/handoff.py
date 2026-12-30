@@ -694,7 +694,9 @@ def settle(h: SessionHandoff) -> SessionHandoff:
             h.capture_note = (f"{h.source_runner.name if h.source_runner else 'the source'} "
                               f"did not hand over its work within "
                               f"{min(PATIENT_WAIT, max(CAPTURE_WAIT, timezone.now() - h.created_at)) // dt.timedelta(minutes=1)} minutes")
-        if h.carry_on and session.status == Session.ARCHIVED:
+        # After a usage limit `_launch` decides it.
+        if (h.carry_on and session.status == Session.ARCHIVED
+                and (h.initiator or {}).get("via") != "cap_pause"):
             carry_on.withdraw(h)   # closed on the way: its files arrive, and nobody starts
         if h.quiet and not Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists():
             return _park(h, session, binding)
