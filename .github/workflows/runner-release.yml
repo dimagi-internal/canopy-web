@@ -301,8 +301,9 @@ jobs:
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
       # The deploy role may not read the bucket, so what is out is what the last run that published
-      # this sha recorded. Only main's own runs: a fork's branch may be called main too. No answer
-      # from GitHub fails the step: guessing could take a platform away.
+      # this sha recorded. Only main's own runs: a fork's branch may be called main too. When GitHub
+      # does not answer, that is "nothing on record": what was built still goes out, and
+      # over a release that exists only when every platform is in it.
       - name: Decide what to publish
         id: step
         env:
@@ -310,15 +311,25 @@ jobs:
           GH_REPO: ${{ github.repository }}
           FORCE_INPUT: ${{ inputs.force == true }}
         run: |
-          run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=published-$SHA&per_page=100" --jq '
-            [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
-              and .workflow_run.head_repository_id == .workflow_run.repository_id)]
-            | sort_by(.created_at) | last | .workflow_run.id // empty')"
+          look() {
+            local run
+            run="$(gh api "repos/$GITHUB_REPOSITORY/actions/artifacts?name=published-$SHA&per_page=100" --jq '
+              [.artifacts[] | select((.expired | not) and .workflow_run.head_branch == "main"
+                and .workflow_run.head_repository_id == .workflow_run.repository_id)]
+              | sort_by(.created_at) | last | .workflow_run.id // empty')" || return 1
+            [ -n "$run" ] || return 0
+            rm -rf published
+            gh run download "$run" -n "published-$SHA" -D published && before="$(cat published/platforms.txt)"
+          }
           before=""
-          if [ -n "$run" ]; then
-            gh run download "$run" -n "published-$SHA" -D published
-            before="$(cat published/platforms.txt)"
-          fi
+          for try in 1 2 3 4 5; do
+            if look; then break; fi
+            if [ "$try" -eq 5 ]; then
+              echo "::warning::GitHub did not say what is already out for $SHA. Going on as if nothing is on record."
+            else
+              sleep "${LOOKUP_PAUSE:-15}"
+            fi
+          done
           echo "This attempt has:" $READY
           echo "Out now:" ${before:-nothing on record}
           force=()
@@ -402,6 +413,19 @@ jobs:
               *.exe) ct=application/vnd.microsoft.portable-executable ;;
             esac
             rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
+            if [ "$rc" -eq 3 ]; then
+              # The file is there, but is a release? An upload that died left no manifest. An
+              # empty one can be written only then, and the server serves nothing from it.
+              echo '{}' > empty.json
+              free=0; put empty.json "$prefix/manifest.json" application/json || free=$?
+              if [ "$free" -eq 0 ]; then
+                echo "::notice::an earlier upload of $SHA stopped before its manifest. Uploading over it."
+                FORCE=true
+                rc=0; put "$f" "$prefix/$(basename "$f")" "$ct" || rc=$?
+              elif [ "$free" -ne 3 ]; then
+                exit 1
+              fi
+            fi
             if [ "$rc" -eq 3 ] && [ "$uploaded" -eq 0 ]; then
               echo "::notice::runner release $SHA is already published (s3://$RELEASES_BUCKET/$prefix/$(basename "$f") exists) — nothing uploaded. A run in which every platform passes replaces it."
               echo "### Skipped: \`$SHA\` already published" >> "$GITHUB_STEP_SUMMARY"

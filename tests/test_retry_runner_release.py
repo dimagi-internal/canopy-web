@@ -146,7 +146,9 @@ GH = """#!/usr/bin/env python3
 import json, os, pathlib, re, subprocess, sys
 a = sys.argv[1:]
 rows = json.loads(os.environ["RECORDS"])
-if rows is None:
+calls = pathlib.Path("calls")
+calls.write_text(calls.read_text() + "x" if calls.exists() else "x")
+if rows is None or len(calls.read_text()) <= int(os.environ["FAILS"]):
     sys.exit("HTTP 502")
 if a[0] == "api":
     name = re.search(r"[?&]name=([^&]+)", a[1]).group(1)
@@ -160,7 +162,7 @@ out.mkdir()
 """
 
 
-def _decide(tmp_path, *, ready: tuple, records=(), force=False) -> tuple[int, str, str]:
+def _decide(tmp_path, *, ready: tuple, records=(), force=False, fails=0) -> tuple[int, str, str]:
     """Run the publish job's own step against a stand-in for GitHub: its exit code, its answer and what it said."""
     (tmp_path / "runner").symlink_to(ROOT / "runner")
     (tmp_path / "bin").mkdir()
@@ -171,7 +173,7 @@ def _decide(tmp_path, *, ready: tuple, records=(), force=False) -> tuple[int, st
     ran = subprocess.run(["bash", "-e", "-c", _step("Decide what to publish")], cwd=tmp_path, text=True,
                          capture_output=True, env=os.environ | {
         "PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "RECORDS": json.dumps(None if records is None else list(records)),
-        "SHA": SHA, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": "1", "READY": "  ".join(ready),
+        "FAILS": str(fails), "LOOKUP_PAUSE": "0", "SHA": SHA, "GITHUB_REPOSITORY": "o/r", "GITHUB_RUN_ATTEMPT": "1", "READY": "  ".join(ready),
         "GITHUB_OUTPUT": str(out), "FORCE_INPUT": str(force).lower()})
     return ran.returncode, out.read_text().strip(), ran.stdout + ran.stderr
 
@@ -204,9 +206,16 @@ def test_the_newest_record_on_main_is_the_one_believed(tmp_path):
     assert (code, step) == (0, "step=skip") and f"Out now: {INTEL} {WINDOWS}" in said
 
 
-def test_with_no_answer_about_what_is_out_nothing_is_published(tmp_path):
-    code, step, _ = _decide(tmp_path, records=None, ready=ALL)
-    assert code != 0 and step == ""
+@pytest.mark.parametrize("fails", [1, 2])
+def test_what_is_out_is_asked_again_when_github_does_not_answer(tmp_path, fails):
+    assert _decide(tmp_path, records=[_record(1, ALL)], ready=(WINDOWS,), fails=fails)[:2] == (0, "step=skip")
+
+
+@pytest.mark.parametrize("force", [False, True])
+@pytest.mark.parametrize("ready, step", [(ALL, "replace"), ((WINDOWS,), "publish")])
+def test_github_never_answering_does_not_stop_the_release_and_takes_nothing_away(tmp_path, ready, step, force):
+    code, said_step, said = _decide(tmp_path, records=None, ready=ready, force=force)
+    assert (code, said_step) == (0, f"step={step}") and "::warning::" in said
 
 
 @pytest.mark.parametrize("before, ready, step", [
@@ -229,3 +238,52 @@ def test_what_was_published_is_recorded_under_the_name_it_is_looked_up_by():
     kept = next(s["with"] for s in publish["steps"] if "platforms.txt" in str(s.get("with")))
     assert kept["name"] == "published-${{ needs.resolve.outputs.sha }}" and kept["retention-days"] == 90
     assert publish["permissions"]["actions"] == "read"
+
+
+AWS = """#!/usr/bin/env python3
+import os, pathlib, shutil, sys
+a = sys.argv[1:]
+key, body = a[a.index("--key") + 1], a[a.index("--body") + 1]
+to = pathlib.Path("s3") / pathlib.Path(key).name
+if to.exists() and "--if-none-match" in a:
+    sys.exit("An error occurred (PreconditionFailed) (412)")
+if to.name == os.environ["DIES_AT"]:
+    sys.exit("connection reset")
+shutil.copy(body, to)
+"""
+
+
+def _upload(tmp_path, build: str, files: tuple, dies_at="") -> tuple[int, str]:
+    """Run the publish job's upload, without `replace`, of `files` that hold `build`."""
+    for d in ("bin", "s3", "dist"):
+        (tmp_path / d).mkdir(exist_ok=True)
+    (tmp_path / "bin/aws").write_text(AWS)
+    (tmp_path / "bin/aws").chmod(0o755)
+    for old in (tmp_path / "dist").iterdir():
+        old.unlink()
+    for f in files:
+        (tmp_path / "dist" / f).write_text(build)
+    (tmp_path / "manifest.json").write_text(json.dumps({"build": build}))
+    ran = subprocess.run(["bash", "-e", "-c", _step("Upload artifacts, then manifest.json")], cwd=tmp_path, text=True,
+                         capture_output=True, env=os.environ | {
+        "PATH": f"{tmp_path}/bin:{os.environ['PATH']}", "DIES_AT": dies_at, "SHA": SHA, "FORCE": "false",
+        "READY": "x", "RELEASES_BUCKET": "b", "RELEASES_PREFIX": "p", "GITHUB_OUTPUT": str(tmp_path / "out"),
+        "GITHUB_STEP_SUMMARY": str(tmp_path / "summary")})
+    return ran.returncode, ran.stdout + ran.stderr
+
+
+@pytest.mark.parametrize("files", [("i.dmg", "w.exe"), ("a.dmg", "i.dmg", "w.exe"), ("w.exe",)])
+def test_an_upload_that_died_before_its_manifest_is_done_again(tmp_path, files):
+    assert _upload(tmp_path, "first", ("i.dmg", "w.exe"), dies_at="manifest.json")[0] == 1
+    assert _upload(tmp_path, "second", files)[0] == 0
+    out = tmp_path / "s3"
+    assert json.loads((out / "manifest.json").read_text()) == {"build": "second"}
+    assert {(out / f).read_text() for f in files} == {"second"}
+
+
+def test_a_release_that_is_out_is_not_touched(tmp_path):
+    assert _upload(tmp_path, "first", ("w.exe",))[0] == 0
+    code, said = _upload(tmp_path, "second", ("w.exe",))
+    assert code == 0 and "already published" in said
+    assert (tmp_path / "s3/w.exe").read_text() == "first"
+    assert json.loads((tmp_path / "s3/manifest.json").read_text()) == {"build": "first"}
