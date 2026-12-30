@@ -39,9 +39,11 @@ from apps.canopy_sessions.models import Message
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import budget, groups, learning_reads, readers, triage
+from . import budget, concerns, groups, learning_reads, readers, triage
 from .eligibility import eligible_sources
 from .models import (
+    PROJECT,
+    SYSTEM,
     BrainRun,
     BrainRunRead,
     BrainSource,
@@ -542,6 +544,10 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                 page = page[:i + 1]
                 break
         revoked = _deliver_revocations(run)
+    shared = run.capability.purpose_class in (PROJECT, SYSTEM) and run.purpose != JUDGE
+    may_name = concerns.named_in(page) if shared and served else {}
+    for row in served:
+        row["may_name"] = may_name.get(row["source"], [])
     if next_index is not None:
         last = page[-1].pk - 1                          # read on in the same source
     else:

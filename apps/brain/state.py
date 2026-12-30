@@ -262,7 +262,7 @@ def context_shown(run: BrainRun) -> dict | None:
     it was kept."""
     if not run.context:
         return None
-    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": [],
+    return {**run.context, "source_ids_due": [], "triage": [], "open_findings": [], "dismissed_findings": [], "others_findings": [],
             "predictions_due": []}
 
 

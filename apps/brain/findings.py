@@ -45,7 +45,7 @@ from django.db import transaction
 from django.db.models import F, Q
 from django.utils import timezone
 
-from apps.agents.models import AgentProject
+from apps.agents.models import Agent, AgentProject
 from apps.agents.services.projects import may_read_project, project_read_q
 from apps.canopy_sessions import close_policy
 from apps.common import redact
@@ -53,7 +53,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import budget, evidence, facts, groups, judgment, outcomes, outputs
+from . import alike, budget, concerns, evidence, facts, groups, judgment, outcomes, outputs
 from .knowledge import project as knowledge
 from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainTarget, OutputLineage
 
@@ -253,7 +253,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
     saw it last sending a new `link` only adds the link: no sighting, and the words stay. A `done` one keeps its words
     and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting; so does one about another subject (the
-    workspace's, which took in this run's agent's): a run rewrites only what is about its own."""
+    workspace's, which took in this run's agent's) and one of another learner's (`alike`): a run rewrites only its own.
+    What it says it concerns only grows."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
@@ -263,7 +264,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             return locked                                        # withdrawn meanwhile: nothing to fold into
         last = locked.sightings[-1] if locked.sightings else {}
         link = (judged or {}).get("link")
-        finished = locked.status == DONE or (locked.subject_type, locked.subject) != (run.subject_type, run.subject)
+        finished = (locked.status == DONE or locked.capability_id != run.capability_id
+                    or (locked.subject_type, locked.subject) != (run.subject_type, run.subject))
         own_link = (bool(link) or finished) and last.get("run") == run.pk
         if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
@@ -276,6 +278,8 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
                 body = {**body, "merged_from": locked.body["merged_from"]}
             if notes := [n for n in reviewing.notes(locked.body) if n["source"] not in cited]:
                 body = {**body, reviewing.UNCOUNTED: notes}
+            if concerned := concerns.together(body, locked.body):
+                body = {**body, "facts": concerned}
             locked.title, locked.body = title or locked.title, body
         elif finished and any(n["source"] in cited for n in reviewing.notes(locked.body)):
             # a session taken out of its count that is cited again counts again: its note goes, the words stay
@@ -544,11 +548,20 @@ def _may_be_one(keep: BrainOutput, dup: BrainOutput) -> bool:
     finding about one agent into its finding about the workspace, never the other way or between two agents: the same
     people read and set both (`outputs.visible_to`, `actor_may_set`: class, learner and workspace, never the subject),
     and a run about the workspace can read every session the agent's came from. A person's, project's or group's
-    finding is read by its subject, so it never crosses."""
-    if (keep.capability_id, keep.workspace_id) != (dup.capability_id, dup.workspace_id):
+    finding is read by its subject, so it never crosses that; two project learners' findings about ONE subject have the
+    same readers and may be one (`alike.same_readers`)."""
+    if keep.capability_id != dup.capability_id:
+        return alike.same_readers(keep, dup)
+    if keep.workspace_id != dup.workspace_id:
         return False
     return ((keep.subject_type, keep.subject) == (dup.subject_type, dup.subject)
             or (keep.capability.purpose_class == SYSTEM and (keep.subject_type, dup.subject_type) == ("system", "agent")))
+
+
+def _subject_fact(out: BrainOutput) -> list[dict]:
+    """That a finding folded into one about something wider is still about its agent."""
+    agent = Agent.objects.filter(pk=out.subject_agent_id).first() if out.subject_agent_id is not None else None
+    return [{"predicate": "about", "object": f"agent:{agent.slug}"}] if agent is not None else []
 
 
 def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None,
@@ -560,9 +573,13 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
     if keep.pk == dup.pk:
         raise MergeRefusedError("an output is not merged into itself")
     if not _may_be_one(keep, dup):
-        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge, or a system learner's "
-                                "finding about one agent into its finding about the workspace")
+        raise MergeRefusedError("only outputs of the same learner, workspace and subject merge, or two project learners' "
+                                "about one subject, or a system learner's finding about one agent into its finding "
+                                "about the workspace")
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
+    from .cascade import removed_reason  # noqa: PLC0415 — cycle: cascade -> to_task -> findings
+    from .eligibility import eligible  # noqa: PLC0415 — with the two above
+    from .emit import add_people, fed_by  # noqa: PLC0415 — cycle: emit -> findings
 
     with transaction.atomic():
         a = BrainOutput.objects.select_for_update().get(pk=keep.pk)
@@ -570,18 +587,30 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
         for o in (a, b):
             if o.state != BrainOutput.ACTIVE or o.status == DUPLICATE:
                 raise MergeRefusedError(f"output {o.pk} is not one to merge (withdrawn, stale or merged already)")
-        for row in OutputLineage.objects.filter(output_kind="brain.output", output_id=str(b.pk)):
+        crosses, purpose = a.capability_id != b.capability_id, a.run.purpose if a.run_id else ""
+        for row in OutputLineage.objects.filter(output_kind="brain.output", output_id=str(b.pk)).select_related(
+                "source__session"):
+            # Both: who was in it when it was read, and who answers for it now (an unattended one has only its owner).
+            if crosses and (not eligible(row.source, a.capability, purpose) or removed_reason(
+                    row.source, a.capability.purpose_class, None, row.participant_scope or [],
+                    capability=a.capability.slug, purpose=purpose)):
+                raise MergeRefusedError(f"output {b.pk} rests on a session that {a.capability.name} may not learn from")
             got, made = OutputLineage.objects.get_or_create(
                 output_kind="brain.output", output_id=str(a.pk), source_id=row.source_id,
                 defaults={"participant_scope": row.participant_scope, "cited": row.cited})
             if not made and row.cited and not got.cited:
                 OutputLineage.objects.filter(pk=got.pk).update(cited=True)
+            add_people(got, row.participant_scope or [])
+            own = [[b.capability.slug, b.run.purpose if b.run_id else ""]] if crosses else []
+            fed_by([got], [*own, *(x for x in row.learners if x[0] != a.capability.slug)])
         body = dict(a.body or {})
         note = {"id": b.pk, "key": b.key, "title": b.title, "seen": b.seen}
         if isinstance(b.body, dict):
             for k in ("evidence", "examples"):
                 if isinstance(b.body.get(k), list) and isinstance(body.get(k, []), list):
                     body[k] = [*body.get(k, []), *(x for x in b.body[k] if x not in body.get(k, []))]
+        if concerned := concerns.together(a.body, b.body, also=_subject_fact(b) if b.subject != a.subject else ()):
+            body["facts"] = concerned
         body["merged_from"] = [*body.get("merged_from", []), note] if isinstance(body.get("merged_from"), list) else [note]
         cited = set(OutputLineage.objects.filter(output_kind="brain.output", output_id=str(a.pk), cited=True)
                     .values_list("source_id", flat=True))

@@ -139,8 +139,9 @@ The graph serves dedicated Brain runs and questions someone asks; it is not put 
 ## Writing it beyond projection
 
 * **Learners state what a finding touches** in `body.facts` (`[{predicate, object}]`, at most 10): `about`, `affects`
-  or `belongs_to` an agent, repo, project, learning group or product area, checked at emit (`project.check_stated`): the agent must
-  exist, the project be in the run's workspaces, and never a person (what is learned about a person is an output about
+  or `belongs_to` an agent, repo, project, learning group, product area or a specialty's skill, checked at emit
+  (`project.check_stated`): the agent must exist, the project be in the run's workspaces, the skill be one a cited session
+  loaded, and never a person (what is learned about a person is an output about
   them, under their own class). An aggregate pattern states none.
 * **Agents record what they took up**: `POST /api/w/<ws>/brain/knowledge/learned {output, taken}` (MCP
   `knowledge_learned`), from an agent's own login in its own turn, for an output it may read: `agent:<slug> learned

@@ -394,12 +394,32 @@ class OutputLineage(models.Model):
     source = models.ForeignKey(BrainSource, on_delete=models.CASCADE, related_name="lineage")
     participant_scope = models.JSONField(default=list, blank=True)
     cited = models.BooleanField(default=True, db_default=True)
+    #: The OTHER learners whose reads of this source fed the output, `[slug, purpose]` each (`alike`): a person who stops
+    #: one of them reading their sessions reaches the output as one who stops its own learner does (`cascade`).
+    learners = models.JSONField(default=list, blank=True, db_default=[])
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["output_kind", "output_id", "source"],
                                                name="brain_lineage_one")]
         indexes = [models.Index(fields=["output_kind", "output_id"], name="brain_lineage_by_output")]
+
+
+class LookAlike(models.Model):
+    """Two open findings of different learners that look like one problem (`alike.look`), offered to the people who read
+    both. Ids and a score, never a word. `apart_at` is when one of them said they are different: it stays, so the pair is
+    not offered again."""
+
+    older = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")
+    newer = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")
+    score = models.FloatField()
+    apart_at = models.DateTimeField(null=True, blank=True)
+    apart_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["older", "newer"], name="brain_look_alike_one")]
 
 
 class BrainRun(models.Model):

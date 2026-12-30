@@ -30,9 +30,11 @@ from apps.workspaces.links import scoped_url
 from . import actor as actor_mod
 from . import fixer as fixer_mod
 from . import (
+    alike,
     audits,
     autonomy,
     cascade,
+    concerns,
     evidence,
     findings,
     fixes,
@@ -72,6 +74,7 @@ from .schemas import (
     BrainAuditMatchIn,
     BrainAuditsOut,
     BrainAutonomyOut,
+    BrainOutputApartIn,
     BrainOutputFixIn,
     BrainOutputFixOut,
     BrainOutputFixPlanOut,
@@ -298,8 +301,8 @@ def _refuse_if_closed_to_it(request: HttpRequest, readable, acting, why: str) ->
 
 
 def _about_project(request: HttpRequest, address: str) -> Q:
-    """What is about the project at `address`, or about a learning group it is in now. One you do not read is a 422
-    that says no more than that."""
+    """What is about the project at `address`, about a learning group it is in now, or names it or a skill of it. One you do
+    not read is a 422 that says no more than that."""
     ws, _, handle = address.strip().lower().partition("/")
     found = (AgentProject.objects.filter(workspace_id=ws, handle=handle).first()
              if handle and ws in scope.of_request(request) else None)
@@ -308,7 +311,7 @@ def _about_project(request: HttpRequest, address: str) -> Q:
                            detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
     in_groups = LearningGroupMember.objects.filter(
         project=found, left_at__isnull=True).values_list("group_id", flat=True)
-    return (Q(subject_type="project", subject=str(found.pk))
+    return (concerns.naming(found) | Q(subject_type="project", subject=str(found.pk))
             | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
 
 
@@ -326,8 +329,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
-    what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
-    nothing here is
+    what is about that project, with what spans it and others (the learning groups it is in) and what names
+    it or, for a specialty, one of its skills. An agent that could see nothing here is
     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
     answers for, or one where it or that person is no owner or admin.
     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones."""
@@ -533,6 +536,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     asked = fixes.sessions_of(user, rows)
     happened_at = happened.times(rows)
     about = needs.about(rows)
+    also = concerns.shown(user, rows)
+    twins = alike.offered(outputs.visible_to(user, as_person=as_person, acting=acting), rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
@@ -561,8 +566,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
         return writes[o.workspace_id]
 
     return [{"id": o.pk, "learner": o.capability.slug, "kind": o.kind, "workspace": o.workspace_id,
-             "subject_type": o.subject_type, "subject": o.subject, "title": o.title, "body": o.body,
-             "state": o.state, "status": o.status, "status_at": o.status_at,
+             "subject_type": o.subject_type, "subject": o.subject, "title": o.title,
+             "body": concerns.without_facts(o.body), "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
              "checked_at": o.checked_at, "recheck_due": recheck.due(o, happened_at.get(o.pk), now),
@@ -575,7 +580,9 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "sure_now": round(sure[o.pk], 3) if sure[o.pk] is not None and o.status in findings.FOLDS_INTO else None,
              "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk], after=after.get(o.pk, "")), "impact": review.impact(o),
              "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),
-             "about": about[o.pk],
+             "about": about[o.pk], "concerns": also[o.pk],
+             "looks_like": [{"id": t.pk, "learner": t.capability.slug, "title": t.title,
+                             "may_merge": may_set(o) and may_set(t)} for t in twins.get(o.pk, [])],
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
@@ -786,8 +793,8 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
     """Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
     (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
-    subject, or a system learner's finding about one agent folded into its finding about the workspace; and yours to
-    set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log."""
+    subject, or of two project learners about one subject (`looks_like`), or a system learner's finding about one agent
+    folded into its finding about the workspace; and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log."""
     actor = actor_mod.of(request)
     user = actor.user
     acting = actor if actor.is_agent else None
@@ -808,6 +815,19 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
     out.refresh_from_db()
     return outputs_out(user, [out], as_person=not actor.is_agent, acting=acting)[0]
+
+
+@router.post("/brain/outputs/{output_id}/apart", response={200: BrainOutputOut, **refusals(403, 404, 422)},
+             summary="Say two findings that look alike are different problems")
+@gate("brain.manage", "self", kind="action")  # both outputs' audience's actors (findings.actor_may_set, actor.of)
+def keep_outputs_apart(request: HttpRequest, output_id: int, payload: BrainOutputApartIn) -> dict:
+    """For a pair offered as one problem (`looks_like`): they are not, and the pair is not offered again. Yours when you
+    may set the status of both (`set_output_status`)."""
+    actor = actor_mod.of(request)
+    out, other = (_settable_or_refuse(request, actor, pk) for pk in (output_id, payload.other))
+    if not alike.apart(out, other, by=actor.user):
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail="those two were not offered as one problem")
+    return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
 
 
 @router.post("/brain/outputs/{output_id}/restate", response={200: BrainOutputOut, **refusals(403, 404, 422)},

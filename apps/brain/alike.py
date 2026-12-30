@@ -1,0 +1,161 @@
+"""One problem found by two learners: told to runs, offered to people for merging, never merged by itself.
+
+Several learners read the same sessions for the same project (what to do next, how its people work together) and can
+each find the same problem. Two findings may be one only where nothing changes for a reader: the same workspace, the
+same subject, and learners of the `project` class with the same audience, so whoever reads the one reads the other
+(`same_readers`). A project's finding and its learning group's have different readers and are never offered.
+
+* **Told to a run** (`for_run`): the open findings of the other learners on its subject, by id, kind and title, so it
+  names one (`brain_emit`'s `same_as`) instead of filing it again. Only those resting wholly on sessions the run's own
+  learner may read: consent may name a learner (`eligibility.rule_denies`), and a title carries what was read.
+* **Offered to people** (`look`, each tick; `LookAlike`): two open findings that share at least half the sessions of the
+  one that cites fewer, and enough of their words. Shown on each of the two to whoever may read both (`offered`). They
+  merge them (`findings.merge`) or say they are different (`apart`), and then the pair is not offered again.
+
+A finding fed by another learner's reads keeps saying so (`OutputLineage.learners`): someone who stops THAT learner
+reading their sessions still reaches it (`cascade`)."""
+from __future__ import annotations
+
+import re
+from collections import defaultdict
+from itertools import combinations
+
+from django.db.models import Q
+from django.utils import timezone
+
+from . import eligibility, needs
+from .models import PROJECT, BrainCapability, BrainOutput, BrainRun, BrainRunRead, LookAlike, OutputLineage
+
+#: Of the sessions the finding with fewer cites, how many the other must cite too.
+SESSIONS_AT = 0.5
+#: How much of the words of the two (title and summary, each word once) must be common. Two learners word one problem
+#: differently; two problems of one session share far fewer words than this.
+WORDS_AT = 0.25
+#: How many of the other learners' findings a run is told of, the most recently seen first.
+MAX_TOLD = 20
+_LIVE = ("open", "accepted")
+_WORD = re.compile(r"[a-z0-9]+")
+_STOP = frozenset("a an and are as at be by for from in is it its of on or that the this to was when with without "
+                  "not no".split())
+
+
+def same_readers(a: BrainOutput, b: BrainOutput) -> bool:
+    """Whether everyone who reads `a` reads `b`, and the other way round, though two learners made them."""
+    return ((a.workspace_id, a.subject_type, a.subject) == (b.workspace_id, b.subject_type, b.subject)
+            and a.capability.purpose_class == b.capability.purpose_class == PROJECT
+            and set(a.capability.audience or []) == set(b.capability.audience or []))
+
+
+def _peers(cap: BrainCapability) -> list[int]:
+    if cap.purpose_class != PROJECT:
+        return []
+    return [c.pk for c in BrainCapability.objects.filter(purpose_class=PROJECT).exclude(pk=cap.pk)
+            if set(c.audience or []) == set(cap.audience or [])]
+
+
+def _others(run: BrainRun, workspace: str | None):
+    qs = BrainOutput.objects.filter(capability_id__in=_peers(run.capability), subject_type=run.subject_type,
+                                    subject=run.subject, state=BrainOutput.ACTIVE, status__in=_LIVE)
+    return (qs.filter(workspace_id=workspace) if workspace else qs).exclude(kind__in=needs.READING)
+
+
+def _open_to(run: BrainRun, outs) -> list[BrainOutput]:
+    """Those of `outs` whose every source the run's learner may read now."""
+    rests = defaultdict(set)
+    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(o.pk) for o in outs]
+                                                 ).values_list("output_id", "source_id"):
+        rests[int(oid)].add(src)
+    every = {s for srcs in rests.values() for s in srcs}
+    ok = set(eligibility.eligible_sources(run.capability, run.purpose, among=Q(pk__in=every))
+             .values_list("pk", flat=True)) if every else set()
+    return [o for o in outs if rests[o.pk] and rests[o.pk] <= ok]
+
+
+def for_run(run: BrainRun, *, workspace: str | None) -> list[dict]:
+    outs = list(_others(run, workspace).select_related("capability").order_by("-last_seen_at", "-pk")[:MAX_TOLD * 2])
+    return [{"id": o.pk, "learner": o.capability.slug, "kind": o.kind, "title": o.title}
+            for o in _open_to(run, outs)[:MAX_TOLD]]
+
+
+def named(run: BrainRun, output_id: int, *, workspace: str) -> BrainOutput | None:
+    """The other learner's finding `output_id` a run says its own is a repeat of, or None if it may not say so."""
+    return next(iter(_open_to(run, list(_others(run, workspace).filter(pk=output_id)))), None)
+
+
+def may_add(run: BrainRun, out: BrainOutput) -> bool:
+    """Whether a sighting by `run` may go to `out`. Its lineage takes in all the run has read (`emit.write_lineage`), so
+    another learner's finding takes one only when that learner may read all of it too, or the next sweep would take the
+    finding away (`cascade.lineage_reason`)."""
+    if out.capability_id == run.capability_id:
+        return True
+    read = set(BrainRunRead.objects.filter(run=run).values_list("source_id", flat=True))
+    ok = eligibility.eligible_sources(out.capability, out.run.purpose if out.run_id else "", among=Q(pk__in=read))
+    return read <= set(ok.values_list("pk", flat=True))
+
+
+def _words(out: BrainOutput) -> frozenset[str]:
+    body = out.body if isinstance(out.body, dict) else {}
+    text = f"{out.title} {body.get('summary') or body.get('what_happened') or ''}".lower()
+    return frozenset(w for w in _WORD.findall(text) if len(w) > 2 and w not in _STOP)
+
+
+def pairs(outs: list[BrainOutput], cited: dict[int, set[int]]) -> list[tuple[BrainOutput, BrainOutput, float]]:
+    """(older, newer, how much of their words is common) for each two that look like one problem."""
+    by_subject = defaultdict(list)
+    for o in sorted(outs, key=lambda o: o.pk):
+        by_subject[o.workspace_id, o.subject_type, o.subject].append(o)
+    found = []
+    for group in by_subject.values():
+        words = {o.pk: _words(o) for o in group}
+        for a, b in combinations(group, 2):
+            if a.capability_id == b.capability_id or not same_readers(a, b):
+                continue
+            mine, theirs = cited.get(a.pk, set()), cited.get(b.pk, set())
+            if not mine or not theirs or len(mine & theirs) < SESSIONS_AT * min(len(mine), len(theirs)):
+                continue
+            every = words[a.pk] | words[b.pk]
+            score = len(words[a.pk] & words[b.pk]) / len(every) if every else 0.0
+            if score >= WORDS_AT:
+                found.append((a, b, round(score, 2)))
+    return found
+
+
+def look() -> int:
+    """Offer each new pair that looks like one problem, and take back one nobody decided that no longer does. Returns
+    how many are new."""
+    outs = list(BrainOutput.objects.filter(capability__purpose_class=PROJECT, state=BrainOutput.ACTIVE, status__in=_LIVE)
+                .exclude(kind__in=needs.READING).select_related("capability"))
+    cited = defaultdict(set)
+    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", cited=True,
+                                                 output_id__in=[str(o.pk) for o in outs]).values_list("output_id", "source_id"):
+        cited[int(oid)].add(src)
+    now = {(a.pk, b.pk): score for a, b, score in pairs(outs, cited)}
+    have = {(p.older_id, p.newer_id): p for p in LookAlike.objects.all()}
+    LookAlike.objects.filter(pk__in=[p.pk for k, p in have.items() if p.apart_at is None and k not in now]).delete()
+    new = [LookAlike(older_id=a, newer_id=b, score=score) for (a, b), score in now.items() if (a, b) not in have]
+    LookAlike.objects.bulk_create(new, ignore_conflicts=True)
+    return len(new)
+
+
+def offered(visible, rows) -> dict[int, list[BrainOutput]]:
+    """output id -> the open findings that look like the same problem as it, for `rows`; only those in `visible`, the
+    outputs the reader may read."""
+    ids = [o.pk for o in rows if o.status in _LIVE]
+    if not ids:
+        return {}
+    twins = defaultdict(set)
+    for a, b in LookAlike.objects.filter(Q(older__in=ids) | Q(newer__in=ids), apart_at__isnull=True).values_list(
+            "older_id", "newer_id"):
+        twins[a].add(b)
+        twins[b].add(a)
+    if not twins:
+        return {}
+    others = {o.pk: o for o in visible.filter(pk__in={t for ts in twins.values() for t in ts}, status__in=_LIVE)
+              .select_related("capability")}
+    return {pk: [others[t] for t in sorted(twins[pk]) if t in others] for pk in ids if pk in twins}
+
+
+def apart(a: BrainOutput, b: BrainOutput, *, by) -> bool:
+    """Say two findings are different problems, for good. False if they were not offered as one."""
+    older, newer = sorted((a.pk, b.pk))
+    return bool(LookAlike.objects.filter(older=older, newer=newer).update(apart_at=timezone.now(), apart_by=by))

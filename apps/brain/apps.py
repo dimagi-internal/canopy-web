@@ -23,7 +23,8 @@ class BrainConfig(AppConfig):
         # Each week's round of random audits is drawn once per workspace (`audits.draw`; a later call draws nothing).
         ticks.register("brain.audits.draw", _draw_audits, 6 * 60 * 60)
         # The knowledge graph follows its origins (outputs, projects, HCP entries); only an origin that changed is
-        # written. Then the consolidation pass proposes merges and contradictions for a person to decide.
+        # written. Then the consolidation pass proposes merges and contradictions for a person to decide, and two
+        # learners' findings that look like one problem are offered for merging (`alike`).
         ticks.register("brain.knowledge", _knowledge, 15 * 60)
         # A learner runs where it is aimed, on each target's own canopy schedule: its fire starts a brain run.
         targets.register()
@@ -80,7 +81,9 @@ def _draw_audits() -> None:
 
 
 def _knowledge() -> None:
+    from . import alike  # noqa: PLC0415 — models: the app registry is not ready at module load
     from .knowledge import consolidate, project  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     project.sync()
     consolidate.run()
+    alike.look()

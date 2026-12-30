@@ -17,6 +17,8 @@ const brain = vi.hoisted(() => ({
   listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
   addOutputTask: vi.fn<typeof BrainApi.addOutputTask>(),
   setOutputStatus: vi.fn<typeof BrainApi.setOutputStatus>(),
+  mergeOutputs: vi.fn<typeof BrainApi.mergeOutputs>(),
+  keepOutputsApart: vi.fn<typeof BrainApi.keepOutputsApart>(),
   addTarget: vi.fn<typeof BrainApi.addTarget>(async () => partial({})),
   listUnsureSessions: vi.fn<typeof BrainApi.listUnsureSessions>(async () => []),
 }))
@@ -37,13 +39,13 @@ const DETAIL = partial<ProjectDetail>({
 const reload = vi.fn()
 
 /** The page around the tab, as far as the tab uses it. */
-function Page() {
-  const learning = useProjectLearning(DETAIL, 'dimagi', 'talk')
-  return <Outlet context={partial({ detail: DETAIL, workspace: 'dimagi', handle: 'talk', lead: 'eva', learning, reload } as object)} />
+function Page({ detail }: { detail: ProjectDetail }) {
+  const learning = useProjectLearning(detail, 'dimagi', 'talk')
+  return <Outlet context={partial({ detail, workspace: 'dimagi', handle: 'talk', lead: 'eva', learning, reload } as object)} />
 }
-function show(at = '/w/dimagi/projects/talk/learning') {
+function show(at = '/w/dimagi/projects/talk/learning', detail = DETAIL) {
   const router = createMemoryRouter([
-    { path: '/w/:workspace/projects/:handle', element: <Page />, children: [
+    { path: '/w/:workspace/projects/:handle', element: <Page detail={detail} />, children: [
       { index: true, element: <LearnedSection /> }, { path: 'learning', element: <ProjectLearningTab /> }] },
   ], { initialEntries: [at] })
   render(<RouterProvider router={router} />)
@@ -88,6 +90,51 @@ describe('a project’s Learning tab', () => {
     expect(reload).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('tab', { name: /Taken up/ }))
     expect((await screen.findByRole('link', { name: 'DIM-4' })).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
+  })
+
+  describe('a finding that looks like another learner’s', () => {
+    const twin = (may_merge: boolean) => found({ looks_like: [{ id: 9, learner: 'team-learning', title: 'Outline never went out', may_merge }] })
+    const open = async (one: BrainOutput) => {
+      brain.listProjectFindings.mockResolvedValue([one])
+      show()
+      fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+      return screen.findByRole('region', { name: 'Looks like the same problem' })
+    }
+
+    it('is merged into this one when somebody says so', async () => {
+      const one = twin(true)
+      brain.mergeOutputs.mockResolvedValue({ ...one, looks_like: [], body: { merged_from: [{ id: 9, title: 'Outline never went out' }] } })
+      const offer = await open(one)
+      expect(offer.textContent).toContain('Outline never went out')
+      brain.listProjectFindings.mockResolvedValue([{ ...one, looks_like: [] }])
+      fireEvent.click(within(offer).getByRole('button', { name: 'Merge into this one: Outline never went out' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Looks like the same problem' })).toBeNull())
+      expect(brain.mergeOutputs).toHaveBeenCalledWith('dimagi', 1, 9)
+    })
+
+    it('is said to be different, and the offer goes', async () => {
+      const one = twin(true)
+      brain.keepOutputsApart.mockResolvedValue({ ...one, looks_like: [] })
+      const offer = await open(one)
+      fireEvent.click(within(offer).getByRole('button', { name: 'Not the same: Outline never went out' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Looks like the same problem' })).toBeNull())
+      expect(brain.keepOutputsApart).toHaveBeenCalledWith('dimagi', 1, 9)
+    })
+
+    it('is only shown to somebody who may not decide', async () => {
+      expect(within(await open(twin(false))).queryByRole('button')).toBeNull()
+    })
+  })
+
+  it('says what else a finding is about, and lists on a specialty what names it without offering to read it', async () => {
+    brain.listProjectFindings.mockResolvedValue([found({ concerns: [
+      { type: 'project', object: 'project:4', name: 'Roads', url: '/w/dimagi/projects/roads' }, { type: 'agent', object: 'agent:hal', name: 'hal', url: '' }] })])
+    show(undefined, { ...DETAIL, kind: 'specialty' })
+    fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+    expect((await screen.findByRole('link', { name: 'Roads' })).getAttribute('href')).toBe('/w/dimagi/projects/roads')
+    expect(screen.getByText('hal', { exact: false })).toBeTruthy()
+    expect(brain.getProjectLearning).not.toHaveBeenCalledWith('dimagi', 'talk')
+    expect(screen.queryByTestId('learning-off')).toBeNull()
   })
 
   it('offers to settle a finding once its task has ended, and not before', async () => {

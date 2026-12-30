@@ -138,8 +138,8 @@ is how a learner learns what people want from it. The next status replaces it; t
 that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by the rule that sets a status, on both;
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
 `duplicate` with `merged_into`, a repeat of its key folds into the kept one, and an `output.merged` event records it.
-Both are of one learner, workspace and subject, or a system learner's finding about one agent goes into its finding about
-the workspace, because the same people read both (`findings._may_be_one`). A repeat of the agent's key by its later
+Both are of one learner, workspace and subject, or of two project learners about one subject (below), or a system
+learner's finding about one agent goes into its finding about the workspace, because the same people read both (`findings._may_be_one`). A repeat of the agent's key by its later
 runs is a sighting of the kept one and leaves its words as they are; those runs are not told of it.
 An open or accepted finding no run re-saw within the fade window of its type is **faded** (`findings.faded`,
 computed, nothing deleted). The window is by its body's `type`, else its `signal` (`budget.fade_days_for`,
@@ -152,6 +152,33 @@ A month after it happened, or after somebody last checked it (`checked_at`), a l
 again; this asks whether it is still true. It closes nothing: who looks closes it with what overtook it, or says it still
 holds (its own status again, or a restatement), which starts the month again. The steps are canopy's
 `brain-recheck` skill; an agent that manages learning runs them.
+
+## One problem, several learners and several things (`apps/brain/alike.py`, `apps/brain/concerns.py`)
+
+There is one Brain. A specialty, a project and an agent are things a finding is about, not separate learners each with
+its own copy of the problem.
+
+**Two learners, one problem.** Findings of two `project` learners about the same subject have the same readers
+(`alike.same_readers`: same workspace, subject and audience), so they may be one. A run's context lists the other
+learners' open findings on its subject (`others_findings`) and it names one with `same_as`; the finding keeps its words
+and gains the sighting. Each knowledge tick `alike.look` pairs open ones that share at least half the sessions of the one
+citing fewer (`SESSIONS_AT`) and enough words (`WORDS_AT`), and each shows the other as `looks_like`. A person who may set
+both merges them (`POST …/outputs/{id}/merge`) or says they differ (`…/apart`), which is kept and never asked again. Nothing
+merges by itself. A project's finding and its learning group's have different readers and are never one.
+
+**Consent follows.** `OutputLineage.learners` names each other learner whose reads fed a finding, and
+`cascade.lineage_reason` judges the row for all of them. A merge is refused when the kept finding's learner may not read
+what the other rests on, and keeps everyone who was in a session when either read it (`participant_scope`). Not reached: a session with no person in it, whose owner answers for it when it is read but is
+not in its scope (`cascade.removed_reason`), merged or not; a run is told only of findings resting wholly on sessions its own learner may read, and adds
+to one only if that finding's learner may read all the run has read.
+
+**What it also concerns.** `body.facts` names other projects, agents, repos, areas and a specialty's skills;
+`brain_read` gives each session's `may_name`. A skill (`skill:<specialty id>/<skill>`) may be named only when a cited
+session loaded it, from the call log (`concerns.skills_used`); a session with no canopy turn has none. The project and
+specialty named list the finding (`GET …/outputs/?project=`), still only for those `outputs.visible_to` already lets
+read it. A reader is given the names of projects they read (`concerns`), never `body.facts` itself, and
+a skill never enters the knowledge graph. A specialty that is personal, of another organisation or keeps its learning to its
+people is not named.
 
 ## How sure, and what happens next (`apps/brain/judgment.py`)
 

@@ -7,7 +7,8 @@ now: a source cited but never read, or one whose people withdrew since, is refus
 (`write_lineage`): all of it was in the run's context, so a later removal of any of them reaches the output.
 An output that names a `key` already held by an open finding of the same learner, subject and workspace is a repeat
 and folds into it (`findings`); so is one that names that finding outright (`same_as`, its id), which must be an open
-finding of the run's own learner, subject and workspace or the emit is refused. A repeat of one dismissed within its
+finding of the run's own learner, subject and workspace, or one of another learner's it was told of (`alike`), or the
+emit is refused. A repeat of one dismissed within its
 target's cooldown folds in too and stays dismissed; a repeat of a `done` one is a new output naming it (`recurs_of`),
 unless every message it quotes is from before it was done: that is a sighting of the finished one (`findings.fold`).
 A session going through findings is not the problem happening again: citing one for the finding it looks at is refused
@@ -35,7 +36,7 @@ from apps.attention import plain
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import aggregate, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, reading, reviewing
+from . import aggregate, alike, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, reading, reviewing
 from .eligibility import eligible
 from .knowledge import project as knowledge
 from .models import (
@@ -128,7 +129,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     workspace = workspaces.pop()
     if "facts" in body:
         try:
-            knowledge.check_stated(body, workspaces={workspace} | wsvc.descendant_slugs({workspace}))
+            knowledge.check_stated(body, workspaces={workspace} | wsvc.descendant_slugs({workspace}), sources=ids)
         except ValueError as e:
             raise EmitRefusedError(f"{e}. Nothing was written") from e
     if outcomes.FIELD in body:
@@ -155,12 +156,15 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             existing.folded = False
             return existing
         if same_as is not None:
-            repeat = findings.match_id(run, int(same_as), kind=kind, workspace=workspace)
-            if repeat is None:
+            repeat = (findings.match_id(run, int(same_as), kind=kind, workspace=workspace)
+                      or alike.named(run, int(same_as), workspace=workspace))
+            if repeat is None or not alike.may_add(run, repeat):
                 raise EmitRefusedError(f"output {same_as} is not an open (or recently dismissed) {kind} of this "
-                                       "learner here: emit it as new (or with its key) instead")
+                                       "learner here, nor another learner's this run may add to: emit it as new (or with its key) instead")
         else:
             repeat = findings.match(run, kind=kind, key=clean_key, workspace=workspace)
+            if repeat is not None and not alike.may_add(run, repeat):
+                repeat = None                    # merged into another learner's, which may not read what this run did
         came_back_of = (findings.came_back_of(run, kind=kind, key=clean_key, workspace=workspace)
                         if repeat is None else None)
         known = repeat or came_back_of
@@ -214,8 +218,32 @@ def write_lineage(run: BrainRun, out: BrainOutput, *, cited) -> None:
     OutputLineage.objects.bulk_create(
         [OutputLineage(**of_out, source_id=s, participant_scope=sorted(people[s]), cited=s in cited) for s in people],
         ignore_conflicts=True)
-    # One already there (an earlier emit of this run, or the run it folds into) keeps its people and may gain a cite.
+    # One already there (an earlier emit of this run, or the run it folds into) may gain a cite, and whoever joined
+    # before this run read it. Someone who never agreed joined after the read, or it would have been refused: adding
+    # them would take the finding away (`cascade.ever_agreed`).
+    from .cascade import ever_agreed  # noqa: PLC0415 — cycle: cascade -> to_task -> findings -> emit
+
+    memo: dict = {}
+    for row in OutputLineage.objects.filter(**of_out, source_id__in=read):
+        joined = people[row.source_id] - set(row.participant_scope or [])
+        add_people(row, [u for u in joined if ever_agreed(u, run.capability.purpose_class, memo)])
     OutputLineage.objects.filter(**of_out, source_id__in=cited & set(read), cited=False).update(cited=True)
+    if run.capability_id != out.capability_id:
+        fed_by(OutputLineage.objects.filter(**of_out, source_id__in=read), [[run.capability.slug, run.purpose]])
+
+
+def add_people(row: OutputLineage, people) -> None:
+    """Whoever joined the source since: their words may be in the output now, so their choice must reach it too."""
+    if more := set(people) - set(row.participant_scope or []):
+        OutputLineage.objects.filter(pk=row.pk).update(participant_scope=sorted({*(row.participant_scope or []), *more}))
+
+
+def fed_by(rows, learners) -> None:
+    """Say on these lineage rows that `learners` (`[slug, purpose]` each) read the source for the output too."""
+    for row in rows:
+        more = [x for x in learners if x not in row.learners]
+        if more:
+            OutputLineage.objects.filter(pk=row.pk).update(learners=[*row.learners, *more])
 
 
 def _shipped_there(link: str, sources) -> bool:

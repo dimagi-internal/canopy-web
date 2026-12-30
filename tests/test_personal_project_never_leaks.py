@@ -222,6 +222,8 @@ QUERY_ALLOWLIST = {
         "the key of a task a turn already names by its number; never its words",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
+    ("apps/brain/concerns.py", "named_in"): "what a run may name from a session it is reading: never a personal project, nor one that keeps its learning to its people; a reader is told a name only through project_read_q (concerns.shown)",
+    ("apps/brain/concerns.py", "skills_used"): "specialties a session loaded, never a personal one, one kept to its people or another organisation's; a reader is told a name only through project_read_q (concerns.shown)",
     ("apps/brain/attention.py", "asked"): "reads only who leads the project a question is about, to compare with the reader; the question itself is shown only from outputs.visible_to and findings.acts_for",
     ("apps/brain/api.py", "_project_of"): "a project of the session's own workspace the person is in; may_read_project on the row decides",
     ("apps/brain/api.py", "_source_out"): "lists only the projects may_read_project says this person may read",

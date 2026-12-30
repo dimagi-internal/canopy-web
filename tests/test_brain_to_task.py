@@ -83,9 +83,11 @@ def test_a_task_that_names_a_finding_is_not_its_task(w):
 
 @pytest.mark.parametrize("some_left", [False, True])
 def test_words_taken_back_leave_the_task_too(w, some_left):
+    from types import SimpleNamespace
+
     from apps.brain import cascade
     key = _add(w).json()["task"]["key"]
-    cascade._apply_output(w["finding"], [(None, "removed")], 2 if some_left else 1)
+    cascade._apply_output(w["finding"], [(SimpleNamespace(source=None), "removed")], 2 if some_left else 1)
     assert AgentTask.objects.get(key=key).title == to_task.TAKEN_BACK
 
 
@@ -95,6 +97,7 @@ def test_words_taken_back_leave_the_task_too(w, some_left):
     (["One rule by Friday", "Agree one pass rule", "Ours"], "Ours"),
 ])
 def test_a_title_somebody_wrote_is_theirs_and_the_learned_one_leaves_the_history(w, titles, left):
+
     from apps.brain import cascade
     key = _add(w).json()["task"]["key"]
     for title in titles:
