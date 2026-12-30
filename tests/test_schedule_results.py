@@ -313,7 +313,45 @@ def test_nobody_outside_a_persons_turn_can_ask_for_it(w):
     assert not AgentSchedule.objects.filter(name="No").exists()
 
 
-@pytest.mark.parametrize("kind", [k for k in UNFIT if k != "words deleted"])
+#: A chat that began as the person's own mail may be reported to; what takes no note is refused otherwise.
+NOT_FOR_RESULTS = [k for k in UNFIT if not k.startswith("email")]
+
+
+def _mailed(w, **kw):
+    """Jo's chat began as mail Jo sent, proven theirs."""
+    Session.objects.filter(pk=w.here.pk).update(metadata={"email_thread_key": "email:t1", "source": "email"})
+    return w.run(w.here, **{"status": Turn.DONE, "origin": Turn.ORIGIN_EMAIL, "initiator_via": "email",
+                            "initiator_assurance": "dmarc"} | kw)
+
+
+def test_a_chat_that_began_as_their_own_mail_is_reported_to(w):
+    _mailed(w)
+    w.make(name="From mail")
+    _post(w)
+    w.here.refresh_from_db()
+    assert [r["text"] for r in schedule_results.listed(w.here, w.jo)] == [WORDS]
+    assert _next(w)["schedule_results"]["results"]
+
+
+def test_a_turn_that_answers_a_mail_is_not_given_it(w):
+    _mailed(w)
+    _post(w)
+    mail = {"origin": Turn.ORIGIN_EMAIL, "initiator_via": "email", "initiator_assurance": "dmarc"}
+    assert not _next(w, **mail).get("schedule_results")
+    assert _next(w)["schedule_results"]["results"]           # it waits for the next one in the chat
+
+
+@pytest.mark.parametrize("mail", ["unproven", "a colleague's", "an outsider's"])
+def test_one_with_a_mail_that_is_not_provably_theirs_is_not(w, mail):
+    turn = w.fire()
+    _mailed(w)
+    _mailed(w, **{"unproven": {"initiator_assurance": "none"}, "a colleague's": {"by": w.sam},
+                  "an outsider's": {"initiator_kind": "contact", "initiator_user": None}}[mail])
+    w.make(422, name="No")
+    assert STAYS in _refused(w, "he chat it was set up in takes no results now", turn=turn)
+
+
+@pytest.mark.parametrize("kind", [k for k in NOT_FOR_RESULTS if k != "words deleted"])
 def test_such_a_chat_cannot_be_reported_to(w, kind):
     change, why = UNFIT[kind]
     change(w, w.here)
@@ -381,7 +419,7 @@ def test_a_run_whose_session_is_not_known_yet_is_told_to_try_again(w):
     _refused(w, "Try again shortly", 409, turn=turn)
 
 
-@pytest.mark.parametrize("kind", UNFIT)
+@pytest.mark.parametrize("kind", NOT_FOR_RESULTS)
 def test_a_chat_that_has_become_such_a_one_takes_no_result(w, kind):
     turn = w.fire()
     change, why = UNFIT[kind]

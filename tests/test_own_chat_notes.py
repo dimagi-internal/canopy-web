@@ -506,6 +506,31 @@ def test_such_a_chat_leaves_no_note(w, refused, kind):
     refused(403, why)
 
 
+MOVED = {"initiator_via": "leave", "initiator_assurance": "", "status": Turn.DONE}
+
+
+@pytest.mark.parametrize("named", ["them", "nobody"])
+@pytest.mark.parametrize("via", ["leave", "fleet", "transfer"])
+def test_a_chat_canopy_moved_to_another_machine_is_as_before(w, named, via):
+    who = {} if named == "them" else {"initiator_kind": "system", "initiator_user": None}
+    for chat in (w.here, w.there):
+        w.run(chat, **MOVED | {"initiator_via": via} | who)
+    _post(w.login(w.turn), w.there.pk)
+
+
+@pytest.mark.parametrize("change", ["somebody else's name", "not a move", "an unproven mail"])
+def test_only_canopys_own_move_is_passed_over(w, refused, change):
+    w.run(w.there, **MOVED | {"somebody else's name": {"initiator_user": w.sam}, "not a move": {"initiator_via": "chat"},
+                              "an unproven mail": {"origin": Turn.ORIGIN_EMAIL}}[change])
+    refused(404, "another channel" if change == "an unproven mail" else "answers to somebody else")
+
+
+def test_a_chat_with_nothing_but_a_move_says_nothing_of_whose_it_is(w, refused):
+    Turn.objects.filter(chat_session=w.there).delete()
+    w.run(w.there, **MOVED)
+    refused(404, "nothing says whom it answers to")
+
+
 @pytest.mark.parametrize("side", ["here", "there"])
 def test_a_chat_bound_to_a_channel_neither_leaves_nor_takes_one(w, refused, monkeypatch, side):
     bound = getattr(w, side).pk

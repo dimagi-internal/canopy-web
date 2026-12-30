@@ -7,7 +7,9 @@ result to it (`post`, the tool `post_schedule_result`). Nothing below rests on w
   No route takes a session id for it, none can change it later, and none says which chat it is.
 * **Which chats may be one** (`_refusal`): a chat of the schedule's own agent, in that agent's workspace, that the person
   the schedule fires for may write in, and an ordinary one with them alone (`own_chat_notes._unfit`): never a contact's,
-  sensitive, confined, learning, review, Slack, email or host-site one, nor one somebody else takes part in.
+  sensitive, confined, learning, review, Slack or host-site one, nor one somebody else takes part in. One that began as
+  the person's own mail may be one, while every mail that started a turn in it is proven theirs: the result is on the
+  chat's page, is mailed to nobody, and is not given to a turn that answers a mail (`envelope_block`).
 * **Who posts** (`_run_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
   schedule, while the turn runs, or on a laptop, where a turn is done once its session exists, while that session is
   held. A run that ended any other way posts nothing. The run must be as ordinary as the chat.
@@ -65,7 +67,7 @@ def _refusal(chat: Session | None, agent, person) -> str:
         return "it is not a chat of the schedule's own agent"
     if chat.workspace_id != agent.workspace_id:
         return "the chat is not in the agent's workspace"
-    if why := _unfit(chat, person):
+    if why := _unfit(chat, person, emailed=True):
         return why
     return "" if access.can_write(person, chat) else "the person may not write in it"
 
@@ -187,7 +189,7 @@ def envelope_block(turn, reader_user=None) -> dict | None:
     """The results `turn`'s agent has not finished a turn with, for its caller envelope, as `own_chat_notes.envelope_block`.
     None when there are none, and for every other reader."""
     session = session_to_tell(turn, reader_user)
-    if session is None:
+    if session is None or turn.origin == Turn.ORIGIN_EMAIL:      # its reply may go to others on the thread
         return None
     now = timezone.now()
     rows = list(ScheduleResult.objects.filter(NOT_TAKEN_IN, session=session, created_at__gt=now - FRESH_FOR)
