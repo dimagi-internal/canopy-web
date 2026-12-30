@@ -18,6 +18,7 @@ import dns.resolver
 
 _SERVERS_TRIED = 4
 _SERVER_SECONDS = 1.5
+_NAME_SECONDS = 3
 _ALL_SECONDS = 8  # for every question of one check: past it, nobody waits longer for slow name servers
 _CNAMES_FOLLOWED = 5
 _DELEGATIONS = 8
@@ -61,10 +62,18 @@ class Zones:
 
     def __init__(self):
         self._servers: dict[dns.name.Name, list[str]] = {}
+        self._answered: set[dns.name.Name] = set()
+        self._failed: dict[dns.name.Name, int] = {}
         self._until = time.monotonic() + _ALL_SECONDS
 
     def ask(self, name: str, rtype: str) -> list[str]:
         """The records of `name`, [] when it has none. `Unreachable` when its own servers do not say."""
+        try:
+            return self._ask(name, rtype)
+        except dns.exception.DNSException as exc:  # not a name that can be asked for: one label or all of it too long
+            raise Unreachable(f"{name} cannot be looked up") from exc
+
+    def _ask(self, name: str, rtype: str) -> list[str]:
         want = dns.rdatatype.from_text(rtype)
         owner = dns.name.from_text(name)
         for _ in range(_CNAMES_FOLLOWED):
@@ -108,8 +117,9 @@ class Zones:
     def _first_answer(self, zone, name, want):
         question = dns.message.make_query(name, want, use_edns=0, payload=1232)
         question.flags &= ~dns.flags.RD
+        until = min(self._until, time.monotonic() + _NAME_SECONDS)
         for server in self._servers[zone][:_SERVERS_TRIED]:
-            left = self._until - time.monotonic()
+            left = until - time.monotonic()
             if left <= 0:
                 break
             try:
@@ -119,8 +129,11 @@ class Zones:
             if answer.rcode() not in (dns.rcode.NOERROR, dns.rcode.NXDOMAIN):
                 continue
             if answer.flags & dns.flags.AA or self._delegation(answer, zone, name) is not None:
+                self._answered.add(zone)
                 return answer
-        self._servers[zone] = []  # not asked again in this check
+        self._failed[zone] = self._failed.get(zone, 0) + 1
+        if zone not in self._answered and self._failed[zone] > 1:
+            self._servers[zone] = []  # it is the servers, not one name: not waited for again in this check
         raise Unreachable(f"no name server of {zone} answered")
 
     @staticmethod
@@ -134,7 +147,8 @@ class Zones:
     @staticmethod
     def _addresses(answer, child) -> list[str]:
         out = []
-        for host in [r.target for r in child][:_SERVERS_TRIED]:
+        # In one order, not as they came: where they disagree, two checks ask the same one.
+        for host in sorted(r.target for r in child)[:_SERVERS_TRIED]:
             glue = answer.get_rrset(answer.additional, host, dns.rdataclass.IN, dns.rdatatype.A)
             out.append([r.address for r in glue] if glue is not None else _by_resolver(host, "A"))
         return _public(a for addresses in out for a in addresses[:1])

@@ -127,6 +127,7 @@ def _matches(rec: DnsRecord, found: list[str]) -> bool:
 def check(domain) -> list[DnsRecord]:
     out = []
     look = _Lookup()
+    look.up(domain.name, "MX")  # first: where mail goes matters most, and slow name servers get only so long
     for rec in expected_records(domain, look):
         rec.found, maybe_old = look.up(rec.name, rec.type)
         rec.ok = _matches(rec, rec.found)

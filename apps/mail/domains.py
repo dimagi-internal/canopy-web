@@ -176,6 +176,13 @@ def records(domain: MailDomain) -> list:
     return got
 
 
+def say_where_mail_goes(domain: MailDomain, rows: list) -> None:
+    """Set `receiving` and `mx_provider` from the MX row, so an answer that carries both never disagrees with itself."""
+    mx = next(r for r in rows if r.purpose == "mx")
+    domain.mx_provider = dns.mx_provider(mx.found)
+    domain.receiving = bool(mx.ok)
+
+
 _RESTART_COOLDOWN = dt.timedelta(minutes=10)  # between verification restarts of one domain
 
 
@@ -190,8 +197,7 @@ def refresh(domain: MailDomain, *, force: bool = False, restart: bool = False) -
         if age < dt.timedelta(seconds=_FORCE_COOLDOWN) or (
                 not force and age < dt.timedelta(seconds=_CHECK_TTL)):
             return domain
-    if force:
-        cache.delete(_cache_key(domain))
+    cache.delete(_cache_key(domain))
     fields = ["mx_provider", "receiving", "checked_at"]
     if domain.status == MailDomain.PENDING or domain.verification_error or restart:
         try:
@@ -209,9 +215,7 @@ def refresh(domain: MailDomain, *, force: bool = False, restart: bool = False) -
                 fields += ["dkim_tokens", "verification_restarted_at"]
             domain.verification_error = verification_error(domain, status)
             fields.append("verification_error")
-    mx = next(r for r in records(domain) if r.purpose == "mx")  # the row people see: the two never disagree
-    domain.mx_provider = dns.mx_provider(mx.found)
-    domain.receiving = bool(mx.ok)
+    say_where_mail_goes(domain, records(domain))
     domain.checked_at = now
     domain.save(update_fields=fields)
     return domain

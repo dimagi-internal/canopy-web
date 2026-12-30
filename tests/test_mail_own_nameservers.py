@@ -4,12 +4,14 @@ import dns.message
 import dns.rcode
 import dns.rrset
 import pytest
+from django.core.cache import cache
 
 from apps.mail import dns as mail_dns
 from apps.mail import domains, zones
 from apps.mail.models import MailDomain
-from apps.workspaces.models import Workspace
+from apps.workspaces.models import Workspace, WorkspaceMembership
 from apps.workspaces.testing import a_user
+from tests.fixtures.accounts import logged_in
 
 TLD, NEW, OLD = "192.5.6.30", "108.162.192.1", "97.74.100.1"
 CANOPY = "10 inbound-smtp.us-east-1.amazonaws.com."
@@ -23,6 +25,7 @@ class Internet:
         self.holds: dict[str, dict] = {TLD: {}, NEW: {}}
         self.delegates = {TLD: {"example.com.": [("ns1.newhost.net.", NEW)]}}
         self.down: set[str] = set()
+        self.unanswered: set[str] = set()
         self.asked: list[str] = []
         self.resolver = {("com.", "NS"): ["a.gtld-servers.net."], ("a.gtld-servers.net.", "A"): [TLD]}
 
@@ -31,9 +34,9 @@ class Internet:
 
     def _answer(self, question, server):
         self.asked.append(server)
-        if server in self.down:
-            raise dns.exception.Timeout
         q = question.question[0]
+        if server in self.down or q.name.to_text() in self.unanswered:
+            raise dns.exception.Timeout
         answer = dns.message.make_response(question)
         for zone, hosts in self.delegates.get(server, {}).items():
             if q.name.is_subdomain(dns.name.from_text(zone)):
@@ -70,7 +73,9 @@ def _switch(net):
 
 @pytest.fixture
 def domain(db):
-    ws = Workspace.objects.create(slug="mailers", display_name="Mailers", created_by=a_user("mail@dimagi.com"))
+    owner = a_user("mail@dimagi.com")
+    ws = Workspace.objects.create(slug="mailers", display_name="Mailers", created_by=owner)
+    WorkspaceMembership.objects.create(workspace=ws, user=owner, role="owner")
     return MailDomain.objects.create(workspace=ws, name="example.com", status="verified", dkim_tokens=["t1"])
 
 
@@ -96,7 +101,7 @@ def test_when_its_servers_do_not_answer_the_rows_say_the_answer_may_be_old(inter
     rows = _rows(d)
     assert (d.receiving, rows["mx"].ok, rows["mx"].found) == (False, False, BEFORE)
     assert rows["mx"].note == mail_dns.MAYBE_OLD
-    assert internet.asked.count(NEW) == 1               # one that is down is not waited for again on every row
+    assert internet.asked.count(NEW) == 2               # one that is down is not waited for again on every row
 
 
 def test_a_server_that_does_not_serve_the_domain_is_passed_over(internet):
@@ -140,3 +145,40 @@ def test_slow_servers_do_not_hold_a_check_up(internet, monkeypatch):
     with pytest.raises(zones.Unreachable):
         look.ask("example.com", "MX")
     assert internet.asked == []
+
+
+def test_one_name_nobody_answers_for_does_not_make_the_other_rows_old(internet, domain):
+    _switch(internet)
+    internet.unanswered = {"t1._domainkey.example.com.", "t2._domainkey.example.com."}
+    domain.dkim_tokens = ["t1", "t2"]
+    d = domains.refresh(domain, force=True)
+    rows = _rows(d)
+    assert [rows[p].note for p in ("dkim-1", "dkim-2")] == [mail_dns.MAYBE_OLD] * 2
+    assert rows["spf"].ok and rows["dmarc"].note == rows["mail-from-mx"].note == ""
+    assert d.receiving and rows["mx"].ok
+
+
+def test_every_answer_about_a_domain_agrees_with_itself(internet, domain):
+    """However long ago it was refreshed: the page's list, a changed setting, a refresh too soon after another."""
+    c = logged_in(domain.workspace.created_by)
+    url = "/api/mail/domains/mailers"
+
+    def answers():
+        yield c.patch(f"{url}/{domain.pk}", {"daily_send_cap": 50}, content_type="application/json").json()
+        yield c.get(url).json()["items"][0]
+        yield c.post(f"{url}/{domain.pk}/refresh").json()
+
+    for switched in (False, True):
+        if switched:
+            _switch(internet)
+        else:
+            internet.holds[NEW] = {("example.com.", "MX"): BEFORE}
+        cache.clear()                                   # the rows' minute is over, whatever the domain's last check says
+        for out in answers():
+            row = next(r for r in out["records"] if r["purpose"] == "mx")
+            assert (out["receiving"], row["ok"]) == (switched, switched), out
+
+
+def test_a_name_too_long_to_look_up_is_an_answer_not_a_crash(internet):
+    with pytest.raises(zones.Unreachable):
+        zones.Zones().ask("_dmarc." + "a" * 60 + ("." + "b" * 60) * 3 + ".com", "TXT")
