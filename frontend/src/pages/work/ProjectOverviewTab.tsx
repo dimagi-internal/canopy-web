@@ -11,7 +11,7 @@ import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
 
 import { Decisions } from './Decisions'
-import { LearnedSection } from './ProjectLearning'
+import { LearnedSection, ReadsNothing } from './ProjectLearning'
 import { NextTasks } from './NextTasks'
 import { ProjectFacts, ProjectWhere } from './ProjectFacts'
 import { MilestonesSection } from './ProjectMilestones'
@@ -33,6 +33,7 @@ export function ProjectOverviewTab({ onPostUpdate, onAddMilestone }: {
   return (
     <ObjectColumns side={<><ProjectFacts /><ProjectWhere /></>}>
       <Decisions />
+      <ReadsNothing />
       {(detail.latest_update || (detail.draft_updates ?? []).length > 0) && (
         <UpdatesSection detail={detail} workspace={workspace} handle={handle} onChanged={reload} onPost={onPostUpdate} />
       )}

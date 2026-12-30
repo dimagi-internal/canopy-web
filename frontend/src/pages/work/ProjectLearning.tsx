@@ -99,6 +99,7 @@ function Reader({ setup }: { setup: ProjectLearning }): JSX.Element {
     }
     await addTarget(workspace, targetIn(workspace, handle, LEARNER, operator))
     return `${nameOf(operator)} will read this project every morning.`
+      + (setup.sessions.eligible === 0 ? ` There is nothing it may read yet: ${whyNothing(setup)}` : '')
   })
   const said = (
     <>
@@ -402,6 +403,33 @@ function Unsure({ count }: { count: number }): JSX.Element {
         </ul>
       ))}
     </div>
+  )
+}
+
+/** Why none of a project's conversations may be read, as the end of a sentence: the server's counts, by reason. */
+function whyNothing({ sessions: { core, candidate, blocked } }: ProjectLearning): string {
+  if (blocked.length > 0) return `${blocked.map((b) => `${many(b.sessions, 'conversation')} not read: ${b.explanation}`).join('; ')}.`
+  if (core > 0) return `none of the ${many(core, 'conversation')} about this project.`
+  return candidate > 0 ? `${many(candidate, 'conversation')} might be about this project, and nobody has said so yet.`
+    : 'no conversation is known to be about this project.'
+}
+
+/** How long its reader may go without a run before the overview says what stops it. */
+const QUIET_FOR = 7 * 24 * 3600 * 1000
+
+/** On the overview, for those who can change it: it is switched on, and has read nothing for a week because it cannot
+ * run or there is nothing it may read. Nothing new since its last run is no trouble, and says nothing. */
+export function ReadsNothing(): JSX.Element | null {
+  const { workspace, handle, learning: { setup } } = useProject()
+  const reader = setup && ownReader(setup)
+  if (!reader?.enabled || !setup?.can_manage) return null
+  if (!reader.why_not && (setup.sessions.eligible > 0 || reader.due > 0)) return null
+  if (Date.now() - Date.parse(reader.last_run?.created_at ?? reader.created_at) < QUIET_FOR) return null
+  return (
+    <p className="mb-6 rounded-md border border-warning/30 bg-warning/10 p-3 text-[13px] text-foreground" data-testid="reads-nothing">
+      Canopy Brain is switched on for this project but {reader.why_not ? `cannot run: ${reader.why_not}.` : `has nothing it may read: ${whyNothing(setup)}`}{' '}
+      <Link to={projectPath(workspace, handle, 'learning')} className="underline">See what would change it</Link>
+    </p>
   )
 }
 
