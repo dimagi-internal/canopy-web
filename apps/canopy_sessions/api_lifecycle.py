@@ -85,8 +85,7 @@ def _set_status(request: HttpRequest, session_id: uuid.UUID, status: str, *, eve
             raise HttpError(409, why)
         was_open = session.status != Session.ARCHIVED
         control.archive_session(session, by=control.person_name(request.user), user=request.user)
-        if was_open:
-            ownership.note_closed(session, request.user)
+        (ownership.note_closed if was_open else ownership.note_closed_again)(session, request.user)
     else:
         control.unarchive_session(session, user=request.user)
     return session_out(session, viewer=request.user)
@@ -616,6 +615,8 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     nothing on a box, which is the second branch rather than an error.
     """
     if far := out_of_reach.refusal(request.user, session_id):
+        if far["reason"] == "already_closed":
+            ownership.note_closed_again(Session.objects.get(pk=session_id), request.user)
         return far
     session = _session_or_404(request, session_id, write=True)   # membership gate: non-member -> 404
     if not even_if_in_use and (why := still_in_use.refusal(request.user, session, verb="close")):
@@ -624,6 +625,8 @@ def close_session(request: HttpRequest, session_id: uuid.UUID, even_if_in_use: b
     ok = outcome in ("closing", "closed")
     if ok:
         ownership.note_closed(session, request.user)
+    elif outcome == "already_closed":
+        ownership.note_closed_again(session, request.user)
     reports = (child_signals.take_reports(session, _speaking_from(request))
                if take_reports and (ok or outcome == "already_closed") else [])
     return {"ok": ok, "closing": outcome == "closing", "reason": "" if ok else outcome,

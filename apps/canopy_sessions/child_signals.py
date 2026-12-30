@@ -36,7 +36,8 @@ started on (`withdraw_updates`), and a parent that closes the child itself is gi
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
 (`lineage_api.report_person`), sent only into an open parent that person may still write
-in, and never carries a sensitive conversation's words.
+in, and never carries a sensitive conversation's words. None is sent about a child that was closed and that somebody
+else then wrote in (`reopened.py`), until its parent takes it up again.
 """
 from __future__ import annotations
 
@@ -58,7 +59,8 @@ from apps.harness.signals import session_menu_changed, sessions_closed, transcri
 from apps.harness.turn_close import close_turn
 from apps.workspaces import links
 
-from . import access, judging, lineage, out_of_reach, ownership, reaper, send_paths, serializers, session_state, staleness
+from . import access, judging, lineage, out_of_reach, ownership, reaper, reopened, send_paths, serializers
+from . import session_state, staleness
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -83,7 +85,7 @@ _REPLY_MAX = 3000
 
 def _target(child: Session):
     """(parent, person) when `child` is a managed child whose open parent its accountable
-    person may still write in; else None."""
+    person may still write in, and that still looks after it (`reopened.py`); else None."""
     from .lineage_api import report_person  # noqa: PLC0415 — lineage_api imports the routers
 
     if child.ownership != ownership.MANAGED or not child.parent_session_id or child.status == Session.ARCHIVED:
@@ -92,7 +94,7 @@ def _target(child: Session):
     if parent is None or parent.status == Session.ARCHIVED:
         return None
     person = report_person(child)
-    if person is None or not access.can_write(person, parent):
+    if person is None or not access.can_write(person, parent) or reopened.by_others(child):
         return None
     return parent, person
 
@@ -271,7 +273,7 @@ def side_send_note(sender: Session | None, target: Session) -> str:
     (the parent hears of it if the child then goes quiet, `tell_idle`) and return the note the
     sender is answered with. "" for any other send."""
     if (sender is None or sender.ownership != ownership.MANAGED or not sender.parent_session_id
-            or target.pk in (sender.pk, sender.parent_session_id)):
+            or target.pk in (sender.pk, sender.parent_session_id) or reopened.by_others(sender)):
         return ""
     with transaction.atomic():
         locked = Session.objects.select_for_update().get(pk=sender.pk)
@@ -332,6 +334,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     newest = staleness.driving_turns_of(child).order_by("-created_at").first()
     if newest is None or newest.pk != turn.pk or turn.status != Turn.DONE:
         return None
+    if reopened.closed_since(child, turn.created_at):
+        return None  # opened again and no turn in it since: the end of that one is no news
     meta = child.metadata or {}
     if meta.get(IDLE_TOLD_KEY) == str(turn.pk):
         return None
@@ -584,8 +588,8 @@ def state_of(child: Session) -> dict:
 
 def children_of(session: Session) -> list[dict]:
     """The open managed children of `session`, newest first, each with `state_of`, and a `note` on one the
-    managing agent cannot open (`out_of_reach`)."""
-    rows = (Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+    managing agent cannot open (`out_of_reach`). Not one somebody else took up after it was closed (`reopened`)."""
+    rows = (Session.objects.filter(~reopened.by_others_q(), parent_session=session, ownership=ownership.MANAGED)
             .exclude(status=Session.ARCHIVED).select_related("runner_binding", "agent", "owner_agent__user")
             .order_by("-created_at")[:CHILDREN_SHOWN])
     return [{**state_of(c), **({"note": far} if (far := out_of_reach.note(c)) else {})} for c in rows]
@@ -595,5 +599,5 @@ def is_managing(session: Session | None) -> bool:
     """Whether `session` has an open managed child its agent can act in (not one `out_of_reach`)."""
     return session is not None and any(
         not out_of_reach.is_out_of_reach(c) for c in
-        Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+        Session.objects.filter(~reopened.by_others_q(), parent_session=session, ownership=ownership.MANAGED)
         .exclude(status=Session.ARCHIVED).select_related("owner_agent__user"))

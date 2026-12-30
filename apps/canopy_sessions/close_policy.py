@@ -29,7 +29,7 @@ from django.utils import timezone
 
 from apps.harness.models import Turn
 
-from . import judging, ownership, staleness, transcript_read
+from . import judging, ownership, reopened, staleness, transcript_read
 from .models import Message, Session
 
 logger = logging.getLogger(__name__)
@@ -200,7 +200,7 @@ def _asking(session: Session) -> str:
 
 
 def _child_at_work(session: Session) -> bool:
-    return (Session.objects.filter(parent_session=session, ownership=ownership.MANAGED)
+    return (Session.objects.filter(~reopened.by_others_q(), parent_session=session, ownership=ownership.MANAGED)
             .exclude(status=Session.ARCHIVED).exists()
             or Turn.objects.filter(parent_session=session, status__in=list(Turn.NON_TERMINAL)).exists())
 

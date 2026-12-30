@@ -25,17 +25,22 @@ from . import staleness
 _MOVES = ("transfer:", "handoff-restore:", "late-clones:")
 
 
+def moves_q() -> Q:
+    """For a Turn queryset: canopy's own turn that only moves the session or brings its files."""
+    moves = Q()
+    for key in _MOVES:
+        moves |= Q(idempotency_key__startswith=key)
+    return moves
+
+
 def _spoken(turns):
     """Of `turns`, those somebody sent: not canopy's own news, an agent's report, nor the turns of a move. The
     message that a person approved what the session asked them for (`act_as.NEWS_OF`) is their answer, unless it was
     called off before it ran."""
-    moves = Q()
-    for key in _MOVES:
-        moves |= Q(idempotency_key__startswith=key)
     approved = Q(origin_ref__has_key=act_as.NEWS_OF)
     called_off = approved & Q(status=Turn.CANCELLED, claimed_at__isnull=True)
     return (turns.exclude(initiator_kind=who.SYSTEM).exclude(Q(origin_ref__has_key=who.WRITTEN_BY) & ~approved)
-            .exclude(called_off).exclude(moves))
+            .exclude(called_off).exclude(moves_q()))
 
 
 def unanswered_q() -> Q:
