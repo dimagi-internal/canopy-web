@@ -90,6 +90,7 @@ const KIND_LABEL: Record<string, string> = {
   session_blocked: 'Blocked',
   saved_work: 'Saved work',
   schedule_result: 'Result',
+  computer_task: 'Computer',
   session_moved: 'Moved',
   learning_question: 'Yes/no',
 }
@@ -460,12 +461,14 @@ export function requestSummary(items: readonly Pick<AttentionRow, 'kind'>[]): st
   const join = items.filter((i) => i.kind === 'access_request').length
   const asked = items.filter((i) => i.kind === 'learning_question').length
   const results = items.filter((i) => i.kind === 'schedule_result').length
-  const signOff = items.length - join - asked - results
+  const computer = items.filter((i) => i.kind === 'computer_task').length
+  const signOff = items.length - join - asked - results - computer
   const parts = [
     join && `${join} ${join === 1 ? 'request' : 'requests'} to join`,
     asked && `${asked} ${asked === 1 ? 'question' : 'questions'}`,
     signOff && `${signOff} ${signOff === 1 ? 'sign-off' : 'sign-offs'}`,
     results && `${results} ${results === 1 ? 'result' : 'results'} to read`,
+    computer && `${computer} ${computer === 1 ? 'task' : 'tasks'} for your computer`,
   ].filter(Boolean)
   return parts.length ? `Also ${parts.length > 2 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(' and ')}.` : ''
 }

@@ -12730,6 +12730,34 @@ export interface paths {
         readonly patch: operations["patch_task_by_key"];
         readonly trace?: never;
     };
+    readonly "/api/tasks/{key}/computer": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Have a task wait for a person's own computer, which asks them to start it
+         * @description For work that has to be done on one person's own computer (their sign-in, a file on it). The task stays on the
+         *     board, and when that computer is on, its canopy runner shows its owner a dialog: Start runs the task's agent there,
+         *     Later and no answer ask again later. Only the computer's owner may, themself or an agent in a turn they asked for
+         *     (404 for a computer that is not theirs). The task needs an agent as its assignee, no open question and no
+         *     `on_approve` (422). It is done in the words it has now: after changing them, send this again.
+         */
+        readonly put: operations["put_task_on_computer"];
+        readonly post?: never;
+        /**
+         * Stop a task waiting for a computer
+         * @description The task is ordinary work again, and the computer stops asking. It does not stop a turn that already started.
+         */
+        readonly delete: operations["take_task_off_computer"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/tasks/{key}/actions": {
         readonly parameters: {
             readonly query?: never;
@@ -17965,6 +17993,27 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/harness/runners/{runner_id}/tasks/{waiting_id}/answer": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * The runner reports what its owner answered about a task waiting for this computer
+         * @description `start` starts the task's agent here, once; `later`, `no_answer` and `opened` ask again later. A start that may
+         *     not happen answers `started: false` with the reason in `problem`, and is asked again later.
+         */
+        readonly post: operations["answer_computer_task"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/harness/runners/": {
         readonly parameters: {
             readonly query?: never;
@@ -21354,7 +21403,8 @@ export interface paths {
          *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
          *     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
          *     whose computer was replaced (`saved_work`), a scheduled run's result
-         *     in a chat you have not opened since (`schedule_result`), a few yes-or-no
+         *     in a chat you have not opened since (`schedule_result`), a task that waits for
+         *     your own computer (`computer_task`), a few yes-or-no
          *     questions from learning that are yours to answer (`learning_question`) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
@@ -36325,6 +36375,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -36555,6 +36606,43 @@ export interface components {
              * @default false
              */
             readonly auto: boolean;
+        };
+        /**
+         * TaskComputerOut
+         * @description The person's own computer a task is to be done on.
+         */
+        readonly TaskComputerOut: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
+            /** Name */
+            readonly name: string;
+            /** Person Email */
+            readonly person_email: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "started";
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /** Asked At */
+            readonly asked_at?: string | null;
+            /**
+             * Ask At
+             * Format: date-time
+             */
+            readonly ask_at: string;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
         };
         /** DynamicViewTaskActionIn */
         readonly DynamicViewTaskActionIn: {
@@ -45077,6 +45165,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -51698,6 +51787,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -51971,6 +52061,17 @@ export interface components {
              * @default
              */
             readonly url: string;
+        };
+        /**
+         * TaskComputerIn
+         * @description Which computer: the id of a runner that is the person's own laptop.
+         */
+        readonly TaskComputerIn: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
         };
         /** SpawnIn */
         readonly SpawnIn: {
@@ -60619,6 +60720,27 @@ export interface components {
              * @default
              */
             readonly detail: string;
+        };
+        /** ComputerTaskAnswerOut */
+        readonly ComputerTaskAnswerOut: {
+            /** Started */
+            readonly started: boolean;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
+        };
+        /**
+         * ComputerTaskAnswerIn
+         * @description What the owner of a computer answered about a task that waits for it.
+         */
+        readonly ComputerTaskAnswerIn: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            readonly answer: "start" | "later" | "no_answer" | "opened";
         };
         /**
          * HealthCheck
@@ -96795,6 +96917,72 @@ export interface operations {
             };
         };
     };
+    readonly put_task_on_computer: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TaskComputerIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentTaskOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly take_task_off_computer: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentTaskOut"];
+                };
+            };
+        };
+    };
     readonly act_on_task_by_key: {
         readonly parameters: {
             readonly query?: never;
@@ -103515,6 +103703,33 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerProjectRequestOut"];
+                };
+            };
+        };
+    };
+    readonly answer_computer_task: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly waiting_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ComputerTaskAnswerIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ComputerTaskAnswerOut"];
                 };
             };
         };

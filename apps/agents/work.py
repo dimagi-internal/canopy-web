@@ -12,7 +12,7 @@ import re
 import zoneinfo
 
 from django.db import IntegrityError, transaction
-from django.db.models import Count, F, Q, prefetch_related_objects
+from django.db.models import Count, F, Prefetch, Q, prefetch_related_objects
 from django.utils import timezone
 
 from apps.events import activity
@@ -168,12 +168,20 @@ def set_settings(workspace_slug: str, data: dict) -> TaskSettings:
 # ---- list reads -------------------------------------------------------------
 
 
+def open_computers() -> Prefetch:
+    """The computer each task is on (`AgentTask.computer`), one query for a list."""
+    from apps.harness.models import TaskComputer  # noqa: PLC0415 — harness.models imports agents
+
+    return Prefetch("computers", queryset=TaskComputer.objects.filter(ended_at=None).select_related("runner", "person"),
+                    to_attr="_open_computers")
+
+
 def task_rows(qs):
     """A task queryset joined up for the list shape (`AgentTaskOut`): one query
     for the rows and one per prefetched relation, never one per task."""
     return (qs.select_related("agent", "project", "waiting_on_user", "parent__project", "assignee_user",
                               "created_by_agent", "milestone", "template__project")
-            .prefetch_related("human_whys", "labels"))
+            .prefetch_related("human_whys", "labels", open_computers()))
 
 
 #: A project's WORK: every task but a recurring template. A template never completes (each
@@ -279,6 +287,9 @@ def record_changes(task: AgentTask, before: dict[str, str], *, by_user=None, by_
     for row in rows:
         if row.field == "status" and row.new == AgentTask.DONE:
             _emit_done(task, row)
+        if row.field == "status" and row.new not in AgentTask.LIVE_STATUSES:
+            from apps.harness import task_computers  # noqa: PLC0415 — harness imports agents
+            task_computers.finished(task, by_user=by_user, by_agent=by_agent)
     return len(rows)
 
 
@@ -298,6 +309,11 @@ def _emit_done(task: AgentTask, event: TaskEvent) -> None:
     if task.recurrence is not None:
         return  # a template never completes; its instances do (`AgentTask.template`)
     activity.emit(activity.TASK_DONE, **done_fact(task, event))
+
+
+def record_computer(task: AgentTask, old: str, new: str, *, by_user=None, by_agent=None) -> None:
+    """The computer it waits for changed (`harness.task_computers`): their names, "" for none."""
+    TaskEvent.objects.create(task=task, kind=TaskEvent.FIELD, field="computer", old=old, new=new, **_by(by_user, by_agent))
 
 
 def record_action(task: AgentTask, action_row, *, by_user=None, by_agent=None) -> None:

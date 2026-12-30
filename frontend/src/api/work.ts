@@ -67,6 +67,17 @@ export async function updateTask(key: string, body: TaskPatch): Promise<Task> {
   return typed(unwrap(res, 'updateTask'))
 }
 
+/** The task waits for one of your own computers, which asks you to start it there. */
+export async function putTaskOnComputer(key: string, runnerId: string): Promise<Task> {
+  const res = await apiV2.PUT('/api/tasks/{key}/computer', { params: { path: { key } }, body: { runner_id: runnerId } })
+  return typed(unwrap(res, 'putTaskOnComputer'))
+}
+
+export async function takeTaskOffComputer(key: string): Promise<Task> {
+  const res = await apiV2.DELETE('/api/tasks/{key}/computer', { params: { path: { key } } })
+  return typed(unwrap(res, 'takeTaskOffComputer'))
+}
+
 /** `workspace` pins the call where the page names none (Home, the Supervisor). */
 export async function actOn(key: string, action: TaskActionName, comment = '', workspace?: string): Promise<ActResult> {
   const res = await apiV2.POST('/api/tasks/{key}/actions', {

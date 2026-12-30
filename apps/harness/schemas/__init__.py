@@ -253,6 +253,8 @@ from .runners import (  # noqa: F401
     RunnerOut,
     RunnerPrivateIn,
     RunnerProjectAskOut,
+    ComputerTaskAnswerIn,
+    ComputerTaskAnswerOut,
     RunnerProjectRequestIn,
     RunnerProjectRequestOut,
     RunnerProjectResultIn,

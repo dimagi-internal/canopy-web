@@ -645,6 +645,30 @@ class AgentTaskIn(StrictModel):
         return normalize_origin(v)
 
 
+class TaskComputerOut(StrictModel):
+    """The person's own computer a task is to be done on."""
+
+    runner_id: uuid.UUID
+    name: str
+    #: Whose computer it is. Only they start it there.
+    person_email: str
+    #: `waiting` (it asks them when that computer is on) or `started`.
+    state: Literal["waiting", "started"]
+    since: dt.datetime
+    #: When it last asked them; null: not yet.
+    asked_at: dt.datetime | None = None
+    #: It does not ask before this.
+    ask_at: dt.datetime
+    #: Why the last Start did not start it.
+    problem: str = ""
+
+
+class TaskComputerIn(StrictModel):
+    """Which computer: the id of a runner that is the person's own laptop."""
+
+    runner_id: uuid.UUID
+
+
 class AgentTaskOut(StrictModel):
     """A task, addressed by its `key` (`DIM-142`) anywhere, and on an agent's
     route also by `ext_id` (that agent's alias, else the key)."""
@@ -660,6 +684,8 @@ class AgentTaskOut(StrictModel):
     created_by_agent_slug: str | None = None
     #: The workspace that owns it — see `AgentProjectOut.workspace`.
     workspace: str = Field(default="", validation_alias=AliasChoices("workspace_id", "workspace"))
+    #: The one computer it is to be done on. Set: an agent does not work it from anywhere else.
+    computer: TaskComputerOut | None = None
     #: Its agent alias ("T12") where it has one, else its key.
     ext_id: str = Field(validation_alias=AliasChoices("ref", "ext_id"))
     #: Its project's alias where it has one, else the project's handle.

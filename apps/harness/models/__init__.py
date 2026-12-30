@@ -63,6 +63,7 @@ from .schedule import (  # noqa: F401
     MailboxArrival,
     _default_notify,
 )
+from .task_computer import TaskComputer  # noqa: F401
 from .turn_mode_rule import TurnModeRule  # noqa: F401
 from .turn import (  # noqa: F401
     ActAsGrant,

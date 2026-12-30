@@ -39,6 +39,7 @@ import {
 } from './meta'
 import { JobReviewDecision } from './JobReviewDecision'
 import { rhythmLabel } from './recurring'
+import { TaskComputer } from './TaskComputer'
 import { TaskTable } from './TaskTable'
 import { invalidateDirectory, useDirectory } from './useDirectory'
 
@@ -201,6 +202,11 @@ export function TaskDetailView({
         <Prop label="Assignee">
           <AssigneePicker task={task} directory={directory} disabled={!editable} onChange={(assignee) => patch({ assignee })} />
         </Prop>
+        {(task.agent_slug || task.computer) && (
+          <Prop label="Computer">
+            <TaskComputer task={task} onChanged={reload} onError={setActionError} />
+          </Prop>
+        )}
         <Prop label="Project">
           <ProjectPicker
             project={task.project_address}
@@ -660,6 +666,7 @@ const FIELD_WORDS: Record<string, string> = {
   kind: 'kind',
   waiting_on: 'who it waits on',
   key: 'key',
+  computer: 'computer',
 }
 
 const ACTION_WORDS: Record<string, string> = {
