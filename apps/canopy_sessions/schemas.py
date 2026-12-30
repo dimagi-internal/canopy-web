@@ -1081,7 +1081,7 @@ class PullRequestWatchIn(PullRequestIn):
 
 class PullRequestWatchOut(Schema):
     """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
-    wait for, and `outcome` says how it stands (merged | closed | conflict)."""
+    wait for, and `outcome` says how it stands (merged | closed | conflict | check_failed)."""
     watching: bool
     outcome: str = ""
     link: str

@@ -17,6 +17,8 @@ router = Router(auth=session_auth, tags=["chat"])
 WATCHING = ("Finish what does not depend on it, say in your reply what you are waiting for and what is left, and end "
             "your turn. canopy starts this conversation's next turn once, when the wait is over. Do not also wait here.")
 SETTLED = "There is nothing to wait for, so no wait was set: go on now."
+FAILED = ("A check it must pass has already failed, so it will not merge as it is and no wait was set: {link} Fix that "
+          "or run it again, then set the wait again.")
 
 
 @router.post("/pull-request-watches", response=PullRequestWatchOut,
@@ -24,10 +26,11 @@ SETTLED = "There is nothing to wait for, so no wait was set: go on now."
 @gate("agent-login", kind="conversation")
 def watch_pull_request(request: HttpRequest, payload: PullRequestWatchIn):
     """Instead of holding your turn open for a merge queue or a deploy: set this, then end your turn. canopy starts
-    your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check or
-    leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
+    your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check it must
+    pass or leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
     the latest after `hours`. The message says which, with the link. You are started once; setting it again for the
-    same pull request changes the wait you have.
+    same pull request changes the wait you have. `watching: false` when there is nothing to wait for: it is settled
+    already, or a check it must pass has already failed.
 
     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise): the conversation
     is that turn's own. The next turn answers to the person this one is for, as a schedule you set up for them would,
@@ -41,7 +44,8 @@ def watch_pull_request(request: HttpRequest, payload: PullRequestWatchIn):
         raise HttpError(exc.status, str(exc)) from None
     where = f"https://github.com/{payload.repo.strip().lower()}/pull/{payload.number}"
     if watch is None:
-        return {"watching": False, "outcome": end.outcome, "link": where, "until": payload.until, "note": SETTLED}
+        return {"watching": False, "outcome": end.outcome, "link": where, "until": payload.until,
+                "note": FAILED.format(link=end.link) if end.outcome == pr_watches.CHECK_FAILED else SETTLED}
     return {"watching": True, "link": where, "until": watch.until, "expires_at": watch.expires_at, "note": WATCHING}
 
 
