@@ -20865,7 +20865,8 @@ export interface paths {
          * Cancel Turn
          * @description Cancel a QUEUED turn that has not started — the misfire case the phone
          *     composer needs (dispatch the wrong command, take it back before a runner
-         *     claims it). Finishes it CANCELLED with a cancelled note.
+         *     claims it). Finishes it CANCELLED with a cancelled note. A run canopy cut off to move its
+         *     session is over, but its work is not: cancelling it ends that, unless it has started again.
          *
          *     QUEUED only. A claimed/running turn is already executing in an emdash session;
          *     stopping that is a different, racier operation (the runner owns the lease) —

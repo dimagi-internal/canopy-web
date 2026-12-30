@@ -664,7 +664,8 @@ def _cancel_refusal(user, turn: Turn) -> str:
 def cancel_turn(request: HttpRequest, turn_id: uuid.UUID):
     """Cancel a QUEUED turn that has not started — the misfire case the phone
     composer needs (dispatch the wrong command, take it back before a runner
-    claims it). Finishes it CANCELLED with a cancelled note.
+    claims it). Finishes it CANCELLED with a cancelled note. A run canopy cut off to move its
+    session is over, but its work is not: cancelling it ends that, unless it has started again.
 
     QUEUED only. A claimed/running turn is already executing in an emdash session;
     stopping that is a different, racier operation (the runner owns the lease) —
@@ -677,6 +678,12 @@ def cancel_turn(request: HttpRequest, turn_id: uuid.UUID):
     if refusal := _cancel_refusal(request.user, turn):
         raise HttpError(403, refusal)
     if turn.status in Turn.TERMINAL:
+        if services.cut_off_for_move(turn):
+            from apps.canopy_sessions import person_wrote  # noqa: PLC0415 — canopy_sessions imports harness
+            from apps.canopy_sessions.control import person_name  # noqa: PLC0415 — as above
+
+            # Its work is on its way to another machine, to be carried on there: that is what they cancel.
+            person_wrote.end_cut_off(turn, by=person_name(request.user))
         return turn  # idempotent
     cancelled = services.cancel_queued_turn(turn)
     if cancelled is None:

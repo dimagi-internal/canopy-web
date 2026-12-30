@@ -164,7 +164,7 @@ def begin(*, session: Session, binding: RunnerBinding, source, target, brief: st
 
     A session that never started on `source` (`_not_started`) has nothing there: the
     handoff that brought it is pointed at the new target instead of making another."""
-    held = _not_started(session, binding, source)
+    held = _not_started(session, binding, source, quiet=quiet)
     if held is not None:
         return _retarget(held, target=target, brief=brief, user=user, initiator=initiator,
                          to_cli=to_cli, quiet=quiet)
@@ -694,6 +694,10 @@ def settle(h: SessionHandoff) -> SessionHandoff:
             h.capture_note = (f"{h.source_runner.name if h.source_runner else 'the source'} "
                               f"did not hand over its work within "
                               f"{min(PATIENT_WAIT, max(CAPTURE_WAIT, timezone.now() - h.created_at)) // dt.timedelta(minutes=1)} minutes")
+        # After a usage limit `_launch` decides it.
+        if (h.carry_on and session.status == Session.ARCHIVED
+                and (h.initiator or {}).get("via") != "cap_pause"):
+            carry_on.withdraw(h)   # closed on the way: its files arrive, and nobody starts
         if h.quiet and not Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists():
             return _park(h, session, binding)
         return _launch(h, session, binding)
@@ -731,8 +735,10 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         if captured:
             origin_ref["handoff"] = {"id": str(h.id), "resume": resume}
 
-        # A parked session moved on again before its transfer turn started needs another.
-        again = f":{int(timezone.now().timestamp() * 1000)}" if h.parked_at else ""
+        # A session moved on again before its transfer turn started needs another.
+        key = f"transfer:{session.id.hex}:{h.id.hex}"
+        moved_on = h.parked_at or Turn.objects.filter(idempotency_key__in=[key, key + ":report"]).exists()
+        again = f":{int(timezone.now().timestamp() * 1000)}" if moved_on else ""
 
         def enqueue(key: str, ref: dict, *, initiator, **asker) -> Turn:
             if resume:
@@ -751,7 +757,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                 requested_cli=h.to_cli, initiator=initiator, **asker,
             )[0]
 
-        turn, held = None, {}
+        turn, held, goes_on = None, {}, {}
         if h.carries_on_from_id:
             held = repeat.again(h.carries_on_from)[1]
         after_cap = (h.initiator or {}).get("via") == "cap_pause"
@@ -759,6 +765,14 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
                                          or person_wrote.wrote_since(session, h.created_at, by_mail=True)
                                          or person_wrote.typed_since(session, h.created_at)):
             h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        if h.carry_on and not after_cap:
+            if person_wrote.wrote_since(session, carry_on.cut_at(h), by_mail=True, standing=True):
+                h.carry_on, h.brief = False, carry_on.WROTE_BRIEF
+                if h.carries_on_from_id:   # their message decides, so an agent task it was for is not over
+                    goes_on = {"continues": h.carries_on_from}
+                    held |= {k: v for k, v in carry_on.as_run(h.carries_on_from)[0].items() if k == "agent_task"}
+            elif person_wrote.typed_since(session, carry_on.cut_at(h)):
+                h.carry_on, h.brief = False, carry_on.TYPED_BRIEF
         if h.carry_on and after_cap and h.carries_on_from_id and not carry_on.still_theirs(session, h.carries_on_from):
             h.carry_on, h.brief = False, carry_on.NOT_ALLOWED_BRIEF
         if h.carry_on and h.carries_on_from_id:
@@ -777,7 +791,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
         if turn is None:
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
                            # canopy's words, whatever brief they carry
-                           enqueued_by=h.requested_by,
+                           enqueued_by=h.requested_by, **goes_on,
                            initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
@@ -791,15 +805,16 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
     return h
 
 
-def report_instead(turn: Turn) -> bool:
+def report_instead(turn: Turn, brief: str = "") -> bool:
     """`turn` waits to carry on in a moved session, and somebody has written since: have it bring the work over and
-    report, without carrying on. False when it is no such turn, or it has started."""
+    report, without carrying on. `brief` is what it is told after a move that no usage limit made. False when it is no such turn, or it has started."""
     with transaction.atomic():
         h = (SessionHandoff.objects.select_for_update(of=("self",)).select_related("source_runner", "target_runner", "session")
              .filter(turn=turn, carry_on=True).first())
         if h is None:
             return False
-        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF
+        after_cap = (h.initiator or {}).get("via") == "cap_pause"
+        h.carry_on, h.brief = False, carry_on.WITHDRAWN_BRIEF if after_cap or not brief else brief
 
         def prompt(resumed: bool) -> str:
             return build_prompt(h, source_name=(turn.origin_ref or {}).get("transfer_from") or "an unknown runner",
@@ -836,7 +851,7 @@ def _agent_thread(session: Session) -> bool:
 def _park(h: SessionHandoff, session: Session, binding: RunnerBinding) -> SessionHandoff:
     """Settle `h` with no turn. The caller holds the locks (`lock_session`)."""
     h.parked_at = h.settled_at = timezone.now()
-    h.save(update_fields=["parked_at", "settled_at", "capture_status", "capture_note"])
+    h.save(update_fields=["parked_at", "settled_at", "capture_status", "capture_note", "carry_on", "quiet", "brief"])
     # The move is over as far as anyone watching is concerned (`staleness.transferring_q`).
     binding.transferred_at = None
     binding.save(update_fields=["transferred_at", "updated_at"])
@@ -882,16 +897,23 @@ def wake(session_id) -> SessionHandoff | None:
         return _launch(h, Session.objects.get(pk=session_id), binding)
 
 
-def _not_started(session: Session, binding: RunnerBinding, source) -> SessionHandoff | None:
+def _not_started(session: Session, binding: RunnerBinding, source, *, quiet: bool = False
+                 ) -> SessionHandoff | None:
     """The handoff that brought `session` to `source` parked and never put its work in
     there: still parked, or woken with a transfer turn no machine claimed. canopy-web's
-    snapshot is then the only copy, and `source` has nothing to pack."""
+    snapshot is then the only copy, and `source` has nothing to pack.
+
+    And, when `source` is itself being emptied (`quiet`), the one that brought a cut-off run
+    there, not started yet: its files, and what was to happen with it, go on to where the session
+    lands. Not one whose turn a person stopped."""
     if source is None or binding.session_key:
         return None
     h = (SessionHandoff.objects.select_for_update(of=("self",)).filter(session=session)
          .order_by("-created_at").first())
-    if h is None or h.parked_at is None or h.target_runner_id != source.pk:
+    if h is None or h.target_runner_id != source.pk:
         return None
+    if h.parked_at is None:
+        return h if quiet and h.carries_on_from_id and (h.turn is None or h.turn.status == Turn.QUEUED) else None
     return h if h.parked or (h.turn is not None and h.turn.claimed_at is None) else None
 
 
@@ -907,7 +929,7 @@ def _retarget(h: SessionHandoff, *, target, brief: str, user, initiator, to_cli:
     h.restore_status, h.resume_planned = "", False
     h.to_cli = to_cli or h.to_cli
     h.want_transcript = h.want_transcript and target.kind == Runner.CLOUD and not h.to_cli
-    h.quiet = quiet and target.kind == Runner.CLOUD
+    h.quiet = quiet and target.kind == Runner.CLOUD and not h.carry_on
     if not quiet:
         # Someone's own move: their words, as them.
         h.brief, h.initiator = brief, _initiator_fields(initiator)
