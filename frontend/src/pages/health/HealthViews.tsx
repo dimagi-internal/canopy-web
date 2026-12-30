@@ -10,6 +10,7 @@ const VIEWS = [
   { to: 'health', label: 'Health' },
   { to: 'machines', label: 'Machines' },
   { to: 'analytics', label: 'Analytics' },
+  { to: 'usage', label: 'Usage' },
   { to: 'network', label: 'Network' },
   { to: 'brain', label: 'Learning' },
 ]

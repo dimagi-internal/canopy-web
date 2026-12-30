@@ -447,6 +447,7 @@ def erase(contact: Contact, *, reason: str = "host") -> None:
     Idempotent by construction: the second call finds no contact (`not_found`)."""
     from apps.canopy_sessions import content_deletion  # noqa: PLC0415 — canopy_sessions imports contacts
     from apps.canopy_sessions.models import Session  # noqa: PLC0415 — as above
+    from apps.events import metering  # noqa: PLC0415 — as above
 
     now = timezone.now()
     for session in Session.objects.filter(contact=contact).order_by("created_at"):
@@ -465,6 +466,7 @@ def erase(contact: Contact, *, reason: str = "host") -> None:
                 facts = facts.filter(_produced_by(locked))
             facts.delete()
         app_id, external_id, workspace_id = locked.app_id, locked.external_id, locked.workspace_id
+        metering.forget_contact(locked)
         locked.delete()
         if person is not None and not _person_held(person):
             person.delete()

@@ -63,6 +63,7 @@ import { WorkspaceConnectionAppsSection } from '@/components/settings/Connection
 import { DddPage } from './pages/DddPage'
 import { TimelinePage } from './pages/TimelinePage'
 import { WorkspaceAnalyticsPage } from './pages/health/WorkspaceAnalyticsPage'
+import { WorkspaceUsagePage } from './pages/health/WorkspaceUsagePage'
 import { PulsePage } from './pages/pulse/PulsePage'
 import { SystemPulsePage } from './pages/pulse/SystemPulsePage'
 import { MachinePage } from './pages/health/machines/MachinePage'
@@ -414,6 +415,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/machines', element: <MachinesPage /> },
       { path: '/w/:workspace/machines/:key', element: <MachinePage /> },
       { path: '/w/:workspace/analytics', element: <WorkspaceAnalyticsPage /> },
+      { path: '/w/:workspace/usage', element: <WorkspaceUsagePage /> },
       { path: '/w/:workspace/pulse', element: <PulsePage /> },
       { path: '/w/:workspace/products/:slug', element: <ProductPage /> },
       { path: '/w/:workspace/network', element: <WorkspaceNetworkPage /> },

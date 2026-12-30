@@ -30,7 +30,8 @@ STEPS = ((1000, False), (300, False), (300, True), (120, True))
 PAGES = {"search_sessions": "sessions", "brain_state_runs": "runs", "brain_state_links": "links",
          "list_meetings": "meetings", "list_capability_leases": "leases", "list_timeline": "events",
          "list_my_memory_searches": "searches", "get_memory_page_searches": "searches",
-         "get_memory_page_audit": "events", "knowledge_search": "entities", "my_audits": "pending"}
+         "get_memory_page_audit": "events", "knowledge_search": "entities", "my_audits": "pending",
+         "workspace_usage_records": "records"}
 #: Lists whose rows ARE the content someone came to read.
 WHOLE = frozenset({"list_messages", "list_steps"})
 

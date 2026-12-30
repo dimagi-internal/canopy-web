@@ -81,6 +81,8 @@ An agent admin can make every turn held on one site's pages start with only what
 
 A site keeps canopy's copy of the people it brings current (`POST /api/sites/contacts`, signed with its own key): a pointer to its own record (`record_uri`, under the `person_scheme` its `site.json` declares) and a small profile it owns. canopy never becomes the authority for anything the site holds → [host-systems-of-record.md](host-systems-of-record.md).
 
+A site reads what its own visitors spent with agents, to meter or charge them (`POST /api/sites/usage` for a summary, `/records` for every record as it changes; `apps/host_grants/site_usage_api.py`, wire `canopy_sdk.usage`), signed with its own key. It can name any `sub` and sees only its own. What is counted: [analytics.md](analytics.md) § Usage and metering.
+
 ## The gateway
 
 `site_tools` / `site_call` / `site_read` (`apps/mcp/tools/site.py`) do what `apps/host_grants/host_gateway.py` says (its module docstring is the rule): resolve the turn's site from the conversation (never an argument), refuse unless the site is live and issues host grants, the turn may use that site, and the sender holds a confirmed, unexpired grant for it; then call the host's MCP server with DPoP, as the sender. **There is no fallback to the agent's own credential**: it would hand the visitor whatever the agent can reach. The one call made without a grant is a site's own contact's turn on a `contact_scoped` entry (the subject mode, above).

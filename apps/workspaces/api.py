@@ -9,7 +9,9 @@ approves or denies it (docs/architecture/access.md, "Getting into a workspace").
 """
 from __future__ import annotations
 
+import datetime as dt
 from collections import Counter
+from uuid import UUID
 
 from django.contrib.auth import get_user_model
 from django.db import transaction
@@ -21,6 +23,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
+from apps.events.schemas import UsageRecordsOut, UsageSummaryOut
 from apps.workspaces import permissions as perms
 
 from . import access_requests, guests, invites, login_gate, notifications, services, testpeople
@@ -878,3 +881,56 @@ def workspace_network(request: HttpRequest, slug: str, days: int = 30,
 
     _, slugs = tree_slugs(request, slug, tree=tree)
     return WorkspaceNetworkOut(**analytics.network(slugs, viewer=request.user, days=days))
+
+
+def _usage_rows(slugs: list[str], *, agent: str, site: str, sub: str, user_id: int | None, model: str,
+                conversation: UUID | None):
+    from apps.events.models import UsageRecord
+
+    asked = {"agent_slug": agent, "app_name": site, "external_id": sub, "user_id": user_id, "model": model,
+             "session_id": conversation}
+    return UsageRecord.objects.filter(workspace_id__in=slugs, **{k: v for k, v in asked.items() if v})
+
+
+@router.get("/{slug}/usage", response=UsageSummaryOut,
+            summary="Tokens and list price by person, agent, site, model, day or conversation")
+@gate("logs.read")  # same tree read
+def workspace_usage(request: HttpRequest, slug: str, since: dt.date | None = None, until: dt.date | None = None,
+                    group_by: str = "person", tree: bool = True, agent: str = "", site: str = "", sub: str = "",
+                    user_id: int | None = None, model: str = "", conversation: UUID | None = None) -> UsageSummaryOut:
+    """What was spent on Claude over UTC days `since` to `until` (both included; the last 30 when
+    left out, at most 400), over this workspace and, with `tree`, every one below it the caller
+    may read: totals, one row per day, and the spend by `group_by` (`person`, `agent`, `site`,
+    `model`, `day` or `conversation`), the most first. Filter by `agent`, host `site`, `sub` (a
+    site's id for its visitor), `user_id`, `model` or `conversation`. Counted from what each
+    machine reports, so it covers work on a subscription too; `list_price_microusd` is millionths
+    of a dollar at Anthropic's list price, not what the subscription cost. Admin and above."""
+    from apps.events import metering
+
+    _, slugs = tree_slugs(request, slug, tree=tree)
+    rows = _usage_rows(slugs, agent=agent, site=site, sub=sub, user_id=user_id, model=model, conversation=conversation)
+    try:
+        return UsageSummaryOut(**metering.summary(rows, since=since, until=until, group_by=group_by))
+    except metering.BadQuery as exc:
+        raise HttpError(422, str(exc)) from None
+
+
+@router.get("/{slug}/usage/records", response=UsageRecordsOut,
+            summary="Usage records as they change: one per turn, model and day, to meter and charge from")
+@gate("logs.read")  # same tree read
+def workspace_usage_records(request: HttpRequest, slug: str, after: str = "", limit: int = 200,
+                            since: dt.date | None = None, until: dt.date | None = None, tree: bool = True,
+                            agent: str = "", site: str = "", sub: str = "", user_id: int | None = None,
+                            model: str = "", conversation: UUID | None = None) -> UsageRecordsOut:
+    """Every usage record in the order it last changed, `limit` (1-1000) at a time, with the
+    filters of `/usage`. Pass `next_cursor` back as `after`, and keep the newest copy of each `id`: a
+    record grows while its turn runs, and one that no longer holds comes back with zeros. Admin
+    and above."""
+    from apps.events import metering
+
+    _, slugs = tree_slugs(request, slug, tree=tree)
+    rows = _usage_rows(slugs, agent=agent, site=site, sub=sub, user_id=user_id, model=model, conversation=conversation)
+    try:
+        return UsageRecordsOut(**metering.records(rows, after=after, limit=limit, since=since, until=until))
+    except metering.BadQuery as exc:
+        raise HttpError(422, str(exc)) from None

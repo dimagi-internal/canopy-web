@@ -37,6 +37,8 @@ from config.views import FLAT_ARTIFACT_PATH, csrf_view, flat_artifact_gone, heal
 # The admin opens to a complete browser session only: no password form of its own.
 admin_access.install()
 
+handler404 = "apps.api.views.not_found"
+
 urlpatterns = [
     path("admin/", admin.site.urls),
     # allauth's own address page would let someone make a second address their primary, or

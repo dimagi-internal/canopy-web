@@ -385,3 +385,17 @@ def test_an_app_member_put_with_no_role_is_a_refusal_the_route_declares(client):
     assert r.status_code == 422, r.content
     declared = api.get_openapi_schema()["paths"]["/api/workspaces/{slug}/members/{user_id}/apps/{app_key}"]["put"]
     assert 422 in declared["responses"]
+
+
+@pytest.mark.parametrize("path", ["/api/me/act-as-requests/null,null/collect", "/api/no/such/route"])
+def test_an_api_address_no_route_matches_answers_the_documented_problem(client, path):
+    """A malformed uuid matches no route, so the route's own declared 404 never ran and Django sent HTML."""
+    r = client.post(path)
+    assert (r.status_code, r["content-type"]) == (404, "application/problem+json")
+    assert (r.json()["title"], r.json()["instance"]) == ("Not found", path)
+
+
+def test_a_missing_file_outside_the_api_still_answers_a_page(client):
+    r = client.get("/assets/gone.js")
+    assert r.status_code == 404
+    assert r["content-type"].startswith("text/html")
