@@ -43,6 +43,7 @@ from apps.canopy_sessions.models import (
 )
 from apps.contacts.models import Contact
 from apps.events.models import Event, SettingChange
+from apps.harness import initiator
 from apps.harness import act_as, caller_context, caller_tokens, dispatch_approval, turn_asker
 from apps.harness.models import ActAsGrant, Runner, Turn, TurnAgentToken
 from apps.passkeys.testing import grant_step_up
@@ -504,6 +505,32 @@ def test_such_a_chat_leaves_no_note(w, refused, kind):
     change, why = UNFIT[kind]
     change(w, w.here)
     refused(403, why)
+
+
+MOVED = {"initiator_via": "leave", "initiator_assurance": "", "status": Turn.DONE}
+
+
+@pytest.mark.parametrize("named", ["them", "nobody"])
+@pytest.mark.parametrize("via", ["leave", "fleet"])
+def test_a_chat_canopy_moved_to_another_machine_is_as_before(w, named, via):
+    by = initiator.for_user(w.jo, via=via, assurance="") if named == "them" else initiator.system(via=via)  # as `runner_leave` does
+    for chat in (w.here, w.there):
+        w.run(chat, status=Turn.DONE, **by.fields())
+    _post(w.login(w.turn), w.there.pk)
+
+
+@pytest.mark.parametrize("change", ["somebody else's name", "not a move", "a move they asked for in words", "an unproven mail"])
+def test_only_canopys_own_move_is_passed_over(w, refused, change):
+    w.run(w.there, **MOVED | {"somebody else's name": {"initiator_user": w.sam}, "not a move": {"initiator_via": "chat"},
+                              "a move they asked for in words": {"initiator_via": "transfer"},
+                              "an unproven mail": {"origin": Turn.ORIGIN_EMAIL}}[change])
+    refused(404, "another channel" if change == "an unproven mail" else "answers to somebody else")
+
+
+def test_a_chat_with_nothing_but_a_move_says_nothing_of_whose_it_is(w, refused):
+    Turn.objects.filter(chat_session=w.there).delete()
+    w.run(w.there, **MOVED)
+    refused(404, "nothing says whom it answers to")
 
 
 @pytest.mark.parametrize("side", ["here", "there"])
