@@ -1494,6 +1494,8 @@ class PullRequestWatch(models.Model):
     none. Set only by the agent's own running turn."""
 
     MERGED, DEPLOYED = "merged", "deployed"
+    #: A workflow run, whose id is `number` (`pr_watches.register_run`).
+    RUN = "run"
     #: No pull request (`repo` "", `number` 0): it waits until `expires_at` (`pr_watches.wait_for_a_time`).
     TIME = "time"
 
@@ -1503,7 +1505,7 @@ class PullRequestWatch(models.Model):
     accountable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name="+")
     repo = models.CharField(max_length=200)  # owner/name, lower case
-    number = models.PositiveIntegerField()
+    number = models.PositiveBigIntegerField()  # a run's id is longer than an integer holds
     #: The branch it merges into, "" when GitHub could not be read; its deploys run on it.
     base = models.CharField(max_length=255, blank=True, default="")
     until = models.CharField(max_length=8, default=MERGED)
@@ -1528,7 +1530,7 @@ class PullRequestWatch(models.Model):
 
     @classmethod
     def live_in_session(cls):
-        """Under a Session queryset: it is waiting for a pull request, or for a time."""
+        """Under a Session queryset: it is waiting for a pull request, a workflow run, or a time."""
         return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
 
 

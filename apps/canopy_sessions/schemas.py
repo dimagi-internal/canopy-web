@@ -1090,6 +1090,28 @@ class PullRequestWatchOut(Schema):
     note: str
 
 
+class WorkflowRunWatchIn(Schema):
+    repo: str = Field(max_length=200, description="owner/name; a public repository")
+    run_id: int = Field(ge=1, lt=2**63, description="The run's number, as in its address: /actions/runs/<run_id>")
+    hours: int = Field(default=6, ge=1, le=24, description="Start the conversation again after this long whatever "
+                                                           "happened")
+
+
+class WorkflowRunWatchStopIn(Schema):
+    repo: str = Field(max_length=200)
+    run_id: int = Field(ge=1, lt=2**63)
+
+
+class WorkflowRunWatchOut(Schema):
+    """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: the run is over, and
+    `outcome` says how (run_passed | run_failed)."""
+    watching: bool
+    outcome: str = ""
+    link: str
+    expires_at: dt.datetime | None = None
+    note: str
+
+
 class WakeUpIn(Schema):
     minutes: int = Field(strict=True, ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
                                                        "you set")

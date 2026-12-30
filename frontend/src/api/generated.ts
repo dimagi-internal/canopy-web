@@ -22838,6 +22838,55 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/workflow-run-watches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * End your turn and be started again when a workflow run is over
+         * @description Instead of holding your turn open for a long workflow run, like a test you started by hand: set this, then end your
+         *     turn. canopy starts your next turn in this same conversation when the run is over, or after `hours` at the latest, and
+         *     the message says whether it passed. You are started once; setting it again for the same run changes the wait you have.
+         *     `watching: false` when the run is over already. For a pull request or its deploy use `watch_pull_request`.
+         *
+         *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
+         *     answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
+         *     set one up. Public repositories only (422). 409 while canopy does not know the turn's conversation yet, or when it
+         *     already waits for ten things.
+         */
+        readonly post: operations["watch_workflow_run"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/workflow-run-watches/stop": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take back your conversation's wait for a workflow run
+         * @description canopy no longer starts this conversation for that run. For an agent, from inside its running turn.
+         *     `stopped: false` when it was not waiting for it.
+         */
+        readonly post: operations["stop_watching_workflow_run"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/wake-up": {
         readonly parameters: {
             readonly query?: never;
@@ -22852,7 +22901,7 @@ export interface paths {
          * @description Instead of holding your turn open for something that takes a while and that no other wait covers: a learning run
          *     you started, a job that runs every fifteen minutes. Set this, then end your turn: canopy starts your next turn in
          *     this same conversation then, once. Setting it again moves it. For a pull request or its deploy use
-         *     `watch_pull_request`, which knows when it is over; for something that repeats, a schedule.
+         *     `watch_pull_request` and for a workflow run `watch_workflow_run`, which know when it is over; for something that repeats, a schedule.
          *
          *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
          *     answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
@@ -68618,6 +68667,52 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /**
+         * WorkflowRunWatchOut
+         * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: the run is over, and
+         *     `outcome` says how (run_passed | run_failed).
+         */
+        readonly WorkflowRunWatchOut: {
+            /** Watching */
+            readonly watching: boolean;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /** Link */
+            readonly link: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+            /** Note */
+            readonly note: string;
+        };
+        /** WorkflowRunWatchIn */
+        readonly WorkflowRunWatchIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /**
+             * Run Id
+             * @description The run's number, as in its address: /actions/runs/<run_id>
+             */
+            readonly run_id: number;
+            /**
+             * Hours
+             * @description Start the conversation again after this long whatever happened
+             * @default 6
+             */
+            readonly hours: number;
+        };
+        /** WorkflowRunWatchStopIn */
+        readonly WorkflowRunWatchStopIn: {
+            /** Repo */
+            readonly repo: string;
+            /** Run Id */
+            readonly run_id: number;
+        };
         /** WakeUpOut */
         readonly WakeUpOut: {
             /** At */
@@ -108892,6 +108987,54 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["PullRequestIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly watch_workflow_run: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkflowRunWatchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkflowRunWatchOut"];
+                };
+            };
+        };
+    };
+    readonly stop_watching_workflow_run: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkflowRunWatchStopIn"];
             };
         };
         readonly responses: {

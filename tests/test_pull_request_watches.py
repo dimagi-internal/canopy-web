@@ -767,3 +767,88 @@ def test_what_is_said_of_a_time_is_not_said_of_a_pull_request(w, github):
     _wake_in(w.login(turn), False, status=422)          # not a 0: nothing is taken back
     _done(turn)
     assert "or a time" in housekeeping._why_not(Session.objects.get(pk=turn.chat_session_id))
+
+
+# -- a workflow run ----------------------------------------------------------------
+
+RUN_URL, RUN_ID = "/api/canopy-sessions/workflow-run-watches", 52_373_950_319
+RUN_PAGE = f"/repos/{REPO}/actions/runs/{RUN_ID}"
+
+
+def _watch_run(client, status=200, url=RUN_URL, **kw):
+    r = client.post(url, json.dumps({"repo": "Acme/site", "run_id": RUN_ID} | kw), content_type="application/json")
+    assert r.status_code == status, r.content
+    return r.json()
+
+
+@pytest.mark.parametrize("conclusion, outcome, says", [
+    ("success", "run_passed", "is over, and it passed"), ("failure", "run_failed", "did not pass"),
+    ("cancelled", "run_failed", "did not pass")])
+def test_a_long_run_starts_the_conversation_again_when_it_is_over(w, github, conclusion, outcome, says):
+    """An agent started a run of 106 minutes and ended its turn; nobody was told how it went."""
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    turn = w.turn(w.editor)
+    said = _watch_run(w.login(turn), hours=3)
+    assert said["watching"] is True and said["link"].endswith(f"/actions/runs/{RUN_ID}")
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=turn.chat_session_id).exists()
+    _done(turn)
+    _tick(100)
+    assert _wakes(turn) == []
+    github.pages[RUN_PAGE] = {"status": "completed", "conclusion": conclusion}
+    _tick(107)
+    _tick(300)
+    [woken] = _wakes(turn)
+    assert said["link"] in woken.prompt and says in woken.prompt and f"canopy wait run {RUN_ID}" in woken.prompt
+    assert (woken.initiator_kind, woken.initiator_user) == ("system", w.editor)
+    assert PullRequestWatch.objects.get().outcome == outcome
+
+
+def test_a_run_that_never_ends_wakes_when_the_time_is_up(w, github):
+    github.pages[RUN_PAGE] = {"status": "queued", "conclusion": None}
+    turn = w.turn(w.editor)
+    _watch_run(w.login(turn), hours=1)
+    _done(turn)
+    _tick(61)
+    [woken] = _wakes(turn)
+    assert "time you gave the wait is up" in woken.prompt and "deploy" not in woken.prompt
+
+
+def test_a_run_is_read_no_more_than_every_few_minutes(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    _watch_run(w.login(w.turn(w.editor)))
+    for minute in range(1, 60):
+        _tick(minute)
+    assert set(github.asked) == {RUN_PAGE} and len(github.asked) <= 11
+
+
+def test_a_run_that_is_over_or_not_public_sets_no_wait(w, github):
+    github.pages[RUN_PAGE] = {"status": "completed", "conclusion": "failure"}
+    client = w.login(w.turn(w.editor))
+    said = _watch_run(client)
+    assert (said["watching"], said["outcome"]) == (False, "run_failed")
+    del github.pages[RUN_PAGE]
+    assert "canopy wait time" in json.dumps(_watch_run(client, status=422))
+    _watch_run(client, status=422, repo="nothing")
+    assert not PullRequestWatch.objects.exists()
+
+
+def test_a_run_stands_beside_the_other_waits_and_is_taken_back_alone(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _watch(client)
+    _wake_in(client, 15)
+    _watch_run(client)
+    _watch_run(client, hours=2)          # set again: the same one
+    assert PullRequestWatch.objects.filter(ended_at=None).count() == 3
+    assert _watch_run(client, url=f"{RUN_URL}/stop") == {"stopped": True}
+    assert _watch_run(client, url=f"{RUN_URL}/stop") == {"stopped": False}
+    assert set(PullRequestWatch.objects.filter(ended_at=None).values_list("until", flat=True)) == {"merged", "time"}
+
+
+def test_a_run_is_waited_for_by_whoever_could_set_a_schedule_and_only_from_the_agents_turn(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    _watch_run(w.login(w.turn(w.viewer)), status=403)
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    _watch_run(bearer_client(raw), status=403)
+    assert github.asked == []
