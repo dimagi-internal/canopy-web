@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.58.0 — 2026-12-30
+
+**An agent task's caller gets what the agent said beside its result.**
+
+- `AgentTasks.run` takes `on_notes`, called with the agent's `notes` when it left any; the task `get` and `wait` return
+  carries them as `notes`.
+
 ## 0.57.0 — 2026-12-29
 
 **A site can read what its visitors spent, to meter or charge them.**

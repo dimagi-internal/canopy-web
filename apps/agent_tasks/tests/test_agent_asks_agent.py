@@ -210,6 +210,12 @@ def test_the_confined_turn_reads_and_answers_its_task(w, task):
         _tool(task.turn, "submit_agent_task_result", task_id=str(task.pk), result=GOOD)
 
 
+def test_the_asking_agent_gets_the_doubt_of_the_agent_it_asked(w, task):
+    _tool(task.turn, "submit_agent_task_result", task_id=str(task.pk), result=GOOD, notes="Last week may be wrong.")
+    body = pat_client(w["otto"].user).get(f"/api/agent-tasks/{task.pk}").json()
+    assert (body["status"], body["result"], body["notes"]) == ("done", GOOD, "Last week may be wrong.")
+
+
 def test_a_turn_with_the_whole_agent_answers_its_task_too(w):
     allow(w["eva"], role=roles.EDITOR, contact=True, domain="dimagi-ai.com", verified=True)
     task = AgentTask.objects.get(pk=_ask(w["otto"].user).json()["id"])
