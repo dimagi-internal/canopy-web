@@ -7,6 +7,10 @@ that has rows looked at again makes them due `after_rollout()`:
     BrainSource.objects.filter(...).update(associate_due_at=after_rollout())
 
 `check_migration_rollout` fails a pull request whose new migration sets such a time any other way.
+
+It holds as long as nothing in the release still serving moves the time or does the work without it. For
+`associate_due_at`, `apps/brain/associate.py` sees to that (`_held`). Before using it on another column, look for code
+that brings its rows forward: a fix to that code helps only from the deploy after the one that ships it.
 """
 from __future__ import annotations
 

@@ -12,8 +12,9 @@ holding them until after the rollout. It cannot protect it from:
 - raw SQL that drops or renames a column or table;
 - a drop that has an AddField or RunPython behind it in the same app: the whole deploy
   falls back to a plain `migrate`, and the dropped column vanishes under the old release;
-- work a migration makes due at once (`some_due_at=now`): the old release's clocks do it, by the
-  old rule, and nothing is left for the new one (`apps/common/rollout.py`).
+- work a migration makes due at once (`some_due_at=now`, a new row whose due time defaults to now, or a
+  status set to `pending`): the old release does it, by the old rule, and nothing is left for the new
+  one (`apps/common/rollout.py`).
 
 Each of these is a PR-time failure here, with the fix. A migration whose window is
 genuinely fine (a table nothing reads on a request path) says so on a line of its own:
@@ -52,6 +53,10 @@ MIGRATION_FILE = re.compile(r"^(?:.*/)?migrations/\d{4}_[^/]*\.py$")
 #: The columns a clock reads to know what to do now.
 DUE_COLUMN = re.compile(r"(?:\w+_)?due_at|next_\w*_?at|run_once_at|unpause_at")
 
+#: What says that a row waits for a worker, and the words that say so.
+STATUS_COLUMN = re.compile(r"(?:\w+_)?(?:status|state)")
+WAITING = ("pending", "queued", "waiting")
+
 RENAME_FIX = (
     "Add the new column, copy the data and point the code at it in this PR; drop the old "
     "one in a later PR (the pipeline holds a pure drop until after the rollout)."
@@ -68,6 +73,10 @@ FALLBACK_FIX = (
 DUE_FIX = (
     "Make it due after the rollout: `after_rollout()` from apps.common.rollout. Until then the release "
     "before this one runs the clocks, and would do the work by its own rule."
+)
+WAITING_FIX = (
+    "The release before this one takes such rows up at once. Ship the new rule first and queue the rows in a "
+    "later deploy; if the old release does this work right, say so with `# rollout-safe: <why>`."
 )
 
 
@@ -158,10 +167,90 @@ def _is_after_rollout(value: ast.expr, later: set[str]) -> bool:
     return bool(names & later) or any(isinstance(n, ast.Attribute) and n.attr == "after_rollout" for n in ast.walk(value))
 
 
-def work_due_at_once(source: str) -> list[str]:
-    """The columns a migration's own code sets to a time that is not `after_rollout()`: as an argument
-    (`update(x_due_at=...)`), a key (`{"x_due_at": ...}`, `row["x_due_at"] = ...`), an attribute, or by `setattr`.
+def _called(node: ast.Call) -> str:
+    return node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
+
+
+def _values_set(tree: ast.AST) -> list[tuple[str, ast.expr]]:
+    """(column, value) for what a migration's own code sets: as an argument (`update(x_due_at=...)`), a key
+    (`{"x_due_at": ...}`, `row["x_due_at"] = ...`), an attribute, or by `setattr`; the column may be a constant's name.
     A field's own definition (`AddField`) sets no row's value and is not one of these."""
+    text = _constants(tree)
+
+    def column(node) -> str:
+        return node.value if isinstance(node, ast.Constant) and isinstance(node.value, str) else text.get(
+            getattr(node, "id", ""), "")
+
+    sets: list[tuple[str, ast.expr]] = []
+    for node in ast.walk(tree):
+        if isinstance(node, ast.Call):
+            called = _called(node)
+            if called not in ("filter", "exclude", "get", "Q"):   # these read
+                sets += [(k.arg, k.value) for k in node.keywords if k.arg]
+            if called == "setattr" and len(node.args) == 3:
+                sets.append((column(node.args[1]), node.args[2]))
+        elif isinstance(node, ast.Dict):
+            sets += [(column(k), v) for k, v in zip(node.keys, node.values, strict=True)]
+        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
+            pairs = [(t, node.value) for t in (node.targets if isinstance(node, ast.Assign) else [node.target])]
+            for target, value in pairs:
+                if isinstance(target, ast.Tuple) and isinstance(value, ast.Tuple):   # a.x, a.y = 1, 2
+                    pairs += zip(target.elts, value.elts, strict=False)
+                elif isinstance(target, ast.Attribute):
+                    sets.append((target.attr, value))
+                elif isinstance(target, ast.Subscript):
+                    sets.append((column(target.slice), value))
+    return sets
+
+
+def _constants(tree: ast.AST) -> dict[str, str]:
+    return {t.id: n.value.value for n in ast.walk(tree)
+            if isinstance(n, ast.Assign) and isinstance(n.value, ast.Constant) and isinstance(n.value.value, str)
+            for t in n.targets if isinstance(t, ast.Name)}
+
+
+def _model_of(node: ast.expr | None) -> tuple[str, str] | None:
+    """("brain", "brainsource") for `apps.get_model("brain", "BrainSource")`, however it is spelled."""
+    if not (isinstance(node, ast.Call) and _called(node) == "get_model"):
+        return None
+    named = ".".join(str(a.value) for a in node.args if isinstance(a, ast.Constant)).lower().split(".")
+    return (named[0], named[1]) if len(named) == 2 else None
+
+
+def _made_due_by_default(tree: ast.AST, sets, defaults) -> set[str]:
+    """The due times that rows made here get from their model's default, because the code does not set them."""
+    held = {t.id: _model_of(n.value) for n in ast.walk(tree) if isinstance(n, ast.Assign)
+            for t in n.targets if isinstance(t, ast.Name) and _model_of(n.value)}
+    found = set()
+    for node in ast.walk(tree):
+        if not isinstance(node, ast.Call):
+            continue
+        made = node.func
+        if _called(node) in ("create", "get_or_create", "update_or_create"):
+            while isinstance(made, ast.Attribute) or (isinstance(made, ast.Call) and not _model_of(made)):
+                made = made.value if isinstance(made, ast.Attribute) else made.func
+        model = _model_of(made) or held.get(getattr(made, "id", ""))
+        if model is None:
+            continue
+        named = {k.arg for k in node.keywords}
+        inside = {k.value for d in ast.walk(node) if isinstance(d, ast.Dict) for k in d.keys if isinstance(k, ast.Constant)}
+        if None in named:   # **row: whatever the code sets anywhere
+            inside |= {name for name, _ in sets}
+        found |= set(defaults(*model)) - named - inside
+    return found
+
+
+def due_defaults(state):
+    """A model's due columns that a new row gets a time in unless it says otherwise."""
+    def of(app: str, model: str) -> list[str]:
+        known = state.models.get((app, model))
+        return [name for name, field in known.fields.items()
+                if DUE_COLUMN.fullmatch(name) and field.has_default() and field.default is not None] if known else []
+    return of
+
+
+def work_due_at_once(source: str, defaults=lambda app, model: ()) -> list[str]:
+    """The due columns a migration's own code sets to a time that is not `after_rollout()`, or leaves to a default."""
     tree = ast.parse(source)
     later = {"after_rollout"}
     for node in ast.walk(tree):
@@ -170,23 +259,18 @@ def work_due_at_once(source: str) -> list[str]:
     for node in ast.walk(tree):
         if isinstance(node, ast.Assign) and _is_after_rollout(node.value, later) and not isinstance(node.value, ast.Constant):
             later |= {t.id for t in node.targets if isinstance(t, ast.Name)}
-    sets: list[tuple[str, ast.expr]] = []
-    for node in ast.walk(tree):
-        if isinstance(node, ast.Call):
-            attr = node.func.attr if isinstance(node.func, ast.Attribute) else getattr(node.func, "id", "")
-            if attr not in ("filter", "exclude", "get", "Q"):   # these read
-                sets += [(k.arg, k.value) for k in node.keywords if k.arg]
-            if attr == "setattr" and len(node.args) == 3 and isinstance(node.args[1], ast.Constant):
-                sets.append((str(node.args[1].value), node.args[2]))
-        elif isinstance(node, ast.Dict):
-            sets += [(str(k.value), v) for k, v in zip(node.keys, node.values, strict=True) if isinstance(k, ast.Constant)]
-        elif isinstance(node, (ast.Assign, ast.AnnAssign)) and node.value is not None:
-            for target in node.targets if isinstance(node, ast.Assign) else [node.target]:
-                if isinstance(target, ast.Attribute):
-                    sets.append((target.attr, node.value))
-                elif isinstance(target, ast.Subscript) and isinstance(target.slice, ast.Constant):
-                    sets.append((str(target.slice.value), node.value))
-    return sorted({name for name, value in sets if DUE_COLUMN.fullmatch(name) and not _is_after_rollout(value, later)})
+    sets = _values_set(tree)
+    at_once = {name for name, value in sets if DUE_COLUMN.fullmatch(name) and not _is_after_rollout(value, later)}
+    return sorted(at_once | _made_due_by_default(tree, sets, defaults))
+
+
+def work_set_waiting(source: str) -> list[str]:
+    """The status columns a migration's own code sets to a word a worker looks for (`WAITING`)."""
+    tree = ast.parse(source)
+    text = _constants(tree)
+    return sorted({name for name, value in _values_set(tree) if STATUS_COLUMN.fullmatch(name)
+                   and (getattr(value, "value", None) if isinstance(value, ast.Constant)
+                        else text.get(getattr(value, "id", ""))) in WAITING})
 
 
 def problems(plan, graph, before_state=lambda migration: None) -> list[Problem]:
@@ -257,7 +341,9 @@ class Command(BaseCommand):
         for (app, name), migration in new.items():
             source = Path(sys.modules[type(migration).__module__].__file__).read_text()
             found += [Problem(f"{app}.{name}", f"sets {column} for the release still serving", DUE_FIX)
-                      for column in work_due_at_once(source)]
+                      for column in work_due_at_once(source, due_defaults(loader.project_state((app, name))))]
+            found += [Problem(f"{app}.{name}", f"sets {column} waiting for the release still serving", WAITING_FIX)
+                      for column in work_set_waiting(source)]
         for label in waived:
             self.stdout.write(f"{label}: marked rollout-safe, not checked")
         if not found:

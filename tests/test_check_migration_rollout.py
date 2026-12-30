@@ -12,7 +12,13 @@ from django.db import migrations, models
 from django.db.migrations.state import ModelState, ProjectState
 
 from apps.common.management.commands import check_migration_rollout
-from apps.common.management.commands.check_migration_rollout import MARKER, problems, work_due_at_once
+from apps.common.management.commands.check_migration_rollout import (
+    MARKER,
+    due_defaults,
+    problems,
+    work_due_at_once,
+    work_set_waiting,
+)
 from apps.common.rollout import after_rollout
 from tests.fixtures.migration_graph import build
 
@@ -122,6 +128,10 @@ def test_the_waiver_marker_needs_a_reason():
     "Source.objects.create(next_attempt_at=now)",
     "row.due_at = now\nrow.save()",
     "setattr(row, 'next_start_at', now)",
+    "FIELD = 'associate_due_at'\nSource.objects.update(**{FIELD: now})",
+    "FIELD = 'associate_due_at'\nsetattr(row, FIELD, now)",
+    "FIELD = 'associate_due_at'\nrow = {}\nrow[FIELD] = now",
+    "row.due_at, row.error = now, ''",
 ])
 def test_work_made_due_at_once_is_found(code):
     [column] = work_due_at_once(code)
@@ -142,10 +152,78 @@ def test_work_for_the_new_release_and_other_columns_pass(code):
     assert work_due_at_once(code) == []
 
 
-def test_the_command_refuses_a_new_migration_the_old_release_would_work_off(monkeypatch, capsys):
+BRAIN = "Source = apps.get_model('brain', 'BrainSource')\n"
+
+
+def _default_due(app, model):
+    return ["associate_due_at"] if (app, model) == ("brain", "brainsource") else []
+
+
+@pytest.mark.parametrize("code", [
+    BRAIN + "Source.objects.create(ref='1')",
+    BRAIN + "Source.objects.get_or_create(ref='1', defaults={'kind': 'session'})",
+    BRAIN + "Source.objects.bulk_create([Source(ref='1')])",
+    BRAIN + "Source(**row).save()",
+    "apps.get_model('brain.BrainSource').objects.create(ref='1')",
+])
+def test_a_row_made_with_a_due_time_that_defaults_to_now_is_found(code):
+    assert work_due_at_once(code, _default_due) == ["associate_due_at"]
+
+
+@pytest.mark.parametrize("code", [
+    BRAIN + "Source.objects.create(ref='1', associate_due_at=after_rollout())",
+    BRAIN + "Source.objects.get_or_create(ref='1', defaults={'associate_due_at': after_rollout()})",
+    BRAIN + "row = {'associate_due_at': after_rollout()}\nSource(**row).save()",
+    BRAIN + "Source.objects.filter(ref='1').update(kind='x')",
+    "Other = apps.get_model('brain', 'Other')\nOther.objects.create(ref='1')",
+])
+def test_a_row_made_for_the_new_release_or_with_no_such_default_passes(code):
+    assert work_due_at_once(code, _default_due) == []
+
+
+@pytest.mark.parametrize("code", [
+    "Handoff.objects.update(close_status='pending')",
+    "h.close_status, h.close_error = 'pending', ''",
+    "Turn.objects.create(status='queued')",
+    "WAITING = 'waiting'\nrow.state = WAITING",
+])
+def test_a_row_set_waiting_for_a_worker_is_found(code):
+    [column] = work_set_waiting(code)
+    assert column in code
+
+
+@pytest.mark.parametrize("code", [
+    "Handoff.objects.filter(close_status='pending').update(close_status='done')",
+    "Turn.objects.update(status='archived')",
+    "migrations.AddField(model_name='turn', name='status', field=models.CharField(default='pending'))",
+])
+def test_a_settled_row_or_a_column_s_definition_passes(code):
+    assert work_set_waiting(code) == []
+
+
+def test_the_command_knows_a_real_model_s_default_and_a_real_waiting_status(monkeypatch, capsys, settings):
+    from apps.canopy_sessions.migrations import __path__ as folder
+
+    settings.MIGRATION_MODULES = {}   # --nomigrations turns them all off once a database test has run
+    monkeypatch.setattr(check_migration_rollout, "_added_migration_files",
+                        lambda base: [Path(folder[0], "0093_finish_late_packs.py")])
+    with pytest.raises(CommandError):
+        call_command("check_migration_rollout", base="x")
+    assert "sets close_status waiting" in capsys.readouterr().err
+
+    state = ProjectState()
+    state.add_model(ModelState("brain", "BrainSource", [
+        ("id", models.AutoField(primary_key=True)),
+        ("associate_due_at", models.DateTimeField(null=True, default=dt.datetime.now)),
+        ("other_due_at", models.DateTimeField(null=True))]))
+    assert due_defaults(state)("brain", "brainsource") == ["associate_due_at"]
+
+
+def test_the_command_refuses_a_new_migration_the_old_release_would_work_off(monkeypatch, capsys, settings):
     """A real one: it made sources due at once, and the release before it read them all by the old rule."""
     from apps.brain.migrations import __path__ as folder
 
+    settings.MIGRATION_MODULES = {}   # --nomigrations turns them all off once a database test has run
     new = Path(folder[0], "0055_own_email_sources_due.py")
     monkeypatch.setattr(check_migration_rollout, "_added_migration_files", lambda base: [new])
     with pytest.raises(CommandError):
