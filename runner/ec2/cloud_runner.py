@@ -18661,6 +18661,10 @@ _SITE_CALL_ROOM = threading.Semaphore(SITE_CALLS_MAX)
 #: How often the answer so far is sent, and how often a quiet one says it is alive.
 SITE_CALL_SEND_SECONDS = 0.1
 SITE_CALL_ALIVE_SECONDS = 15.0
+#: What a call this daemon could not finish before it left is told. Anthropic's SDKs ask again on it.
+SITE_CALL_RESTARTING = {"status": 529, "type": "overloaded_error", "message": "the runner is restarting; try again"}
+#: The reports of the calls being answered now (`_drain_site_calls`).
+_SITE_REPORTS: set = set()
 
 
 def _site_call_logins(now: float | None = None) -> list[tuple[str, str, str]]:
@@ -18705,6 +18709,7 @@ class _SiteCallReport:
         self._error: dict | None = None
         self.listening = True
         self.sent_any = False
+        _SITE_REPORTS.add(self)
         self._thread = threading.Thread(target=self._loop, daemon=True, name="site-call-report")
         self._thread.start()
 
@@ -18714,10 +18719,13 @@ class _SiteCallReport:
             self._events.append(event)
         return self.listening
 
-    def finish(self, error: dict | None) -> None:
-        self._error = error and {k: error[k] for k in ("status", "type", "message")}
-        self._over.set()
-        self._thread.join(60)
+    def finish(self, error: dict | None, wait: float = 60) -> None:
+        with self._lock:
+            if not self._over.is_set():  # the first to end the call says how it ended
+                self._error = error and {k: error[k] for k in ("status", "type", "message")}
+                self._over.set()
+        self._thread.join(wait)
+        _SITE_REPORTS.discard(self)
 
     def _loop(self) -> None:
         # The first part goes at once: it tells the site its call was taken.
@@ -18784,6 +18792,23 @@ def _site_call_in_background(runner_id: str, call_id: str) -> None:
         finally:
             _SITE_CALL_ROOM.release()
     threading.Thread(target=run, daemon=True, name=f"site-call-{call_id[:8]}").start()
+
+
+def _drain_site_calls(deadline: float) -> None:
+    """Let the calls being answered finish before this daemon leaves: they run on its threads, so
+    no next daemon can adopt them. One still running at `deadline` (monotonic) is told to ask
+    again, instead of waiting out canopy-web's `SILENCE_SECONDS` for a runner that is gone."""
+    # Every room taken: none is running, and none can start.
+    if all([_SITE_CALL_ROOM.acquire(timeout=max(deadline - time.monotonic(), 0.0))
+            for _ in range(SITE_CALLS_MAX)]):
+        return
+    left = list(_SITE_REPORTS)
+    _log(f"stopping: {len(left)} site call(s) not finished; telling their sites to ask again")
+    for report in left:
+        report.finish(SITE_CALL_RESTARTING, wait=0)
+    until = time.monotonic() + 5
+    for report in left:
+        report.finish(None, wait=max(until - time.monotonic(), 0.0))
 
 
 def _model_env(env: dict) -> dict:
@@ -21886,7 +21911,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
     stop_bootstrap()
     if _HANDOFF:
         # An update: the turns keep running under their relays, and the next daemon
-        # adopts them. Only a finish already being posted is waited for.
+        # adopts them. Only a finish already being posted, and a site's model calls, are waited for.
         ids = _in_flight_ids()
         _, pinned = _adoptable_in_flight()
         _log(f"handoff: leaving {len(ids)} turn(s) to the next daemon "
@@ -21896,6 +21921,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
         deadline = time.monotonic() + HANDOFF_FINISH_WAIT_SECONDS
         while _FINISHING and time.monotonic() < deadline:
             time.sleep(0.2)
+        _drain_site_calls(deadline)
         return
     _log("stopping: waiting for the turns in flight" if _in_flight_ids() else "stopping")
     deadline = time.monotonic() + (STOP_DRAIN_SECONDS if drain_seconds is None else drain_seconds)
@@ -21903,6 +21929,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
         threads = [t for t in _IN_FLIGHT.values() if t is not None]
     for thread in threads:
         thread.join(timeout=max(deadline - time.monotonic(), 0.0))
+    _drain_site_calls(deadline)
     if _SHUTTING_DOWN:
         try:
             forget_all_kept_conversations("the box is shutting down")

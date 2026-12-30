@@ -40,6 +40,8 @@ To answer calls some other way, replace `model_calls.answer`; nothing before it 
 - **Off by default, per site.** `AppCredential.may_call_claude` is set by a canopy superuser
   (`PATCH /api/workspaces/{slug}/host-sites/{id}`), because the calls spend the usage agents run on. It is
   cleared when the site's signing keys or Signing keys URL change, and read on every call.
+- **A runner that restarts finishes its calls first** (`_drain_site_calls`), for `HANDOFF_FINISH_WAIT_SECONDS`
+  on an update or refresh. One still running then is told to ask again.
 - **Agents come first.** A runner answers at most `SITE_CALLS_MAX` of these at once (0 turns it off there),
   beside its turns. The plan's usage itself is shared: nothing holds a part of it back for agents.
 - **Logged without content.** One `SiteClaudeCall` row per call offered to a runner: site, model, tokens,
@@ -74,7 +76,7 @@ Every error has Anthropic's shape, so its SDK raises its own exceptions and retr
 | 413 | over the size above |
 | 429 | every subscription login on the runner that took it is at its limit |
 | 503 | no runner in the workspace's order is online, or its logins need a person |
-| 529 | no runner had room within `OFFER_SECONDS`, or Anthropic is overloaded |
+| 529 | no runner had room within `OFFER_SECONDS`, the runner restarted before a long answer ended, or Anthropic is overloaded |
 | 502 / 504 | the runner stopped reporting / no answer in 10 minutes |
 
 A long answer should stream: a load balancer may close a request that is silent for a minute.
