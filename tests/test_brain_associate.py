@@ -11,6 +11,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject, AgentTask
+from apps.common.rollout import after_rollout
 from apps.brain import associate, sources
 from apps.brain.models import BrainSource, ProjectSignature, SourceLink
 from apps.canopy_sessions.models import Session, SessionParticipant
@@ -267,6 +268,31 @@ def test_a_fold_marks_the_source_due_once_and_the_worker_looks_and_clears_it(w, 
     out = associate.run_due()
     assert out["looked"] >= 1
     assert link_of(s, w["supply"]).tier == "core"
+    src.refresh_from_db()
+    assert src.associate_due_at is None
+
+
+@pytest.mark.parametrize("early", ["due_again", "associate"])
+def test_work_a_migration_holds_for_the_next_release_is_not_taken_early(w, early):
+    """The release before a migration serves for minutes after it. Whatever happens in it (a project's signature edited,
+    one source looked at), what `after_rollout()` holds is still there when the new release starts."""
+    src = sources.for_session(session(w, activity=EDIT))
+    held = after_rollout()
+    BrainSource.objects.filter(pk=src.pk).update(associate_due_at=held)
+    if early == "due_again":
+        associate.due_again(pk=src.pk)
+    else:
+        associate.associate(src)
+    associate.run_due()
+    src.refresh_from_db()
+    assert src.associate_due_at == held
+
+
+def test_a_source_waiting_out_the_debounce_is_still_brought_forward(w):
+    src = sources.for_session(session(w, activity=EDIT))
+    BrainSource.objects.filter(pk=src.pk).update(associate_due_at=timezone.now() + associate.DEBOUNCE)
+    assert associate.due_again(pk=src.pk) == 1
+    associate.run_due()
     src.refresh_from_db()
     assert src.associate_due_at is None
 
