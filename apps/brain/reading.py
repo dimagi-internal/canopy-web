@@ -7,7 +7,8 @@ leaving out what it already read and what a clean run of the same feature read f
 agent of it counting as one (`ONE_READING`; unless a removal
 asked for it to be derived again, or the session grew by `REREAD_ROWS` rows since: then it is due again and served
 from where that read stopped). A target's run reads only sessions active in its
-window (`budget.lookback_days`): an older one is never read, and nothing walks back through a backlog.
+window (`budget.lookback_days`): an older one is never read, and nothing walks back through a backlog. A session
+that holds no row is not due (`has_rows`).
 Each source comes through the core read (`transcript_read.read`) in the feature's `scope` (the whole session unless
 narrowed: every row, tool calls and results included), secrets scrubbed by `common.redact`, never a sensitive or a
 contact's conversation (those are not eligible). A session shared by several people comes whole: consent decides
@@ -105,6 +106,13 @@ def _last_row():
                     .values("turn_index")[:1])
 
 
+def has_rows():
+    """Whether a source's session holds any transcript row, in SQL: one probe on (session, turn_index). A session can
+    hold none and still have turns: one conversation's work can be kept in another session (a mail thread's), which is
+    a source of its own. There is nothing to learn from it until a row arrives."""
+    return Exists(Message.objects.filter(session=OuterRef("session_id")))
+
+
 def window_start(run: BrainRun):
     """The oldest last activity a run reads (None: no window, for a run with no target). Counted back from the run's
     start, not from now: a session due when it began stays due while it reads."""
@@ -147,11 +155,11 @@ def eligible_for(run: BrainRun):
 
 
 def candidates(run: BrainRun):
-    """The sources this run may read now, most recently active first: eligible, active in its window, not yet read by
-    this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
+    """The sources this run may read now, most recently active first: eligible, holding something to read (`has_rows`),
+    active in its window, not yet read by this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
     asked for them again (`_redo`) and they have not grown since. Annotated `_active` (the last activity) and `_resume` (the row a re-read
     starts after, or None to read it whole)."""
-    qs = eligible_for(run).annotate(_active=activity())
+    qs = eligible_for(run).filter(has_rows()).annotate(_active=activity())
     since = window_start(run)
     if since is not None:
         qs = qs.filter(_active__gte=since)

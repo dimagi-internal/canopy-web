@@ -404,6 +404,28 @@ def test_an_idea_withdraws_with_its_only_source_and_goes_stale_with_one_of_sever
     assert only.state == BrainOutput.WITHDRAWN                                    # letting the session back in revives nothing
 
 
+def test_a_re_derivation_does_not_wait_for_a_session_with_no_rows(w):
+    from apps.brain import cascade
+    from apps.brain.models import RederiveRequest
+
+    chats = [_chat(w, w["alice"], t, "we keep re-keying") for t in ("one", "two", "emptied")]
+    for s in chats:
+        _link(w, s)
+    [run] = fire(w["target"])
+    ids = [x["source"] for x in reading.read_next(run, limit=5)["sources"]]
+    both = emit.emit(run, kind="idea", title="Stop re-keying", body={"why": "y"}, source_ids=ids)
+    _end(run)
+    consent.exclude(w["alice"], sources.for_session(chats[0]))
+    cascade.sweep()
+    chats[2].messages.all().delete()
+    [again] = fire(w["target"])
+    page = reading.read_next(again, limit=5)
+    assert [x["title"] for x in page["sources"]] == ["two"]
+    reading.read_next(again, after=page["next_after"])
+    _end(again)
+    assert not RederiveRequest.objects.filter(output=both, done_at__isnull=True).exists()
+
+
 def test_a_page_that_never_arrived_does_not_close_a_re_derivation(w):
     from apps.brain import cascade
     from apps.brain.models import RederiveRequest

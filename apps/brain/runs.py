@@ -241,7 +241,7 @@ def reread(run: BrainRun, *, sources=None) -> int:
 
 def _close_rederivations(run: BrainRun) -> None:
     """A re-derivation is done once a clean run of its feature for its subject read every source of the output
-    that is still open to that feature and in the run's window."""
+    that is still open to that feature, in the run's window and holding something to read (`reading.has_rows`)."""
     # Only what arrived was read: a page served whose answer was lost taught it nothing (`reading._clean_reads`).
     read = set(BrainRunRead.objects.filter(run=run, received=True).values_list("source_id", flat=True))
     if not read:
@@ -254,7 +254,8 @@ def _close_rederivations(run: BrainRun) -> None:
     for ask in asks:
         ids = OutputLineage.objects.filter(output_kind="brain.output", output_id=str(ask.output_id)).values_list(
             "source_id", flat=True)
-        rows = BrainSource.objects.filter(pk__in=list(ids)).select_related("session").annotate(_active=reading.activity())
+        rows = (BrainSource.objects.filter(reading.has_rows(), pk__in=list(ids)).select_related("session")
+                .annotate(_active=reading.activity()))
         if since is not None:            # one last active before the window is never served, so it is not waited for
             rows = rows.filter(_active__gte=since)
         left = [s for s in rows if eligible(s, cap, run.purpose, subject)]

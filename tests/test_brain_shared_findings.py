@@ -25,7 +25,7 @@ from apps.mcp.models import MCPAuditLog
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
-from tests.fixtures.brain_world import member, reads, user
+from tests.fixtures.brain_world import member, reads, said, user
 from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
@@ -55,7 +55,7 @@ def w():
 
 
 def _session(w, who, *projects, loads=(), chat=False):
-    s = Session.objects.create(workspace=w["connect"], created_by=who, origin=Session.ORIGIN_WEB, title="t")
+    s = said(Session.objects.create(workspace=w["connect"], created_by=who, origin=Session.ORIGIN_WEB, title="t"), who)
     for p in projects:
         associate.put(sources.for_session(s), p, how="dispatched", tier="core")
     if loads:

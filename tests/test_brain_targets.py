@@ -22,7 +22,7 @@ from apps.harness import schedule_clock, schedule_hooks, schedule_turns
 from apps.harness.models import AgentSchedule, Turn
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
-from tests.fixtures.brain_world import aim, fire, member, reads, user
+from tests.fixtures.brain_world import aim, fire, member, reads, said, user
 from tests.fixtures.accounts import logged_in as _client
 from tests.fixtures.built_once import built_once
 
@@ -50,7 +50,7 @@ def w():
     system = BrainCapability.objects.get(slug="system-learning")
     registry.update(system, by=jj, enabled=True)
     s = Session.objects.create(workspace=connect, created_by=alice, origin=Session.ORIGIN_WEB, title="connect work")
-    sources.for_session(s)
+    sources.for_session(said(s, alice))
     return {"jj": jj, "ca": ca, "ce": ce, "la": la, "alice": alice, "dimagi": dimagi, "connect": connect,
             "labs": labs, "ada": ada, "system": BrainCapability.objects.get(pk=system.pk), "session": s}
 
@@ -124,7 +124,7 @@ def test_a_project_target_reads_only_its_project_s_core_sessions(w):
                                           workspace=w["connect"], status=AgentProject.ACTIVE)
     other = Session.objects.create(workspace=w["connect"], created_by=w["alice"], origin=Session.ORIGIN_WEB, title="x")
     associate.put(sources.for_session(w["session"]), project, how="dispatched", tier="core")
-    sources.for_session(other)
+    sources.for_session(said(other, w["alice"]))
     r = _add(w["ca"], "connect", project="supply")
     assert r.status_code == 200, r.content
     [run] = fire(BrainTarget.objects.get(pk=r.json()["id"]))

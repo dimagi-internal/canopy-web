@@ -15,7 +15,7 @@ from apps.canopy_sessions.models import Message, Session
 from apps.workspaces.models import Workspace
 from apps.workspaces.models import WorkspaceMembership as M
 from tests.fixtures.accounts import logged_in as _client
-from tests.fixtures.brain_world import agree, member, read_page, reads, user
+from tests.fixtures.brain_world import agree, member, read_page, reads, said, user
 from tests.fixtures.built_once import built_once
 
 pytestmark = pytest.mark.django_db
@@ -130,7 +130,7 @@ def test_an_agent_target_reads_only_that_agent_s_sessions(w):
 
 def test_an_agent_target_and_the_workspace_target_run_side_by_side(w):
     agree(w["jj"], "system")
-    _unattended(w["ada"], w["dimagi"])
+    said(_unattended(w["ada"], w["dimagi"]).session)
     whole = targets.add(w["system"], workspace=w["dimagi"], by=w["jj"])
     one = targets.add(w["system"], workspace=w["dimagi"], agent=w["ada"], by=w["jj"])
     a, _ = targets.start(whole, accountable=w["jj"])

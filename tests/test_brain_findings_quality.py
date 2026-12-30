@@ -323,7 +323,7 @@ def test_a_finding_whose_source_was_a_session_without_rows_cannot_ground(w):
     s = Session.objects.create(workspace=w["ws"], created_by=w["alice"], origin=Session.ORIGIN_WEB, title="empty")
     src = sources.for_session(s)
     run, _ids = _run(w)
-    BrainRunRead.objects.get_or_create(run=run, source=BrainSource.objects.get(pk=src.pk))
+    BrainRunRead.objects.create(run=run, source=BrainSource.objects.get(pk=src.pk), through=-1)
     with pytest.raises(emit.EmitRefusedError) as e:
         _emit(run, src.pk, [{"source": src.pk, "index": 0, "quote": "anything at all"}])
     assert "served no message of source" in str(e.value)
