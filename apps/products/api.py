@@ -393,16 +393,19 @@ def decide_product_problem(request: HttpRequest, slug: str, problem_id: int, pay
     """`fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
     now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
     `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert.
-    An agent marks an open error `fixed` by resolving its investigation, which asks what it changed (422 here)."""
+    An agent does not mark an error `fixed` here (422): it resolves its investigation, which asks what it changed."""
     p = _product(request, slug)
     actor = _manager(request, p)
     row = ProductProblem.objects.filter(product=p, pk=problem_id).first()
     if row is None:
         raise ProblemError(404, "No such problem", type_=TYPE_NOT_FOUND)
-    if actor.agent is not None and payload.status == "fixed" and row.investigation and problem_work.quieting(row.investigation):
-        raise ProblemError(422, "The problem was not changed", type_=TYPE_VALIDATION, detail=(
-            f"an agent closes it with `resolve_failure_investigation` (investigation_id {row.investigation_id}), saying "
-            "what it changed and whether it can happen again; or marks it `ignored` when it is expected and harmless"))
+    if actor.agent is not None and payload.status == "fixed" and row.kind != ProductProblem.SILENCE:
+        how = (f"an agent closes it with `resolve_failure_investigation` (investigation_id {row.investigation_id}), saying "
+               "what it changed and whether it can happen again; or marks it `ignored` when it is expected and harmless"
+               if row.status == ProductProblem.OPEN and row.investigation_id else
+               "only a person marks an error fixed here. Ignored, it is only counted: leave it so, or set it `open` and "
+               "end its investigation with `resolve_failure_investigation`")
+        raise ProblemError(422, "The problem was not changed", type_=TYPE_VALIDATION, detail=how)
     try:
         row = problem_work.decide(row, payload.status, by=actor.user, note=payload.note, next_release=payload.next_release)
     except ValueError as e:

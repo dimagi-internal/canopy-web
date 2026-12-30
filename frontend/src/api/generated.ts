@@ -27043,7 +27043,7 @@ export interface paths {
          * @description `fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
          *     now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
          *     `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert.
-         *     An agent marks an open error `fixed` by resolving its investigation, which asks what it changed (422 here).
+         *     An agent does not mark an error `fixed` here (422): it resolves its investigation, which asks what it changed.
          */
         readonly post: operations["decide_product_problem"];
         readonly delete?: never;

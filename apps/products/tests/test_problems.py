@@ -912,6 +912,8 @@ def test_an_agent_has_no_other_way_to_call_such_an_error_fixed(world):
     alert.refresh_from_db()
     assert (row.status, alert.status) == ("open", Alert.OPEN)
     assert as_agent(decide, {"status": "ignored", "note": "Our own check."}).status_code == 200
+    r = as_agent(decide, {"status": "fixed", "note": "Nothing changed."})       # nor by way of ignoring it first
+    assert r.status_code == 422 and "resolve_failure_investigation" in r.json()["detail"], r.content
 
     report(world, problem(file="shop/pay/card.py", count=3))
     alert = Alert.objects.get(status=Alert.OPEN)
