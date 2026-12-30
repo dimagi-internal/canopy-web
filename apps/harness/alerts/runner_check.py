@@ -13,6 +13,10 @@ One alert per problem, not per check or per machine:
   for the AGENT (`runner_check:github:<agent>`), for its admins. Once open it stays open while any
   machine still says so: a fleet replaces its machines daily, and a new one starts its own count.
 
+* a nearly full DISK is told after `DISK_FOR`, not a day: work stops when it fills, and a fleet
+  machine is replaced within a day, by one whose disk is empty, so its count would never get there.
+  The disk is the machine's, so a fleet's other trees' runners on it do not say it again.
+
 Left out: what another source already raises (`_told_elsewhere`), and boxes that are not beating.
 
 A machine for sensitive data also checks itself with made-up data after every Claude Code update
@@ -51,6 +55,10 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 #: A box that has just restarted has not reported every check yet: what it last said still stands this long.
 SEEN_WITHIN = timedelta(hours=2)
 GITHUB = "github."
+DISK = "disk"
+#: A machine clears old files by itself every half hour while its disk is this full. Still full
+#: after two of those, clearing is not enough.
+DISK_FOR = timedelta(hours=1)
 
 #: What a check is called to a person, by its name or the part before its first dot.
 WORDS = {
@@ -65,11 +73,17 @@ WORDS = {
 }
 
 
+def _due_after(runner, f: runner_checks.Failing) -> timedelta:
+    return min(DISK_FOR, threshold(runner)) if f.name == DISK and runner.kind == Runner.CLOUD else threshold(runner)
+
+
 def words_for(name: str) -> str:
     return WORDS.get(name) or WORDS.get(name.partition(".")[0]) or name
 
 
 def _told_elsewhere(runner, f: runner_checks.Failing) -> bool:
+    if f.name == DISK and runner.fleet_tree_id is not None:
+        return True                                             # the fleet's own runner on that machine
     if f.name == "refresh":
         return True                                             # runner_refresh
     if f.name == "canopy.cli":
@@ -98,7 +112,9 @@ def _machine(runner, failing: list, failed_drills: list, now) -> Raise:
     else:
         what = _joined(list(dict.fromkeys(words_for(f.name) for f in failing)))
         title = f"{runner.name}: a problem with {what} for {age(now - min(f.since for f in failing))}"
-        body = ("It still takes work, but this has not fixed itself. Press Refresh on its page. If the problem "
+        body = ("It clears old files by itself, but it is still nearly full. When it is full, its work starts to fail. "
+                "Ask your agent to find out what fills it.") if {f.name for f in failing} == {DISK} else (
+                "It still takes work, but this has not fixed itself. Press Refresh on its page. If the problem "
                 "is still there after that, ask your agent to look into it.")
     slugs = agents_routed_to(runner).values_list("slug", flat=True)
     return Raise(
@@ -153,7 +169,7 @@ def reconcile(now) -> list[Raise]:
                    if not _told_elsewhere(runner, f)]
         mine = []
         for f in failing:
-            lasted = now - f.since >= threshold(runner)
+            lasted = now - f.since >= _due_after(runner, f)
             if not f.name.startswith(GITHUB):
                 if lasted:
                     mine.append(f)

@@ -429,6 +429,49 @@ def test_the_report_replays_the_work_on_other_shapes(two, aws):
     assert out["machines"]["most"] == 2 and out["minutes"] == 1
 
 
+def _report(world):
+    now = timezone.now()
+    return fleet_minutes.report(world["fleet"], now - dt.timedelta(hours=2), now + dt.timedelta(minutes=1))
+
+
+def test_the_report_says_why_runs_started_late(two):
+    """More machines help only the runs no machine could take, so those are counted apart."""
+    now = timezone.now()
+
+    def ran(key, sent, began, ended=None, **kw):
+        t = _turn(None if "chat_session" in kw else two["agent"], key, status=Turn.DONE, claimed_by=two["first"], **kw)
+        ago = {k: v and now - dt.timedelta(minutes=v) for k, v in
+               {"created_at": sent, "claimed_at": began, "finished_at": ended}.items()}
+        Turn.objects.filter(pk=t.pk).update(**ago)
+
+    chat = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    ran("first", 60, 60, 40, chat_session=chat)
+    ran("behind-it", 55, 40, 39, chat_session=chat)
+    ran("on-time", 30, 30, 29, chat_session=chat)
+    RunnerFleetMinute.objects.create(fleet=two["fleet"], at=now - dt.timedelta(minutes=19), starving=1)
+    ran("no-machine", 20, 15, 10)
+    ran("unexplained", 9, 6, 5)
+    assert _report(two)["late_starts"] == {
+        "runs": 3, "own_chat_busy": 1, "no_machine": 1, "other": 1, "longest_no_machine_s": 300}
+
+
+def test_the_report_counts_machines_that_came_and_went_unused(two):
+    now = timezone.now()
+    for instance in (I2, I3):
+        Row.objects.create(fleet=two["fleet"], instance_id=instance, reason=Row.IDLE, status=Row.DONE, ended_at=now)
+    Row.objects.create(fleet=two["fleet"], instance_id=I1, reason=Row.AGE, status=Row.DONE, ended_at=now)
+    _turn(two["agent"], "t", status=Turn.DONE, claimed_by=two["last"], claimed_at=now)
+    assert _report(two)["added"] == {"removed": 2, "never_used": 1}
+
+
+def test_the_report_says_how_full_the_disks_got(two):
+    assert _report(two)["disk"] == {"fullest": None, "machines": 0, "nearly_full": 0}
+    for runner, free in ((two["first"], 50), (two["first"], 10), (two["last"], 60)):
+        MachineSample.objects.create(runner=runner, at=timezone.now() - dt.timedelta(minutes=free),
+                                     disk_total_mb=100, disk_free_mb=free)
+    assert _report(two)["disk"] == {"fullest": 0.9, "machines": 2, "nearly_full": 1}
+
+
 def test_only_the_fleets_owner_reads_its_report(two, client):
     url = f"/api/harness/runner-fleets/{two['fleet'].pk}/report"
     assert client.get(url).status_code == 401

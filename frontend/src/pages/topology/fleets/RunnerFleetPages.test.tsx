@@ -74,6 +74,8 @@ beforeEach(() => {
   const spread = { median: 1, p90: 2, p99: 90, most: 3 }
   api.getFleetReport.mockResolvedValue(partial({
     minutes: 100, no_room: 0.12, at_most_and_no_room: 0, spare: 0.4, stuck: 0, turns: 5, oom_kills: 2,
+    late_starts: { runs: 6, own_chat_busy: 4, no_machine: 1, other: 1, longest_no_machine_s: 300 },
+    added: { removed: 3, never_used: 2 }, disk: { fullest: 0.95, machines: 4, nearly_full: 1 },
     wait_seconds: spread, machines: { ...spread, fewest_allowed: 1, most_allowed: 3 },
     shapes: [{ shape: '4 processors, 16 GB', processors: 4, memory_mb: 15700, machines: spread, average: 1.4, processor_hours: 920 }],
     holds: [{ why: 'every machine is needed: without one, the processors would be too busy', share: 0.31 }],
@@ -106,6 +108,9 @@ describe('the fleet page', () => {
     const report = await screen.findByTestId('fleet-report')
     expect(report.textContent).toContain('No machine had room for a heavy run12% of the time')
     expect(report.textContent).toContain('90 s for the slowest 1 in 100')
+    expect(report.textContent).toContain('6: 4 behind an earlier message in the same chat, 1 with no machine free')
+    expect(report.textContent).toContain('3, of which 2 never ran anything')
+    expect(report.textContent).toContain('95%. 1 of 4 machines went over 80%')
     expect(within(report).getByTestId('fleet-shapes').textContent).toContain('4 processors, 16 GB13920')
     expect(within(report).getByLabelText('Latest changes').textContent).toContain('no machine had room')
   })
