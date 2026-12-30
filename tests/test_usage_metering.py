@@ -109,6 +109,34 @@ def _signed(w, path=wire.SUMMARY_PATH, *, key=None, name="game-site", token=None
     return Client().post(path, data=token, content_type="application/jwt"), token
 
 
+# ---- the login check in front of it -------------------------------------------
+
+
+@pytest.mark.parametrize("path", [wire.SUMMARY_PATH, wire.RECORDS_PATH])
+def test_a_sites_signed_read_is_not_stopped_by_the_login_check(w, settings, path):
+    """Tests run with the login check off, so only this one meets it as production does."""
+    settings.REQUIRE_AUTH = True
+    response, _ = _signed(w, path)
+    assert response.status_code == 200, response.content
+    refused = Client().post(path, data="junk", content_type="application/jwt")
+    assert refused.status_code == 400, refused.content
+
+
+def test_every_site_route_without_a_login_is_let_past_the_login_check():
+    """A route under /api/sites/ that takes no login proves its caller itself; the login check must know it."""
+    from apps.api.api import api
+    from apps.common.middleware import _is_public
+
+    stopped = []
+    for prefix, router in api._routers:
+        for route, view in router.path_operations.items():
+            path = "/api/" + "/".join(p.strip("/") for p in (prefix, route) if p.strip("/"))
+            if path.startswith("/api/sites/") and any(not op.auth_callbacks for op in view.operations):
+                if not _is_public(path):
+                    stopped.append(path)
+    assert stopped == []
+
+
 # ---- whose it is --------------------------------------------------------------
 
 

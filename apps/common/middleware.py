@@ -53,6 +53,7 @@ PUBLIC_PATH_PREFIXES = (
     "/api/sites/sign-offs",      # auth=None — self-enforces: a request signed by the site's own registered key (apps/host_grants/sign_offs_api.py); the approver's /api/sign-offs/ stays behind login
     "/api/sites/capability-leases",  # auth=None — self-enforces: a request signed by the site's own registered key, for a pool the agent named that site on (apps/capabilities/site_leases.py)
     "/api/sites/contacts",       # auth=None — self-enforces: a request signed by the site's own registered key, writing only that site's own people (apps/host_grants/contact_records_api.py); also /erase
+    "/api/sites/usage",          # auth=None — self-enforces: a request signed by the site's own registered key, reading only what that site's own visitors used (apps/host_grants/site_usage_api.py); also /records
     "/api/sites/runner-attestations",  # auth=None — self-enforces: a request signed by the site's own registered key, carrying a runner's single-use device-key proof (apps/host_grants/runner_attestations_api.py)
     "/api/sites/anthropic/",     # self-enforces: a short-lived token signed by the site's own registered key, for a site a superuser let call Claude (apps/host_grants/site_claude.py)
     "/api/product/v1/",          # self-enforces (apps/products/product_auth.py): a product key, or a request signed by the registered key of the site linked to that product
