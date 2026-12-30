@@ -1090,6 +1090,17 @@ class PullRequestWatchOut(Schema):
     note: str
 
 
+class WakeUpIn(Schema):
+    minutes: int = Field(ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
+                                                       "you set")
+
+
+class WakeUpOut(Schema):
+    #: Null when none is set (0 minutes).
+    at: dt.datetime | None = None
+    note: str
+
+
 class PullRequestWatchStoppedOut(Schema):
     stopped: bool
 

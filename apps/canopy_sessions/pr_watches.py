@@ -22,6 +22,10 @@ have failed already, every few minutes (`CHECKS_EVERY_S`). A pull request's own 
 **A failed check** ends the wait when the base branch requires it and it is not being run again (`_by_checks`). Checks
 that have already failed when the watch is set are answered at once, and no watch is set.
 
+**A plain time** (`wait_for_a_time`): for what canopy cannot see the end of, or that ends at a known time, like a learning
+run or a job on a clock. The same watch with no pull request: same authority, same single message, no read of GitHub. A
+conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
+
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
 """
@@ -56,12 +60,17 @@ VIA = "pr_watch"
 MERGED, CLOSED, CONFLICT, LEFT_QUEUE = "merged", "closed", "conflict", "left_queue"
 CHECK_FAILED, DEPLOYED, DEPLOY_FAILED, NO_DEPLOY, TIMED_OUT = (
     "check_failed", "deployed", "deploy_failed", "no_deploy", "timed_out")
+#: The time a conversation asked for has come.
+TIME_UP = "time_up"
 #: Ended with nobody to wake: the conversation was closed, or its agent took the watch back.
 SESSION_CLOSED, STOPPED = "session_closed", "stopped"
 
 #: Under the reaper's `SESSION_ORPHAN_TTL`, and a wait longer than a day is a question for a person.
 MAX_HOURS = 24
 MAX_LIVE = 10
+#: How often in a day one conversation is started again at a time it set itself, and the shortest such wait: a shorter
+#: one is waited for in the turn.
+MAX_TIMES, LEAST_MINUTES = 12, 5
 #: A pull request moving between auto-merge and the queue is briefly in neither.
 QUEUE_GRACE = dt.timedelta(seconds=90)
 #: How long after the merge (or the watch) a deploy may still be about to be started.
@@ -168,22 +177,62 @@ def refusal(session: Session, person) -> str | None:
     return None
 
 
+def _may_wait(user, credential):
+    """(the caller's turn, its conversation, whose authority the woken turn has), or WatchRefused."""
+    turn, session = _serving(user, credential)
+    person = _accountable(turn, user)
+    if (why := refusal(session, person)) is not None:
+        raise WatchRefused(403, f"{why}. Wait for it in this turn instead: canopy wait")
+    return turn, session, person
+
+
+def wait_for_a_time(user, credential, *, minutes: int, now=None) -> PullRequestWatch | None:
+    """Start the caller's conversation again in `minutes`: the watch, or None when 0 took back the one there was. One a
+    conversation: setting it again moves it. Raises WatchRefused."""
+    now = now or timezone.now()
+    if minutes == 0:
+        _turn, session = _serving(user, credential)
+        _end_live(session, "", 0, STOPPED)
+        return None
+    if not LEAST_MINUTES <= minutes <= MAX_HOURS * 60:
+        raise WatchRefused(422, f"wait {LEAST_MINUTES} minutes to {MAX_HOURS} hours; wait for less than that in this turn")
+    turn, session, person = _may_wait(user, credential)
+    if session.pull_request_watches.filter(outcome=TIME_UP, ended_at__gt=now - dt.timedelta(days=1)).count() >= MAX_TIMES:
+        raise WatchRefused(409, f"this conversation was already started {MAX_TIMES} times in a day at a time it set "
+                                "itself. Say in your reply what is left, or set up a schedule for it")
+    return _keep(PullRequestWatch(session=session, turn=turn, accountable=person, until=PullRequestWatch.TIME, repo="",
+                                  number=0, created_at=now, expires_at=now + dt.timedelta(minutes=minutes)))
+
+
+def _keep(watch: PullRequestWatch) -> PullRequestWatch:
+    """Save it as its conversation's one live watch of what it waits for, in place of the one there is."""
+    with transaction.atomic():
+        Session.objects.select_for_update().get(pk=watch.session_id)
+        live = PullRequestWatch.objects.filter(session=watch.session_id, ended_at__isnull=True)
+        mine = live.filter(repo=watch.repo, number=watch.number).first()
+        if mine is None and live.count() >= MAX_LIVE:
+            raise WatchRefused(409, f"this conversation already waits for {MAX_LIVE} things")
+        if mine is not None:
+            watch.pk, watch.created_at = mine.pk, mine.created_at
+            watch.save(force_update=True)
+        else:
+            watch.save(force_insert=True)
+    return watch
+
+
 def register(user, credential, *, repo: str, number: int, until: str = PullRequestWatch.MERGED,
              workflow: str = "deploy-labs.yml", hours: int = 6, now=None) -> tuple[PullRequestWatch | None, End | None]:
     """Watch a pull request for the caller's conversation: `(watch, None)`, or `(None, how it stands)` when there is
     nothing left to wait for. One live watch per pull request and conversation: setting it again changes that one.
     Raises WatchRefused."""
     now = now or timezone.now()
-    turn, session = _serving(user, credential)
+    turn, session, person = _may_wait(user, credential)
     repo = (repo or "").strip().lower()
     if not _REPO.fullmatch(repo) or ".." in repo:
         raise WatchRefused(422, "name the repository as owner/name")
     deploys = until == PullRequestWatch.DEPLOYED
     if deploys and not _WORKFLOW.fullmatch(workflow or ""):
         raise WatchRefused(422, "name the deploy workflow by its file, as in deploy-labs.yml")
-    person = _accountable(turn, user)
-    if (why := refusal(session, person)) is not None:
-        raise WatchRefused(403, f"{why}. Wait for it in this turn instead: canopy wait")
     watch = PullRequestWatch(session=session, turn=turn, accountable=person, repo=repo, number=number, until=until,
                              workflow=workflow if deploys else "", created_at=now,
                              expires_at=now + dt.timedelta(hours=hours))
@@ -210,18 +259,7 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
         if end is not None:
             _end_live(session, repo, number, STOPPED)
             return None, end
-    with transaction.atomic():
-        Session.objects.select_for_update().get(pk=session.pk)
-        live = PullRequestWatch.objects.filter(session=session, ended_at__isnull=True)
-        mine = live.filter(repo=repo, number=number).first()
-        if mine is None and live.count() >= MAX_LIVE:
-            raise WatchRefused(409, f"this conversation already waits for {MAX_LIVE} pull requests")
-        if mine is not None:
-            watch.pk, watch.created_at = mine.pk, mine.created_at
-            watch.save(force_update=True)
-        else:
-            watch.save(force_insert=True)
-    return watch, None
+    return _keep(watch), None
 
 
 def stop(user, credential, *, repo: str, number: int) -> bool:
@@ -360,7 +398,9 @@ def tick(now=None) -> list[PullRequestWatch]:
 
     for watch in list(live):
         if watch.session.status == Session.ARCHIVED or watch.expires_at <= now:
-            over(watch, End(SESSION_CLOSED if watch.session.status == Session.ARCHIVED else TIMED_OUT))
+            over(watch, End(SESSION_CLOSED if watch.session.status == Session.ARCHIVED
+                            else TIME_UP if watch.until == PullRequestWatch.TIME else TIMED_OUT))
+    live = [w for w in live if w.until != PullRequestWatch.TIME]
     for watches, read in _due(live, now):
         if not _may_read(now):
             break
@@ -540,6 +580,10 @@ _SAYS = {
 
 
 def message(watch: PullRequestWatch, end: End) -> str:
+    if watch.until == PullRequestWatch.TIME:
+        return ("Automatic message from canopy: the time you set here has come. Look first at what you were waiting for, "
+                "then go on. Nobody has approved anything by this message. It comes once: set a time again if you still "
+                "need one.")
     flag = f"canopy wait pr {watch.number} --repo {watch.repo} --merged --seconds 0"
     if watch.merged_at is not None:
         flag = f"canopy wait deploy {watch.number} --repo {watch.repo} --workflow {watch.workflow} --seconds 0"
@@ -591,7 +635,7 @@ def _record_not_woken(session: Session, watch: PullRequestWatch) -> None:
         events.record([{
             "source": "canopy_sessions.pr_watches", "kind": "pr_watch.not_woken", "level": "warn",
             "key": f"pr-watch:{watch.pk}",
-            "summary": f"A conversation waiting for a pull request was not started again: {watch.not_woken}"[:500],
+            "summary": f"A conversation waiting for a pull request or a time was not started again: {watch.not_woken}"[:500],
             "payload": {"session_id": str(session.pk), "outcome": watch.outcome},
         }], workspace=session.workspace)
     except Exception:  # noqa: BLE001 — a log line must never undo the end of the wait

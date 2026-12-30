@@ -10,7 +10,7 @@ from apps.api.auth import session_auth
 from apps.api.route_gates import gate
 
 from . import pr_watches
-from .schemas import PullRequestIn, PullRequestWatchIn, PullRequestWatchOut, PullRequestWatchStoppedOut
+from .schemas import PullRequestIn, PullRequestWatchIn, PullRequestWatchOut, PullRequestWatchStoppedOut, WakeUpIn, WakeUpOut
 
 router = Router(auth=session_auth, tags=["chat"])
 
@@ -61,3 +61,22 @@ def stop_watching_pull_request(request: HttpRequest, payload: PullRequestIn):
     except pr_watches.WatchRefused as exc:
         raise HttpError(exc.status, str(exc)) from None
     return {"stopped": stopped}
+
+
+@router.post("/wake-up", response=WakeUpOut, summary="End your turn and be started again at a time")
+@gate("agent-login", kind="conversation")
+def wake_me_later(request: HttpRequest, payload: WakeUpIn):
+    """Instead of holding your turn open for something that takes a while and that no other wait covers: a learning run
+    you started, a job that runs every fifteen minutes. Set this, then end your turn: canopy starts your next turn in
+    this same conversation then, once. Setting it again moves it. For a pull request or its deploy use
+    `watch_pull_request`, which knows when it is over; for something that repeats, a schedule.
+
+    For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
+    answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
+    set one up. 409 when this conversation was started so twelve times in a day already, waits for ten things, or is not
+    known to canopy yet."""
+    try:
+        watch = pr_watches.wait_for_a_time(request.user, getattr(request, "auth_credential", None), minutes=payload.minutes)
+    except pr_watches.WatchRefused as exc:
+        raise HttpError(exc.status, str(exc)) from None
+    return {"at": watch.expires_at, "note": WATCHING} if watch else {"note": "No time is set now."}
