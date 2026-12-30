@@ -360,16 +360,23 @@ def _canopy_writes(w, child):
         initiator=who.system(via="news", accountable=w["jj"]), client_id=uuid.uuid4().hex)[1]
 
 
-@pytest.mark.parametrize("by, judged", [("canopy", ownership.REAPED), ("parent", ownership.NEEDS_JUDGMENT)])
-def test_one_only_canopy_wrote_in_is_the_reapers_to_judge_and_still_quiet(w, by, judged):
-    # Closed after its final report, it is finished and is closed again; never having reported, a person looks at it.
+@pytest.mark.parametrize("by", ["canopy", "parent"])
+@pytest.mark.parametrize("writes", ["canopy", "another agent"])
+def test_one_no_person_wrote_in_is_the_reapers_to_judge_and_still_quiet(w, by, writes):
     child = _close(w, _worked(w), by)
-    _canopy_writes(w, child)
+    if writes == "canopy":
+        _canopy_writes(w, child)
+    else:
+        Turn.objects.create(chat_session=child, origin=Turn.ORIGIN_API, prompt="and this", status=Turn.DONE,
+                            idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=w["hal"].user)
+        Session.objects.filter(pk=child.pk).update(status=Session.ACTIVE, reap_state="")
+    Session.objects.filter(pk=child.pk, reported_back_at__isnull=False).update(
+        reported_back_at=timezone.now() - timedelta(hours=31))
     child.refresh_from_db()
     assert reopened.by_others(child) and not reopened.taken_up(child)
     _quiet(child, hours=30)
     rows = housekeeping.run_reaper(dry_run=False, workspace_slugs=None, session_ids=[child.pk])
-    assert [r.action for r in rows] == [judged]
+    assert [r.action for r in rows] == [ownership.NEEDS_JUDGMENT]
 
 
 def test_one_a_person_wrote_in_as_well_is_theirs(w):
@@ -394,6 +401,12 @@ def test_a_question_there_is_pushed_to_whoever_wrote(w, bound, monkeypatch):
 def test_a_writer_who_may_no_longer_open_it_is_not_pushed(w):
     child, _turn = _reopened(w)
     SessionParticipant.objects.filter(session=child, user=w["mate"]).delete()
+    assert push._question_audience(Session.objects.get(pk=child.pk)) != w["mate"]
+
+
+def test_a_writer_whose_account_is_off_is_not_pushed(w):
+    child, _turn = _reopened(w)
+    type(w["mate"]).objects.filter(pk=w["mate"].pk).update(is_active=False)
     assert push._question_audience(Session.objects.get(pk=child.pk)) != w["mate"]
 
 

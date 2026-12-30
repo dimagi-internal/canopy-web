@@ -12,7 +12,8 @@ It is the parent's again as soon as the parent takes it up: a message or new wor
 person it was handed to handing it back.
 
 A turn canopy starts there itself is not the parent's either, so one that reopens a closed child is as quiet. But with
-nobody else's since the close, nobody drives it: that one stays the reaper's to judge (`taken_up_q`).
+no person's since the close (only canopy's, or another agent's) nobody drives it: that one stays the reaper's to judge
+(`taken_up_q`).
 
 Read from what is already kept (the ownership log, and the turns since), never stored. The child stays `managed`, so
 nobody gains or loses access by it.
@@ -49,10 +50,12 @@ def _last_close(session):
     return log.filter(session=session, kind__in=_CLOSES).filter(~Exists(later))
 
 
-def _canopys_q() -> Q:
-    """For a Turn queryset: canopy started it by itself. Its message that a person approved something is theirs."""
-    news = Q(origin_ref__has_key=who.WRITTEN_BY) & Q(origin_ref__written_by=who.BY_CANOPY)
-    return Q(initiator_kind=who.SYSTEM) | blocked.moves_q() | (news & ~Q(origin_ref__has_key=act_as.NEWS_OF))
+def _someones_q() -> Q:
+    """For a Turn queryset: a person or a contact sent it, not an agent nor canopy by itself. Canopy's message that a
+    person approved something is that person's."""
+    written = Q(origin_ref__has_key=who.WRITTEN_BY) & ~Q(origin_ref__has_key=act_as.NEWS_OF)
+    return (Q(initiator_kind__in=[who.USER, who.CONTACT]) & Q(initiator_user__agent_identity__isnull=True)
+            & ~written & ~blocked.moves_q())
 
 
 def _since_close():
@@ -74,8 +77,8 @@ def by_others_q() -> Q:
 
 
 def taken_up_q() -> Q:
-    """`by_others_q`, and somebody drives it: not only canopy wrote there."""
-    return _reopened_q(_since_close().exclude(_canopys_q()))
+    """`by_others_q`, and a person drives it: not only canopy or other agents wrote there."""
+    return _reopened_q(_since_close().filter(_someones_q()))
 
 
 def _is(session, rule) -> bool:
@@ -98,7 +101,8 @@ def writer(session):
     if not by_others(session):
         return None
     at = _last_close(session.pk).values("at")[:1]
-    turn = (staleness.driving_turns_of(session).filter(staleness.person_turn_q(), created_at__gt=Subquery(at))
+    turn = (staleness.driving_turns_of(session).filter(staleness.person_turn_q(), initiator_user__is_active=True,
+                                                         created_at__gt=Subquery(at))
             .select_related("initiator_user").order_by("-created_at").first())
     return turn.initiator_user if turn is not None else None
 
