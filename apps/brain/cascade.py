@@ -171,13 +171,17 @@ def _notify(slug: str, source: BrainSource, reason: str) -> None:
 
 
 def lineage_reason(row: OutputLineage, cap, purpose: str, subject_user_id, seen: dict, memo: dict) -> str:
-    """`removed_reason` for what one lineage row fed (an output, an artifact) of learner `cap`. `seen` answers each
-    distinct (source, learner, purpose, subject, scope) once a sweep, `memo` who ever agreed to what."""
-    key = (row.source_id, cap.pk, purpose, subject_user_id, tuple(row.participant_scope or []))
-    if key not in seen:
-        seen[key] = removed_reason(row.source, cap.purpose_class, subject_user_id, row.participant_scope or [],
-                                   capability=cap.slug, purpose=purpose, memo=memo)
-    return seen[key]
+    """`removed_reason` for what one lineage row fed (an output, an artifact) of learner `cap`, or of another learner whose
+    reads fed it too (`OutputLineage.learners`): the first that says it is gone. `seen` answers each distinct (source, learner,
+    purpose, subject, scope) once a sweep, `memo` who ever agreed to what."""
+    for slug, why in [(cap.slug, purpose), *(tuple(x) for x in row.learners or [])]:
+        key = (row.source_id, cap.purpose_class, slug, why, subject_user_id, tuple(row.participant_scope or []))
+        if key not in seen:
+            seen[key] = removed_reason(row.source, cap.purpose_class, subject_user_id, row.participant_scope or [],
+                                       capability=slug, purpose=why, memo=memo)
+        if seen[key]:
+            return seen[key]
+    return ""
 
 
 def withdraw_sources_whose_words_are_gone() -> int:
@@ -201,17 +205,18 @@ def withdraw(outputs) -> int:
     RederiveRequest.objects.filter(output__in=ids, done_at__isnull=True).update(done_at=now)
     with transaction.atomic():
         n = BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", status_why="",
-                                                          judgment={}, updated_at=now)
+                                                          judgment={}, fix_proof={}, updated_at=now)
         _off_their_tasks(ids)
     return n
 
 
 @transaction.atomic
 def _apply_output(out: BrainOutput, removed: list, total: int) -> str:
-    for source, reason in removed:
-        if source is not None:
-            _notify(out.capability.slug, source, reason)
-            _scrub_links(source)
+    for row, reason in removed:
+        if row.source is not None:
+            for slug in {out.capability.slug, *(x[0] for x in row.learners or [])}:
+                _notify(slug, row.source, reason)
+            _scrub_links(row.source)
     if len(removed) >= total:
         withdraw(BrainOutput.objects.filter(pk=out.pk))
         return "withdrawn"
@@ -254,7 +259,7 @@ def sweep(source_ids=None) -> dict:
         gone = []
         for r in rows:
             if why := lineage_reason(r, out.capability, purpose, subject, seen, memo):
-                gone.append((r.source, why))
+                gone.append((r, why))
         if gone:
             done[_apply_output(out, gone, len(rows))] += 1
     scrub_link_evidence(source_ids, memo)

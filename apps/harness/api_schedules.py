@@ -16,6 +16,7 @@ supersede logic lives in the service, so these handlers no longer touch the ORM.
 from __future__ import annotations
 
 import datetime as dt
+from functools import partial
 
 from django.http import HttpRequest
 from ninja import Router, Status
@@ -28,7 +29,7 @@ from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
 
 from . import schedule_services as ss
-from . import trigger_modes
+from . import sent_to_fix, trigger_modes
 from .schemas import (
     OwnershipFields,
     ScheduledFireOut,
@@ -102,6 +103,11 @@ def _changes(payload: SchedulePatch) -> dict:
     return fields
 
 
+def _sending(request: HttpRequest) -> ss.Sending:
+    """What a finding named by `checks` is judged by: the rule of a dispatch that names it."""
+    return partial(sent_to_fix.assign, request, name="checks")
+
+
 def _visible_workspace_ids(request: HttpRequest) -> set[str]:
     """The workspaces whose agents this caller may see — pinned to one (tenant
     URL) or spanning every membership (flat/personal) — the same set
@@ -153,9 +159,15 @@ def create_schedule(request: HttpRequest, slug: str, payload: ScheduleIn) -> Sta
     """422 unless: `cron` is a valid cron expression and `timezone` an IANA zone;
     exactly one of `cron` and `run_once_at`; a non-blank `name`; and a `prompt`,
     or a `job` with its `job_repo` (`owner/name`, or a bare name for a repo of the agent's
-    own GitHub organisation)."""
+    own GitHub organisation).
+
+    `checks` names the one finding whose fix it checks, `{"kind": "finding", "id": n}`: in each turn the clock starts
+    from it the agent may open that finding and record the result (`set_output_status`: `done` with proof, or `open`
+    with `why`), also when no person answers for the schedule. You must be able to set the finding's status yourself
+    (else 403 or 404), and the agent must be a member of its workspace (422)."""
     try:
-        schedule = ss.create_schedule(request.user, slug, payload.dict(), workspace_slug=_pin(request))
+        schedule = ss.create_schedule(request.user, slug, payload.dict(), workspace_slug=_pin(request),
+                                      sending=_sending(request))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
     except ss.ScheduleForbidden as exc:
@@ -200,10 +212,13 @@ def update_schedule(
     request: HttpRequest, slug: str, schedule_id: int, payload: SchedulePatch
 ) -> ScheduleOut:
     """The create's rules apply to the fields sent (422). `paused_until` pauses a
-    repeating schedule until a date, when it resumes by itself; null ends the pause."""
+    repeating schedule until a date, when it resumes by itself; null ends the pause. The finding it `checks` cannot be
+    changed here (422), and is dropped (`notice` says so) when you change more than its pause or notices with a login
+    that could not have made it with `checks`."""
     fields = _changes(payload)
     try:
-        schedule = ss.update_schedule(request.user, slug, schedule_id, fields, workspace_slug=_pin(request))
+        schedule = ss.update_schedule(request.user, slug, schedule_id, fields, workspace_slug=_pin(request),
+                                      sending=_sending(request))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
     except ss.ScheduleForbidden as exc:
@@ -301,7 +316,7 @@ def create_trigger(request: HttpRequest, slug: str, payload: TriggerIn) -> Statu
     creator: it fires with no more authority than yours on the agent. The shape
     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
     one `cron` or `run_once_at` and its prompt or job, an inbound_mail trigger's
-    `sender_address`) answer 422."""
+    `sender_address`) answer 422, and so does `checks`, which only `create_schedule` takes."""
     try:
         trigger = ss.create_schedule(request.user, slug, payload.dict(), workspace_slug=_pin(request))
     except ss.ScheduleNotFound as exc:
@@ -327,7 +342,7 @@ def update_trigger(request: HttpRequest, slug: str, trigger_id: int,
     fields = _changes(payload)
     try:
         trigger = ss.update_schedule(request.user, slug, trigger_id, fields,
-                                     workspace_slug=_pin(request), kind=None)
+                                     workspace_slug=_pin(request), kind=None, sending=_sending(request))
     except ss.ScheduleNotFound as exc:
         raise _not_found(exc) from None
     except ss.ScheduleForbidden as exc:

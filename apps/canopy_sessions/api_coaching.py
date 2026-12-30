@@ -22,6 +22,7 @@ from pydantic import ConfigDict, model_validator
 from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.route_gates import gate
 from apps.contacts.people_schemas import LearningModeIn, MemberLearningModeChangeOut, MemberLearningModeOut
 from apps.events import activity
@@ -202,6 +203,7 @@ def remove_coach(request: HttpRequest, slug: str, role_id: int):
 
 # ---- learning mode, for a workspace's owners (apps/contacts/learning_mode.py) -----------------------------------
 
+@refuses_act_as("only a workspace owner may do this, as themselves")
 def _owner_as_themself(request: HttpRequest, slug: str):
     """An owner of `slug` (inherited ownership counts), as themselves: never an agent's login, and never a token
     that speaks for a turn (a caller token reads as its asker; it must not change who reads them)."""

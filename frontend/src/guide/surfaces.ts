@@ -417,6 +417,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to know how the workspace is used.',
   },
   {
+    path: '/w/:workspace/usage',
+    home: '/w/:workspace/health',
+    title: 'Usage',
+    use: 'When you want to know who used how many tokens, and what that costs at list price.',
+  },
+  {
     path: '/w/:workspace/brain',
     home: '/w/:workspace/health',
     title: 'Learning',

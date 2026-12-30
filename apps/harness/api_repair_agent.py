@@ -8,6 +8,7 @@ from ninja.errors import HttpError
 
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
+from apps.api.never_act_as import refuses_act_as
 from apps.api.route_gates import gate
 from apps.events import audit
 from apps.workspaces import permissions as perms
@@ -29,6 +30,12 @@ def _a_person(request: HttpRequest) -> bool:
     from apps.tokens import kinds  # noqa: PLC0415 — as the line above
 
     return people.is_human_account(request.user) and not kinds.speaks_for_a_turn(request)
+
+
+@refuses_act_as("only a person who runs the organisation may do this, as themselves")
+def _only_a_person(request: HttpRequest) -> None:
+    if not _a_person(request):
+        raise HttpError(403, "only a person who runs this organisation, as themselves, names the agent for its failures")
 
 
 def _out(request: HttpRequest, workspace) -> dict:
@@ -61,8 +68,7 @@ def set_repair_agent(request: HttpRequest, slug: str, payload: RepairAgentIn) ->
     (at most a few times an hour), is given what the failed work left behind, and gets the organisation's other alerts
     that an agent can work. No agent of another organisation is ever given them."""
     workspace = require(request.user, slug, perms.SESSIONS_OPERATE).workspace
-    if not _a_person(request):
-        raise HttpError(403, "only a person who runs this organisation, as themselves, names the agent for its failures")
+    _only_a_person(request)
     organisation = repair_agent.organisation_of(slug)
     if organisation != slug:
         raise HttpError(422, f"this is set once for the whole organisation, in {organisation}")

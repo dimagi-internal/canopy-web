@@ -89,13 +89,16 @@ const KIND_LABEL: Record<string, string> = {
   session_handoff: 'Session',
   session_blocked: 'Blocked',
   saved_work: 'Saved work',
+  schedule_result: 'Result',
+  computer_task: 'Computer',
   session_moved: 'Moved',
+  wait_stopped: 'Stopped',
   learning_question: 'Yes/no',
 }
 
 /** Home's three kinds of attention row. Tasks are "Waiting on you" — the
  *  count in the header and the list it links to (`waiting=me`). Requests (to
- *  join a workspace you manage, sign-offs) are their own section and count. A
+ *  join a workspace you manage, sign-offs, results to read) are their own section and count. A
  *  session handed to you, or blocked until you answer, is a session: it is listed, and counted, in Sessions. */
 type Group = 'task' | 'request' | 'session'
 export function groupOf(i: Pick<AttentionRow, 'kind'>): Group {
@@ -458,11 +461,15 @@ export function waitingListPath(
 export function requestSummary(items: readonly Pick<AttentionRow, 'kind'>[]): string {
   const join = items.filter((i) => i.kind === 'access_request').length
   const asked = items.filter((i) => i.kind === 'learning_question').length
-  const signOff = items.length - join - asked
+  const results = items.filter((i) => i.kind === 'schedule_result').length
+  const computer = items.filter((i) => i.kind === 'computer_task').length
+  const signOff = items.length - join - asked - results - computer
   const parts = [
     join && `${join} ${join === 1 ? 'request' : 'requests'} to join`,
     asked && `${asked} ${asked === 1 ? 'question' : 'questions'}`,
     signOff && `${signOff} ${signOff === 1 ? 'sign-off' : 'sign-offs'}`,
+    results && `${results} ${results === 1 ? 'result' : 'results'} to read`,
+    computer && `${computer} ${computer === 1 ? 'task' : 'tasks'} for your computer`,
   ].filter(Boolean)
   return parts.length ? `Also ${parts.length > 2 ? `${parts.slice(0, -1).join(', ')} and ${parts.at(-1)}` : parts.join(' and ')}.` : ''
 }

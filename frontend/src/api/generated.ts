@@ -6602,7 +6602,8 @@ export interface paths {
          *     route template, REST or MCP, client, address, the client's `X-Canopy-Login-Fallback`
          *     reason and turn id; newest first. `since` is a date (default 30 days ago); `agent` a
          *     slug narrows to one agent. Only agents in workspaces where the caller is an owner or
-         *     superuser; an `agent` outside them is 404. Never a token value.
+         *     superuser. An `agent` the caller can see but does not own the workspace of is 403, saying so;
+         *     one it may not know of is 404. Never a token value.
          */
         readonly get: operations["agent_stored_login_uses"];
         readonly put?: never;
@@ -10704,6 +10705,11 @@ export interface paths {
          *     exactly one of `cron` and `run_once_at`; a non-blank `name`; and a `prompt`,
          *     or a `job` with its `job_repo` (`owner/name`, or a bare name for a repo of the agent's
          *     own GitHub organisation).
+         *
+         *     `checks` names the one finding whose fix it checks, `{"kind": "finding", "id": n}`: in each turn the clock starts
+         *     from it the agent may open that finding and record the result (`set_output_status`: `done` with proof, or `open`
+         *     with `why`), also when no person answers for the schedule. You must be able to set the finding's status yourself
+         *     (else 403 or 404), and the agent must be a member of its workspace (422).
          */
         readonly post: operations["create_schedule"];
         readonly delete?: never;
@@ -10752,7 +10758,9 @@ export interface paths {
         /**
          * Update a recurring schedule
          * @description The create's rules apply to the fields sent (422). `paused_until` pauses a
-         *     repeating schedule until a date, when it resumes by itself; null ends the pause.
+         *     repeating schedule until a date, when it resumes by itself; null ends the pause. The finding it `checks` cannot be
+         *     changed here (422), and is dropped (`notice` says so) when you change more than its pause or notices with a login
+         *     that could not have made it with `checks`.
          */
         readonly patch: operations["update_schedule"];
         readonly trace?: never;
@@ -10800,7 +10808,7 @@ export interface paths {
          *     creator: it fires with no more authority than yours on the agent. The shape
          *     rules (a valid `cron` and IANA `timezone`, a non-blank `name`, a cron trigger's
          *     one `cron` or `run_once_at` and its prompt or job, an inbound_mail trigger's
-         *     `sender_address`) answer 422.
+         *     `sender_address`) answer 422, and so does `checks`, which only `create_schedule` takes.
          */
         readonly post: operations["create_trigger"];
         readonly delete?: never;
@@ -11665,7 +11673,8 @@ export interface paths {
          * Give an agent a task and get a structured result
          * @description Ask an agent to do one task and answer with JSON that validates against
          *     `output_schema`. Queues one turn for the agent; poll `get_agent_task` (with
-         *     `wait_s`) until `status` is done (read `result`), failed or cancelled (read
+         *     `wait_s`) until `status` is done (read `result`, and `notes`: what the agent said
+         *     beside it, such as a doubt about a figure), failed or cancelled (read
          *     `error`). The task is done ONLY when the agent submits a valid result — a turn
          *     that ends without one is followed up, and the task fails after `timeout_s`
          *     (30–3600, default 900). `name` (e.g. `gmail-triage.review`) tells the agent which
@@ -11695,7 +11704,7 @@ export interface paths {
         };
         /**
          * Read an agent task (long-poll with wait_s)
-         * @description An agent task's status, its `result` once done and `error` once failed or
+         * @description An agent task's status, its `result` and `notes` once done and `error` once failed or
          *     cancelled. `wait_s` (0–20) long-polls: the request returns as soon as the status
          *     changes from the one it had, else after `wait_s`.
          *
@@ -11729,7 +11738,9 @@ export interface paths {
          *     validate against the task's `output_schema`: if it does not, 422 with `errors`, a
          *     list of `{path, message}` (`path` a JSON Pointer into `result`, "" for the whole
          *     of it), and the task stays open — fix every path and submit again. Valid → the
-         *     task is `done`. Only the agent itself (its own login, or the confined turn that
+         *     task is `done`. `notes` (optional, at most 8000 characters) is for what the caller
+         *     must know that the schema has no field for, such as a figure you doubt: it reaches
+         *     whoever reads the result, and nothing else you write does. Only the agent itself (its own login, or the confined turn that
          *     holds this task), while the task is queued or running
          *     (409 once it has ended); at most 1 MiB as JSON (413).
          */
@@ -12717,6 +12728,34 @@ export interface paths {
          *     place it between two tasks.
          */
         readonly patch: operations["patch_task_by_key"];
+        readonly trace?: never;
+    };
+    readonly "/api/tasks/{key}/computer": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        /**
+         * Have a task wait for a person's own computer, which asks them to start it
+         * @description For work that has to be done on one person's own computer (their sign-in, a file on it). The task stays on the
+         *     board, and when that computer is on, its canopy runner shows its owner a dialog: Start runs the task's agent there,
+         *     Later and no answer ask again later. Only the computer's owner may, themself or an agent in a turn they asked for
+         *     (404 for a computer that is not theirs). The task needs an agent as its assignee, no open question and no
+         *     `on_approve` (422). It is done in the words it has now: after changing them, send this again.
+         */
+        readonly put: operations["put_task_on_computer"];
+        readonly post?: never;
+        /**
+         * Stop a task waiting for a computer
+         * @description The task is ordinary work again, and the computer stops asking. It does not stop a turn that already started.
+         */
+        readonly delete: operations["take_task_off_computer"];
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
         readonly trace?: never;
     };
     readonly "/api/tasks/{key}/actions": {
@@ -14078,6 +14117,55 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Tokens and list price by person, agent, site, model, day or conversation
+         * @description What was spent on Claude over UTC days `since` to `until` (both included; the last 30 when
+         *     left out, at most 400), over this workspace and, with `tree`, every one below it the caller
+         *     may read: totals, one row per day, and the spend by `group_by` (`person`, `agent`, `site`,
+         *     `model`, `day` or `conversation`), the most first. Filter by `agent`, host `site`, `sub` (a
+         *     site's id for its visitor), `user_id`, `model` or `conversation`. Counted from what each
+         *     machine reports, so it covers work on a subscription too; `list_price_microusd` is millionths
+         *     of a dollar at Anthropic's list price, not what the subscription cost. Admin and above.
+         */
+        readonly get: operations["workspace_usage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/usage/records": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Usage records as they change: one per turn, model and day, to meter and charge from
+         * @description Every usage record in the order it last changed, `limit` (1-1000) at a time, with the
+         *     filters of `/usage`. Pass `next_cursor` back as `after`, and keep the newest copy of each `id`: a
+         *     record grows while its turn runs, and one that no longer holds comes back with zeros. Admin
+         *     and above.
+         */
+        readonly get: operations["workspace_usage_records"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/teams": {
         readonly parameters: {
             readonly query?: never;
@@ -14548,7 +14636,9 @@ export interface paths {
          * @description Change what a host site may do. A change to what it may sign — its
          *     Signing keys URL (`jwks_url`), Public key (`public_keys`) or Sign-in issuer
          *     (`host_issuer`) — or to its Reply webhook URL (`reply_webhook_url`) needs a person at a browser who just confirmed with their
-         *     passkey (403 `step_up_required` otherwise); a token is refused it.
+         *     passkey (403 `step_up_required` otherwise); a token is refused it. Not an owner?
+         *     To add Site URLs or agents, or set a first Default agent, file the approval
+         *     `workspace.host_site.change` (`file_approval`) and an owner says yes.
          */
         readonly patch: operations["update_host_site"];
         readonly trace?: never;
@@ -15017,6 +15107,59 @@ export interface paths {
          *     not be deleted: what is done stays done, and sending again finishes the rest.
          */
         readonly post: operations["erase_contacts"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/sites/usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A host site reads what its visitors spent, signed
+         * @description What the site's own visitors spent with agents: totals, one row per UTC day, and the
+         *     spend by `group_by` (`person`, `agent`, `model`, `day` or `conversation`), the most first.
+         *
+         *     The body is a compact JWS signed by the site's own key (`Content-Type: application/jwt`):
+         *     `typ` `canopy-usage-read+jwt`, `iss` = its host-site name, `aud` = this URL, at most 60 s,
+         *     single-use `jti`, optional `canopy_workspace`, and `query`: `{since?, until?, sub?, agent?,
+         *     group_by?}`, days as `YYYY-MM-DD`, both included, the last 30 when left out. Send it with
+         *     `canopy_sdk.host.usage.usage_summary`. Without `sub` it is every visitor's, and an empty one is
+         *     refused; the answer repeats it. `list_price_microusd` is millionths of a dollar at
+         *     Anthropic's list price, whatever canopy itself pays.
+         */
+        readonly post: operations["site_usage"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/sites/usage/records": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A host site reads its visitors' usage records as they change, signed
+         * @description Every usage record of the site's own visitors (one per turn, model and UTC day), in the
+         *     order it last changed. Signed as `POST /api/sites/usage`, `aud` = this URL, `query`:
+         *     `{after?, limit?, since?, until?, sub?, agent?}`. Pass `next_cursor` back as `after`, and keep the
+         *     newest copy of each `id`: a record grows while its turn runs, and one that no longer holds
+         *     comes back with zeros. Send it with `canopy_sdk.host.usage.usage_records`.
+         */
+        readonly post: operations["site_usage_records"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -16186,7 +16329,8 @@ export interface paths {
         /**
          * Whether a runner fleet has the right number and size of machines
          * @description Over the last `hours` (up to 180 days): how often no machine had room, how often one could
-         *     have been done without, how long turns waited, what a turn used, every change of size and
+         *     have been done without, how long turns waited (`late_starts.longest` names the longest waits, to
+         *     a reader who may read that turn's log), what a turn used, every change of size and
          *     why, and `shapes`: the same work replayed on machines of other sizes (from the machines'
          *     own minutes, kept 30 days).
          */
@@ -17843,6 +17987,27 @@ export interface paths {
          *     only this ask failed, never the box.
          */
         readonly post: operations["report_runner_project_result"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/harness/runners/{runner_id}/tasks/{waiting_id}/answer": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * The runner reports what its owner answered about a task waiting for this computer
+         * @description `start` starts the task's agent here, once; `later`, `no_answer` and `opened` ask again later. A start that may
+         *     not happen answers `started: false` with the reason in `problem`, and is asked again later.
+         */
+        readonly post: operations["answer_computer_task"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -20754,7 +20919,8 @@ export interface paths {
          * Cancel Turn
          * @description Cancel a QUEUED turn that has not started — the misfire case the phone
          *     composer needs (dispatch the wrong command, take it back before a runner
-         *     claims it). Finishes it CANCELLED with a cancelled note.
+         *     claims it). Finishes it CANCELLED with a cancelled note. A run canopy cut off to move its
+         *     session is over, but its work is not: cancelling it ends that, unless it has started again.
          *
          *     QUEUED only. A claimed/running turn is already executing in an emdash session;
          *     stopping that is a different, racier operation (the runner owns the lease) —
@@ -21025,6 +21191,8 @@ export interface paths {
          *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
          *     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
          *     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+         *     For a product's error with no `pr` or `fix_commit` it says in `could_repeat` what could make it happen again: 409
+         *     unless that is "", because it would only come back.
          *
          *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
          *     it is not resolved yet (409), and never another in `also` (404).
@@ -21234,7 +21402,10 @@ export interface paths {
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
          *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
          *     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
-         *     whose computer was replaced (`saved_work`), a few yes-or-no
+         *     whose computer was replaced (`saved_work`), a scheduled run's result
+         *     in a chat you have not opened since (`schedule_result`), work you asked for by email
+         *     whose session was closed while it waited (`wait_stopped`), a task that waits for
+         *     your own computer (`computer_task`), a few yes-or-no
          *     questions from learning that are yours to answer (`learning_question`) — as `now`
          *     (something happened in the last few days), `quiet` (nothing has for a while)
          *     and `hidden` (taken off your list by you; each returns when something new
@@ -22053,7 +22224,7 @@ export interface paths {
          * File a request
          * @description File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
          *     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-         *     the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
+         *     the one who asked). Replaying `idempotency_key` returns your original (200); one used for another kind or workspace, or by somebody else, is a 409. The preview people read is
          *     rendered from `params`; your `reason` and `evidence` are shown as yours.
          *
          *     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -22387,6 +22558,11 @@ export interface paths {
          *     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
          *     is `progress` and anything else `final`.
          *
+         *     Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
+         *     person must know, do or answer. Never mark one with a new request or with news the person needs. It then starts no turn there and nobody is written to: the answer's `status` is
+         *     `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent: an
+         *     update that says word for word what your last one said is held too. Any other kind is sent at once whatever this says.
+         *
          *     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
          *     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
          *     when the question settled itself, report `decided`, then `final`.
@@ -22397,8 +22573,9 @@ export interface paths {
          *     a 409 there, since nobody would hear it.
          *
          *     409 for a session that was not started from another conversation, or whose
-         *     parent is closed, or for your own turn while canopy does not know its session yet (try
-         *     again shortly); 403 for someone who may not write in the parent.
+         *     parent is closed, for a session that was closed and that somebody else than its parent then
+         *     wrote in (answer them there; its parent is told again once it writes in it), or for your
+         *     own turn while canopy does not know its session yet (try again shortly); 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.
          */
         readonly post: operations["report_back_to_parent"];
@@ -22432,7 +22609,8 @@ export interface paths {
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
-         *     shortly.
+         *     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
+         *     `recorded: false`, which needs nothing from you.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
@@ -22682,10 +22860,11 @@ export interface paths {
         /**
          * End your turn and be started again when a pull request is settled
          * @description Instead of holding your turn open for a merge queue or a deploy: set this, then end your turn. canopy starts
-         *     your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check or
-         *     leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
+         *     your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check it must
+         *     pass or leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
          *     the latest after `hours`. The message says which, with the link. You are started once; setting it again for the
-         *     same pull request changes the wait you have.
+         *     same pull request changes the wait you have. `watching: false` when there is nothing to wait for: it is settled
+         *     already, or a check it must pass has already failed.
          *
          *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise): the conversation
          *     is that turn's own. The next turn answers to the person this one is for, as a schedule you set up for them would,
@@ -22714,6 +22893,83 @@ export interface paths {
          *     `stopped: false` when it was not waiting for it.
          */
         readonly post: operations["stop_watching_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/workflow-run-watches": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * End your turn and be started again when a workflow run is over
+         * @description Instead of holding your turn open for a long workflow run, like a test you started by hand: set this, then end your
+         *     turn. canopy starts your next turn in this same conversation when the run is over, or after `hours` at the latest, and
+         *     the message says whether it passed. You are started once; setting it again for the same run changes the wait you have.
+         *     `watching: false` when the run is over already. For a pull request or its deploy use `watch_pull_request`.
+         *
+         *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
+         *     answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
+         *     set one up. Public repositories only (422). 409 while canopy does not know the turn's conversation yet, or when it
+         *     already waits for ten things.
+         */
+        readonly post: operations["watch_workflow_run"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/workflow-run-watches/stop": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Take back your conversation's wait for a workflow run
+         * @description canopy no longer starts this conversation for that run. For an agent, from inside its running turn.
+         *     `stopped: false` when it was not waiting for it.
+         */
+        readonly post: operations["stop_watching_workflow_run"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/wake-up": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * End your turn and be started again at a time
+         * @description Instead of holding your turn open for something that takes a while and that no other wait covers: a learning run
+         *     you started, a job that runs every fifteen minutes. Set this, then end your turn: canopy starts your next turn in
+         *     this same conversation then, once. Setting it again moves it. For a pull request or its deploy use
+         *     `watch_pull_request` and for a workflow run `watch_workflow_run`, which know when it is over; for something that repeats, a schedule.
+         *
+         *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise); the next turn
+         *     answers to the person this one is for, as a schedule you set up for them would, and 403 says why when you could not
+         *     set one up. 409 when this conversation was started so twelve times in a day already, waits for ten things, or is not
+         *     known to canopy yet.
+         */
+        readonly post: operations["wake_me_later"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -22753,6 +23009,36 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/schedule-results": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Post a scheduled run's result to the chat the schedule was set up in
+         * @description For a run of a schedule made with `report_to_chat`, with the login canopy gave its turn. canopy knows the chat: you
+         *     name none, and cannot read it. One result a run, so post it when you have it all.
+         *
+         *     The person sees it on that chat's page as automatic, from you, with the schedule's name; that chat's agent is given
+         *     it on its next turn as data, never as a request or an approval. It starts no turn there. Secrets and invisible
+         *     characters are taken out.
+         *
+         *     403 when this is not such a run or it has ended, or the chat no longer takes results: the schedule was changed by
+         *     somebody else, or the chat was deleted, is shared with somebody else, or is another kind of conversation now. 409
+         *     when this run posted already, or canopy does not know its session yet (try again shortly). 422 when empty or too
+         *     long. When it is refused, the result stays in this run: say it in full in your closing message.
+         */
+        readonly post: operations["post_schedule_result"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/{session_id}/own-chat-notes": {
         readonly parameters: {
             readonly query?: never;
@@ -22761,9 +23047,9 @@ export interface paths {
             readonly cookie?: never;
         };
         /**
-         * The notes you passed on to your chat from the agent's other chats with you
-         * @description Newest first. Only the person who passed them on is shown any: the list is empty for everybody else who may read
-         *     the session.
+         * What the agent's other sessions left for you in your chat
+         * @description The notes you passed on from the agent's other chats with you, and the results of schedules you set up here. Newest
+         *     first. Only that person is shown any: the lists are empty for everybody else who may read the session.
          */
         readonly get: operations["list_own_chat_notes"];
         readonly put?: never;
@@ -25831,6 +26117,7 @@ export interface paths {
          *     quotes a session it read). An answer that did not reach you, a read refused, a tool or rail in the way. One line
          *     about the run, never a session's words, with the sources it concerns. It is kept on the run, shown with it and on
          *     its target's scorecard, and an agent looks into it; the run's accountable person hears if the next run has trouble too.
+         *     When an open pull request already fixes it, give that as `fixed_by`: then nobody is sent to look again.
          */
         readonly post: operations["brain_report"];
         readonly delete?: never;
@@ -25972,8 +26259,8 @@ export interface paths {
          *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
          *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
-         *     what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
-         *     nothing here is
+         *     what is about that project, with what spans it and others (the learning groups it is in) and what names
+         *     it or, for a specialty, one of its skills. An agent that could see nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
@@ -25999,8 +26286,8 @@ export interface paths {
          * @description One learning output you may read, evidence included, by the rule of the list (`list_outputs`). Not for a
          *     learning run's own turn, which works from what its context gives of each finding (403), nor for an agent that
          *     could see nothing, which is told why (403), as in the list. An agent sent to fix this one finding (`enqueue_turn`'s
-         *     `fixes`, or a person's `ask_output_fix`) reads it inside that turn (`sent_to_fix`), with only the quotes from
-         *     sessions it may read.
+         *     `fixes`, or a person's `ask_output_fix`), or to check its fix (a schedule's `checks`), reads it inside that turn
+         *     (`sent_to_fix`), with only the quotes from sessions it may read.
          */
         readonly get: operations["get_output"];
         readonly put?: never;
@@ -26170,7 +26457,9 @@ export interface paths {
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
-         *     from open or accepted, inside that turn, with the same proof; any other status is refused (403).
+         *     from open or accepted, inside that turn, with the same proof; any other status is refused (403). In a turn of a
+         *     schedule that `checks` this finding, the agent may set it `done` with that proof, or `open` again with `why`, from
+         *     open, accepted or done: once for each check, and not after a person set its status since the check started (403).
          */
         readonly post: operations["set_output_status"];
         readonly delete?: never;
@@ -26272,10 +26561,32 @@ export interface paths {
          * @description Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
          *     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
          *     (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
-         *     subject, or a system learner's finding about one agent folded into its finding about the workspace; and yours to
-         *     set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log.
+         *     subject, or of two project learners about one subject (`looks_like`), or a system learner's finding about one agent
+         *     folded into its finding about the workspace; and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log.
          */
         readonly post: operations["merge_outputs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}/apart": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say two findings that look alike are different problems
+         * @description For a pair offered as one problem (`looks_like`), or a finding merged into this one (`took_in`), which is taken
+         *     out again with the status it had: they are two problems, and are never merged or offered again. Yours when you may
+         *     set the status of both (`set_output_status`).
+         */
+        readonly post: operations["keep_outputs_apart"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -26871,6 +27182,7 @@ export interface paths {
          * @description `fixed`: it opens again if it happens again; with `next_release`, only once the product runs a newer release than
          *     now (422 when the product does not say its release). `ignored`: only counted, until it happens far more than usual.
          *     `open`: give it to the product's agent again. Fixing or ignoring ends its investigation and closes the alert.
+         *     An agent does not mark an error `fixed` here (422): it resolves its investigation, which asks what it changed.
          */
         readonly post: operations["decide_product_problem"];
         readonly delete?: never;
@@ -31465,6 +31777,11 @@ export interface components {
              * @default []
              */
             readonly found: readonly string[];
+            /**
+             * Note
+             * @default
+             */
+            readonly note: string;
         };
         /** MailDomainListOut */
         readonly MailDomainListOut: {
@@ -36064,6 +36381,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -36294,6 +36612,43 @@ export interface components {
              * @default false
              */
             readonly auto: boolean;
+        };
+        /**
+         * TaskComputerOut
+         * @description The person's own computer a task is to be done on.
+         */
+        readonly TaskComputerOut: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
+            /** Name */
+            readonly name: string;
+            /** Person Email */
+            readonly person_email: string;
+            /**
+             * State
+             * @enum {string}
+             */
+            readonly state: "waiting" | "started";
+            /**
+             * Since
+             * Format: date-time
+             */
+            readonly since: string;
+            /** Asked At */
+            readonly asked_at?: string | null;
+            /**
+             * Ask At
+             * Format: date-time
+             */
+            readonly ask_at: string;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
         };
         /** DynamicViewTaskActionIn */
         readonly DynamicViewTaskActionIn: {
@@ -44816,6 +45171,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -47747,6 +48103,19 @@ export interface components {
                 readonly [key: string]: string;
             };
         };
+        /**
+         * ChecksIn
+         * @description The one finding a schedule checks the fix of (apps/harness/sent_to_fix.py).
+         */
+        readonly ChecksIn: {
+            /**
+             * Kind
+             * @constant
+             */
+            readonly kind: "finding";
+            /** Id */
+            readonly id: number;
+        };
         /** ScheduleOut */
         readonly ScheduleOut: {
             /** Id */
@@ -47794,6 +48163,11 @@ export interface components {
             /** Notify */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              */
@@ -47824,6 +48198,7 @@ export interface components {
             readonly created_by_email?: string | null;
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
             /**
              * Notice
              * @default
@@ -47940,11 +48315,19 @@ export interface components {
              */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @description Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, in a turn a person asked for in a chat; refused (422, saying why) otherwise.
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
+            /** @description The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its status yourself. Given only when the schedule is made; an edit with a login that could not have given it drops it. */
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
         };
         /** SchedulePreviewOut */
         readonly SchedulePreviewOut: {
@@ -48001,8 +48384,18 @@ export interface components {
             readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
+            /**
+             * Report To Chat
+             * @description false stops its runs posting to the chat it was set up in. It cannot be turned on here.
+             */
+            readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnershipFields
@@ -48078,6 +48471,11 @@ export interface components {
             /** Notify */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              */
@@ -48108,6 +48506,7 @@ export interface components {
             readonly created_by_email?: string | null;
             /** Created Via Agent */
             readonly created_via_agent?: string | null;
+            readonly checks?: components["schemas"]["ChecksIn"] | null;
             /**
              * Notice
              * @default
@@ -48316,11 +48715,22 @@ export interface components {
              */
             readonly notify: readonly string[];
             /**
+             * Report To Chat
+             * @description Let each run post one result to the chat you are in now, with `post_schedule_result`. For an agent, in a turn a person asked for in a chat; refused (422, saying why) otherwise.
+             * @default false
+             */
+            readonly report_to_chat: boolean;
+            /**
              * Cli
              * @default
              * @enum {string}
              */
             readonly cli: "" | "claude-code" | "codex";
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
         };
         /**
          * OwnRulesOut
@@ -48400,8 +48810,18 @@ export interface components {
             readonly finish_first?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
+            /**
+             * Report To Chat
+             * @description false stops its runs posting to the chat it was set up in. It cannot be turned on here.
+             */
+            readonly report_to_chat?: boolean | null;
             /** Cli */
             readonly cli?: ("" | "claude-code" | "codex") | null;
+            /**
+             * Checks
+             * @description Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with `create_schedule` (POST /api/agents/{slug}/schedules/).
+             */
+            readonly checks?: unknown;
             /** Kind */
             readonly kind?: ("cron" | "inbound_mail" | "mailbox") | null;
             readonly job_access?: components["schemas"]["JobAccess"] | null;
@@ -49613,6 +50033,11 @@ export interface components {
             /** Result */
             readonly result?: unknown;
             /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
+            /**
              * Error
              * @default
              */
@@ -49720,6 +50145,11 @@ export interface components {
         readonly AgentTaskResultIn: {
             /** Result */
             readonly result: unknown;
+            /**
+             * Notes
+             * @default
+             */
+            readonly notes: string;
         };
         /**
          * RecipeLastRunOut
@@ -51363,6 +51793,7 @@ export interface components {
              * @default
              */
             readonly workspace: string;
+            readonly computer?: components["schemas"]["TaskComputerOut"] | null;
             /** Ext Id */
             readonly ext_id: string;
             /** Project Ext Id */
@@ -51636,6 +52067,17 @@ export interface components {
              * @default
              */
             readonly url: string;
+        };
+        /**
+         * TaskComputerIn
+         * @description Which computer: the id of a runner that is the person's own laptop.
+         */
+        readonly TaskComputerIn: {
+            /**
+             * Runner Id
+             * Format: uuid
+             */
+            readonly runner_id: string;
         };
         /** SpawnIn */
         readonly SpawnIn: {
@@ -53185,6 +53627,178 @@ export interface components {
             readonly totals: components["schemas"]["NetworkTotalsOut"];
             /** Truncated */
             readonly truncated: boolean;
+        };
+        /** UsageDayTotalOut */
+        readonly UsageDayTotalOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+        };
+        /** UsageGroupOut */
+        readonly UsageGroupOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+            /** Kind */
+            readonly kind: string;
+            /** Site */
+            readonly site: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            readonly last_day: string;
+        };
+        /** UsageSummaryOut */
+        readonly UsageSummaryOut: {
+            /**
+             * Since
+             * Format: date
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            readonly until: string;
+            /** Group By */
+            readonly group_by: string;
+            readonly totals: components["schemas"]["UsageTotalsOut"];
+            /** Days */
+            readonly days: readonly components["schemas"]["UsageDayTotalOut"][];
+            /** Groups */
+            readonly groups: readonly components["schemas"]["UsageGroupOut"][];
+        };
+        /** UsageTotalsOut */
+        readonly UsageTotalsOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /** Turns */
+            readonly turns: number;
+            /** Updated At */
+            readonly updated_at?: string | null;
+        };
+        /** UsageRecordOut */
+        readonly UsageRecordOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number | null;
+            /** Id */
+            readonly id: number;
+            /** Source */
+            readonly source: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Agent */
+            readonly agent: string;
+            /** Model */
+            readonly model: string;
+            /** Site */
+            readonly site: string;
+            /** Sub */
+            readonly sub: string;
+            /** Person */
+            readonly person: string;
+            /** Asked By Agent */
+            readonly asked_by_agent: string;
+            /** Conversation */
+            readonly conversation: string;
+            /** Turn */
+            readonly turn: string;
+            /** Precise */
+            readonly precise: boolean;
+        };
+        /** UsageRecordsOut */
+        readonly UsageRecordsOut: {
+            /** Records */
+            readonly records: readonly components["schemas"]["UsageRecordOut"][];
+            /** Next Cursor */
+            readonly next_cursor: string;
+            /** More */
+            readonly more: boolean;
         };
         /** TeamOut */
         readonly TeamOut: {
@@ -55335,6 +55949,27 @@ export interface components {
             readonly may_add: boolean;
             readonly rule: components["schemas"]["PulseAreaRuleOut"];
         };
+        /** BrainConcern */
+        readonly BrainConcern: {
+            /**
+             * Type
+             * @description project | skill | agent | repo | area
+             */
+            readonly type: string;
+            /**
+             * Object
+             * @description As `body.facts` names it, to say it again when you restate the output.
+             */
+            readonly object: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Url
+             * @description Its page, for a project and for the specialty a skill belongs to.
+             * @default
+             */
+            readonly url: string;
+        };
         /** BrainFixProof */
         readonly BrainFixProof: {
             /**
@@ -55361,6 +55996,23 @@ export interface components {
              * @description Where it is: the pull request, commit or link, a task's page (`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, when one was named, after `#`).
              */
             readonly url: string;
+        };
+        /** BrainLookAlike */
+        readonly BrainLookAlike: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Learner
+             * @description The slug of the learning feature that found it.
+             */
+            readonly learner: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * May Merge
+             * @description Whether you may merge it into this one, or say they are different.
+             */
+            readonly may_merge: boolean;
         };
         /**
          * BrainOutcomeOut
@@ -55588,6 +56240,21 @@ export interface components {
              */
             readonly about: string;
             /**
+             * Concerns
+             * @description What else it is about, of what you read: projects, agents, repos, product areas, a specialty's skills.
+             */
+            readonly concerns?: readonly components["schemas"]["BrainConcern"][];
+            /**
+             * Looks Like
+             * @description Open findings another learner made that look like the same problem. Merge one into this (`/merge`) or say they differ (`/apart`). Most repeats merge by themselves; these could not.
+             */
+            readonly looks_like?: readonly components["schemas"]["BrainLookAlike"][];
+            /**
+             * Took In
+             * @description Findings merged into this one as the same problem. Take one out again with `/apart`.
+             */
+            readonly took_in?: readonly components["schemas"]["BrainTookIn"][];
+            /**
              * May Set Status
              * @description Whether you may change its status, or restate it.
              * @default false
@@ -55595,7 +56262,7 @@ export interface components {
             readonly may_set_status: boolean;
             /**
              * Sent To Fix
-             * @description You are the agent sent to fix it, in this turn: you may set it `done` with its proof, and nothing else. `body.evidence` then holds only quotes from sessions you may read, and `body.evidence_withheld` counts the rest.
+             * @description You are the agent sent to fix it, in this turn: you may set it `done` with its proof, and nothing else; when a schedule sent you to check its fix, also `open` with `why`. `body.evidence` then holds only quotes from sessions you may read, and `body.evidence_withheld` counts the rest.
              * @default false
              */
             readonly sent_to_fix: boolean;
@@ -55629,6 +56296,12 @@ export interface components {
             readonly fix_refs?: readonly components["schemas"]["BrainFixRef"][];
             /** @description How that stops the problem, and what was tried. */
             readonly fix_proof?: components["schemas"]["BrainFixProof"] | null;
+            /**
+             * Reason Before
+             * @description The `status_why` that stood before it was set done, which `done` replaced.
+             * @default
+             */
+            readonly reason_before: string;
             /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
@@ -55724,6 +56397,29 @@ export interface components {
             readonly held: number;
             /** Checked */
             readonly checked: number;
+        };
+        /** BrainTookIn */
+        readonly BrainTookIn: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Learner
+             * @description The learner that found it.
+             */
+            readonly learner: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * By Itself
+             * @description canopy merged it, not a person.
+             */
+            readonly by_itself: boolean;
+            /**
+             * May Split
+             * @description Whether you may take it out again.
+             * @default false
+             */
+            readonly may_split: boolean;
         };
         /** PulseOpportunitiesOut */
         readonly PulseOpportunitiesOut: {
@@ -55907,6 +56603,85 @@ export interface components {
         readonly ContactErasuresOut: {
             /** Results */
             readonly results: readonly components["schemas"]["ContactErasureResultOut"][];
+        };
+        /** SiteUsageSummaryOut */
+        readonly SiteUsageSummaryOut: {
+            /**
+             * Since
+             * Format: date
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            readonly until: string;
+            /** Group By */
+            readonly group_by: string;
+            readonly totals: components["schemas"]["UsageTotalsOut"];
+            /** Days */
+            readonly days: readonly components["schemas"]["UsageDayTotalOut"][];
+            /** Groups */
+            readonly groups: readonly components["schemas"]["UsageGroupOut"][];
+            /** Sub */
+            readonly sub: string | null;
+        };
+        /** SiteUsageRecordOut */
+        readonly SiteUsageRecordOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number | null;
+            /** Id */
+            readonly id: number;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Sub */
+            readonly sub: string;
+            /** Agent */
+            readonly agent: string;
+            /** Model */
+            readonly model: string;
+            /** Conversation */
+            readonly conversation: string;
+            /** Turn */
+            readonly turn: string;
+            /** Precise */
+            readonly precise: boolean;
+        };
+        /** SiteUsageRecordsOut */
+        readonly SiteUsageRecordsOut: {
+            /** Records */
+            readonly records: readonly components["schemas"]["SiteUsageRecordOut"][];
+            /** Next Cursor */
+            readonly next_cursor: string;
+            /** More */
+            readonly more: boolean;
         };
         /** SignOffOut */
         readonly SignOffOut: {
@@ -57417,6 +58192,16 @@ export interface components {
             /** Tree */
             readonly tree?: string | null;
         };
+        /**
+         * RunnerFleetAddedOut
+         * @description Machines removed because they were no longer needed.
+         */
+        readonly RunnerFleetAddedOut: {
+            /** Removed */
+            readonly removed: number;
+            /** Never Used */
+            readonly never_used: number;
+        };
         /** RunnerFleetChangeOut */
         readonly RunnerFleetChangeOut: {
             /**
@@ -57437,6 +58222,18 @@ export interface components {
             readonly desired: number;
         };
         /**
+         * RunnerFleetDiskOut
+         * @description How full the machines' disks got. `fullest` is 0 to 1; null when none was measured.
+         */
+        readonly RunnerFleetDiskOut: {
+            /** Fullest */
+            readonly fullest?: number | null;
+            /** Machines */
+            readonly machines: number;
+            /** Nearly Full */
+            readonly nearly_full: number;
+        };
+        /**
          * RunnerFleetHoldOut
          * @description Why the number of machines stayed as it was, and for what share of the minutes.
          */
@@ -57445,6 +58242,51 @@ export interface components {
             readonly why: string;
             /** Share */
             readonly share: number;
+        };
+        /**
+         * RunnerFleetLateStartsOut
+         * @description Runs that started over a minute after they were sent, by why.
+         */
+        readonly RunnerFleetLateStartsOut: {
+            /** Runs */
+            readonly runs: number;
+            /** Own Chat Busy */
+            readonly own_chat_busy: number;
+            /** No Machine */
+            readonly no_machine: number;
+            /** Other */
+            readonly other: number;
+            /** Longest No Machine S */
+            readonly longest_no_machine_s: number;
+            /**
+             * Longest
+             * @default []
+             */
+            readonly longest: readonly components["schemas"]["RunnerFleetLongWaitOut"][];
+        };
+        /**
+         * RunnerFleetLongWaitOut
+         * @description One of the runs that waited longest. `withheld`: the reader may not read that run's log, so it is not named.
+         */
+        readonly RunnerFleetLongWaitOut: {
+            /** Turn Id */
+            readonly turn_id?: string | null;
+            /** Sent At */
+            readonly sent_at?: string | null;
+            /** Waited S */
+            readonly waited_s: number;
+            /**
+             * Why
+             * @enum {string}
+             */
+            readonly why: "own_chat_busy" | "no_machine" | "other";
+            /**
+             * Said
+             * @default
+             */
+            readonly said: string;
+            /** Withheld */
+            readonly withheld: boolean;
         };
         /**
          * RunnerFleetMachinesOut
@@ -57498,6 +58340,9 @@ export interface components {
             readonly wait_seconds: components["schemas"]["SpreadOut"];
             /** Oom Kills */
             readonly oom_kills: number;
+            readonly late_starts: components["schemas"]["RunnerFleetLateStartsOut"];
+            readonly added: components["schemas"]["RunnerFleetAddedOut"];
+            readonly disk: components["schemas"]["RunnerFleetDiskOut"];
             readonly turn_peak_mb: components["schemas"]["SpreadOut"];
             readonly turn_average_mb: components["schemas"]["SpreadOut"];
             readonly turn_cpu_seconds: components["schemas"]["SpreadOut"];
@@ -59882,6 +60727,27 @@ export interface components {
              */
             readonly detail: string;
         };
+        /** ComputerTaskAnswerOut */
+        readonly ComputerTaskAnswerOut: {
+            /** Started */
+            readonly started: boolean;
+            /**
+             * Problem
+             * @default
+             */
+            readonly problem: string;
+        };
+        /**
+         * ComputerTaskAnswerIn
+         * @description What the owner of a computer answered about a task that waits for it.
+         */
+        readonly ComputerTaskAnswerIn: {
+            /**
+             * Answer
+             * @enum {string}
+             */
+            readonly answer: "start" | "later" | "no_answer" | "opened";
+        };
         /**
          * HealthCheck
          * @description One feature a runner checked on itself. `warn` is "works, but a person
@@ -61996,6 +62862,81 @@ export interface components {
             readonly sessions?: readonly components["schemas"]["UsageSessionIn"][];
         };
         /**
+         * UsageSegmentIn
+         * @description What one prompt spent on one model on one UTC day (`usage_scan._segments`); zeros are left out.
+         */
+        readonly UsageSegmentIn: {
+            /**
+             * At
+             * @description When its first call answered.
+             */
+            readonly at: string;
+            /**
+             * Asked At
+             * @description When what it worked for was asked, if not `at`.
+             * @default
+             */
+            readonly asked_at: string;
+            /**
+             * Model
+             * @default
+             */
+            readonly model: string;
+            /**
+             * Messages
+             * @default 0
+             */
+            readonly messages: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            readonly input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            readonly output_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            readonly cache_read_tokens: number;
+            /**
+             * Cache Creation Tokens
+             * @default 0
+             */
+            readonly cache_creation_tokens: number;
+            /**
+             * Cache 1H Tokens
+             * @description The part of the cache writes kept an hour.
+             * @default 0
+             */
+            readonly cache_1h_tokens: number;
+            /**
+             * Web Searches
+             * @default 0
+             */
+            readonly web_searches: number;
+            /**
+             * Fast
+             * @default false
+             */
+            readonly fast: boolean;
+            /**
+             * Long Prompt
+             * @description Calls whose prompt was over 100,000 tokens.
+             * @default false
+             */
+            readonly long_prompt: boolean;
+            /**
+             * Merged
+             * @description Several prompts counted together, in a very long session.
+             * @default false
+             */
+            readonly merged: boolean;
+        };
+        /**
          * UsageSessionIn
          * @description One Claude Code session's whole history, as `canopy_transcript.scan_usage`
          *     reads it: usage and a little identity, never content.
@@ -62025,6 +62966,8 @@ export interface components {
             readonly last_at: string;
             /** Days */
             readonly days?: readonly components["schemas"]["UsageDayIn"][];
+            /** Segments */
+            readonly segments?: readonly components["schemas"]["UsageSegmentIn"][];
         };
         /**
          * ChatFileOut
@@ -64488,6 +65431,8 @@ export interface components {
              * @default
              */
             readonly session_id: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
         };
         /** TurnFinishIn */
         readonly TurnFinishIn: {
@@ -65234,6 +66179,11 @@ export interface components {
              * @default
              */
             readonly still_broken_with: string;
+            /**
+             * Could Repeat
+             * @description What could make it happen again, in one line: your own check run once more, the same input. "" when nothing can. An agent must give it for a product's error it names no `pr` or `fix_commit` for, and can resolve a product's error only when it is "" or, with a fix, left out.
+             */
+            readonly could_repeat?: string | null;
             /**
              * Also
              * @description Other investigations with the same cause: each is resolved with the same note and fix. If one cannot be, none is.
@@ -67169,6 +68119,12 @@ export interface components {
              */
             readonly kind: "progress" | "blocked" | "decided" | "final" | "";
             /**
+             * Nothing New For Person
+             * @description This `progress` update has nothing the person must know, do or answer: it is kept for that conversation's next turn instead of starting one, whatever its words. Never mark an update that holds a new request or news the person needs. Any other kind is sent whatever this says.
+             * @default false
+             */
+            readonly nothing_new_for_person: boolean;
+            /**
              * Turn Id
              * @default
              */
@@ -67190,6 +68146,16 @@ export interface components {
             readonly handback: string;
             /** Handback At */
             readonly handback_at?: string | null;
+            /**
+             * Recorded
+             * @default true
+             */
+            readonly recorded: boolean;
+            /**
+             * Detail
+             * @default
+             */
+            readonly detail: string;
         };
         /**
          * HandbackIn
@@ -67850,7 +68816,7 @@ export interface components {
         /**
          * PullRequestWatchOut
          * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
-         *     wait for, and `outcome` says how it stands (merged | closed | conflict).
+         *     wait for, and `outcome` says how it stands (merged | closed | conflict | check_failed).
          */
         readonly PullRequestWatchOut: {
             /** Watching */
@@ -67913,6 +68879,67 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /**
+         * WorkflowRunWatchOut
+         * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: the run is over, and
+         *     `outcome` says how (run_passed | run_failed).
+         */
+        readonly WorkflowRunWatchOut: {
+            /** Watching */
+            readonly watching: boolean;
+            /**
+             * Outcome
+             * @default
+             */
+            readonly outcome: string;
+            /** Link */
+            readonly link: string;
+            /** Expires At */
+            readonly expires_at?: string | null;
+            /** Note */
+            readonly note: string;
+        };
+        /** WorkflowRunWatchIn */
+        readonly WorkflowRunWatchIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /**
+             * Run Id
+             * @description The run's number, as in its address: /actions/runs/<run_id>
+             */
+            readonly run_id: number;
+            /**
+             * Hours
+             * @description Start the conversation again after this long whatever happened
+             * @default 6
+             */
+            readonly hours: number;
+        };
+        /** WorkflowRunWatchStopIn */
+        readonly WorkflowRunWatchStopIn: {
+            /** Repo */
+            readonly repo: string;
+            /** Run Id */
+            readonly run_id: number;
+        };
+        /** WakeUpOut */
+        readonly WakeUpOut: {
+            /** At */
+            readonly at?: string | null;
+            /** Note */
+            readonly note: string;
+        };
+        /** WakeUpIn */
+        readonly WakeUpIn: {
+            /**
+             * Minutes
+             * @description How long from now, 5 minutes to 24 hours; wait for less than that in this turn. 0 takes back the time you set
+             */
+            readonly minutes: number;
+        };
         /** OwnChatNoteAskedOut */
         readonly OwnChatNoteAskedOut: {
             /**
@@ -67941,6 +68968,29 @@ export interface components {
             /**
              * Text
              * @description What it needs to know, in at most 1000 characters. Kept as data: it asks for nothing and approves nothing
+             */
+            readonly text: string;
+        };
+        /** ScheduleResultPostedOut */
+        readonly ScheduleResultPostedOut: {
+            /**
+             * Status
+             * @constant
+             */
+            readonly status: "posted";
+            /**
+             * Secrets Removed
+             * @default 0
+             */
+            readonly secrets_removed: number;
+            /** Note */
+            readonly note: string;
+        };
+        /** ScheduleResultIn */
+        readonly ScheduleResultIn: {
+            /**
+             * Text
+             * @description The result, in at most 4000 characters: what you found or did, in plain words
              */
             readonly text: string;
         };
@@ -67998,6 +69048,30 @@ export interface components {
              * @default []
              */
             readonly waiting_for_you: readonly components["schemas"]["OwnChatNoteToAnswerOut"][];
+            /**
+             * Schedule Results
+             * @default []
+             */
+            readonly schedule_results: readonly components["schemas"]["ScheduleResultOut"][];
+        };
+        /**
+         * ScheduleResultOut
+         * @description What a run of a schedule you set up in this chat posted here: automatic, written by the agent.
+         */
+        readonly ScheduleResultOut: {
+            /** Id */
+            readonly id: number;
+            /** Schedule Name */
+            readonly schedule_name: string;
+            /** Text */
+            readonly text: string;
+            /**
+             * Posted At
+             * Format: date-time
+             */
+            readonly posted_at: string;
+            /** Shown At */
+            readonly shown_at?: string | null;
         };
         /**
          * ConversationKeyIn
@@ -72375,6 +73449,16 @@ export interface components {
              */
             readonly clipped?: number | null;
         };
+        /** BrainReadNamed */
+        readonly BrainReadNamed: {
+            /**
+             * Object
+             * @description What to put as `object` in `body.facts`: `project:<id>` or `skill:<specialty id>/<skill>`.
+             */
+            readonly object: string;
+            /** Name */
+            readonly name: string;
+        };
         /** BrainReadOut */
         readonly BrainReadOut: {
             /** Run */
@@ -72517,6 +73601,11 @@ export interface components {
              * @description In a joint run, which of its projects this session is tied to, by handle.
              */
             readonly projects?: readonly string[];
+            /**
+             * May Name
+             * @description What a finding from this session may name in `body.facts` as also about: the projects it is firmly tied to, and the skills of a specialty it loaded.
+             */
+            readonly may_name?: readonly components["schemas"]["BrainReadNamed"][];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
             /**
@@ -72825,6 +73914,12 @@ export interface components {
              * @description The sources it concerns, by id, if any.
              */
             readonly sources?: readonly number[];
+            /**
+             * Fixed By
+             * @description The address of the open GitHub pull request that already fixes it, if you know one. While it is open, no agent is sent to look into this again.
+             * @default
+             */
+            readonly fixed_by: string;
         };
         /** CapabilityOut */
         readonly CapabilityOut: {
@@ -73528,6 +74623,14 @@ export interface components {
              * @description The id of the output that is the same problem: it is folded into this one.
              */
             readonly duplicate: number;
+        };
+        /** BrainOutputApartIn */
+        readonly BrainOutputApartIn: {
+            /**
+             * Other
+             * @description The id of the finding in `looks_like` or `took_in` that is a different problem.
+             */
+            readonly other: number;
         };
         /** BrainRestateIn */
         readonly BrainRestateIn: {
@@ -74615,6 +75718,11 @@ export interface components {
              */
             readonly dismissed_findings?: readonly components["schemas"]["BrainRunContextDismissed"][];
             /**
+             * Others Findings
+             * @description Open findings of other learners about the same subject, as far as this learner may read what they rest on: name one by `same_as` when a finding is the same problem.
+             */
+            readonly others_findings?: readonly components["schemas"]["BrainRunContextOther"][];
+            /**
              * Predictions Due
              * @description Predictions of this learner's earlier findings here whose day has come, oldest first and capped: check each and mark it (`brain_mark_prediction`).
              */
@@ -74700,6 +75808,20 @@ export interface components {
              * @description The projects whose sessions the run reads, by handle: emit what spans them.
              */
             readonly projects: readonly string[];
+        };
+        /** BrainRunContextOther */
+        readonly BrainRunContextOther: {
+            /** Id */
+            readonly id: number;
+            /** Learner */
+            readonly learner: string;
+            /** Kind */
+            readonly kind: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
         };
         /** BrainRunContextPerson */
         readonly BrainRunContextPerson: {
@@ -95807,6 +96929,72 @@ export interface operations {
             };
         };
     };
+    readonly put_task_on_computer: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["TaskComputerIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentTaskOut"];
+                };
+            };
+            /** @description Conflict */
+            readonly 409: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly take_task_off_computer: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly key: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["AgentTaskOut"];
+                };
+            };
+        };
+    };
     readonly act_on_task_by_key: {
         readonly parameters: {
             readonly query?: never;
@@ -98097,6 +99285,73 @@ export interface operations {
             };
         };
     };
+    readonly workspace_usage: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+                readonly until?: string | null;
+                readonly group_by?: string;
+                readonly tree?: boolean;
+                readonly agent?: string;
+                readonly site?: string;
+                readonly sub?: string;
+                readonly user_id?: number | null;
+                readonly model?: string;
+                readonly conversation?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UsageSummaryOut"];
+                };
+            };
+        };
+    };
+    readonly workspace_usage_records: {
+        readonly parameters: {
+            readonly query?: {
+                readonly after?: string;
+                readonly limit?: number;
+                readonly since?: string | null;
+                readonly until?: string | null;
+                readonly tree?: boolean;
+                readonly agent?: string;
+                readonly site?: string;
+                readonly sub?: string;
+                readonly user_id?: number | null;
+                readonly model?: string;
+                readonly conversation?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UsageRecordsOut"];
+                };
+            };
+        };
+    };
     readonly list_teams: {
         readonly parameters: {
             readonly query?: never;
@@ -99153,6 +100408,54 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ContactErasuresOut"];
+                };
+            };
+        };
+    };
+    readonly site_usage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/jwt": string;
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteUsageSummaryOut"];
+                };
+            };
+        };
+    };
+    readonly site_usage_records: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/jwt": string;
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteUsageRecordsOut"];
                 };
             };
         };
@@ -102412,6 +103715,33 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["RunnerProjectRequestOut"];
+                };
+            };
+        };
+    };
+    readonly answer_computer_task: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly runner_id: string;
+                readonly waiting_id: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ComputerTaskAnswerIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ComputerTaskAnswerOut"];
                 };
             };
         };
@@ -107976,6 +109306,78 @@ export interface operations {
             };
         };
     };
+    readonly watch_workflow_run: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkflowRunWatchIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WorkflowRunWatchOut"];
+                };
+            };
+        };
+    };
+    readonly stop_watching_workflow_run: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WorkflowRunWatchStopIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly wake_me_later: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["WakeUpIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["WakeUpOut"];
+                };
+            };
+        };
+    };
     readonly leave_note_in_own_chat: {
         readonly parameters: {
             readonly query?: never;
@@ -107996,6 +109398,30 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["OwnChatNoteAskedOut"];
+                };
+            };
+        };
+    };
+    readonly post_schedule_result: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["ScheduleResultIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["ScheduleResultPostedOut"];
                 };
             };
         };
@@ -112687,6 +114113,59 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["BrainOutputMergeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly keep_outputs_apart: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOutputApartIn"];
             };
         };
         readonly responses: {

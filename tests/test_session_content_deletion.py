@@ -758,7 +758,8 @@ WORDS = {  # holds what was said: emptied (or dropped) by `content_deletion`
     "canopy_sessions.PageAction", "canopy_sessions.SessionSecret", "canopy_sessions.SessionKey",
     "canopy_sessions.SessionKeyWrap", "canopy_sessions.RunnerBinding", "canopy_sessions.TransferRequest",
     "canopy_sessions.SessionHandoff", "canopy_sessions.Session", "canopy_sessions.AppViewSubscription",
-    "canopy_sessions.ChatKey", "canopy_sessions.OwnChatNote",
+    "canopy_sessions.ChatKey", "canopy_sessions.OwnChatNote", "canopy_sessions.ScheduleResult",
+    "canopy_sessions.HeldReport",
     "agents.AgentSecretRequest", "harness.ActAsGrant", "harness.CallerToken", "harness.PendingMail",
     "harness.Turn", "harness.TurnEvent", "harness.TurnTranscript", "harness.FailureInvestigation",
     "admission.AdmissionNotice",
@@ -770,13 +771,15 @@ IDS_ONLY = {  # ids, switches and timestamps; nothing anyone said
     "canopy_sessions.SessionParticipant", "canopy_sessions.JoinRequest", "canopy_sessions.SessionReviewAsk",
     "canopy_sessions.CoachingInclusion",  # a person's yes to coaching one direct turn: who, which turn, when
     "canopy_sessions.SessionSeen",  # who last opened a session, and when
+    "harness.AgentSchedule",  # the chat its runs may post their result to; the results are `ScheduleResult`
     "harness.TurnAgentToken", "harness.SentToFix",
+    "harness.TaskComputer",  # the turn a board task started on a computer; its words are the card's
     "harness.MailboxArrival",  # which mail thread waits for, or went to, a trigger's turn: ids and a count
     # who owns a child, and the dispatcher's one-line reason for a handoff; nothing said in it
     "canopy_sessions.SessionOwnershipEvent",
     # a repository, a pull request number, how it ended and canopy's own refusal; nothing said in it
     "canopy_sessions.PullRequestWatch",
-    "events.SessionUsage", "contacts.SessionAgentMemory", "contacts.PersonAccess",
+    "events.SessionUsage", "events.UsageRecord", "contacts.SessionAgentMemory", "contacts.PersonAccess",
     "slack.SlackAudienceMember", "slack.SlackTranscriptPost", "slack.SlackRelayPost",
     "capabilities.CapabilityLease",
     "brain.BrainSource",  # points at a session; every seal is read live from the session, never copied

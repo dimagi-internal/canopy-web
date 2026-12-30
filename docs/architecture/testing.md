@@ -124,7 +124,9 @@ Declared in `pyproject.toml`:
 ### Running locally
 
 pytest is in the `dev` extra, so each command names it: a plain `uv run pytest` in a fresh clone
-fails with `Failed to spawn: pytest`.
+fails with `Failed to spawn: pytest`. The same command, from the top of the repo or from the part's own folder, runs a test
+in any part of it (`runner/`, `packages/`, `sdk/`), one part in each run: each has a `dev` extra (`tests/test_first_test_run.py`). A Python without the
+packages is told so, with the command.
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py           # the files you touched
@@ -136,9 +138,11 @@ PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<see
 
 **A clone's first test run puts a check before each push** (`scripts/pre_push.py`, in `.git/hooks/pre-push`):
 the lint, the guards that take seconds, the docs' checks, a published package's version and (where
-`frontend/node_modules` is there) up to 10 changed frontend tests with late answers, 80 seconds at most once another
-test run on the machine has ended (it waits 30 for that). It is installed that way
-because git takes no hooks from a repository. `git push --no-verify` goes past it.
+`frontend/node_modules` is there) up to 10 changed frontend tests with late answers, 80 seconds at most (150 on a cloud
+machine, where a command may run longer) once another test run on the machine has ended (it waits 30 for that). The
+guards that name a changed file go first, and where more runs than there are cores, one process does it all. It is installed that way
+because git takes no hooks from a repository. `git push --no-verify` goes past it. It also names a changed access rule,
+whose pull request needs a review in its text (`scripts/access_review.py`), and lets that push go.
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
 history first. A `needs_migrations` test is skipped then; run it with `--migrations`.
@@ -147,7 +151,8 @@ Leave the whole suite to CI.
 SQLite ignores row locks, runs one writer at a time and is loose about types and lengths, so a test
 can pass here and fail in CI. Run it on PostgreSQL as CI does. On Linux `scripts/test_postgres.sh` needs
 neither Docker nor root: it builds a private server with pgvector and a migrated database once per
-machine, and gives each run its own copies. Once it is there, `scripts/ci_local.py` uses it too.
+machine (starting from main's own, which CI offers as the artifact `pg-testdb`, when `gh` can read it), and
+gives each run its own copies. Once it is there, `scripts/ci_local.py` uses it too.
 
 ```bash
 scripts/test_postgres.sh tests/test_x.py -n 2   # --setup builds in the background; --stop stops the server
@@ -244,6 +249,7 @@ cd frontend
 npx vitest run src/pages/AgentsPage.test.tsx      # the files you touched
 npx vitest related --run src/pages/AgentsPage.tsx # every test that imports a source file
 npm run test                                      # the whole suite (CI runs it in one job)
+npm run typecheck                                 # the type check CI runs, tests included
 # Never --maxWorkers=1: with one worker, mocks leak between files and the vault and API tests fail.
 VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>   # the slow-runner model (below)
 ```
@@ -347,7 +353,8 @@ the merge queue, ejecting someone else's PR.
   buttons are disabled and a pending save may reset the form. Click through `enabled(...)`,
   type after the form is back (`findByRole`), and assert later effects (`onChange`, a reload's
   call count, a message) inside `waitFor` or with `findBy`.
-- **Open menus with `openMenu(trigger)`**, never a bare `fireEvent.click` on a menu trigger.
+- **Open menus with `openMenu(trigger)`**, never a bare `fireEvent.click` on a menu trigger: `frontend/vitest.setup.ts` fails
+  a test that does.
 - **Finish what a test starts.** A test that stops at "the save was called" leaves the save in
   flight, and it lands in the next test (a shared `onChange` called once too often). Wait for
   the save's visible end.

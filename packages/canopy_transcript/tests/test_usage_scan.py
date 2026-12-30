@@ -168,3 +168,96 @@ def test_a_transcript_that_cannot_be_read_now_is_read_later(tmp_path, monkeypatc
         reports, seen = scan_usage(projects, home=tmp_path, repos={"hal"})
     assert (reports, seen) == ([], {})
     assert len(scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)[0]) == 1
+
+
+def test_a_report_splits_the_spend_by_prompt_model_and_what_sets_the_price(tmp_path):
+    projects = tmp_path / ".claude" / "projects"
+
+    def prompt(at, content="go"):
+        return {"type": "user", "cwd": "/x/hal", "timestamp": f"2026-10-01T{at}Z", "message": {"content": content}}
+
+    def call(mid, at, *, model="claude-opus-5-6", read=0, **usage):
+        return {"type": "assistant", "timestamp": f"2026-10-01T{at}Z", "message": {
+            "id": mid, "model": model, "usage": {"input_tokens": 1, "output_tokens": 2, "cache_read_input_tokens": read,
+                                                 **usage}}}
+
+    writes = {"cache_creation_input_tokens": 50, "cache_creation": {"ephemeral_1h_input_tokens": 40},
+              "server_tool_use": {"web_search_requests": 1}}
+    _write(projects / "a" / "s1.jsonl", [
+        prompt("09:00:00"), call("m1", "09:00:05", **writes),
+        prompt("09:00:06", [{"type": "tool_result", "content": "x"}]),  # a tool's answer starts nothing
+        call("m2", "09:00:07"),
+        prompt("10:00:00"), call("m3", "10:00:05", read=200_000), call("m4", "10:00:06", speed="fast"),
+    ])
+    _write(projects / "a" / "s1" / "subagents" / "agent-1.jsonl", [
+        prompt("09:00:08"), prompt("10:00:06"),  # a notice inside it later does not make it the next prompt's
+        call("s1", "09:00:09", model="claude-haiku-5-5"),
+        call("s2", "10:00:07", model="claude-haiku-5-5")])  # still working after the next prompt
+    report = scan_usage(projects, home=tmp_path, repos={"hal"})[0][0]
+    assert [(s["at"][11:19], s["model"], s["messages"], bool(s.get("long_prompt")), bool(s.get("fast")))
+            for s in report["segments"]] == [
+        ("09:00:05", "claude-opus-5-6", 2, False, False), ("09:00:09", "claude-haiku-5-5", 2, False, False),
+        ("10:00:05", "claude-opus-5-6", 1, True, False), ("10:00:06", "claude-opus-5-6", 1, False, True)]
+    first = report["segments"][0]
+    assert (first["cache_creation_tokens"], first["cache_1h_tokens"], first["web_searches"]) == (50, 40, 1)
+    assert [s.get("asked_at", "")[11:19] for s in report["segments"]] == ["", "09:00:08", "", ""]
+    for k in ("input_tokens", "output_tokens", "cache_read_tokens", "cache_creation_tokens", "messages"):
+        assert sum(s.get(k, 0) for s in report["segments"]) == sum(d[k] for d in report["days"])
+
+
+def test_a_box_that_reported_by_older_rules_reports_again(tmp_path):
+    from canopy_transcript import send_usage_report
+
+    projects = tmp_path / ".claude" / "projects"
+    path = projects / "a" / "s1.jsonl"
+    _write(path, [{"type": "user", "cwd": "/x/hal", "message": {"content": "go"}}, _assistant("m1", "2026-10-01", 3)])
+    st = path.stat()
+    (tmp_path / ".canopy").mkdir()
+    (tmp_path / ".canopy" / "usage-seen.json").write_text(json.dumps({str(path): [st.st_mtime, st.st_size]}))
+    assert send_usage_report(lambda c: None, home=tmp_path, repos=["hal"]) == 1
+    assert send_usage_report(lambda c: None, home=tmp_path, repos=["hal"]) == 0
+
+
+def test_reports_are_split_so_no_body_is_too_large(monkeypatch):
+    from canopy_transcript import usage_scan
+
+    monkeypatch.setattr(usage_scan, "REPORT_SEGMENTS", 5)
+    sessions = [{"claude_session": n, "segments": [{}] * k} for n, k in (("a", 3), ("b", 3), ("c", 9), ("d", 1))]
+    assert [[s["claude_session"] for s in c] for c in usage_scan._chunks(sessions)] == [["a"], ["b"], ["c"], ["d"]]
+
+
+def test_a_message_sent_while_it_worked_is_a_prompt_and_a_huge_session_still_reports_all(tmp_path, monkeypatch):
+    from canopy_transcript import usage_scan
+
+    projects = tmp_path / ".claude" / "projects"
+    records = [{"type": "user", "cwd": "/x/hal", "timestamp": "2026-10-01T09:00:00Z", "message": {"content": "go"}}]
+    for n in range(1, 9):
+        records += [{"type": "attachment", "timestamp": f"2026-10-01T09:0{n}:00Z",
+                     "attachment": {"type": "queued_command", "prompt": "and this"}},
+                    {**_assistant(f"m{n}", "2026-10-01", n), "timestamp": f"2026-10-01T09:0{n}:30Z"}]
+    _write(projects / "a" / "s1.jsonl", records)
+    assert len(scan_usage(projects, home=tmp_path, repos={"hal"})[0][0]["segments"]) == 8
+    monkeypatch.setattr(usage_scan, "MAX_SEGMENTS", 3)
+    segments = scan_usage(projects, home=tmp_path, repos={"hal"})[0][0]["segments"]
+    assert len(segments) <= 3 and sum(s["output_tokens"] for s in segments) == 36
+    assert all(s["merged"] for s in segments)
+    monkeypatch.setattr(usage_scan, "MAX_SEGMENTS", 0)  # it cannot be made to fit: the days still say it
+    report = scan_usage(projects, home=tmp_path, repos={"hal"})[0][0]
+    assert report["segments"] == [] and report["days"][0]["output_tokens"] == 36
+
+
+def test_copies_of_one_session_are_one_report(tmp_path):
+    """A chat that goes on from an agent's turn runs on a copy of its transcript, in another folder."""
+    import os
+
+    projects = tmp_path / ".claude" / "projects"
+    first = [{"type": "user", "cwd": "/x/hal", "timestamp": "2026-10-01T09:00:00Z", "message": {"content": "go"}},
+             _assistant("m1", "2026-10-01", 3)]
+    _write(projects / "a" / "s1.jsonl", first)
+    _write(projects / "a" / "s1" / "subagents" / "agent-1.jsonl", [_assistant("s1", "2026-10-01", 40)])
+    _write(projects / "b" / "s1.jsonl", [*first, _assistant("m2", "2026-10-02", 5)])
+    os.utime(projects / "a" / "s1.jsonl", (1, 1))
+    reports, seen = scan_usage(projects, home=tmp_path, repos={"hal"})
+    assert [[(d["day"], d["output_tokens"]) for d in r["days"]] for r in reports] == [
+        [("2026-10-01", 43), ("2026-10-02", 5)]]
+    assert scan_usage(projects, home=tmp_path, repos={"hal"}, seen=seen)[0] == []

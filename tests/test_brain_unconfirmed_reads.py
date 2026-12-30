@@ -268,3 +268,16 @@ def test_a_session_whose_new_rows_are_all_copies_says_so(w, monkeypatch):
     served = reading.read_next(run, source=src.pk)["sources"][0]
     assert (served["messages"], served["repeats"], served["truncated"]) == ([], 3, False)
     assert _row(run, src).through == 2
+
+
+def test_a_session_with_no_rows_is_not_due_until_one_arrives(w):
+    empty = _chat(w, "its work is kept in another session", 0)
+    run = _run(w)
+    assert not reading.candidates(run).exists()
+    got = reading.read_next(run)
+    assert got["sources"] == [] and got["done"] is True
+    with pytest.raises(reading.NotDueError):
+        reading.read_next(run, source=empty.pk)
+    Message.objects.create(session=empty.session, role=Message.USER, turn_index=0, plaintext="hello",
+                           author={"user_id": w["carol"].pk})
+    assert [s.pk for s in reading.candidates(run)] == [empty.pk]

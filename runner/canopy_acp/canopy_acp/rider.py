@@ -62,12 +62,3 @@ def put_in(*, starting, agent_of, refusal, steer) -> str:
         if outcome != "promptRequired" or time.monotonic() >= offer_until:
             return "the running turn had just ended"
         time.sleep(POLL_SECONDS)
-
-
-def report(post, *, retry, tries: int = 3) -> None:
-    """`post()` that the agent has the rider, again while `retry(status)`: one never
-    reported started is run again when its turn ends, so it would be answered twice."""
-    for attempt in range(tries):
-        if not retry(post()):
-            return
-        time.sleep(attempt + 1)

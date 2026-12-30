@@ -18,7 +18,7 @@ import logging
 
 from django.db import transaction
 
-from apps.canopy_sessions import access, child_signals, send_paths, staleness
+from apps.canopy_sessions import access, child_signals, mail_work, send_paths, staleness
 from apps.canopy_sessions.lineage_api import person_behind
 from apps.canopy_sessions.models import Session
 from apps.harness import initiator as who
@@ -121,7 +121,8 @@ def _say(req: ApprovalRequest, client_id: str, text: str):
         return None
     _message, turn = send_paths.send_from(
         "canopy", session=req.session, user=person, runner_requirements=(), chat_surface=False,
-        initiator=who.system(via=VIA, accountable=person), client_id=client_id, text=text)
+        initiator=who.system(via=VIA, accountable=person), client_id=client_id,
+        text=text + mail_work.answer_on(req.session))
     return turn
 
 

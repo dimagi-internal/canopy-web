@@ -94,6 +94,7 @@ from . import (
     lifecycle,
     ownership,
     pack_checks,
+    person_wrote,
     placement,
     reaper,
     services,
@@ -210,11 +211,15 @@ def _may_move_onto(user, source: Runner, target: Runner) -> bool:
 def open_sessions(runner: Runner):
     """The sessions the leave must empty: bound to `runner` and open
     (`staleness.active`, the one rule for open sessions) — or, open or not, with a
-    message waiting: the box claims nothing new, so one left there would never run."""
+    message waiting: the box claims nothing new, so one left there would never run — or
+    with a run this leave stopped: an unattended session reads as finished as soon as
+    nothing runs in it, and its work is still to be carried on."""
     bound = Session.objects.filter(runner_binding__runner=runner, status=Session.ACTIVE)
     waiting = Turn.objects.filter(status=Turn.QUEUED, chat_session__isnull=False)
+    stops = RunnerLeave.objects.filter(runner=runner).values_list("stops", flat=True).first()
     return bound.filter(Q(pk__in=staleness.active(bound).values("pk"))
-                        | Q(pk__in=waiting.values("chat_session_id")))
+                        | Q(pk__in=waiting.values("chat_session_id"))
+                        | Q(pk__in=list(stops or {})))
 
 
 def drain(runner_id, *, session_ids=None) -> dict | None:
@@ -348,7 +353,9 @@ def cancel_stale(runner: Runner, turns) -> int:
       target is this box): the leave moves the session on, and that turn would
       follow it and tell the next box it is this one, restoring a snapshot meant for
       here. The handoff keeps the snapshot (`restore_late` puts it in on demand), and
-      its source keeps its task open until then."""
+      its source keeps its task open until then. Not one that brings a run that
+      was cut off: that work is still owed, so it waits here until the session has
+      somewhere to go, and goes with it (`handoff._not_started`)."""
     from apps.harness import drills  # noqa: PLC0415 — drills reaches harness services
 
     n = 0
@@ -356,7 +363,8 @@ def cancel_stale(runner: Runner, turns) -> int:
     for turn in drills.drill_turns().filter(pk__in=queued.values("pk")):
         drills.cancel_for_leaving(turn, runner)
         n += 1
-    inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False).values("turn_id")
+    inbound = SessionHandoff.objects.filter(target_runner=runner, turn__isnull=False,
+                                             carries_on_from__isnull=True).values("turn_id")
     for turn in queued.filter(pk__in=inbound, origin_ref__has_key="transfer_from"):
         if close_turn(turn, Turn.CANCELLED,
                       f"cancelled: the session was moving onto {runner.name}, which is leaving; "
@@ -618,14 +626,17 @@ def _how_it_ended(leave: RunnerLeave, session: Session) -> tuple[Turn | None, st
 
 def _resume_here(leave: RunnerLeave, session: Session) -> None:
     """A session whose run the leave stopped is staying after all: carry on with the
-    work on this box. Nothing when its work was not cut off."""
+    work on this box. Nothing when its work was not cut off, or a person has stopped it since."""
     stop = leave.stops.pop(str(session.pk), None)
     turn = Turn.objects.filter(pk=stop["turn"]).first() if stop and stop.get("turn") else None
-    if turn is None or turn.status == Turn.DONE or not turn.events.filter(
-            kind="cancel_requested", payload__for=harness_services.FOR_MOVE).exists():
+    asked = list(turn.events.filter(kind="cancel_requested").order_by("seq")) if turn is not None else []
+    if (not asked or turn.status == Turn.DONE
+            or any((e.payload or {}).get("for") != harness_services.FOR_MOVE for e in asked)):
         return
     carry_on.where_it_is(session, source=leave.runner.name, turn=turn, question=stop.get("question"),
-                         key=f"{turn.pk.hex}:{stop.get('first_at', '')}")
+                         key=f"{turn.pk.hex}:{stop.get('first_at', '')}",
+                         wrote=(person_wrote.wrote_since(session, asked[0].ts, by_mail=True, standing=True)
+                                or person_wrote.typed_since(session, asked[0].ts)))
 
 
 def _close_if_dead(session: Session) -> str | None:
@@ -662,6 +673,7 @@ def _close_if_quiet(leave: RunnerLeave, session: Session) -> str | None:
     if last is None or last >= floor:
         return None
     control.archive_session(session, by=ownership.REAPER, user=leave.started_by)
+    ownership.note_closed(session, leave.started_by)
     return f"closed, not moved: quiet since {last:%Y-%m-%d} (over {leave.close_quiet_after_days} days)"
 
 

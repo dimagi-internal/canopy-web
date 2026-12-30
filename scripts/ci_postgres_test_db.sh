@@ -52,6 +52,8 @@ fi
 
 if [ "${FROM_NOTHING:-false}" = "true" ]; then
   pgc pg_dump -h localhost -U postgres -Fc -f /tmp/testdb.dump test_canopy_web
+  # For scripts/test_postgres.sh, which starts a new machine's database from this one.
+  scripts/test_postgres.sh --migrations > /tmp/testdb.schema
 fi
 
 # A file copy each, not a migration replay; `--reuse-db` picks them up by name.

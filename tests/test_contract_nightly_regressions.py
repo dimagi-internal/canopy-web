@@ -1,6 +1,6 @@
-"""Regressions for what the nightly contract fuzz (tests/contract/) found.
+"""Regressions for what the contract fuzz (tests/contract/) found.
 
-That suite only runs nightly against a live server, so each server error it
+That suite only runs weekly against a live server, so each server error it
 finds gets a plain test here that runs on every PR. One test per finding: a
 malformed request is the caller's mistake and answers 4xx, never 500.
 """
@@ -28,6 +28,7 @@ from apps.api.errors import UNSTORABLE_TITLE
 from apps.api.nul_guard import holds_nul
 from apps.api.openapi_doc import NO_NUL_PATTERN
 from apps.api.renderers import JsonRenderer
+from apps.canopy_sessions.schemas import WakeUpIn
 from apps.common.pg_datetime import OffsetSafeDatetimeDumper
 from apps.common.schemas import TRIMMED_PATTERN, StrictModel
 from apps.embedding.jwks import JwksError, _refuse_private
@@ -385,3 +386,28 @@ def test_an_app_member_put_with_no_role_is_a_refusal_the_route_declares(client):
     assert r.status_code == 422, r.content
     declared = api.get_openapi_schema()["paths"]["/api/workspaces/{slug}/members/{user_id}/apps/{app_key}"]["put"]
     assert 422 in declared["responses"]
+
+
+@pytest.mark.parametrize("path", ["/api/me/act-as-requests/null,null/collect", "/api/no/such/route"])
+def test_an_api_address_no_route_matches_answers_the_documented_problem(client, path):
+    """A malformed uuid matches no route, so the route's own declared 404 never ran and Django sent HTML."""
+    r = client.post(path)
+    assert (r.status_code, r["content-type"]) == (404, "application/problem+json")
+    assert (r.json()["title"], r.json()["instance"]) == ("Not found", path)
+
+
+def test_a_missing_file_outside_the_api_still_answers_a_page(client):
+    r = client.get("/assets/gone.js")
+    assert r.status_code == 404
+    assert r["content-type"].startswith("text/html")
+
+
+@pytest.mark.guard
+def test_a_wake_up_the_schema_admits_is_one_the_route_takes():
+    """1 to 4 minutes fitted the declared range and was then refused by the route."""
+    schema = api.get_openapi_schema()["components"]["schemas"]["WakeUpIn"]
+    fits = {m for m in range(-1, 1442) if jsonschema.Draft202012Validator(schema).is_valid({"minutes": m})}
+    assert fits == {0, *range(5, 1441)}
+    assert WakeUpIn(minutes=5.0).minutes == 5                 # an integer, to JSON Schema
+    with pytest.raises(ValidationError):
+        WakeUpIn(minutes=False)                               # not the 0 that takes a wait back

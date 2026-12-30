@@ -431,6 +431,17 @@ class RunnerProjectResultIn(Schema):
     detail: str = ""
 
 
+class ComputerTaskAnswerIn(Schema):
+    """What the owner of a computer answered about a task that waits for it."""
+
+    answer: Literal["start", "later", "no_answer", "opened"]
+
+
+class ComputerTaskAnswerOut(Schema):
+    started: bool
+    problem: str = ""
+
+
 def _enrolled_roots(obj) -> list[str]:
     """`runners.enrolled_roots`, read once per row."""
     cached = getattr(obj, "_enrolled_roots_cache", None)

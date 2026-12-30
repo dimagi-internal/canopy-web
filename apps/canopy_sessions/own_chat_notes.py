@@ -86,6 +86,9 @@ _TOO_MANY = f"too many notes: at most {PER_HOUR} an hour from one chat, and {MAX
 
 #: The channels an ordinary chat's turns come in by. Any other (Slack, email, a host site, one added later) is refused.
 _ORIGINS = frozenset({Turn.ORIGIN_CANOPY_WEB_CHAT, Turn.ORIGIN_API, Turn.ORIGIN_CANOPY_SCHEDULER})
+#: How canopy starts a turn that only moves a chat off a machine that is going away: its words are canopy's own, and nobody
+#: vouched for whoever is named on it, so it answers to nobody. Not `transfer`: whoever asks for one may add words.
+_MOVES = frozenset({"leave", "fleet"})
 #: Marks of a conversation that is not an ordinary one, whatever its turns say.
 _MARKS = (rr.METADATA_KEY, REVIEW_METADATA_KEY, BRAIN_RUN_METADATA_KEY, chat_services.EMBED_APP_KEY,
           chat_services.RELAY_CHANNEL_KEY, chat_services.HOST_GRANTS_KEY, "workspace_app", "capability",
@@ -121,19 +124,22 @@ def _turns(session):
             .select_related("agent", "chat_session__agent", "initiator_user", "claimed_by", "raised_from_task__project"))
 
 
-def _unfit(session: Session, person) -> str:
-    """Why `session` is not an ordinary chat of its agent with `person` alone, or "". Everything unknown is unfit."""
+def _unfit(session: Session, person, *, must_read: bool = True, emailed: bool = False) -> str:
+    """Why `session` is not an ordinary chat of its agent with `person` alone, or "". Everything unknown is unfit.
+    `must_read=False`: for a run of their schedule, which they need not be able to open. `emailed`: one that is an email
+    thread will do, when every mail that started a turn in it is proven to be theirs."""
     if session.agent_id is None or session.contact_id is not None:
         return "not an agent's chat with a person"
     if access.is_content_deleted(session):
         return "its words were deleted"
-    if any(mark in (session.metadata or {}) for mark in _MARKS) or sensitivity.is_sensitive(session):
-        return "a kind of conversation notes stay out of"
+    marks = [mark for mark in _MARKS if not (emailed and mark == audience.EMAIL_THREAD_KEY)]
+    if any(mark in (session.metadata or {}) for mark in marks) or sensitivity.is_sensitive(session):
+        return "a private, learning, review, app, email, Slack or host-site conversation"
     if caller_conversation.is_confined(session):
         return "confined"
     if any(channel_bindings.of(session).values()):
         return "held in a channel"
-    if not access.can_read(person, session):
+    if must_read and not access.can_read(person, session):
         return "the person cannot read it"
     logins = set(Agent.objects.exclude(user_id=None).values_list("user_id", flat=True))
     ours = logins | {person.pk}
@@ -147,7 +153,7 @@ def _unfit(session: Session, person) -> str:
     typed = session.messages.filter(typed=True, source_turn_id__isnull=True, author__isnull=True)
     if typed.exists() and not _on_a_box_of(person, session):
         return "somebody typed in it on a machine that is not the person's"
-    return _turns_unfit(session, person)
+    return _turns_unfit(session, person, emailed=emailed)
 
 
 def _on_a_box_of(person, session) -> bool:
@@ -155,19 +161,34 @@ def _on_a_box_of(person, session) -> bool:
     return binding is not None and binding.runner_id is not None and binding.runner.owner_id == person.pk
 
 
-def _turns_unfit(session: Session, person) -> str:
-    """Every turn it ever had is this agent's, by an ordinary channel, unconfined, and answers to `person`."""
+def _only_moved_it(turn, person) -> bool:
+    """canopy started `turn` to move the chat, in `person`'s name or in nobody's. Each field is the server's own; a move
+    somebody asked for in a request carries how they were vouched for, and is judged as any turn of theirs."""
+    if turn.initiator_via not in _MOVES:
+        return False
+    if turn.initiator_kind == who.SYSTEM:
+        return turn.initiator_user_id is None
+    return turn.initiator_kind == who.USER and turn.initiator_user_id == person.pk and not turn.initiator_assurance
+
+
+def _turns_unfit(session: Session, person, *, emailed: bool = False) -> str:
+    """Every turn it ever had is this agent's, by an ordinary channel (`emailed`: or by mail), unconfined, and answers to
+    `person`, but for those that only moved it."""
+    origins = _ORIGINS | {Turn.ORIGIN_EMAIL} if emailed else _ORIGINS
     answers: dict[tuple, bool] = {}
-    found = False
     for turn in _turns(session):
-        found = True
         agent = turn.acting_agent
         if agent is None or agent.pk != session.agent_id:
             return "another agent worked in it"
-        if turn.origin not in _ORIGINS or turn.capability or turn.initiator_contact_id:
+        # A member's mail names them, and the contact its address is; whether it is proven theirs is asked below.
+        # `initiator_via`, not `origin`: one that goes on with a mail turn that was cut off keeps the first alone.
+        own_mail = emailed and turn.initiator_via == "email" and turn.initiator_kind == who.USER
+        if turn.origin not in origins or turn.capability or (turn.initiator_contact_id and not own_mail):
             return "a turn in it came by another channel, or was confined"
         if turn_access.on_personal_project(turn):
             return "a personal project's work"
+        if _only_moved_it(turn, person):
+            continue
         ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
         carried = ref.get("on_behalf_of")
         key = (turn.initiator_kind, turn.initiator_user_id, turn.initiator_assurance,
@@ -177,7 +198,7 @@ def _turns_unfit(session: Session, person) -> str:
             answers[key] = stands is not None and stands.pk == person.pk
         if not answers[key]:
             return "a turn in it answers to somebody else, or to nobody canopy can name"
-    return "" if found else "nothing says whom it answers to"
+    return "" if answers else "nothing says whom it answers to"
 
 
 def _reached_by(session: Session) -> set[int]:
@@ -370,19 +391,38 @@ HOW_TO_TREAT = ("You wrote each note in another of your chats with this person, 
                 "matters before you act on it, and tell the person what you did because of it.")
 
 
-def envelope_block(turn, reader_user=None) -> dict | None:
-    """The notes the person passed on that `turn`'s agent has not finished a turn with, for its caller envelope: at its claim (`reader_user`
-    None) or when the running turn reads it again. None when there are none, and for every other reader.
+#: A row its chat's agent has not finished a turn with (a note, or a schedule's result): never given, or given in a turn
+#: that did not end done.
+NOT_TAKEN_IN = Q(shown_at__isnull=True) | Q(shown_turn__isnull=False) & ~Q(shown_turn__status=Turn.DONE)
 
-    Shown again until a turn that was given them ends done, so one that failed loses nothing."""
+
+def session_to_tell(turn, reader_user=None) -> Session | None:
+    """The chat whose waiting rows `turn`'s envelope may carry: its own, for its own agent, while it runs unconfined."""
     session = sensitivity.conversation_of(turn)
     if session is None or turn.status not in EXECUTING or turn.capability:
         return None
     if reader_user is not None and not turn_access.is_own_running_turn(reader_user, turn):
         return None
+    return session
+
+
+def mark_given(row, turn, now) -> None:
+    """`row` is in `turn`'s envelope. A turn that still runs with it keeps it as its own."""
+    if row.shown_turn is None or row.shown_turn.status not in Turn.NON_TERMINAL:
+        type(row).objects.filter(pk=row.pk).update(shown_at=row.shown_at or now, shown_turn=turn)
+
+
+def envelope_block(turn, reader_user=None) -> dict | None:
+    """The notes the person passed on that `turn`'s agent has not finished a turn with, for its caller envelope: at its claim (`reader_user`
+    None) or when the running turn reads it again. None when there are none, and for every other reader.
+
+    Shown again until a turn that was given them ends done, so one that failed loses nothing."""
+    session = session_to_tell(turn, reader_user)
+    if session is None:
+        return None
     now = timezone.now()
     waiting = list(OwnChatNote.objects.filter(session=session, approved_at__gt=now - FRESH_FOR, closed_at__isnull=True)
-                   .filter(Q(shown_at__isnull=True) | Q(shown_turn__isnull=False) & ~Q(shown_turn__status=Turn.DONE))
+                   .filter(NOT_TAKEN_IN)
                    .select_related("from_session__agent", "from_session__owner_agent", "person", "shown_turn"))
     if not waiting:
         return None
@@ -400,8 +440,7 @@ def envelope_block(turn, reader_user=None) -> dict | None:
             allowed[source.pk] = not (_unfit(source, person) or _pair_refusal(source, session, person))
         if note.person_id != person.pk or not allowed[source.pk]:
             continue
-        if note.shown_turn is None or note.shown_turn.status not in Turn.NON_TERMINAL:
-            OwnChatNote.objects.filter(pk=note.pk).update(shown_at=note.shown_at or now, shown_turn=turn)
+        mark_given(note, turn, now)
         out.append({"from_session_id": str(source.pk), "written_at": note.created_at.isoformat(),
                     "passed_on_at": note.approved_at.isoformat(), "text": note.text})
     if not out:

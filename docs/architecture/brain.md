@@ -13,7 +13,10 @@ session, never copied.
 - **`BrainSource`**: its `sealed_reason` is only what the last refresh saw; `eligibility` never trusts it.
 - **`SourceParticipant`**: every person whose words are in the source, from rows canopy already has
   (`participants.people_of`), including people since taken out of it. Agents are never participants. A contact is,
-  and makes the source ineligible for every shared use. The rows follow the session (`sources.refresh`, `signals.py`).
+  and makes the source ineligible for every shared use; the address-book entry canopy keeps beside a person with an
+  account who writes in by email is that person, not a contact, when they provably sent it and every message on
+  the mail thread is accounted for and went only to people in the session and agents of the organisation
+  (`participants.own_mail_only`, read live by the listing too). The rows follow the session (`sources.refresh`, `signals.py`).
 - **`LearningConsent`**: one live row per person (`learning_consent_one_live`). **`SourceExclusion`**: one
   person taking one source out, its own row.
 - **`BrainCapability`**: something that learns, in one purpose class (§ What learns).
@@ -110,7 +113,7 @@ the project's lead's and admins' (`api_manage.may_manage_target`), and an agent'
 member agent of the project. A learning run's own turn (its conversation stamped `brain_run`, canopy's `brain-run`
 initiator, or a credential or `X-Canopy-Turn-Id` naming one) is refused every management route, person or agent, so a run
 never widens itself. An OAuth client, a delegated, act-as (`act_as.EXCLUDED_PATTERNS`) or caller token, an app member, a
-contact and a non-member are refused. One narrow exception: an agent sent to fix ONE finding opens it and marks it done
+contact and a non-member are refused. One narrow exception: an agent sent to fix ONE finding, or to check its fix, opens it and records how it stands
 (`fixer.py` → [brain-findings.md](brain-findings.md) § A finding's lifecycle). These routes are MCP tools, since agents reach canopy through MCP; a person's
 token over MCP is still refused. Every management write names who acted: a setting's `SettingChange.acting` (agent,
 turn, the person it answers to; `audit.note_acting`), shown on the page as "by <agent> for <person>", and an event for

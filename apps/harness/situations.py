@@ -27,6 +27,8 @@ from __future__ import annotations
 
 from dataclasses import dataclass
 
+from .session_ownership import MANAGED
+
 # -- situations ----------------------------------------------------------------
 
 AGENT_TURN = "agent_turn"
@@ -84,7 +86,8 @@ TOOLS: tuple[SituationalTool, ...] = (
     SituationalTool(
         "report_back_to_parent", (CHILD_SESSION,),
         "you need a decision, a call was made, the work is finished, or the person says to report back: "
-        "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final",
+        "sends it to the conversation this one came from, with `kind` blocked, decided, progress or final "
+        "(progress with no new request and no news for the person: nothing_new_for_person: true, which writes to nobody)",
         "report back outcome parent conversation channel thread blocked decision"),
     SituationalTool(
         "answer_menu", (MANAGING,),
@@ -112,7 +115,8 @@ TOOLS: tuple[SituationalTool, ...] = (
         "missing credential secret api key token password vault ask"),
     SituationalTool(
         "submit_agent_task_result", (AGENT_TASK,),
-        "this turn holds an agent task: submit its structured result before you end the turn",
+        "this turn holds an agent task: submit its structured result before you end the turn, "
+        "with anything the caller must know that has no field in it as `notes`",
         "agent task result submit structured"),
     SituationalTool(
         "current_page", (ON_PAGE,),
@@ -146,11 +150,20 @@ class Facts:
     on_page: bool = False
 
 
-def facts_of_turn(turn, *, slack: dict | None, managing: bool = False) -> Facts:
+def _managed_for(turn):
+    """The conversation that manages the work of a turn with no chat session: its session's, else the one it was itself
+    dispatched from, since its runner makes the session after the claim."""
+    made = turn.home_session or turn
+    return made.parent_session_id if made.ownership == MANAGED else None
+
+
+def facts_of_turn(turn, *, slack: dict | None, managing: bool = False,
+                  reports: bool = True) -> Facts:
     """The facts of `turn`. `slack` is its conversation's Slack location (the caller
     reads it with `apps/slack/location.location_of`; the harness does not import Slack
     for it); `managing`, whether it has open managed children
-    (`canopy_sessions.child_signals.is_managing`). A pure read of loaded rows."""
+    (`canopy_sessions.child_signals.is_managing`); `reports`, whether the conversation it came
+    from still hears of it (not `canopy_sessions.reopened.by_others`). A pure read of loaded rows."""
     from . import initiator as who  # noqa: PLC0415 — keep this module free of model imports at load
 
     cs = turn.chat_session if getattr(turn, "chat_session_id", None) else None
@@ -163,7 +176,7 @@ def facts_of_turn(turn, *, slack: dict | None, managing: bool = False) -> Facts:
                         and bool(turn.initiator_user_id)),
         in_conversation=cs is not None,
         slack=slack,
-        child_session=bool(cs is not None and cs.parent_session_id),
+        child_session=bool(reports and (cs.parent_session_id if cs is not None else _managed_for(turn))),
         managing=managing,
         agent_task=bool(ref.get("agent_task")),
         on_page=bool(isinstance(state, dict) and state.get("resource")),

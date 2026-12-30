@@ -209,8 +209,9 @@ def test_forced_refresh_has_a_ten_second_cooldown(ws, monkeypatch):
     calls = []
     monkeypatch.setattr(dns, "_resolve", lambda n, t: calls.append(n) or [])
     domains.refresh(d, force=True)
+    asked = len(calls)
     domains.refresh(d, force=True)
-    assert len(calls) == 1
+    assert asked and len(calls) == asked
 
 
 def test_refresh_does_not_clobber_a_concurrent_suspension(ws):

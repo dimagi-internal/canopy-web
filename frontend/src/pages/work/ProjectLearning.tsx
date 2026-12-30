@@ -23,7 +23,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { FindingRow, FindingsHead, statusOf, str, type Facts } from '@/pages/BrainFinding'
 import { PostUpdateDialog } from './ProjectUpdates'
 import { projectPath, useProject } from './projectContext'
-import { isReading } from './useProjectLearning'
+import { isReading, isUnsure } from './useProjectLearning'
 
 const LEARNER = 'project-learning'
 const JUDGE = 'project-link-judge'
@@ -32,10 +32,12 @@ const DAILY = { [JUDGE]: '0 5 * * *', [LEARNER]: '0 6 * * *' }
 const TOP = 3
 const SHOWN = 10
 
-type Group = 'open' | 'taken' | 'updates' | 'settled'
+type Group = 'open' | 'unsure' | 'taken' | 'updates' | 'settled'
 const GROUPS: { id: Group; label: string; means: string; none: string; facts: Facts }[] = [
   { id: 'open', label: 'To decide', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for a decision.',
     means: 'Next steps, risks and ideas from the conversations about this project, best first. Add one to the tasks, where everyone who sees the project reads its title, or open it to let it go.' },
+  { id: 'unsure', label: 'Not sure yet', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for more evidence.',
+    means: 'Seen too little, or too long ago, to ask anyone about. Nothing to do: one comes back to To decide when it is seen again.' },
   { id: 'taken', label: 'Taken up', facts: { rated: false, when: 'happened' }, none: 'Nothing has been taken up yet.',
     means: 'On the task list, or with an agent. When its task ends, say here what came of it.' },
   { id: 'updates', label: 'Updates', facts: { rated: false, when: 'happened' }, none: 'No updates drafted yet.',
@@ -47,7 +49,7 @@ const groupOf = (o: BrainOutput): Group => {
   const status = statusOf(o)
   if (status !== 'open' && status !== 'accepted') return 'settled'
   if (isReading(o)) return 'updates'
-  return status === 'accepted' ? 'taken' : 'open'
+  return status === 'accepted' ? 'taken' : isUnsure(o) ? 'unsure' : 'open'
 }
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
@@ -99,6 +101,7 @@ function Reader({ setup }: { setup: ProjectLearning }): JSX.Element {
     }
     await addTarget(workspace, targetIn(workspace, handle, LEARNER, operator))
     return `${nameOf(operator)} will read this project every morning.`
+      + (setup.sessions.eligible === 0 ? ` There is nothing it may read yet: ${whyNothing(setup)}` : '')
   })
   const said = (
     <>
@@ -260,7 +263,11 @@ function Found(): JSX.Element | null {
         <p className="text-[13px] text-muted-foreground">{of.none}</p>
       ) : (
         <>
-          <p className="text-[13px] text-muted-foreground">{of.means}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {detail.kind === 'specialty' && group === 'open'
+              ? 'Problems and ideas from conversations that used this specialty, best first. Open one to decide what happens to it.'
+              : of.means}
+          </p>
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             <FindingsHead facts={of.facts} choosing={false} />
             <ul className="divide-y divide-border">
@@ -398,6 +405,33 @@ function Unsure({ count }: { count: number }): JSX.Element {
         </ul>
       ))}
     </div>
+  )
+}
+
+/** Why none of a project's conversations may be read, as the end of a sentence: the server's counts, by reason. */
+function whyNothing({ sessions: { core, candidate, blocked } }: ProjectLearning): string {
+  if (blocked.length > 0) return `${blocked.map((b) => `${many(b.sessions, 'conversation')} not read: ${b.explanation}`).join('; ')}.`
+  if (core > 0) return `none of the ${many(core, 'conversation')} about this project.`
+  return candidate > 0 ? `${many(candidate, 'conversation')} might be about this project, and nobody has said so yet.`
+    : 'no conversation is known to be about this project.'
+}
+
+/** How long its reader may go without a run before the overview says what stops it. */
+const QUIET_FOR = 7 * 24 * 3600 * 1000
+
+/** On the overview, for those who can change it: it is switched on, and has read nothing for a week because it cannot
+ * run or there is nothing it may read. Nothing new since its last run is no trouble, and says nothing. */
+export function ReadsNothing(): JSX.Element | null {
+  const { workspace, handle, learning: { setup } } = useProject()
+  const reader = setup && ownReader(setup)
+  if (!reader?.enabled || !setup?.can_manage) return null
+  if (!reader.why_not && (setup.sessions.eligible > 0 || reader.due > 0)) return null
+  if (Date.now() - Date.parse(reader.last_run?.created_at ?? reader.created_at) < QUIET_FOR) return null
+  return (
+    <p className="mb-6 rounded-md border border-warning/30 bg-warning/10 p-3 text-[13px] text-foreground" data-testid="reads-nothing">
+      Canopy Brain is switched on for this project but {reader.why_not ? `cannot run: ${reader.why_not}.` : `has nothing it may read: ${whyNothing(setup)}`}{' '}
+      <Link to={projectPath(workspace, handle, 'learning')} className="underline">See what would change it</Link>
+    </p>
   )
 }
 

@@ -90,6 +90,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   When a turn its agent closed out (`POST /api/agents/{slug}/turns/`) ends without a report back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
+  One that says just what the last one relayed said (all of it, but for case and spacing), once the parent has read that
+  and with nothing after it, is only recorded: the session counts as reported and the parent is not told again.
 * **A live turn with no session linked yet is told so**: its own agent gets a 409 saying to try again
   (`access.own_turn_awaits_session`); anyone else gets the plain 404.
 * **A report says what it is** (`ReportBackIn.kind`, `lineage_api.KINDS`): `progress`, `blocked` (it
@@ -97,6 +99,19 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **An update with nothing new for the person starts no turn in the parent** (`ReportBackIn.nothing_new_for_person`,
+  `apps/canopy_sessions/held_reports.py`, module docstring). It is kept (`HeldReport`) and given to the parent's agent
+  in its next turn's envelope (`held_reports`), or in the answer when it closes the child, also after the child ended.
+  The mark decides, never the words; one not marked is held only when it says just what the last report the parent read said
+  (`child_signals.repeats_last_report`). Only a `progress` update waits: any other kind, any of a sensitive child, and one whose
+  sender the parent's agent would not work for in full (`turn_context.for_turn`, asked again when it is given) go at once. It
+  does not count as a report the parent heard, so a child that then stops still wakes it, unless a session the child
+  manages is at work.
+* **An interim report's message asks for what changed, never for an open request again** (`lineage_api._INTERIM`): the
+  person already has it, and a `blocked` one is on their attention list. Nor is the parent woken again by a child that
+  goes idle with the very words the parent already read (`child_signals._told_already`), until somebody writes in the child.
+  Words are compared whole, but for case and spacing (`lineage.same_words`); other words are news. For an unmarked update
+  the numbers of steps are left out too, since the stop still brings it to the parent.
 * **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
   `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
   question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a
@@ -136,6 +151,20 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   `managed` child's turn ends `failed` or `lost`, its open parent gets one message as a turn there:
   which child and how it ended, never its words. It is canopy's own message, accountable to the person
   behind the parent's turn, and only while they can still write in the parent.
+* **A closed child that somebody writes in is the writer's, not its parent's** (`apps/canopy_sessions/reopened.py`).
+  A close ends the parent's part, whoever made it: the managing agent, canopy after the final report, or another
+  person (nobody is told of a close, and the parent's unread notices are withdrawn on any). When a message then reopens
+  the child, the parent is sent nothing about that work by any route above, an agent's own `report_back_to_parent` is a
+  409 that says to answer whoever wrote (a person may still report it themselves), and the envelope tells the child's
+  agent the same. The child is no longer among the parent's `managed_children`, nor counted as work it waits for. It
+  stays `managed`: access, and who may close it, do not change. The reaper does not judge it; it is the writer's
+  move like a conversation of theirs (a question there is pushed to whoever last wrote, while they may still write
+  there), and `housekeeping.close_quiet` ends it once long quiet. It is the parent's
+  again, reports and all, once a turn comes from the parent conversation (`Turn.parent_session`, `parent_turn`) or it is
+  handed back. A turn canopy starts there itself is not the parent's; with no person's since
+  the close (only canopy's, or another agent's) the reaper judges the child as any other. A child whose task was only
+  archived on, or went away with, its machine was not closed and reports as before, until somebody closes or archives
+  it: that counts although it was gone already.
 * **The reaper judges a managed child by its progress, and never closes on doubt**
   (`reaper.reap`, on the off-request clock from `harness.sweeps.reap_orphan_sessions`). The end
   of its parent turn alone means nothing. A candidate is `managed`, open, undecided, its parent
@@ -211,7 +240,7 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   The same settle closes one only when all of these hold: its last turn ended done with nothing running, queued or
   waiting; no session it started is still open; no person wrote in it since it was set (setting it again starts that
   afresh); its agent said `finished` in that turn
-  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`); and its work succeeded. `asks` hands it to the
+  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`; in any other session its own turn runs in, the call marks nothing and answers `recorded: false`); and its work succeeded. `asks` hands it to the
   person who started it. Nothing said never closes it, and words that ask are still handed over.
   **Who sets it**: any starter (`close_when_finished` on the session and turn creates; a turn's is taken by the session
   its runner makes, `close_policy.adopt_from_turn`), then anyone who may write in it

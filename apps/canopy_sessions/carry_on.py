@@ -20,7 +20,7 @@ from apps.common import redact
 from apps.harness import initiator as who
 from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
-from apps.harness.models import Turn
+from apps.harness.models import Runner, Turn
 
 from .models import RunnerBinding, Session
 
@@ -54,6 +54,25 @@ CAPPED_BRIEF = (
 WITHDRAWN_BRIEF = (
     "Your last run was cut off by a Claude usage limit, and a person has written here since: their message, not that "
     "run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it got, and wait.")
+#: And what a session is told when a person stopped or closed it on its way to another machine.
+STOPPED_BRIEF = (
+    "Your last run was cut off to move this conversation, and a person then stopped it: do not carry on with it "
+    "unless they ask. Say briefly how far it got, and wait.")
+#: And when somebody wrote in it on the way: their message is read before the work goes on, and may end it.
+WROTE_BRIEF = (
+    "Your last run was cut off to move this conversation, and somebody has written here since. Do nothing on that "
+    "work yet: say briefly how far it got, and wait. Their message is next, and it decides. If it stops the work or "
+    "asks for something else, do that. If it does neither, nobody has asked for the work to stop: answer them, then "
+    "carry on with it and finish it.\n\n" + CHECK_FIRST)
+#: The same when it was typed in the terminal: no turn follows it, and whoever typed is there to answer.
+TYPED_BRIEF = (
+    "Your last run was cut off to move this conversation, and a person has typed in its terminal since: what they "
+    "typed, not that run, says what happens next. Do not carry on with it unless they ask. Say briefly how far it "
+    "got, and wait.")
+#: Said first where the session stays after all: what they wrote is a turn before this one.
+WROTE_HERE = (
+    "Somebody has written in this conversation since your last run was stopped. Read that first: if it ends the work "
+    "below or asks for something else instead, do not carry on with it, and say so in one line.")
 #: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
 #: the agent takes the move for a no.
 NOT_A_REFUSAL = (
@@ -173,6 +192,21 @@ def still_theirs(session, turn) -> bool:
                                  or access.can_write(person, session))
 
 
+def withdraw(h) -> None:
+    """The move `h`, not settled yet, brings its session over and starts nobody: a person ended the
+    work it was to carry on. Not saved. On a laptop, which cannot hold a parked session, it reports."""
+    h.carry_on, h.brief = False, STOPPED_BRIEF
+    h.quiet = h.target_runner is not None and h.target_runner.kind == Runner.CLOUD
+
+
+def cut_at(h):
+    """From when on somebody's message comes before the work the move `h` carries on with: when that run was asked
+    to stop, else when the move began."""
+    asked = (h.carries_on_from.events.filter(kind="cancel_requested").order_by("seq").first()
+             if h.carries_on_from_id else None)
+    return min(asked.ts, h.created_at) if asked is not None else h.created_at
+
+
 def went_on_before(turn: Turn | None) -> bool:
     """Was `turn`, or a run it carries on from, already a second start of work that was cut off (after the usage limit,
     or after a fault)? One cut request is carried on once, on whatever machine."""
@@ -207,11 +241,13 @@ def as_run(turn: Turn) -> tuple[dict, dict]:
     }
 
 
-def where_it_is(session: Session, *, source: str, turn: Turn, question: str | None, key: str) -> Turn:
+def where_it_is(session: Session, *, source: str, turn: Turn, question: str | None, key: str,
+                wrote: bool = False) -> Turn:
     """Have a session that was cut off to be moved, and then was not moved, carry on
-    where it is. `key` makes a repeat collapse onto the same turn."""
-    return _here(session, turn=turn, key=key,
-                 prompt=brief(source=source, turn=turn, question=question, moved=False))
+    where it is. `key` makes a repeat collapse onto the same turn. `wrote`: somebody has written here
+    since it was stopped, which is read before this turn and may have ended the work."""
+    prompt = brief(source=source, turn=turn, question=question, moved=False)
+    return _here(session, turn=turn, key=key, prompt=f"{WROTE_HERE}\n\n{prompt}" if wrote else prompt)
 
 
 def after_cut_off(session: Session, turn: Turn, *, ref: dict, capped: bool = False) -> Turn:

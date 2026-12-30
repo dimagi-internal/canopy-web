@@ -28,7 +28,7 @@ from apps.workspaces import services as wsvc
 from . import facts, outcomes
 from .knowledge import project as knowledge
 from .knowledge.consolidate import GRACE
-from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead
+from .models import AGGREGATE, BrainOutput, BrainRun, BrainRunRead, OutputLineage
 
 ACT, DIGEST, HOLD, OWNER = "act", "digest", "hold", "owner"
 ROUTES = (ACT, DIGEST, HOLD, OWNER)
@@ -120,7 +120,9 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
             raise JudgmentError(f"output {o.pk} is not open: only an open or accepted one is restated")
         if (body or {}).get("facts") is not None:
             try:
-                knowledge.check_stated(body, workspaces={o.workspace_id} | wsvc.descendant_slugs({o.workspace_id}))
+                cited = OutputLineage.objects.filter(output_kind="brain.output", output_id=str(o.pk), cited=True)
+                knowledge.check_stated(body, workspaces={o.workspace_id} | wsvc.descendant_slugs({o.workspace_id}),
+                                       sources=cited.values_list("source_id", flat=True))
             except ValueError as e:
                 raise JudgmentError(str(e)) from e
         before = len(json.dumps(o.body or {}, default=str))

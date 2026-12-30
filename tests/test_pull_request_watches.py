@@ -12,13 +12,16 @@ import json
 import uuid
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.canopy_sessions import child_signals, housekeeping, pr_watches, reaper
-from apps.canopy_sessions.models import PullRequestWatch, Session, SessionParticipant
+from apps.attention import plain
+from apps.canopy_sessions import child_signals, close_policy, control, housekeeping, judging, pr_watches, reaper
+from apps.canopy_sessions.models import Message, PullRequestWatch, RunnerBinding, Session, SessionParticipant
 from apps.common import github_public
-from apps.harness import turn_mode
+from apps.events.models import Event
+from apps.harness import session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -31,6 +34,12 @@ pytestmark = pytest.mark.django_db
 URL = "/api/canopy-sessions/pull-request-watches"
 REPO = "acme/site"
 LINK = "https://github.com/acme/site/pull/7"
+RUNS = f"/repos/{REPO}/actions/runs"
+RULES = f"/repos/{REPO}/rules/branches/main"
+
+
+def _checks_of(number=7):
+    return f"/repos/{REPO}/commits/refs/pull/{number}/head/check-runs"
 
 
 class World:
@@ -49,8 +58,8 @@ class World:
         asked = (dict(initiator_kind="user", initiator_via="chat", initiator_assurance="session", initiator_user=by)
                  if by is not None else dict(initiator_kind="system", initiator_via="schedule:1"))
         return Turn.objects.create(chat_session=chat, prompt="x", idempotency_key=uuid.uuid4().hex,
-                                   status=Turn.RUNNING, claimed_by=self.box, origin=Turn.ORIGIN_CANOPY_WEB_CHAT,
-                                   **(asked | kw))
+                                   status=Turn.RUNNING, claimed_by=self.box,
+                                   **({"origin": Turn.ORIGIN_CANOPY_WEB_CHAT} | asked | kw))
 
     def login(self, turn):
         raw, token = PersonalToken.create_for_user(user=self.login_user, label="turn")
@@ -68,7 +77,9 @@ class GitHub:
 
     def __init__(self):
         self.asked = []
-        self.pages = {}
+        self.left_out = set()
+        self.pages = {RUNS: {"workflow_runs": []}}
+        self.requires("t")
         self.page()
         self.events()
 
@@ -76,7 +87,12 @@ class GitHub:
         self.pages[f"/repos/{REPO}/pulls/{number}"] = {
             "state": "open", "merged": False, "mergeable_state": "blocked", "base": {"ref": "main"},
             "head": {"sha": "abc"}} | kw
-        self.pages.setdefault(f"/repos/{REPO}/commits/abc/check-runs", {"check_runs": []})
+        self.pages.setdefault(_checks_of(number), {"check_runs": []})
+
+    def requires(self, *names):
+        """What the base branch's rules say a pull request must pass."""
+        self.pages[RULES] = [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": n} for n in names]}}]
 
     def events(self, *rows):
         """`(event, when)`, or `(event, when, number)`, oldest first."""
@@ -84,8 +100,19 @@ class GitHub:
             {"event": r[0], "created_at": r[1].isoformat(), "issue": {"number": r[2] if len(r) > 2 else 7}}
             for r in reversed(rows)]
 
-    def checks(self, *runs):
-        self.pages[f"/repos/{REPO}/commits/abc/check-runs"] = {"check_runs": list(runs)}
+    def checks(self, *runs, number=7):
+        self.pages[_checks_of(number)] = {"check_runs": list(runs)}
+
+    def fails(self, *checks, number=7, run_id=1, sha="abc", attempt=1, conclusion="failure", listed=True):
+        """A workflow run on the pull request's commit `sha` ended red (or still goes, without a conclusion), leaving
+        `checks`. `listed=False`: GitHub leaves it out when asked for the failed ones only, as it did a real one."""
+        self.checks(*checks, number=number)
+        if not listed:
+            self.left_out.add(run_id)
+        self.pages[RUNS]["workflow_runs"].insert(0, {
+            "id": run_id, "run_attempt": attempt, "head_sha": sha, "conclusion": conclusion,
+            "status": "completed" if conclusion else "in_progress", "path": ".github/workflows/ci.yml",
+            "pull_requests": [{"number": number, "head": {"sha": "abc"}, "base": {"ref": "main"}}]})
 
     def deploys(self, *runs):
         self.pages[f"/repos/{REPO}/actions/workflows/deploy-labs.yml/runs"] = {"workflow_runs": list(runs)}
@@ -93,6 +120,9 @@ class GitHub:
     def __call__(self, path, params):
         self.asked.append(path)
         body = self.pages.get(path)
+        if path == RUNS and (params or {}).get("status"):
+            body = {"workflow_runs": [run for run in body["workflow_runs"] if run["id"] not in self.left_out
+                                      and params["status"] in (run["status"], run["conclusion"])]}
 
         class Answer:
             status_code = 200 if body is not None else 404
@@ -128,6 +158,13 @@ def _wakes(turn):
 def _tick(minutes=0):
     """The clock, `minutes` from now."""
     return pr_watches.tick(now=timezone.now() + dt.timedelta(minutes=minutes))
+
+
+def _check(name="t", conclusion="failure", at="10:00", done="10:05", suite=1):
+    """One check, as GitHub lists it; still running without a conclusion."""
+    return {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+            "started_at": f"2026-01-01T{at}:00Z", "completed_at": f"2026-01-01T{done}:00Z" if conclusion else None,
+            "html_url": f"https://x/{name}", "check_suite": {"id": suite}}
 
 
 def _run(run_id, created, *, conclusion="success", ended=None, **kw):
@@ -185,10 +222,9 @@ def test_every_other_way_it_can_end_wakes_the_conversation_and_says_which(w, git
     lambda g, now: g.events(("removed_from_merge_queue", now), ("auto_merge_enabled", now)),
     lambda g, now: g.events(("merged", now, 8), ("closed", now, 8)),
     lambda g, now: g.events(("closed", now - dt.timedelta(hours=1)), ("reopened", now)),
-    lambda g, now: g.checks({"name": "t", "status": "completed", "conclusion": "failure"},
-                            {"name": "u", "status": "in_progress"}),
-    lambda g, now: g.checks({"name": "t", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01"},
-                            {"name": "t", "status": "completed", "conclusion": "success", "started_at": "2026-01-02"}),
+    lambda g, now: g.fails(_check(), _check(conclusion="success", at="10:06", done="10:09")),   # passed when run again
+    lambda g, now: g.fails(_check("u"), _check()) or g.requires("other"),                       # none that holds it
+    lambda g, now: g.fails(_check(), sha="old") or g.checks(),                                  # a commit since replaced
     lambda g, now: g.pages.clear(),
 ])
 def test_a_pull_request_still_on_its_way_wakes_nobody(w, github, change):
@@ -205,7 +241,7 @@ def test_a_pull_request_between_the_queue_and_its_merge_is_given_a_moment(w, git
     github.events(("removed_from_merge_queue", timezone.now() + dt.timedelta(minutes=4)))
     _tick(5)
     assert _wakes(turn) == []
-    _tick(9)
+    _tick(6)  # asked again once the moment is over, not a whole round later
     assert len(_wakes(turn)) == 1
 
 
@@ -249,6 +285,186 @@ def test_the_time_limit_wakes_it_even_when_github_says_nothing(w, github):
     _tick(60)
     [woken] = _wakes(turn)
     assert "the time you gave the wait is up" in woken.prompt
+
+
+# -- a failed check ------------------------------------------------------------------
+
+def _minutes_to_wake(turn, start, limit=60):
+    """The clock ticks every minute from `start`: how many until `turn`'s conversation is started again."""
+    for minute in range(start, start + limit):
+        _tick(minute)
+        if _wakes(turn):
+            return minute - start
+    return None
+
+
+def _others(w, github, waits):
+    """`waits` other conversations' waits for open pull requests, and one for a deploy that is under way."""
+    merged = timezone.now()
+    github.page(20, state="closed", merged=True, merged_at=merged.isoformat())
+    _watch(w.login(w.turn(w.owner)), number=20, until="deployed")
+    github.deploys(_run(1, merged + dt.timedelta(minutes=1), conclusion=None))
+    for n in range(30, 30 + waits):
+        github.page(n)
+        _watch(w.login(w.turn(w.owner)), number=n)
+
+
+@pytest.mark.parametrize("state", ["blocked", "unknown"])  # unknown: main moved, and GitHub has not worked it out yet
+def test_a_failed_check_is_told_within_minutes_whatever_github_says_of_the_merge(w, github, state):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.page(mergeable_state=state)
+    for minute in range(1, 4):
+        _tick(minute)
+    github.fails(_check())
+    assert _minutes_to_wake(turn, 4) <= 4
+    [woken] = _wakes(turn)
+    assert "failed a check it must pass" in woken.prompt and "https://x/t" in woken.prompt
+
+
+@pytest.mark.parametrize("ended", [True, False])
+@pytest.mark.parametrize("waits", [2, 4, 9])
+def test_a_failed_check_is_told_within_minutes_on_a_busy_evening(w, github, waits, ended, monkeypatch):
+    """With other waits and a deploy, whether its run has ended or not: what answers for everyone is read first."""
+    now = timezone.now()        # only `_tick` moves it: the seconds a slow machine adds put a read in the next minute
+    monkeypatch.setattr(timezone, "now", lambda: now)
+    _others(w, github, waits)
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check(conclusion=None), conclusion=None)
+    github.asked.clear()
+    for minute in range(1, 60):
+        _tick(minute)
+    github.pages[RUNS]["workflow_runs"].clear()
+    github.fails(_check(), _check("slow", None), conclusion="failure" if ended else None, listed=False)
+    assert _minutes_to_wake(turn, 60) <= (7 if ended else 11)
+    assert len(github.asked) <= pr_watches.PER_HOUR * 69 / 60 + 2 * pr_watches.BURST
+
+
+def test_a_failed_run_github_leaves_out_of_its_failed_ones_is_told_as_soon(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    for minute in range(1, 4):
+        _tick(minute)
+    github.fails(_check(), listed=False)
+    assert _minutes_to_wake(turn, 4) <= 4
+
+
+def test_a_check_that_holds_the_merge_is_told_while_its_run_still_goes(w, github):
+    """GitHub calls the run failed only once its last job is done."""
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check("slow", None), conclusion=None)
+    for minute in range(1, 6):
+        _tick(minute)
+    github.checks(_check(), _check("slow", None))
+    assert _minutes_to_wake(turn, 6) <= 5
+
+
+def test_a_conflict_is_still_told_on_a_busy_evening(w, github):
+    """The one-by-one reads give way, and still come round."""
+    _others(w, github, 9)
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    for minute in range(1, 60):
+        _tick(minute)
+    github.page(mergeable_state="dirty")
+    assert _minutes_to_wake(turn, 60) <= 45
+
+
+def test_a_failure_being_run_again_wakes_nobody_until_it_fails_again(w, github):
+    """As GitHub lists a run's second attempt: both attempts, and the last check only once those before it are done."""
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    first = [_check("part", at="10:00", done="10:04"), _check("t", at="10:05", done="10:06"),
+             _check("report", "skipped", at="10:07", done="10:07")]
+    github.fails(*first)
+    github.checks(*first, _check("part", None, at="10:08"))
+    for minute in range(1, 20):
+        _tick(minute)
+    github.checks(*first, _check("part", at="10:08", done="10:12"))
+    for minute in range(20, 40):
+        _tick(minute)
+    assert _wakes(turn) == []
+    github.pages[RUNS]["workflow_runs"].clear()
+    github.fails(*first, _check("part", at="10:08", done="10:12"), _check("t", at="10:13", done="10:14"),
+                 _check("report", "skipped", at="10:15", done="10:15"), attempt=2)
+    assert _minutes_to_wake(turn, 40) <= 4
+
+
+def test_a_cancelled_check_replaced_by_a_new_run_wakes_nobody(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.checks(_check("part", "cancelled"), _check("t", "cancelled"), _check("part", None, at="10:01", suite=2))
+    for minute in range(1, 40):
+        _tick(minute)
+    assert _wakes(turn) == []
+
+
+def test_a_failure_that_holds_nothing_is_looked_into_once(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.page(mergeable_state="unstable")
+    github.fails(_check("optional"), _check(conclusion="success"))
+    github.asked.clear()
+    for minute in range(1, 60):
+        _tick(minute)
+    assert _wakes(turn) == [] and github.asked.count(_checks_of()) <= 3  # that once, and now and then in case
+
+
+def test_a_wake_for_a_failed_check_that_did_not_go_through_is_tried_again_soon(w, github, monkeypatch):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check())
+    with monkeypatch.context() as down:
+        down.setattr(pr_watches.send_paths, "send_from", lambda *a, **kw: 1 / 0)
+        _tick(1)
+    assert _wakes(turn) == []
+    assert _minutes_to_wake(turn, 2) <= 4
+
+
+def test_a_check_that_has_already_failed_is_told_at_once(w, github):
+    turn = w.turn(w.owner)
+    agent = w.login(turn)
+    _watch(agent)
+    github.checks(_check())
+    said = _watch(agent)
+    assert (said["watching"], said["outcome"]) == (False, "check_failed") and "https://x/t" in said["note"]
+    _tick(60 * 24)
+    assert _wakes(turn) == []  # nor is it told again by the wait it had
+
+
+def test_the_answer_is_about_the_commit_just_pushed_not_one_read_a_moment_ago(w, github, monkeypatch):
+    monkeypatch.setattr(github_public, "FRESH_S", 60)
+    agent = w.login(w.turn(w.owner))
+    github.checks(_check())
+    assert _watch(agent)["watching"] is False
+    github.checks(_check(conclusion=None))
+    assert _watch(agent)["watching"] is True
+
+
+@pytest.mark.parametrize("checks", [
+    [_check(conclusion=None)], [_check("optional"), _check(conclusion="success")],
+    [_check(), _check("t", None, at="10:06")]])
+def test_a_wait_is_set_while_nothing_that_holds_it_has_failed(w, github, checks):
+    github.checks(*checks)
+    assert _watch(w.login(w.turn(w.owner)))["watching"] is True
+
+
+def test_a_wait_is_set_when_the_checks_cannot_be_read(w, github):
+    github.pages.pop(_checks_of())
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.checks(_check())
+    _tick(1)  # and they are read as soon as they can be
+    assert len(_wakes(turn)) == 1
+
+
+def test_a_check_required_by_classic_branch_protection_counts_too(w, github):
+    github.requires()
+    github.pages[f"/repos/{REPO}/branches/main"] = {"protection": {"required_status_checks": {"contexts": ["t"]}}}
+    github.checks(_check())
+    assert _watch(w.login(w.turn(w.owner)))["outcome"] == "check_failed"
 
 
 # -- one watch, one wake -------------------------------------------------------------
@@ -466,3 +682,412 @@ def test_the_wake_asks_no_more_of_the_person_than_their_schedule_would(w):
     assert pr_watches.triggers.refusal(unsaved) is None is pr_watches.refusal(turn.chat_session, w.editor)
     assert pr_watches.triggers.refusal(AgentSchedule(agent=w.hal, created_by=w.viewer, kind=AgentSchedule.CRON))
     assert pr_watches.refusal(turn.chat_session, w.viewer)
+
+
+# -- a plain time ------------------------------------------------------------------
+
+WAKE_UP = "/api/canopy-sessions/wake-up"
+
+
+def _wake_in(client, minutes, status=200):
+    r = client.post(WAKE_UP, json.dumps({"minutes": minutes}), content_type="application/json")
+    assert r.status_code == status, r.content
+    return r.json()
+
+
+def test_a_time_starts_the_same_conversation_once_and_asks_github_nothing(w, github):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _wake_in(client, 15)
+    assert _wake_in(client, 30)["at"] and PullRequestWatch.objects.count() == 1      # set again: it moves
+    _done(turn)
+    assert _tick(20) == []
+    _tick(31)
+    _tick(60)
+    [woken] = _wakes(turn)
+    assert "the time you set here has come" in woken.prompt and "github.com" not in woken.prompt
+    assert (woken.initiator_kind, woken.initiator_user) == ("system", w.editor)
+    assert (PullRequestWatch.objects.get().outcome, github.asked) == ("time_up", [])
+
+
+def test_a_time_stands_beside_a_pull_request_and_is_taken_back_with_zero(w, github):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _watch(client)
+    _wake_in(client, 15)
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=turn.chat_session_id).exists()
+    assert _wake_in(client, 0)["at"] is None
+    _done(turn)
+    _tick(20)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get(ended_at=None).number == 7
+
+
+@pytest.mark.parametrize("minutes", [1, 4])
+def test_a_time_too_near_to_end_a_turn_for_is_refused(w, minutes):
+    _wake_in(w.login(w.turn(w.editor)), minutes, status=422)
+
+
+def test_no_conversation_keeps_itself_going_with_times(w, github):
+    turn = w.turn(w.editor)
+    PullRequestWatch.objects.bulk_create(PullRequestWatch(
+        session=turn.chat_session, repo="", number=0, until="time", expires_at=timezone.now(), ended_at=timezone.now(),
+        outcome="time_up") for _ in range(pr_watches.MAX_TIMES))
+    assert "12 times in a day" in json.dumps(_wake_in(w.login(turn), 15, status=409))
+    PullRequestWatch.objects.update(ended_at=timezone.now() - dt.timedelta(hours=25))
+    _wake_in(w.login(turn), 15)
+
+
+def test_a_time_is_set_by_whoever_could_set_a_schedule_and_only_from_the_agents_turn(w, github):
+    _wake_in(w.login(w.turn(w.viewer)), 15, status=403)
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    _wake_in(bearer_client(raw), 15, status=403)
+    turn = w.turn(w.editor)
+    _wake_in(w.login(turn), 15)
+    Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
+    _tick(16)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == "session_closed"
+
+
+def test_a_time_moved_as_it_comes_due_is_not_told_early(w, github, monkeypatch):
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _wake_in(client, 5)
+    end = pr_watches._end
+
+    def late(watch_id, how, *, now):
+        monkeypatch.setattr(pr_watches, "_end", end)
+        _wake_in(client, 60)
+        return end(watch_id, how, now=now)
+
+    monkeypatch.setattr(pr_watches, "_end", late)
+    _tick(6)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().ended_at is None
+
+
+def test_what_is_said_of_a_time_is_not_said_of_a_pull_request(w, github):
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    assert "pull request" not in json.dumps(_wake_in(bearer_client(raw), 15, status=403))
+    turn = w.turn(turn_mode="auto")
+    _wake_in(w.login(turn), 15)
+    _wake_in(w.login(turn), False, status=422)          # not a 0: nothing is taken back
+    _done(turn)
+    assert "or a time" in housekeeping._why_not(Session.objects.get(pk=turn.chat_session_id))
+
+
+# -- a workflow run ----------------------------------------------------------------
+
+RUN_URL, RUN_ID = "/api/canopy-sessions/workflow-run-watches", 52_373_950_319
+RUN_PAGE = f"/repos/{REPO}/actions/runs/{RUN_ID}"
+
+
+def _watch_run(client, status=200, url=RUN_URL, **kw):
+    r = client.post(url, json.dumps({"repo": "Acme/site", "run_id": RUN_ID} | kw), content_type="application/json")
+    assert r.status_code == status, r.content
+    return r.json()
+
+
+@pytest.mark.parametrize("conclusion, outcome, says", [
+    ("success", "run_passed", "is over, and it passed"), ("failure", "run_failed", "did not pass"),
+    ("cancelled", "run_failed", "did not pass")])
+def test_a_long_run_starts_the_conversation_again_when_it_is_over(w, github, conclusion, outcome, says):
+    """An agent started a run of 106 minutes and ended its turn; nobody was told how it went."""
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    turn = w.turn(w.editor)
+    said = _watch_run(w.login(turn), hours=3)
+    assert said["watching"] is True and said["link"].endswith(f"/actions/runs/{RUN_ID}")
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=turn.chat_session_id).exists()
+    _done(turn)
+    _tick(100)
+    assert _wakes(turn) == []
+    github.pages[RUN_PAGE] = {"status": "completed", "conclusion": conclusion}
+    _tick(107)
+    _tick(300)
+    [woken] = _wakes(turn)
+    assert said["link"] in woken.prompt and says in woken.prompt and f"canopy wait run {RUN_ID}" in woken.prompt
+    assert (woken.initiator_kind, woken.initiator_user) == ("system", w.editor)
+    assert PullRequestWatch.objects.get().outcome == outcome
+
+
+def test_a_run_that_never_ends_wakes_when_the_time_is_up(w, github):
+    github.pages[RUN_PAGE] = {"status": "queued", "conclusion": None}
+    turn = w.turn(w.editor)
+    _watch_run(w.login(turn), hours=1)
+    _done(turn)
+    _tick(61)
+    [woken] = _wakes(turn)
+    assert "time you gave the wait is up" in woken.prompt and "deploy" not in woken.prompt
+
+
+def test_a_run_is_read_no_more_than_every_few_minutes(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    _watch_run(w.login(w.turn(w.editor)))
+    for minute in range(1, 60):
+        _tick(minute)
+    assert set(github.asked) == {RUN_PAGE} and len(github.asked) <= 11
+
+
+def test_a_run_that_is_over_or_not_public_sets_no_wait(w, github):
+    github.pages[RUN_PAGE] = {"status": "completed", "conclusion": "failure"}
+    client = w.login(w.turn(w.editor))
+    said = _watch_run(client)
+    assert (said["watching"], said["outcome"]) == (False, "run_failed")
+    del github.pages[RUN_PAGE]
+    assert "canopy wait time" in json.dumps(_watch_run(client, status=422))
+    _watch_run(client, status=422, repo="nothing")
+    assert not PullRequestWatch.objects.exists()
+
+
+def test_a_run_stands_beside_the_other_waits_and_is_taken_back_alone(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    turn = w.turn(w.editor)
+    client = w.login(turn)
+    _watch(client)
+    _wake_in(client, 15)
+    _watch_run(client)
+    _watch_run(client, hours=2)          # set again: the same one
+    assert PullRequestWatch.objects.filter(ended_at=None).count() == 3
+    assert _watch_run(client, url=f"{RUN_URL}/stop") == {"stopped": True}
+    assert _watch_run(client, url=f"{RUN_URL}/stop") == {"stopped": False}
+    assert set(PullRequestWatch.objects.filter(ended_at=None).values_list("until", flat=True)) == {"merged", "time"}
+
+
+def test_a_run_is_waited_for_by_whoever_could_set_a_schedule_and_only_from_the_agents_turn(w, github):
+    github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+    _watch_run(w.login(w.turn(w.viewer)), status=403)
+    raw, _ = PersonalToken.create_for_user(user=w.owner, label="mine")
+    _watch_run(bearer_client(raw), status=403)
+    assert github.asked == []
+
+
+# -- work that began as an email -----------------------------------------------------------
+
+MAIL = "1a2c32b76bdb2426"
+
+
+def _mailed(w, by, *, linked=True, **kw):
+    """`by`'s email, in a turn as its box runs it: its `chat_session` is the thread's anchor, which holds nothing."""
+    anchor = session_sync.email_thread_session(w.hal, MAIL, "The site is down")
+    turn = w.turn(by, chat=anchor, origin=Turn.ORIGIN_EMAIL, turn_mode="auto", initiator_via="email",
+                  claimed_at=timezone.now(), origin_ref={"thread_id": MAIL, "subject": "The site is down"}, **kw)
+    if linked:
+        work = session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=turn).session
+        assert work.pk != anchor.pk
+        at = work.messages.count()
+        Message.objects.create(session=work, role=Message.USER, plaintext="mail", turn_index=at)
+        Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="I will tell you when it is live.",
+                               turn_index=at + 1)
+    turn.refresh_from_db()
+    return turn
+
+
+@pytest.mark.parametrize("wait", ["merge", "deploy", "time", "run"])
+def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, github, wait):
+    turn = _mailed(w, w.owner)
+    client = w.login(turn)
+    if wait == "time":
+        _wake_in(client, 15)
+    elif wait == "run":
+        github.pages[RUN_PAGE] = {"status": "in_progress", "conclusion": None}
+        _watch_run(client)
+        github.pages[RUN_PAGE] = {"status": "completed", "conclusion": "success"}
+    else:
+        _watch(client, **({"until": "deployed"} if wait == "deploy" else {}))
+    work = turn.canopy_session
+    assert not Session.objects.filter(housekeeping.candidates_q(), pk=work.pk).exists()   # it waits, so it stays open
+    _done(turn)
+    if wait in ("merge", "deploy"):
+        github.page(state="closed", merged=wait == "deploy", merged_at=timezone.now().isoformat())
+        github.deploys(_run(9, timezone.now() + dt.timedelta(minutes=1)))
+        _tick(16)
+    _tick(40)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == work.pk and work.messages.count() == 2
+    assert woken.origin_ref["thread_key"] == MAIL           # the box resumes the conversation it kept for the thread
+    assert (woken.initiator_user, MAIL in woken.prompt) == (w.owner, True)
+    assert "reply on that thread" in woken.prompt
+
+
+def test_the_next_wait_of_that_work_still_answers_by_email_until_the_person_writes_in_it(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken = Turn.objects.get(initiator_via=pr_watches.VIA)
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+    _wake_in(w.login(woken), 15)
+    _done(woken)
+    _tick(17)
+    again = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert again.pk != woken.pk and again.chat_session_id == turn.canopy_session_id and MAIL in again.prompt
+    typed = w.turn(w.owner, chat=turn.canopy_session)
+    _wake_in(w.login(typed), 15)
+    _done(typed)
+    _done(again)
+    _tick(18)
+    last = Turn.objects.filter(initiator_via=pr_watches.VIA).latest("created_at")
+    assert last.pk != again.pk and MAIL not in last.prompt
+
+
+def test_a_wait_set_before_canopy_knows_the_emails_session_is_asked_for_again(w, github):
+    client = w.login(_mailed(w, w.owner, linked=False))
+    assert "not known in canopy yet" in json.dumps(_watch(client, status=409))
+    assert "not known in canopy yet" in json.dumps(_wake_in(client, 15, status=409))
+    assert not PullRequestWatch.objects.exists()
+
+
+def test_an_email_answered_after_a_wait_closes_as_one_answered_at_once_does(w, github):
+    turn = _mailed(w, w.owner)
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken, work = Turn.objects.get(initiator_via=pr_watches.VIA), turn.canopy_session
+    Turn.objects.filter(pk=woken.pk).update(status=Turn.DONE, handback="finished", turn_mode="auto")
+    Message.objects.create(session=work, role=Message.ASSISTANT, plaintext="It is live, and I told you.", turn_index=5)
+    assert close_policy.judge_answered_mail(work)[0] == judging.INERT
+    newer = _mailed(w, w.owner, linked=False)
+    Turn.objects.filter(pk=newer.pk).update(status=Turn.QUEUED, claimed_by=None)
+    assert "newer email" in close_policy.judge_answered_mail(work)[1]
+
+
+def _reported(w, turn, by):
+    """The turn a managed child's report starts: in the thread's anchor, which is what its parent is recorded as. Its box
+    opens a session for it under the anchor's own id, so from here on the anchor is bound to a runner."""
+    report = w.turn(None, chat=turn.chat_session, initiator_via="report_back", initiator_user=by)
+    anchor = turn.chat_session
+    bound = session_sync.record_session(w.hal, str(anchor.pk), runner=w.box, session_key="c-report", turn=report)
+    assert bound.session_id == anchor.pk
+    return report
+
+
+def test_canopys_own_messages_do_not_hide_that_the_work_came_by_email(w, github):
+    """An approval's outcome starts a turn in the work session; the wait that turn sets still answers on the thread."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    told = w.turn(None, chat=turn.canopy_session, initiator_via="approval_decided", initiator_user=w.owner)
+    _wake_in(w.login(told), 15)
+    _done(told)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_wait_set_when_a_child_reports_to_email_work_wakes_the_work_session(w, github, wait):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    report = _reported(w, turn, w.owner)
+    client = w.login(report)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.canopy_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_after_a_childs_report_waits_for_its_session_to_be_known(w, github):
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    _done(_reported(w, turn, w.owner))
+    newer = _mailed(w, w.owner, linked=False)
+    assert "not known in canopy yet" in json.dumps(_wake_in(w.login(newer), 15, status=409))
+
+
+def test_a_mail_worked_on_in_the_threads_own_record_waits_there(w, github):
+    """A record its box bound to the mail thread itself is where the messages are: there is no other session to wait for."""
+    turn = _mailed(w, w.owner, linked=False)
+    anchor = turn.chat_session
+    RunnerBinding.objects.create(session=anchor, runner=w.box, session_key="k", thread_key=MAIL)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="k", turn=turn)
+    _wake_in(w.login(turn), 15)
+    assert PullRequestWatch.objects.get().session_id == anchor.pk
+
+
+def test_that_wait_stays_where_it_was_when_its_person_only_reads_the_work_session(w, github):
+    turn = _mailed(w, w.editor)
+    _done(turn)
+    report = _reported(w, turn, w.editor)
+    client = w.login(report)
+    _wake_in(client, 15)
+    assert PullRequestWatch.objects.get().session_id == turn.chat_session_id
+    _wake_in(client, 0)                                 # taken back from where it was set
+    assert not PullRequestWatch.objects.filter(ended_at=None).exists()
+    _wake_in(client, 15)
+    _done(report)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt
+
+
+def _stopped(user):
+    client = Client()
+    client.force_login(user)
+    listed = client.get("/api/me/attention/").json()
+    return [i for group in listed.values() if isinstance(group, list) for i in group if i["kind"] == "wait_stopped"]
+
+
+def test_a_person_is_told_that_the_work_they_mailed_was_closed_while_it_waited(w, github):
+    turn = _mailed(w, w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    assert _stopped(w.owner) == []
+    control.close_session(session=turn.canopy_session)
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ARCHIVED)     # as its box reports it
+    _tick(1)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()                   # closed is closed
+    [row] = _stopped(w.owner)
+    assert "/pull/7" in row["body"] and "Reply on that email" in row["body"] and not plain.jargon(row["body"])
+    assert _stopped(w.editor) == []
+    assert Event.objects.filter(kind="pr_watch.not_woken").count() == 1
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ACTIVE)
+    assert _stopped(w.owner) == []
+
+
+def test_a_chat_closed_while_it_waited_puts_nothing_on_anybodys_list(w, github):
+    turn = w.turn(w.owner)
+    _wake_in(w.login(turn), 15)
+    Session.objects.filter(pk=turn.chat_session_id).update(status=Session.ARCHIVED)
+    _tick(1)
+    assert PullRequestWatch.objects.get().outcome == "session_closed" and _stopped(w.owner) == []
+    assert not Event.objects.filter(kind="pr_watch.not_woken").exists()
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_mail_after_its_works_words_were_deleted_may_still_wait(w, github, wait):
+    """canopy links nothing to a conversation whose words its person deleted, so there is no session to ask again for."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    Session.objects.filter(pk=turn.canopy_session_id).update(content_deleted_at=timezone.now())
+    newer = _mailed(w, w.owner, linked=False)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=newer)
+    newer.refresh_from_db()
+    assert newer.canopy_session_id is None
+    client = w.login(newer)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(newer)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == newer.chat_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_whose_work_session_is_somebody_elses_waits_on_the_thread_itself(w, github):
+    turn = _mailed(w, w.editor)
+    Session.objects.filter(pk=turn.canopy_session_id).update(created_by=w.owner)
+    client = w.login(turn)
+    _wake_in(client, 15)
+    _watch(client)
+    assert {x.session_id for x in PullRequestWatch.objects.filter(ended_at=None)} == {turn.chat_session_id}
+    _wake_in(client, 0)
+    assert PullRequestWatch.objects.get(ended_at=None).number == 7        # taken back from where it was set
+    _done(turn)
+    github.events(("merged", timezone.now()))
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt

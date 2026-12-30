@@ -319,7 +319,7 @@ def declared_capabilities(caps: dict) -> dict:
 
 # The routes live in their own modules but on THIS router, registered in this
 # order (route order is path-match order and the schema's order).
-from . import api_runner_projects, api_runners, api_session_sync, api_turns  # noqa: E402,F401
+from . import api_runner_projects, api_runner_tasks, api_runners, api_session_sync, api_turns  # noqa: E402,F401
 
 
 def _runner_schedule_qs(runner: Runner):
@@ -363,7 +363,7 @@ def _runner_schedule_qs(runner: Runner):
     sync or fire a schedule. There is one mechanism, in the shared helper, not two that can drift.
     """
     # Cron triggers only: an inbound_mail trigger has no cron for a runner to evaluate.
-    qs = AgentSchedule.objects.filter(enabled=True, kind=AgentSchedule.CRON).select_related("agent")
+    qs = AgentSchedule.objects.filter(enabled=True, kind=AgentSchedule.CRON).select_related("agent", "finding_check")
     return qs.filter(routing.agent_tenant_q(routing.runner_tenant_slugs(runner)))
 
 

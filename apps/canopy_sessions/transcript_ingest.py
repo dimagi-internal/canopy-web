@@ -24,7 +24,7 @@ from . import activity as session_activity
 from . import attach, authorship, services, transcript_read
 from . import lifecycle
 from .models import DeletedTranscript, Message, RunnerBinding, Session
-from .transcript_noise import is_system_noise, scrub_nul
+from .transcript_noise import is_reply_sent_back, is_system_noise, scrub_nul
 
 logger = logging.getLogger(__name__)
 
@@ -452,6 +452,8 @@ class Recorded:
     rows: list[StoredRow] = field(default_factory=list)
     #: Rows written, ordinal-less ones (an old runner) included.
     created: int = 0
+    #: The replies this batch showed a check had sent back: id -> the check's place (`_mark_sent_back`).
+    sent_back: dict[str, int] = field(default_factory=dict)
 
 
 def refuses_ship(session, transcript_id: str = "") -> bool:
@@ -613,6 +615,7 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
         next_index = None
         prepared: list[tuple[int, str, str, dict, dict | None, str | None, dict | None]] = []
         claimed: set[int] = set()
+        checks: list[int] = []  # where a check sent a reply back
         from apps.harness import sensitivity
 
         # A sensitive conversation keeps which call and whether it failed, never
@@ -638,10 +641,16 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             # The row is DROPPED, never renumbered — turn_index is the transcript
             # ordinal that the live stream, catch-up and backfill all key on, so
             # closing the gap would make one record arrive under two indices.
-            if role == Message.USER and is_system_noise(text):
-                continue
             index = row.get("index")
             index = -1 if index is None else int(index)
+            if role == Message.USER and is_system_noise(text):
+                # `isMeta` is what tells the hook's record from a person typing its first words.
+                content = row.get("content")
+                record = content.get("record") if isinstance(content, dict) else None
+                if (index >= 0 and is_reply_sent_back(text)
+                        and isinstance(record, dict) and record.get("meta") is True):
+                    checks.append(placed(index))
+                continue
             if index < 0:
                 if next_index is None:
                     next_index = _next_index(locked)
@@ -671,6 +680,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             content = row.get("content")
             if not isinstance(content, dict):
                 content = {}
+            # canopy's own mark (`_mark_sent_back`), never a runner's to give.
+            content = {k: v for k, v in content.items() if k != "sent_back"}
             author = turn_hex = None
             client_id = ""
             if role == Message.USER:
@@ -757,6 +768,7 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                 from . import person_wrote  # noqa: PLC0415 — cycle: person_wrote -> staleness -> this module's readers
 
                 person_wrote.typed_in_the_terminal(locked, said)
+        sent_back = _mark_sent_back(locked, checks)
         new_indices = {m.turn_index for m in fresh}
         stored = [
             StoredRow(index=shipped[ti], turn_index=ti, message_id=str(pk), role=role,
@@ -766,7 +778,37 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                 session=locked, turn_index__in=[p[0] for p in prepared if p[0] in shipped],
             ).order_by("turn_index").values_list("pk", "turn_index", "role", "author", "content", "typed")
         ]
-        return Recorded(session=locked, rows=stored, created=len(fresh))
+        return Recorded(session=locked, rows=stored, created=len(fresh), sent_back=sent_back)
+
+
+def _mark_sent_back(session, checks: list[int]) -> dict[str, int]:
+    """Mark the reply each check at `checks` (its place in the transcript) sent back, and
+    return the ones newly marked: id -> the check's place.
+
+    The agent writes that reply again, so the same report stands twice; the check's own
+    record, which says why, is harness output and is not stored. `content["sent_back"]` keeps
+    the check's place on the reply, and the chat folds it once the corrected one follows
+    (canopy-ui `sentBack.ts`). Only a reply directly before the check. A check can arrive
+    before its reply does (the history is shipped later): the chat ignores a mark with a row
+    between, and the check's next ship moves it here."""
+    marked = {}
+    for at in checks:
+        rows = Message.objects.filter(session=session, role=Message.ASSISTANT)
+        row = Message.objects.filter(session=session, turn_index__lt=at).order_by("-turn_index").first()
+        for stale in rows.filter(content__sent_back=at).exclude(pk=row.pk if row else None):
+            stale.content = {k: v for k, v in stale.content.items() if k != "sent_back"}
+            stale.save(update_fields=["content"])
+        if row is None or row.role != Message.ASSISTANT:
+            continue
+        content = row.content if isinstance(row.content, dict) else {}
+        # Two hooks can send one reply back: the first one's place stands.
+        held = content.get("sent_back")
+        if (isinstance(held, int) and held <= at) or content.get("api_error"):
+            continue
+        row.content = {**content, "sent_back": at}
+        row.save(update_fields=["content"])
+        marked[str(row.pk)] = at
+    return marked
 
 
 def _client_id_of(content) -> str:

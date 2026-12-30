@@ -29,7 +29,7 @@ from apps.canopy_sessions.models import BRAIN_RUN_METADATA_KEY, Message, RunnerB
 from apps.canopy_sessions.staleness import active
 from apps.workspaces import services as wsvc
 
-from . import clis
+from . import clis, shared_lane
 from .models import ProjectOptIn, Runner, Turn
 from .routing import EXECUTING, runner_tenant_slugs
 from .runner_requirements import is_sensitive_data_box
@@ -312,7 +312,8 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
     when the session is mid-turn (`_busy_reason`) and `busy` says why; the
     runner then creates a fresh session, as it does for one that is gone. A CHAT
     turn is exempt: its session IS the conversation, which claim already
-    serializes and a rider joins on purpose. Without `turn_id` (a runner
+    serializes and a rider joins on purpose. An email turn's is not (`shared_lane`),
+    so it is refused a session a turn of another canopy session runs in. Without `turn_id` (a runner
     predating it) the answer is unchanged.
 
     `fork` ({session_key, records} or None) is set for a forked chat that has no
@@ -340,10 +341,15 @@ def resolve_session(agent, thread_key: str, runner: Runner, *, project: str = ""
     busy = ""
     if reuse and turn_id is not None:
         # Only a chat turn THIS runner holds is exempt; any other id is guarded.
-        turn = Turn.objects.filter(pk=turn_id, claimed_by=runner).only("chat_session_id").first()
+        turn = Turn.objects.filter(pk=turn_id, claimed_by=runner).select_related("chat_session").first()
         if turn is None or turn.chat_session_id is None:
             busy = _busy_reason(binding, turn_id)
-            reuse = not busy
+            if not busy and turn is not None and (holder := shared_lane.holder_of(turn)) is not None:
+                busy = f"turn {holder} is executing in it"
+        elif (turn.chat_session_id != binding.session_id and turn.rides_turn_id is None
+              and (holder := shared_lane.holder_of(turn)) is not None):
+            busy = f"turn {holder} is executing in it"
+        reuse = not busy
     return {
         "reuse": reuse,
         "busy": busy,
@@ -1877,6 +1883,7 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
     events = _conforming_events(session, events)
     # transcript ordinal (e.index) -> the row the session holds for it.
     stored: dict[int, chat_transcript_ingest.StoredRow] = {}
+    sent_back: dict[str, int] = {}
     if chat_services.transcript_sourced(session):
         # Not "was this session discovered in emdash?" — where a conversation
         # started says nothing about where its record belongs. A phone-created chat
@@ -1902,6 +1909,7 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
         ], transcript_id=transcript_id, epoch=epoch)
         session = recorded.session
         stored = {r.index: r for r in recorded.rows}
+        sent_back = recorded.sent_back
         from apps.canopy_sessions.authorship import parse as parse_marker
 
         # A user row's text is the prompt AS DELIVERED — marker line included —
@@ -1981,4 +1989,9 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
             event["message_id"] = row.message_id
         groups.publish(sgroup, {"type": "chat.turn_event", "event": event, "turn_id": None})
         n += 1
+    # After the batch's rows: the reply it is about may be one of them.
+    for message_id, check in sent_back.items():
+        groups.publish(sgroup, {"type": "chat.turn_event", "turn_id": None,
+                                "event": {"kind": "sent_back", "seq": -1, "payload": {"check": check},
+                                          "message_id": message_id}})
     return n

@@ -27,7 +27,7 @@ import pytest
 
 # Schemathesis is deliberately NOT a project dependency.
 #
-# It is a nightly fuzz tool that talks to a live server over HTTP and imports no
+# It is a scheduled fuzz tool that talks to a live server over HTTP and imports no
 # canopy code — yet as a `dev` extra it sat in the same resolution as production
 # and pinned `starlette<1`, which blocked FastMCP 4 (and therefore mcp SDK 2.2,
 # and therefore resource subscriptions). Every schemathesis 4.x also requires
@@ -39,7 +39,7 @@ import pytest
 # module skips wherever it is absent.
 schemathesis = pytest.importorskip(
     "schemathesis",
-    reason="schemathesis is installed only by the nightly contract job",
+    reason="schemathesis is installed only by the weekly contract job",
 )
 import requests  # noqa: E402 — a schemathesis dependency, so present wherever it is
 from hypothesis import HealthCheck, settings  # noqa: E402
@@ -122,6 +122,8 @@ _PER_ENDPOINT_EXCLUSIONS: dict[tuple[str, str], tuple[list, str]] = {
         [positive_data_acceptance], "`since` is an ISO-8601 time. " + _HCP_MALFORMED),
     ("POST", "/api/sites/contacts"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     ("POST", "/api/sites/contacts/erase"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
+    ("POST", "/api/sites/usage"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
+    ("POST", "/api/sites/usage/records"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     ("POST", "/api/sites/capability-leases"): ([positive_data_acceptance], _OPAQUE_CREDENTIAL),
     ("POST", "/api/brain/flags/{flag_id}/acknowledge"): (
         [positive_data_acceptance], _FLAT_PATH_NAMES_NO_WORKSPACE),
@@ -189,7 +191,7 @@ def _own_token_ids() -> set[int]:
 # Per-endpoint example count. Schemathesis is property-based: each (path × method)
 # runs `max_examples` generated requests. These tests need a live server (from_uri
 # below), which PR CI does not stand up — so on PRs the suite SKIPS. It runs in the
-# nightly job (.github/workflows/contract-nightly.yml), which sets
+# weekly job (.github/workflows/contract-nightly.yml), which sets
 # SCHEMATHESIS_MAX_EXAMPLES high for exhaustive fuzzing, and locally against a
 # running server. The low default here keeps an ad-hoc local run fast.
 _MAX_EXAMPLES = int(os.environ.get("SCHEMATHESIS_MAX_EXAMPLES", "6"))

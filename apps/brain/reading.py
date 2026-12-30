@@ -7,7 +7,8 @@ leaving out what it already read and what a clean run of the same feature read f
 agent of it counting as one (`ONE_READING`; unless a removal
 asked for it to be derived again, or the session grew by `REREAD_ROWS` rows since: then it is due again and served
 from where that read stopped). A target's run reads only sessions active in its
-window (`budget.lookback_days`): an older one is never read, and nothing walks back through a backlog.
+window (`budget.lookback_days`): an older one is never read, and nothing walks back through a backlog. A session
+that holds no row is not due (`has_rows`).
 Each source comes through the core read (`transcript_read.read`) in the feature's `scope` (the whole session unless
 narrowed: every row, tool calls and results included), secrets scrubbed by `common.redact`, never a sensitive or a
 contact's conversation (those are not eligible). A session shared by several people comes whole: consent decides
@@ -39,9 +40,11 @@ from apps.canopy_sessions.models import Message
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import budget, groups, learning_reads, readers, triage
+from . import budget, concerns, groups, learning_reads, readers, triage
 from .eligibility import eligible_sources
 from .models import (
+    PROJECT,
+    SYSTEM,
     BrainRun,
     BrainRunRead,
     BrainSource,
@@ -103,6 +106,13 @@ def _last_row():
                     .values("turn_index")[:1])
 
 
+def has_rows():
+    """Whether a source's session holds any transcript row, in SQL: one probe on (session, turn_index). A session can
+    hold none and still have turns: one conversation's work can be kept in another session (a mail thread's), which is
+    a source of its own. There is nothing to learn from it until a row arrives."""
+    return Exists(Message.objects.filter(session=OuterRef("session_id")))
+
+
 def window_start(run: BrainRun):
     """The oldest last activity a run reads (None: no window, for a run with no target). Counted back from the run's
     start, not from now: a session due when it began stays due while it reads."""
@@ -122,7 +132,7 @@ def projects_read(run: BrainRun) -> list[AgentProject]:
 def eligible_for(run: BrainRun):
     """The eligible sources of this run's feature, subject and scope (no window, nothing left out for having been read)."""
     cap = run.capability
-    qs = eligible_sources(cap, run.purpose, run.subject_user_id)
+    qs = BrainSource.objects.all()
     if run.subject_type == "project" and run.purpose == JUDGE:
         # What the judge rules on: sessions only weakly tied to the project, never one already judged or
         # declared (a link above `signals` is settled).
@@ -141,15 +151,15 @@ def eligible_for(run: BrainRun):
         qs = qs.filter(session__workspace__in=LearningGroup.objects.filter(pk=run.subject).values("workspace_id"))
     if run.scope:
         qs = qs.filter(session__workspace_id__in=subtree(run.scope))
-    return qs
+    return eligible_sources(cap, run.purpose, run.subject_user_id, among=Q(pk__in=qs.values("pk")))
 
 
 def candidates(run: BrainRun):
-    """The sources this run may read now, most recently active first: eligible, active in its window, not yet read by
-    this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
+    """The sources this run may read now, most recently active first: eligible, holding something to read (`has_rows`),
+    active in its window, not yet read by this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
     asked for them again (`_redo`) and they have not grown since. Annotated `_active` (the last activity) and `_resume` (the row a re-read
     starts after, or None to read it whole)."""
-    qs = eligible_for(run).annotate(_active=activity())
+    qs = eligible_for(run).filter(has_rows()).annotate(_active=activity())
     since = window_start(run)
     if since is not None:
         qs = qs.filter(_active__gte=since)
@@ -542,6 +552,10 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                 page = page[:i + 1]
                 break
         revoked = _deliver_revocations(run)
+    shared = run.capability.purpose_class in (PROJECT, SYSTEM) and run.purpose != JUDGE
+    may_name = concerns.named_in(page) if shared and served else {}
+    for row in served:
+        row["may_name"] = may_name.get(row["source"], [])
     if next_index is not None:
         last = page[-1].pk - 1                          # read on in the same source
     else:

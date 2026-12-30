@@ -29,6 +29,7 @@ from . import (
     drills,
     mail_coalesce,
     mail_reading,
+    riders,
     runner_behind,
     runner_checks,
     runner_refresh,
@@ -42,6 +43,7 @@ from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
 from .requeue import back_in_queue
+from .riders import FOR_MOVE, UNREPORTED
 from .routing import EXECUTING, MIDTURN_FAILED
 from .session_ownership import NONE as NO_OWNER
 from .session_ownership import Declared
@@ -207,8 +209,8 @@ def enqueue_turn(
     `dispatch_approval`: the person's yes this dispatch carries, already checked by the
     caller (`dispatch_approval.check`). Never taken from `origin_ref`.
 
-    `fixes` (`sent_to_fix.Assignment`): the one record this dispatch is sent to fix, already checked by the
-    caller (`sent_to_fix.check`).
+    `fixes` (`sent_to_fix.Assignment`): the one record this turn is sent to fix or check, already checked by the
+    caller (`sent_to_fix.check`, `of_schedule`). A turn that `continues` another is sent where that one was.
 
     `ownership` (`session_ownership.Declared`) is what the session a runner makes for it is
     born with (`canopy_sessions.ownership.adopt_from_turn`). Every caller whose turn opens a
@@ -319,7 +321,7 @@ def enqueue_turn(
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
                   if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
-                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY)}
+                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY, UNREPORTED)}
     if initiator.written_by:
         origin_ref[who.WRITTEN_BY] = dict(initiator.written_by)
     if dispatch_approval is not None:
@@ -409,6 +411,10 @@ def enqueue_turn(
             )
             if fixes is not None:
                 fixes.record(turn)
+            elif continues is not None:
+                from . import sent_to_fix  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services
+
+                sent_to_fix.carry_on(continues, turn)
             if session is not None:
                 # A turn started from a sensitive turn or conversation makes the
                 # conversation it joins sensitive before anything of it lands
@@ -548,8 +554,6 @@ def wake_due_runners(now: dt.datetime) -> set:
 #: does not hold it — and the agent's one executing slot — indefinitely.
 CANCEL_GRACE_SECONDS = 300
 
-#: `cancel_requested`'s `for`: canopy stopped the turn to move its session (`cancel_turn`).
-FOR_MOVE = "move"
 #: `origin_ref` key: the turn this one carries on from (`enqueue_turn(continues=…)`). Server-written.
 CONTINUES = "continues_turn"
 
@@ -835,10 +839,11 @@ def heartbeat(
     return runner
 
 
-def mark_running(turn: Turn, *, session_id: str = "") -> Turn:
+def mark_running(turn: Turn, *, session_id: str = "", claimed_at: dt.datetime | None = None) -> Turn:
     """Transition CLAIMED|RUNNING -> RUNNING. A no-op (no event, no field
     writes) if the turn was swept to a terminal state (e.g. lost) underneath
-    the caller — guards against a zombie runner resurrecting a dead turn."""
+    the caller — guards against a zombie runner resurrecting a dead turn.
+    `claimed_at` names the claim that started: any other is left alone."""
     now = timezone.now()
     fields: dict = {"status": Turn.RUNNING}
     if not turn.started_at:
@@ -846,13 +851,21 @@ def mark_running(turn: Turn, *, session_id: str = "") -> Turn:
     if session_id:
         fields["session_id"] = session_id
     updated = Turn.objects.filter(
-        pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING]
+        pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING],
+        **({"claimed_at": claimed_at} if claimed_at is not None else {}),
     ).update(**fields)
     turn.refresh_from_db()
     if not updated:
         return turn
     append_events(turn, [{"kind": "status", "payload": {"status": Turn.RUNNING}}])
     return turn
+
+
+#: How a box begins the note of a run it stopped because canopy-web asked it to
+#: (`cloud_runner.py`; a laptop's `chat_pump.py`), and what the note says when canopy asked, to
+#: move the session.
+ON_REQUEST = ("stopped on request", "cancelled by user")
+MOVED_NOTE = "stopped by canopy to move this session to another machine, not by a person"
 
 
 def finish_turn(
@@ -893,6 +906,11 @@ def finish_turn(
     # the running turn ends. Not counted as an attempt — nothing about the request
     # failed, only the shortcut. A rider whose keystrokes DID go out reports its
     # session and stays terminal, so it is never typed twice.
+    #
+    # Unless a person stopped the running turn meanwhile: the stop was for this too.
+    if (status == Turn.FAILED and turn.rides_turn_id and not turn.session_key
+            and riders.stopped(turn, turn.rides_turn)):
+        status, result_note = Turn.CANCELLED, "stopped before it reached the running turn"
     if status == Turn.FAILED and turn.rides_turn_id and not turn.session_key:
         ref = {**(turn.origin_ref or {}), MIDTURN_FAILED: True}
         with transaction.atomic():   # nobody claims it before its logins are revoked
@@ -1011,6 +1029,9 @@ def finish_turn(
         # It ran to the end on this CLI, so its conversation's history is there,
         # whether or not the box ever reported the session (`clis.pin_conversation`).
         cli_vocab.pin_conversation([turn.chat_session_id, turn.canopy_session_id], turn.cli)
+    if status == Turn.CANCELLED and result_note.startswith(ON_REQUEST) and _only_for_move(turn):
+        said = next(x for x in ON_REQUEST if result_note.startswith(x))
+        result_note = MOVED_NOTE + result_note[len(said):]
     from_states = [Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN]
     if allow_queued:
         from_states.append(Turn.QUEUED)
@@ -1265,9 +1286,13 @@ def cut_off_for_move(turn: Turn) -> bool:
     """Was this turn stopped by canopy to move its session (`runner_leave`), and by
     nobody else? Its work is not over: another turn carries on with it on the next
     runner, so what ends with a turn (an agent task, a brain run) does not end here."""
+    return turn.status == Turn.CANCELLED and _only_for_move(turn)
+
+
+def _only_for_move(turn: Turn) -> bool:
+    """Was a stop asked of `turn`, and every one of them canopy's, to move its session?"""
     asked = [ev.payload or {} for ev in turn.events.filter(kind="cancel_requested")]
-    return (turn.status == Turn.CANCELLED and bool(asked)
-            and all(p.get("for") == FOR_MOVE for p in asked))
+    return bool(asked) and all(p.get("for") == FOR_MOVE for p in asked)
 
 
 def stopped_by(turn: Turn) -> str:

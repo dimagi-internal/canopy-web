@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -411,25 +412,51 @@ def test_the_helpers_most_routes_ask_are_rules():
         assert name in ar.rules_in(path, (ROOT / path).read_text()), path
 
 
+GATE_NAMED = "    name: Backend tests\n"
+
+
 @pytest.mark.parametrize("alter,found", [
-    (lambda t: re.sub(r"      - name: A changed access rule.*?python -P scripts/access_review\.py\n", "", t, flags=re.S), ["pr-fast-checks", "test-backend-gate"]),
-    (lambda t: t.replace("python -P scripts/access_review.py", "python -P scripts/access_review.py || true"), ["pr-fast-checks"]),
-    (lambda t: t.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", 1), ["pr-fast-checks"]),
-    (lambda t: t.replace("\njobs:\n", "\nenv:\n  GITHUB_EVENT_NAME: push\njobs:\n", 1), ["pr-fast-checks"]),
-    (lambda t: t.replace("  pull_request:\n", "  pull_request:\n    paths-ignore: ['apps/**']\n", 1), ["pr-fast-checks"]),
-    (lambda t: t.replace("    name: PR fast checks\n", "    name: PR fast checks\n    defaults: { run: { shell: 'bash {0}' } }\n"),
-     ["pr-fast-checks"]),
-    (lambda t: re.sub(r"(    name: PR fast checks\n.*?        with:\n)", r"\1          ref: main\n", t, count=1, flags=re.S),
-     ["pr-fast-checks"]),
-    (lambda t: re.sub(r"(    name: PR fast checks\n.*?    steps:\n)", r"\1      - run: echo x > scripts/access_review.py\n", t, count=1,
-                      flags=re.S), ["pr-fast-checks"]),
-    (lambda t: t.replace("test-e2e, pr-fast-checks,", "test-e2e,"), ["test-backend-gate"]),
-    (lambda t: t.replace("run: uv run python manage.py check\n", "run: uv run python manage.py check --deploy\n"), []),
+    (lambda t: re.sub(r"      - name: A changed access rule.*?scripts/access_review\.py\"\n", "", t, flags=re.S), True),
+    (lambda t: t.replace('scripts/access_review.py"\n', 'scripts/access_review.py" || true\n'), True),
+    # What runs the check, taken from the pull request:
+    (lambda t: re.sub(rf"({GATE_NAMED}.*?)uses: astral-sh/setup-uv\S+", r"\1uses: ./.github/actions/uv", t, count=1, flags=re.S), True),
+    (lambda t: t.replace("uv run --no-config --no-project", "uv run --no-project"), True),
+    (lambda t: t.replace('          cd "$RUNNER_TEMP"\n', ""), True),
+    # How it weighs the other jobs:
+    (lambda t: t.replace('if result != "success" and (', 'if result == "failure" and ('), True),
+    (lambda t: t.replace("\njobs:\n", "\ndefaults:\n  run:\n    shell: bash {0}\njobs:\n", 1), True),
+    (lambda t: t.replace("\njobs:\n", "\nenv:\n  GITHUB_EVENT_NAME: push\njobs:\n", 1), True),
+    (lambda t: t.replace("  pull_request:\n", "  pull_request:\n    paths-ignore: ['apps/**']\n", 1), True),
+    (lambda t: t.replace(GATE_NAMED, GATE_NAMED + "    defaults: { run: { shell: 'bash {0}' } }\n"), True),
+    (lambda t: t.replace(GATE_NAMED, GATE_NAMED + "    continue-on-error: true\n"), True),
+    (lambda t: t.replace("    if: always() && github.event_name != 'push'\n", "    if: github.event_name != 'push'\n"), True),
+    (lambda t: re.sub(rf"({GATE_NAMED}.*?        with:\n)", r"\1          ref: main\n", t, count=1, flags=re.S), True),
+    (lambda t: re.sub(rf"({GATE_NAMED}.*?    steps:\n)", r"\1      - run: echo x > scripts/access_review.py\n", t, count=1,
+                      flags=re.S), True),
+    # Only the pull request would be asked, and no longer the queue:
+    (lambda t: t.replace("always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')",
+                         "always() && github.event_name == 'pull_request'"), True),
+    # A new suite for the required job to wait for, and another job's step, are no change to it.
+    (lambda t: t.replace("needs: [test-backend, ", "needs: [test-more, test-backend, "), False),
+    (lambda t: t.replace("run: uv run python manage.py check\n", "run: uv run python manage.py check --deploy\n"), False),
 ])
 def test_taking_the_check_out_of_ci_is_a_change(alter, found):
     text = (ROOT / ar.WORKFLOW).read_text()
     assert alter(text) != text
-    assert _changed({ar.WORKFLOW: text}, {ar.WORKFLOW: alter(text)}) == [f"{ar.WORKFLOW}: CI job {j}" for j in found]
+    assert _changed({ar.WORKFLOW: text}, {ar.WORKFLOW: alter(text)}) == [f"{ar.WORKFLOW}: CI job test-backend-gate"] * found
+
+
+@pytest.mark.parametrize("path,old,new,name", [
+    (ar.EDITED, "actions: write ", "contents: write ", "CI job rerun"),
+    (ar.EDITED, "  pull_request:", "  pull_request_target:", "CI job rerun"),
+    (ar.EDITED, "ref: main", "ref: ${{ github.event.pull_request.head.sha }}", "CI job rerun"),
+    ("scripts/rerun_access_review.py", '!= "open"', '== "open"', "look"),
+])
+def test_what_runs_the_check_again_is_a_rule_too(path, old, new, name):
+    text = (ROOT / path).read_text()
+    assert old in text
+    assert _changed({path: text}, {path: text.replace(old, new)}) == [f"{path}: {name}"]
+    assert _changed({path: text}, {path: "# a comment\n" + text}) == []
 
 
 @pytest.mark.guard
@@ -445,7 +472,7 @@ def test_what_the_check_looks_for_outside_the_apps_is_there():
     assert "LoginRequiredMiddleware" in here["config/settings/base.py"]["MIDDLEWARE"]
     assert {"AUTH_ALLOWED_EMAIL_DOMAIN", "DJANGO_SETTINGS_MODULE"} <= here[TEMPLATE].keys()
     assert "TaskRole" in here[role] and "DJANGO_SETTINGS_MODULE" in here[ar.IMAGE]
-    assert here[ar.WORKFLOW].keys() == {"CI job pr-fast-checks", "CI job test-backend-gate"}
+    assert here[ar.WORKFLOW].keys() == {"CI job test-backend-gate"}
 
 
 def test_a_file_that_does_not_parse_is_named():
@@ -745,16 +772,19 @@ def repo(tmp_path, monkeypatch):
     return merged
 
 
-def _ci(monkeypatch, tmp_path, head: str, body: str | None, event_body: str = "", name: str = "pull_request") -> int:
-    """`body`: what GitHub answers now; None when it does not answer."""
+def _ci(monkeypatch, tmp_path, head: str, body: str | None, event_body: str = "", name: str = "pull_request",
+        branch: str = "change", from_: str | None = "o/r", **event) -> int:
+    """`body`: what GitHub answers now; None when it does not answer. `from_`: the repository of its branch."""
     bin_ = tmp_path / "bin"
     bin_.mkdir(exist_ok=True)
     (bin_ / "gh").write_text("#!/bin/sh\nexit 1\n" if body is None else
                              f"#!/bin/sh\ncat '{tmp_path / 'answer.json'}'\n")
     (bin_ / "gh").chmod(0o755)
-    (tmp_path / "answer.json").write_text(json.dumps({"body": body}))
+    (tmp_path / "answer.json").write_text(json.dumps(
+        {"body": body, "head": {"sha": head, "ref": branch, "repo": from_ and {"full_name": from_}}}))
     (tmp_path / "event.json").write_text(json.dumps(
-        {"pull_request": {"number": 7, "body": event_body, "head": {"sha": head}}}))
+        event or {"pull_request": {"number": 7, "body": event_body, "head": {"sha": head}}}))
+    monkeypatch.setattr(ar.time, "sleep", lambda seconds: None)
     monkeypatch.setenv("PATH", f"{bin_}:{os.environ['PATH']}")
     monkeypatch.setenv("GITHUB_EVENT_NAME", name)
     monkeypatch.setenv("GITHUB_EVENT_PATH", str(tmp_path / "event.json"))
@@ -767,7 +797,7 @@ def test_a_changed_rule_without_a_review_stops_the_pull_request_and_says_what_to
     assert _ci(monkeypatch, tmp_path, repo(), "Lets staff read things.") == 1
     out = capsys.readouterr().out
     assert f"{RULE}: may_read" in out and "apps/agents/access.py" not in out  # only this pull request's
-    assert "Fingerprint: " in out and "gh run rerun 4242 --failed" in out and "fresh agent" in out
+    assert "Fingerprint: " in out and "gh run rerun" not in out and "reads it again by itself" in out and "fresh agent" in out
     assert "scripts/access_review.py --body <file>" in out, "the text can be checked before it is sent again"
 
 
@@ -777,31 +807,342 @@ def test_the_review_it_asks_for_lets_it_through(repo, monkeypatch, tmp_path, cap
     mark = re.search(r"^Fingerprint: (\w+)", capsys.readouterr().out, re.M)[1]
     # Added after the run began: the event still has the old text.
     assert _ci(monkeypatch, tmp_path, head, _body(mark)) == 0
-    # GitHub does not answer: the event's text decides, never a pass.
-    assert _ci(monkeypatch, tmp_path, head, None, event_body=_body(mark)) == 0
-    assert _ci(monkeypatch, tmp_path, head, None) == 1
+    # Taken out after it passed: the event of the run still has it, and does not count.
+    assert _ci(monkeypatch, tmp_path, head, "", event_body=_body(mark)) == 1
+    # GitHub does not answer, so nobody knows what the text says now.
+    with pytest.raises(SystemExit, match="is unknown"):
+        _ci(monkeypatch, tmp_path, head, None, event_body=_body(mark))
 
 
 def test_an_ordinary_pull_request_is_not_asked(repo, monkeypatch, tmp_path):
     assert _ci(monkeypatch, tmp_path, repo("apps/things/services.py", "def total(): return 1\n"), "") == 0
 
 
-@pytest.mark.parametrize("event", ["merge_group", "push", "schedule", "workflow_dispatch"])
+@pytest.mark.parametrize("event", ["push", "schedule", "workflow_dispatch"])
 def test_it_passes_where_there_is_no_pull_request(repo, monkeypatch, tmp_path, event):
     assert _ci(monkeypatch, tmp_path, repo(), None, name=event) == 0
 
 
-def test_the_required_check_waits_for_it():
-    """`Backend tests` is what the ruleset requires, and it needs the job this runs in."""
+#: A change to no access rule.
+ORDINARY = {"path": "apps/things/services.py", "text": "def total(): return 1\n"}
+
+
+@pytest.fixture
+def queued(repo, monkeypatch, tmp_path):
+    """The same change in the merge queue: one squashed commit on what is in front of it."""
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    def run(body, ref=None, in_front=None, **change):
+        head = repo(**change)
+        front = git("rev-parse", "HEAD^1")
+        git("update-ref", "refs/pull/7/head", head)
+        git("remote", "add", "origin", str(tmp_path))
+        git("reset", "-q", "--hard", front)
+        for path, text in (in_front or {}).items():
+            (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+            (tmp_path / path).write_text(text)
+        if in_front:
+            git("add", "-A")
+            git("commit", "-qm", "another pull request (#6)")
+            front = git("rev-parse", "HEAD")
+        git("merge", "-q", "--squash", "change")
+        git("commit", "-qm", "the change (#7)")
+        group = {"head_ref": ref or f"refs/heads/gh-readonly-queue/main/pr-7-{front}"}
+        return lambda text=body, now=head, **pr: _ci(monkeypatch, tmp_path, now, text, name="merge_group", merge_group=group, **pr)
+
+    return run
+
+
+def test_the_queue_reads_the_review_again(queued, capsys):
+    """Taken out after the pull request's own check passed, it must not reach main."""
+    check = queued("Lets staff read things.")
+    assert check() == 1
+    out = capsys.readouterr().out
+    assert f"{RULE}: may_read" in out and "apps/agents/access.py" not in out  # nor what is in front of it in the queue
+    mark = re.search(r"^Fingerprint: (\w+)", out, re.M)[1]
+    assert check(_body(mark)) == 0
+    assert check(_body("0123456789ab")) == 1
+    with pytest.raises(SystemExit, match="is unknown"):
+        check(None)  # GitHub does not answer
+
+
+def test_the_queue_asks_no_review_of_a_change_to_no_rule(queued):
+    assert queued("", **ORDINARY)() == 0
+
+
+def _pushed(tmp_path, *files: tuple[str, str], onto: str = "change", merge: str = "") -> str:
+    """A newer commit on the pull request's branch, which the queue does not hold. GitHub's own record of the pull
+    request stays behind: it is brought up to date after the push, at times only once the pull request has merged."""
+    def git(*args):
+        return subprocess.run(["git", "-c", "user.name=t", "-c", "user.email=t@example.com", *args], cwd=tmp_path,
+                              check=True, capture_output=True, text=True).stdout.strip()
+
+    queue = git("rev-parse", "HEAD")
+    git("checkout", "-q", "--detach", onto)
+    if merge:
+        git("merge", "-q", "--no-ff", "-m", "Merge branch 'main'", merge)
+    for path, text in files:
+        (tmp_path / path).parent.mkdir(parents=True, exist_ok=True)
+        (tmp_path / path).write_text(text)
+    if files:
+        git("add", "-A")
+        git("commit", "-qm", "newer")
+    head = git("rev-parse", "HEAD")
+    git("update-ref", "refs/heads/change", head)
+    git("checkout", "-q", "--detach", queue)
+    return head
+
+
+@pytest.mark.parametrize("change,path,text", [
+    ({}, RULE, "def may_read(user, thing):\n    return False\n"),        # the same rule, otherwise
+    ({}, RULE, OPEN),                                                     # no rule any more
+    ({}, "apps/things/services.py", "def total(): return 1\n"),          # beside the rule
+    (ORDINARY, "apps/things/services.py", "def total(): return 2\n"),    # no rule at all
+    (ORDINARY, RULE, WIDER),                                              # a rule now
+])
+def test_the_queue_refuses_what_is_not_the_newest_commit(queued, tmp_path, change, path, text):
+    """GitHub merged four pull requests without their last commit in December 2026, three of which changed no rule. The
+    review in the text is of that last one: here a true one, which says nothing of what is queued."""
+    check = queued("", **change)
+    head = _pushed(tmp_path, (path, text))
+    rules = ar.compare("HEAD^1", head)
+    with pytest.raises(SystemExit) as stopped:
+        check(_body(ar.fingerprint(rules)) if rules else "", now=head)
+    said = str(stopped.value)
+    assert said.startswith("::error::") and "\n" not in said
+    assert f"without its newest commit, {head} (newer)" in said and "gh pr merge 7 --auto" in said
+
+
+def test_the_newest_commit_is_the_branchs_not_the_one_github_shows(queued, tmp_path):
+    """In all four, GitHub began the pull request's checks of the last commit only after the merge."""
+    check = queued("", **ORDINARY)
+    _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    with pytest.raises(SystemExit, match="without its newest commit"):
+        check()  # GitHub still answers with the queued commit
+
+
+def test_a_branch_rewritten_after_it_was_queued_is_refused(queued, tmp_path):
+    """As dependabot does: the newest commit does not have the queued one behind it."""
+    check = queued("", **ORDINARY)
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"), onto="change~1")
+    with pytest.raises(SystemExit, match=f"without its newest commit, {head}"):
+        check()
+
+
+def test_a_branch_only_brought_up_to_date_with_main_passes(queued, tmp_path):
+    """Another commit, and the same result: nothing of it is lost, so nobody has to queue it again."""
+    check = queued("", **ORDINARY)
+    _pushed(tmp_path, merge="main")
+    assert check() == 0
+
+
+def test_a_newest_commit_that_no_longer_merges_is_refused(queued, tmp_path):
+    check = queued("", **ORDINARY)
+    head = _pushed(tmp_path, ("apps/agents/access.py", WIDER))  # what is in front changed this file too
+    with pytest.raises(SystemExit, match=f"{head}.*does not merge.*apps/agents/access.py.*(merge main into it, or rebase it).*queue it again"
+                       .replace("(", r"\(").replace(")", r"\)")):
+        check()
+
+
+def test_a_branch_that_is_gone_leaves_the_commit_github_shows(queued, tmp_path):
+    check = queued("", **ORDINARY)
+    old = subprocess.run(["git", "rev-parse", "change"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    for kept, passes in ((old, True), (head, False)):
+        subprocess.run(["git", "update-ref", "refs/pull/7/head", kept], cwd=tmp_path, check=True)
+        for gone in ({"branch": "deleted"}, {"from_": None}):  # the branch, or the fork it was on
+            if passes:
+                assert check(now=kept, **gone) == 0
+            else:
+                with pytest.raises(SystemExit, match="without its newest commit"):
+                    check(now=kept, **gone)
+
+
+def test_the_branch_of_a_fork_is_read_there(queued, monkeypatch):
+    check, asked, run = queued("", **ORDINARY), [], subprocess.run
+
+    def fetched(args, **kwargs):
+        if args[:2] == ["git", "fetch"]:
+            asked.append(args[-2:])
+            args = [*args[:-2], "origin", args[-1]]
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar.subprocess, "run", fetched)
+    assert check(from_="someone/r") == 0
+    assert asked == [["https://github.com/someone/r.git", "refs/heads/change"]]
+
+
+def _no_answer(check, monkeypatch, tmp_path):
+    return check(None)
+
+
+def _no_fetch(check, monkeypatch, tmp_path):
+    subprocess.run(["git", "remote", "set-url", "origin", str(tmp_path / "away")], cwd=tmp_path, check=True)
+    return check()
+
+
+@pytest.mark.parametrize("away", [_no_answer, _no_fetch])
+def test_when_github_does_not_say_only_a_changed_rule_is_held(queued, monkeypatch, tmp_path, capsys, away):
+    """Or nothing could merge while GitHub is away, its own repair included. The warning says what is not known."""
+    assert away(queued("", **ORDINARY), monkeypatch, tmp_path) == 0
+    out = capsys.readouterr().out
+    assert "::warning::" in out and "::error::" not in out and "newest commit" in out
+
+
+@pytest.mark.parametrize("away", [_no_answer, _no_fetch])
+def test_when_github_does_not_say_a_changed_rule_does_not_pass(queued, monkeypatch, tmp_path, away):
+    with pytest.raises(SystemExit, match="is unknown"):
+        away(queued(""), monkeypatch, tmp_path)
+
+
+@pytest.mark.parametrize("answer", [
+    "null", "[]", "3", '"gone"', "{}", '{"body": null, "head": null}', '{"body": "", "head": []}',
+    '{"body": "", "head": {"sha": "1", "ref": null, "repo": null}}', '{"body": "", "head": {"sha": "1", "ref": "change", "repo": "o/r"}}',
+    '{"body": 3, "head": {"sha": "1", "ref": "change", "repo": null}}'])
+def test_an_odd_answer_is_no_answer(queued, monkeypatch, tmp_path, capsys, answer):
+    check, given = queued("", **ORDINARY), ar.json.loads
+    monkeypatch.setattr(ar.json, "loads", lambda text: given(answer if '"head": {"sha"' in text else text))
+    assert check() == 0
+    assert "::warning::" in capsys.readouterr().out
+    monkeypatch.setattr(ar, "between", lambda base, head: {RULE: "x"})
+    with pytest.raises(SystemExit, match="is unknown"):
+        check()
+
+
+@pytest.mark.parametrize("title", [
+    b"one\r::error::two", b"one\x1b[2K\x0b::stop-commands::x", b"one\xc2\x85::error::two", b"one\xe2\x80\xa8::error::two",
+    b"caf\xe9 100%0A::error::two"])
+def test_a_commits_title_cannot_write_a_line_of_its_own(queued, tmp_path, title):
+    check = queued("", **ORDINARY)
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    raw = subprocess.run(["git", "cat-file", "commit", head], cwd=tmp_path, check=True, capture_output=True).stdout
+    made = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=tmp_path, check=True, capture_output=True,
+                          input=raw.replace(b"newer", title)).stdout.decode().strip()
+    subprocess.run(["git", "update-ref", "refs/heads/change", made], cwd=tmp_path, check=True)
+    with pytest.raises(SystemExit, match=f"without its newest commit, {made}") as stopped:
+        check()
+    said = str(stopped.value)
+    assert said.isprintable() and "%0A" not in said, repr(said)
+
+
+def test_a_github_that_hangs_holds_the_queue_for_a_minute_and_a_half_at_most(queued, monkeypatch, capsys):
+    check, run, clock = queued("", **ORDINARY), subprocess.run, [0.0]
+    assert check() == 0
+
+    def wait(seconds):
+        clock[0] += seconds
+
+    def hangs(args, **kwargs):
+        if args[0] == "gh" and clock[0] < 25:  # it answers at the last try, so that the branch is asked for too
+            wait(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if args[:2] == ["git", "fetch"]:
+            if args[-1].startswith("refs/heads/"):  # slow to say that the branch is gone, and then nothing
+                wait(kwargs["timeout"] * 0.9)
+                return subprocess.CompletedProcess(args, 128, "", "fatal: couldn't find remote ref")
+            wait(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar, "time", SimpleNamespace(sleep=wait, monotonic=lambda: clock[0]))
+    monkeypatch.setattr(ar.subprocess, "run", hangs)
+    assert ar.main([]) == 0
+    assert "::warning::" in capsys.readouterr().out
+    assert 40 < clock[0] < 85
+
+
+def test_github_is_asked_again_before_it_is_given_up(queued, monkeypatch, tmp_path):
+    check, run, failed = queued("", **ORDINARY), subprocess.run, []
+    _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+
+    def flaky(args, **kwargs):
+        if (args[0] == "gh" or args[:2] == ["git", "fetch"]) and failed.count(args[0]) < 2:
+            failed.append(args[0])
+            raise subprocess.TimeoutExpired(args, 30)
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar.subprocess, "run", flaky)
+    with pytest.raises(SystemExit, match="without its newest commit"):
+        check()
+    assert failed == ["gh", "gh", "git", "git"]
+
+
+def test_a_history_cut_short_is_refused(queued, tmp_path, monkeypatch):
+    """Where the branch left main is not in a shallow clone, so nothing can be compared."""
+    check = queued("")
+    head = subprocess.run(["git", "rev-parse", "change"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()
+    (tmp_path / ".git" / "shallow").write_text("".join(f"{c}\n" for c in sorted((head, subprocess.run(
+        ["git", "rev-parse", "HEAD^1"], cwd=tmp_path, check=True, capture_output=True, text=True).stdout.strip()))))
+    with pytest.raises(SystemExit, match="is unknown"):
+        check()
+
+
+def test_an_entry_behind_another_is_judged_on_what_is_in_front_of_it(queued, tmp_path, capsys):
+    """`HEAD^1` is then the other pull request's squashed commit, which is not on main yet."""
+    check = queued("", in_front={"apps/other/access.py": WIDER, "apps/things/services.py": "def total(): return 1\n"})
+    assert check() == 1
+    out = capsys.readouterr().out
+    assert f"{RULE}: may_read" in out and "apps/other" not in out
+    mark = re.search(r"^Fingerprint: (\w+)", out, re.M)[1]
+    assert check(_body(mark)) == 0
+
+
+def test_a_rule_that_only_the_queued_result_changes_is_refused(queued, monkeypatch, capsys):
+    """Its review was never asked for: the pull request alone does not change it."""
+    check = queued("")
+    monkeypatch.setattr(ar, "compare", lambda base, head: {})
+    assert check() == 1
+    out = capsys.readouterr().out
+    assert f"{RULE}: may_read" in out and "Bring its branch up to date" in out
+
+
+def test_a_queue_entry_that_names_no_pull_request_does_not_pass(queued):
+    with pytest.raises(SystemExit, match="names no pull request"):
+        queued("", ref="refs/heads/gh-readonly-queue/main/other")()
+
+
+def test_an_entry_that_names_none_and_changes_no_rule_is_let_through_with_a_warning(queued, capsys):
+    """GitHub naming its branches otherwise must not stop every merge."""
+    assert queued("", ref="refs/heads/gh-readonly-queue/main/other", **ORDINARY)() == 0
+    assert "::warning::" in capsys.readouterr().out
+
+
+def test_the_required_check_runs_it():
+    """In the job the ruleset requires, `Backend tests`: a run of that job alone reads the text again, and a missing
+    review stops none of the tests."""
     jobs = workflow()
-    (step,) = [s for s in jobs["pr-fast-checks"]["steps"] if "scripts/access_review.py" in str(s.get("run", ""))]
-    assert step["if"] == "always()"  # said beside whatever else fails, not after it is fixed
+    (where,) = [k for k, j in jobs.items() if "scripts/access_review.py" in json.dumps(j.get("steps", []))]
+    assert (where, jobs[where]["name"]) == ("test-backend-gate", ar.REQUIRED_CHECK)
+    steps = jobs[where]["steps"]
+    (step,) = [s for s in steps if "scripts/access_review.py" in str(s.get("run", ""))]
+    mine = steps[1:]
+    assert step is mine[-1]
+    # Said beside whatever else fails, and on both events that lead to main.
+    assert {s["if"] for s in mine} == {
+        "always() && (github.event_name == 'pull_request' || github.event_name == 'merge_group')"}
     assert "GH_TOKEN" in step["env"]
-    assert "python -P scripts/" in step["run"]  # nothing beside the script is imported in place of a module it uses
+    assert "python -P " in step["run"]  # nothing beside the script is imported in place of a module it uses
     assert step["run"].startswith("git diff --exit-code HEAD -- scripts/access_review.py\n")  # nor was it altered on the way
-    assert "pr-fast-checks" in jobs["test-backend-gate"]["needs"]
-    checkout = jobs["pr-fast-checks"]["steps"][0]
-    assert checkout["with"]["fetch-depth"] == 0  # it compares with where the branch left main
+    # uv comes before the checkout, so that nothing of the pull request is there to choose it. No action is the pull request's.
+    assert [s["uses"].partition("@")[0] for s in mine[:-1]] == ["astral-sh/setup-uv", "actions/checkout"]
+    assert mine[1]["with"]["fetch-depth"] == 0  # where the branch left main
+
+
+def test_uv_reads_nothing_of_the_pull_request(tmp_path):
+    """Where it is started it takes its settings, a Python version and a `.venv`, and so what runs as `python`."""
+    step = workflow()["test-backend-gate"]["steps"][-1]
+    checkout, elsewhere, bin_ = (tmp_path / n for n in ("checkout", "temp", "bin"))
+    for d in (checkout, elsewhere, bin_):
+        d.mkdir()
+    for name, does in (("git", "exit 0"), ("uv", 'pwd; echo "$@"')):
+        (bin_ / name).write_text(f"#!/bin/sh\n{does}\n")
+        (bin_ / name).chmod(0o755)
+    where, args = subprocess.run(["bash", "-e", "-c", step["run"]], cwd=checkout, check=True, capture_output=True, text=True, env={
+        "PATH": f"{bin_}:{os.environ['PATH']}", "RUNNER_TEMP": str(elsewhere), "GITHUB_WORKSPACE": str(checkout)}).stdout.splitlines()
+    assert where == str(elsewhere)
+    assert {"--no-config", "--no-project"} <= set(args.split()) and args.endswith(f"python -P {checkout}/scripts/access_review.py")
 
 
 REAL = "https://canopy.dimagi.com/approvals/3f2a9c1e-0000-4000-8000-000000000001"

@@ -976,6 +976,15 @@ class AgentTask(models.Model):
         return sid if isinstance(sid, int) else None
 
     @property
+    def computer(self) -> dict | None:
+        """The computer it waits for or was started on (`harness.task_computers`), or None."""
+        from apps.harness import task_computers  # noqa: PLC0415 — harness imports agents
+
+        rows = getattr(self, "_open_computers", None)
+        row = task_computers.open_on(self) if rows is None else next(iter(rows), None)
+        return task_computers.out(row, self) if row is not None else None
+
+    @property
     def ref(self) -> str:
         """What an agent's route names it by: its alias where it has one, else its key."""
         return self.ext_id or self.key

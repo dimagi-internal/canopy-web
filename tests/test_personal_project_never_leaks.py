@@ -214,6 +214,10 @@ def test_django_admin_shows_staff_no_more_than_the_api(world):
 #: A new entry is a claim that what it reads goes no further than the people who may
 #: read the row; if that is not so, filter it instead.
 QUERY_ALLOWLIST = {
+    ("apps/agents/api_tasks.py", "_with_computer"): "the row its two callers just read through task_or_404, again",
+    ("apps/harness/task_computers.py", "put"): "locks the row put_task_on_computer read through task_or_404; _refusal then asks task_read_q for the computer's owner",
+    ("apps/harness/task_computers.py", "take_off"): "locks the row take_task_off_computer read through task_or_404",
+    ("apps/harness/task_computers.py", "answer"): "locks the task its owner put on that computer; a Start asks task_read_q (_refusal), and the answer says nothing of the task",
     ("apps/workspace_apps/jobs.py", "_vaults"): "resolves the handle an app's job names to its locked vaults; the approver sees the vaults' secret names, and nothing of the project is shown",
     ("apps/brain/knowledge/project.py", "_origins"): "projects every project's record into the graph; each fact rests on the project and is read only by project_read_q (knowledge.visibility), and its name only through read.names",
     ("apps/brain/knowledge/project.py", "check_stated"): "a learner may state only a workspace project of its run's workspaces, never a personal one",
@@ -222,6 +226,8 @@ QUERY_ALLOWLIST = {
         "the key of a task a turn already names by its number; never its words",
     ("apps/agents/project_files.py", "_locked"): "re-reads, locked, the project the route already resolved through project_ws_or_404 (may_read_project)",
     # The brain: a link is metadata that confers no read; what a person or agent is shown is decided by the row.
+    ("apps/brain/concerns.py", "named_in"): "what a run may name from a session it is reading: never a personal project, nor one that keeps its learning to its people; a reader is told a name only through project_read_q (concerns.shown)",
+    ("apps/brain/concerns.py", "skills_used"): "specialties a session loaded, never a personal one, one kept to its people or another organisation's; a reader is told a name only through project_read_q (concerns.shown)",
     ("apps/brain/attention.py", "asked"): "reads only who leads the project a question is about, to compare with the reader; the question itself is shown only from outputs.visible_to and findings.acts_for",
     ("apps/brain/api.py", "_project_of"): "a project of the session's own workspace the person is in; may_read_project on the row decides",
     ("apps/brain/api.py", "_source_out"): "lists only the projects may_read_project says this person may read",

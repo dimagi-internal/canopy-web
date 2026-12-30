@@ -292,5 +292,8 @@ def perform(alert, user, action_id) -> None:
     if inv.status not in RAISING_STATUSES:
         raise ValueError(f"this investigation is already "
                          f"{inv.get_status_display().lower()}; nothing was changed")
+    if investigation_subjects.quieting(inv) and Agent.objects.filter(user=user).exists():
+        # The button is a person's word that it is fixed. An agent says what it changed, and whether it can come back.
+        raise ValueError(f"close it with `resolve_failure_investigation` (investigation_id {inv.pk}), saying what you changed")
     # The framework closes the alert itself (reason=action) once this returns.
     auto_debug.resolve_from_alert(inv, by=user, close_alert=False)

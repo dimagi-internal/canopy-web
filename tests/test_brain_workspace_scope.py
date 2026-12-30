@@ -13,7 +13,7 @@ from apps.brain import associate, emit, reading, registry, sources
 from apps.brain.models import BrainCapability, BrainOutput, BrainRun, BrainRunRead, LearningConsent
 from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.workspaces.models import Workspace, WorkspaceMembership as M
-from tests.fixtures.brain_world import aim, fire, member, reads, user
+from tests.fixtures.brain_world import aim, fire, member, reads, said, user
 from tests.fixtures.accounts import logged_in as _client
 
 pytestmark = pytest.mark.django_db
@@ -49,7 +49,7 @@ def w(settings):
         s = Session.objects.create(workspace=ws, created_by=by, origin=Session.ORIGIN_WEB, title=f"{ws.slug} work")
         for o in others:
             SessionParticipant.objects.create(session=s, user=o)
-        sources.for_session(s)
+        sources.for_session(said(s, by))
         return s
 
     s_connect, s_labs, s_dimagi = chat(connect, mem, md), chat(labs, sib), chat(dimagi, jj)

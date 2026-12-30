@@ -26,10 +26,10 @@ with the sdist and wheel attached):
 
 ```
 # requirements.txt / pyproject — from the tag
-dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.56.0#subdirectory=sdk/python
+dimagi-canopy @ git+https://github.com/dimagi-internal/canopy-web@dimagi-canopy-v0.58.0#subdirectory=sdk/python
 
 # or from the Release's wheel
-dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.56.0/dimagi_canopy-0.56.0-py3-none-any.whl
+dimagi-canopy @ https://github.com/dimagi-internal/canopy-web/releases/download/dimagi-canopy-v0.58.0/dimagi_canopy-0.58.0-py3-none-any.whl
 ```
 
 Add the `django` extra (`dimagi-canopy[django] @ ...`) for `canopy_sdk.django`,
@@ -48,6 +48,7 @@ library, address-pinned.
 | `canopy_sdk.site` | both sides | the site's needs (`site.json`): `site_document`, `sign_site_document`; canopy's `verify_site_document` → `SiteNeeds` (`site`: `SiteFacts`; `surfaces`: `SiteSurface`), `site_document_url`, `WELL_KNOWN_PATH` |
 | `canopy_sdk.resources` | both sides | links to results a host keeps: `resource_link`, `validate_link(s)`, `check_scheme`, `check_id_length`, `id_of`, `RESERVED_SCHEMES`, `MIME_TYPES`; "it changed": `notify_updated`, `updated_notification`, canopy's `verify_updated_notification`, `UPDATED_PATH`; see [Host-held results](#host-held-results-return-facts--a-link) |
 | `canopy_sdk.contacts` | both sides | a host as the system of record for its people: `update_token`, `erase_token`, `check_item`, `check_record_uri`, `check_profile`, canopy's `verify_update` / `verify_erase`, `UPDATE_PATH`, `ERASE_PATH`; the host's client is `canopy_sdk.host.contacts` (`update_contacts`, `erase_contacts`); see [Your people: you are the system of record](#your-people-you-are-the-system-of-record) |
+| `canopy_sdk.usage` | both sides | what your visitors spent with canopy's agents: `read_token`, `check_query`, canopy's `verify_read`, `SUMMARY_PATH`, `RECORDS_PATH`; the host's client is `canopy_sdk.host.usage` (`usage_summary`, `usage_records`); see [What your visitors spent](#what-your-visitors-spent) |
 | `canopy_sdk.claude` | both sides | Anthropic's Messages API through canopy, for a site a canopy superuser authorized: `client_options(config)` for `anthropic.Anthropic` / `AsyncAnthropic`, `SiteCredentials`, `access_token`, `base_url`, canopy's `verify_token` |
 | `canopy_sdk.stores` | a host | `JtiStore` (also the DPoP replay cache), `TokenStore`, `IssuedToken`, in-memory implementations |
 | `canopy_sdk.fetch` | a host | SSRF-safe `get_json` / `get_text` / `post_form` (https only, vetted + pinned addresses, no redirects, bounded) |
@@ -794,6 +795,28 @@ erase_contacts(conf.get_host_config(), ["personalid:ana"])
 - Erasure deletes the person's contact sessions and their content, tokens, act-as-you
   permissions and the facts canopy recorded about them in that workspace, and
   answers `not_found` on a second call.
+
+### What your visitors spent
+
+canopy counts the tokens each visitor's messages used, on a subscription too, and prices them at Anthropic's list
+price. Read your own visitors' share to show it, limit it or charge for it:
+
+```python
+from canopy_sdk.host.usage import usage_records, usage_summary
+
+usage_summary(conf.get_host_config(), sub="acct:7f3a", since="2026-12-01")["totals"]["list_price_microusd"]
+# -> 412000 ($0.41)
+page = usage_records(conf.get_host_config(), after=saved)  # upsert page["records"] by id, save page["next_cursor"]
+```
+
+- `sub` is your own id for the person, the one in your visitor assertion. Only your own visitors are returned.
+- Each request is a compact JWS signed by your site key, POSTed as the body (`application/jwt`) to
+  `/api/sites/usage` or `/api/sites/usage/records`: `typ` `canopy-usage-read+jwt`, `iss` your host-site name, `aud`
+  that URL, at most 60 s, single-use `jti`, `canopy_workspace` your workspace, and `query`. A site that is not Python
+  signs the same.
+- A record is one turn, model and UTC day. It may grow while the turn runs, and one that no longer holds comes back with
+  zeros, so keep the newest copy of each `id`.
+- The numbers arrive up to 10 minutes after the work. canopy enforces no limit: check the summary before you open a chat.
 
 ### Answering an agent about ONE of your people: the subject statement
 

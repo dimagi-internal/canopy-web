@@ -40,7 +40,7 @@ from pathlib import Path
 
 from . import chat_bridge, chat_pump, close, desktop, emdash, hooks, inbox_due, mailbox_probe, sessions
 from . import activity, private_runner, refresh, session_interrupt, slash_commands, streams, usage_report
-from . import add_project, cred_sync, error_report, transfer
+from . import add_project, computer_tasks, cred_sync, error_report, transfer
 from . import __version__, provenance
 from .cancel import CANCELLED_TURNS
 from .client import Client, ClientError
@@ -897,6 +897,8 @@ def _report_sweep(cfg: Config, client: Client) -> None:
     _step("stream sync", streams.sync_session_streams, cfg, client)
     _step("menu answers", streams.drain_menu_answers, cfg, client)
     _step("closes", streams.drain_closes, cfg, client)
+    # Tasks waiting for this computer: its owner is asked in a dialog. See computer_tasks.
+    _step("computer tasks", computer_tasks.observe, client, cfg.runner_id)
     # The durable record of a stop, for one whose frame never arrived; the Escape
     # is the "session interrupts" step's, ahead of the next session report.
     _step("session interrupt records", session_interrupt.pull, cfg, client, cfg.runner_id)

@@ -7,7 +7,7 @@ import pytest
 
 from apps.brain import emit, reading
 from apps.brain.models import BrainOutput, BrainRun, person_id, project_id
-from tests.fixtures.brain_world import agree, brain_world
+from tests.fixtures.brain_world import agree, brain_world, said
 
 pytestmark = pytest.mark.django_db
 
@@ -27,6 +27,7 @@ def test_one_rule_says_who_or_what_a_subject_is(subject_type, subject, person, p
 def test_a_run_about_no_user_id_reads_nothing_and_emits_nothing():
     w = brain_world()
     agree(w["alice"], "individual")
+    said(w["session"], w["alice"])
     w["coach"].output_kinds = ["note"]
     w["coach"].save()
     good = BrainRun.objects.create(capability=w["coach"], subject_type="person", subject=str(w["alice"].pk),

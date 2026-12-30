@@ -12,9 +12,9 @@ Every suite runs unless EVERY changed file is somewhere listed below as unable t
 new directory, a dependency or a workflow change runs everything. So does any doubt: GitHub not
 answering, too many files to list, a branch that is not simply ahead of main.
 
-The comparison is with main as it is now, never with the queue entry in front. The queue merges
-a whole stack on its last entry's green, so that entry must run what every unmerged change in the
-stack needs. Main itself only moves on a green run, so what is already there is proved.
+The comparison is with main as it is now, never with the queue entry in front: that entry may still
+be running or have failed, so nothing about it is proved yet. Main itself only moves on a green run,
+so what is already there is proved.
 
 ci.yml runs everything on main each night, which is what catches a wrong line here.
 """
@@ -64,7 +64,8 @@ DOC_CHECKS = ("tests/test_docs_evidence.py", "tests/test_docs_current_state.py",
 _EVERY_BROKER = ("runner/ec2/broker_base.py", "runner/ec2/cloud_runner.py")
 BROKERS = {
     "turn_broker": (*_EVERY_BROKER, ".github/workflows/turn-broker-systemd.yml", "runner/ec2/turn_*.py",
-                    "runner/ec2/agent_git.py", "runner/ec2/shared_env.py", "runner/ec2/prune_caches.py",
+                    "runner/ec2/aws_broker.py", "runner/ec2/kms_broker.py", "runner/ec2/agent_git.py",
+                    "runner/ec2/shared_env.py", "runner/ec2/prune_caches.py",
                     "runner/ec2/tests/turn_broker_on_systemd.py"),
     "job_broker": (*_EVERY_BROKER, ".github/workflows/job-broker-systemd.yml", "runner/ec2/job_broker.py",
                    "runner/ec2/tests/job_broker_on_systemd.py"),
@@ -212,7 +213,7 @@ def _routes(path: str) -> list[re.Pattern[str]]:
     """How a test writes the address of each route declared in a file; one that is only parameters is none."""
     code = (ROOT / path).read_text(encoding="utf-8") if (ROOT / path).is_file() else ""
     fixed = [[re.escape(part) for part in re.split(r"\{[^}]*\}", route.rstrip("/"))] for route in _ROUTE.findall(code)]
-    return [re.compile(r"[^/\s\"']+".join(parts) + r"(?![\w/{-])") for parts in fixed if re.search("[a-z]", "".join(parts))]
+    return [re.compile(r"[^/\s\"']+".join(parts) + r"/?(?![\w/{-])") for parts in fixed if re.search("[a-z]", "".join(parts))]
 
 
 def about(files: Iterable[str]) -> dict[str, float]:

@@ -30,9 +30,10 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from apps.canopy_sessions import lifecycle
+from apps.canopy_sessions import access, lifecycle
 from apps.canopy_sessions.models import RunnerBinding, Session
 
+from . import sensitivity, shared_lane
 from .models import PendingMail, Turn
 from .session_sync import EMAIL_THREAD_KEY, EMAIL_THREAD_PREFIX, fire_sessions_closed
 
@@ -58,6 +59,44 @@ def is_anchor(session) -> bool:
             EMAIL_THREAD_PREFIX):
         return False
     return not RunnerBinding.objects.filter(session_id=session.pk).exists()
+
+
+def is_thread_record(session) -> bool:
+    """`session` is a mail thread's own record and the thread's mail is not worked on in it. Asked by its email metadata: a
+    turn that ran in the record itself (a child's report) binds it to a runner for good, under its own id, and the thread's
+    messages are no less elsewhere. `is_anchor` asks who closes it, which that binding does change."""
+    thread = thread_id_of(session)
+    if not thread or (session.metadata or {}).get("source") != "email":
+        return False
+    return not RunnerBinding.objects.filter(Q(thread_key=thread) | Q(thread_key__startswith=f"{thread}#"),
+                                            session_id=session.pk).exists()
+
+
+def is_unlinked_mail(turn, session) -> bool:
+    """`session` is only the anchor of the mail `turn` answers: its runner has not told canopy yet which session it runs in.
+    Not so where the thread's words were deleted: nothing is linked to that session again (`session_sync.record_session`)."""
+    if turn.origin != Turn.ORIGIN_EMAIL or turn.canopy_session_id is not None or not is_thread_record(session):
+        return False
+    key = shared_lane.key_of(turn)
+    return key is None or not RunnerBinding.objects.filter(
+        session__agent_id=key[0], thread_key=key[1], session__content_deleted_at__isnull=False).exists()
+
+
+def open_work_of(anchor) -> list:
+    """The open sessions its mail was worked on in, the one with the newest mail first."""
+    worked = (Turn.objects.filter(chat_session=anchor, origin=Turn.ORIGIN_EMAIL, canopy_session__agent=anchor.agent_id)
+              .exclude(canopy_session__status=Session.ARCHIVED).select_related("canopy_session").order_by("-created_at"))
+    return list({t.canopy_session_id: t.canopy_session for t in worked}.values())
+
+
+def answers_in(turn):
+    """The conversation that something asked for in `turn` comes back to: an approval's outcome, a schedule's result. An
+    email turn's is the session it runs in, which holds the thread's earlier messages, when the person it is for may
+    write there; else the thread's anchor, where they may. Any other turn's is its own (`sensitivity.conversation_of`)."""
+    if turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id and turn.initiator_user_id:
+        if access.can_write(turn.initiator_user, turn.canopy_session):
+            return turn.canopy_session
+    return sensitivity.conversation_of(turn)
 
 
 def thread_id_of(session) -> str:

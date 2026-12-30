@@ -70,7 +70,8 @@ def _verification(out: BrainOutput) -> str:
 
 def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]:
     """The learner's own `body.facts` (checked at emit, `check_stated`): (predicate, object) for what the output
-    touches. One that no longer resolves (an agent removed) is left out."""
+    touches. One that no longer resolves (an agent removed) is left out, and so is a specialty's skill: its name is for
+    those who read the specialty, which the graph does not ask (`concerns.shown` does)."""
     rows = (out.body or {}).get("facts") if isinstance(out.body, dict) else None
     got = []
     for row in rows if isinstance(rows, list) else []:
@@ -79,9 +80,10 @@ def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]
         except ValueError:
             continue
         pred = (row or {}).get("predicate")
-        if pred not in v.LEARNER_STATED or typ == v.PERSON or (typ == v.AGENT and key not in agents):
+        if pred not in v.LEARNER_STATED or typ in (v.PERSON, v.SKILL) or (typ == v.AGENT and key not in agents):
             continue
-        got.append((pred, Ref(typ, key, name=names.get((typ, key), key if typ in (v.AGENT, v.REPO, v.AREA) else ""))))
+        plain = key if typ in (v.AGENT, v.REPO, v.AREA) else ""
+        got.append((pred, Ref(typ, key, name=names.get((typ, key), plain))))
     return got
 
 
@@ -195,10 +197,14 @@ def _area_exists(key: str) -> bool:
         status=ProductArea.RETIRED).exists()
 
 
-def check_stated(body: dict, *, workspaces: set[str]) -> None:
+def check_stated(body: dict, *, workspaces: set[str], sources=()) -> None:
     """What a learner states about its output (`body.facts`), checked at emit: at most `MAX_STATED`, each
     `{predicate, object}` with a predicate of `LEARNER_STATED`, an object of the type it takes, never a person; an
-    agent that exists; a project of the run's workspaces. ValueError, saying which, otherwise."""
+    agent that exists; a project of the run's workspaces; a skill a session of `sources`, the ones the output cites, did
+    load. ValueError, saying which, otherwise."""
+    from .. import concerns  # noqa: PLC0415 — cycle: concerns -> knowledge
+
+    used = None
     rows = body.get("facts")
     if not isinstance(rows, list) or len(rows) > v.MAX_STATED:
         raise ValueError(f"facts is a list of at most {v.MAX_STATED} {{predicate, object}}")
@@ -221,6 +227,11 @@ def check_stated(body: dict, *, workspaces: set[str]) -> None:
         if typ == v.AREA and not _area_exists(key):
             raise ValueError(f"facts[{i}]: no product area {key!r} (name it <product>/<area key>, one that is not "
                              "retired)")
+        if typ == v.SKILL:
+            used = concerns.skills_of_sources(sources) if used is None else used
+            if key not in used:
+                raise ValueError(f"facts[{i}]: no session this cites loaded the skill {key!r} (name one from a cited "
+                                 "session's `may_name`)")
         if typ == v.GROUP and not (key.isdecimal() and LearningGroup.objects.filter(
                 pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
             raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")
@@ -291,6 +302,12 @@ def _merges(output_ids=None) -> None:
     if pairs:
         for alias, into in sorted(pairs - STORE.merges(set(v.OUTPUT_TYPES.values())), key=lambda p: p[0].key):
             STORE.merge(alias, into)
+
+
+def unmerged(out: BrainOutput) -> None:
+    """`out` was taken out of the finding it was merged into: it is a thing of its own in the graph again."""
+    if out.kind in v.OUTPUT_TYPES:
+        STORE.unmerge(output_ref(out.pk, out.kind), origin=f"output:{out.pk}")
 
 
 def sync(*, output_ids=None, project_ids=None, hcp_ids=None, store: GraphStore | None = None) -> dict:

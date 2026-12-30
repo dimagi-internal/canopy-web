@@ -30,6 +30,7 @@ from . import (
     dispatch_approval,
     latency,
     ledger,
+    riders,
     sensitivity,
     sent_to_fix,
     services,
@@ -52,6 +53,7 @@ from .api import (  # noqa: E402
     turn_or_404,
 )
 from .models import (
+    Runner,
     Turn,
     agent_turns_q,
 )
@@ -535,10 +537,34 @@ def read_turn_transcript(request: HttpRequest, turn_id: uuid.UUID):
 @router.post("/turns/{turn_id}/start", response=TurnOut)
 @gate("runner", "agent.work", "session-acl", kind="turn")
 def start_turn(request: HttpRequest, turn_id: uuid.UUID, payload: TurnStartIn):
-    turn = reporting_turn_or_404(request, turn_id)
-    if turn.status not in (Turn.CLAIMED, Turn.RUNNING):
-        raise ProblemError(409, "Turn not startable", detail=f"status={turn.status}")
-    return services.mark_running(turn, session_id=payload.session_id)
+    claim = payload.claimed_at
+    try:
+        turn = reporting_turn_or_404(request, turn_id)
+        if turn.status not in (Turn.CLAIMED, Turn.RUNNING):
+            raise ProblemError(409, "Turn not startable", detail=f"status={turn.status}")
+        turn = services.mark_running(turn, session_id=payload.session_id, claimed_at=claim)
+        if claim is not None and (turn.status != Turn.RUNNING or turn.claimed_at != claim):
+            raise ProblemError(409, "Turn not startable", detail="this start is for an earlier claim of the turn")
+        return turn
+    except HttpError:
+        # Queued again, the turn has no box: the claim it names says whose report this is.
+        late = _delivered_late(request, turn_id, claim) if claim is not None else None
+        if late is None:
+            raise
+        return late
+
+
+def _delivered_late(request: HttpRequest, turn_id: uuid.UUID, claimed_at) -> Turn | None:
+    """The message `riders.delivered_late` took out of the queue again, or None. Only for the box that made that
+    claim: its own token, or its owner; never a host site acting for a visitor."""
+    turn = Turn.objects.filter(pk=turn_id, status=Turn.QUEUED).first()
+    made = riders.late_claim(turn, claimed_at) if turn is not None else None
+    token = getattr(request, "runner_token", None)
+    if (made is None or delegation.offered_for(request) is not None
+            or not Runner.objects.filter(pk=made["runner"], owner_id=request.user.pk).exists()
+            or (token is not None and str(token.runner_id) != made["runner"])):
+        return None
+    return turn if riders.delivered_late(turn, claimed_at) else None
 
 
 @router.post("/turns/{turn_id}/finish", response=TurnOut)
@@ -638,7 +664,8 @@ def _cancel_refusal(user, turn: Turn) -> str:
 def cancel_turn(request: HttpRequest, turn_id: uuid.UUID):
     """Cancel a QUEUED turn that has not started — the misfire case the phone
     composer needs (dispatch the wrong command, take it back before a runner
-    claims it). Finishes it CANCELLED with a cancelled note.
+    claims it). Finishes it CANCELLED with a cancelled note. A run canopy cut off to move its
+    session is over, but its work is not: cancelling it ends that, unless it has started again.
 
     QUEUED only. A claimed/running turn is already executing in an emdash session;
     stopping that is a different, racier operation (the runner owns the lease) —
@@ -651,6 +678,12 @@ def cancel_turn(request: HttpRequest, turn_id: uuid.UUID):
     if refusal := _cancel_refusal(request.user, turn):
         raise HttpError(403, refusal)
     if turn.status in Turn.TERMINAL:
+        if services.cut_off_for_move(turn):
+            from apps.canopy_sessions import person_wrote  # noqa: PLC0415 — canopy_sessions imports harness
+            from apps.canopy_sessions.control import person_name  # noqa: PLC0415 — as above
+
+            # Its work is on its way to another machine, to be carried on there: that is what they cancel.
+            person_wrote.end_cut_off(turn, by=person_name(request.user))
         return turn  # idempotent
     cancelled = services.cancel_queued_turn(turn)
     if cancelled is None:

@@ -1494,6 +1494,10 @@ class PullRequestWatch(models.Model):
     none. Set only by the agent's own running turn."""
 
     MERGED, DEPLOYED = "merged", "deployed"
+    #: A workflow run, whose id is `number` (`pr_watches.register_run`).
+    RUN = "run"
+    #: No pull request (`repo` "", `number` 0): it waits until `expires_at` (`pr_watches.wait_for_a_time`).
+    TIME = "time"
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="pull_request_watches")
     #: The turn that set it, and whose authority the woken turn has: never more than a schedule set in that turn.
@@ -1501,7 +1505,7 @@ class PullRequestWatch(models.Model):
     accountable = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True,
                                     related_name="+")
     repo = models.CharField(max_length=200)  # owner/name, lower case
-    number = models.PositiveIntegerField()
+    number = models.PositiveBigIntegerField()  # a run's id is longer than an integer holds
     #: The branch it merges into, "" when GitHub could not be read; its deploys run on it.
     base = models.CharField(max_length=255, blank=True, default="")
     until = models.CharField(max_length=8, default=MERGED)
@@ -1526,7 +1530,7 @@ class PullRequestWatch(models.Model):
 
     @classmethod
     def live_in_session(cls):
-        """Under a Session queryset: it is waiting for a pull request."""
+        """Under a Session queryset: it is waiting for a pull request, a workflow run, or a time."""
         return models.Exists(cls.objects.filter(session=models.OuterRef("pk"), ended_at__isnull=True))
 
 
@@ -1562,3 +1566,61 @@ class OwnChatNote(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"own-chat-note:{self.from_session_id}->{self.session_id}"
+
+
+class ScheduleResult(models.Model):
+    """The one result a run of a schedule posted to the chat the schedule was set up in (`schedule_results.py`, the only
+    writer). Automatic, and never a `Message` or a `Turn`, as `OwnChatNote`: nothing that asks what a person wrote, asked
+    or approved reads this table, and it starts nothing."""
+
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="schedule_results")
+    #: The run, one result each, and the session it ran in. Its words go when either row does.
+    turn = models.OneToOneField("harness.Turn", on_delete=models.CASCADE, related_name="+")
+    run_session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="+")
+    #: Whose schedule and chat it is: the only person it is listed for.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    #: As it was when posted: the schedule may be renamed or deleted since.
+    schedule_name = models.CharField(max_length=200)
+    #: Scrubbed of secrets before it is stored, never changed after.
+    text = models.TextField()
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When its person was first shown it in their own browser.
+    seen_at = models.DateTimeField(null=True, blank=True)
+    #: When the chat's agent was first given it, and in which turn.
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["session", "created_at"], name="schedule_result_chat_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"schedule-result:{self.turn_id}->{self.session_id}"
+
+
+class HeldReport(models.Model):
+    """An interim update of a child session with nothing new for its parent's person (`held_reports.py`, the only writer
+    and reader). Never a `Message` or a `Turn`: it starts nothing in the parent, whose agent is given it with its next
+    turn."""
+
+    #: The child that sent it, and the conversation it is for.
+    session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports_sent")
+    parent = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports")
+    #: Whom it is for, as a report's turn would run for them, and the rest of that turn's initiator (kind, via,
+    #: assurance, written_by): the parent agent's access rule is asked of both again when it is given.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    sent_as = models.JSONField(default=dict)
+    #: Emptied when either conversation is made private.
+    text = models.TextField(blank=True)
+    created_at = models.DateTimeField(auto_now_add=True)
+    #: When the parent's agent was first given it, and in which turn (none: in the answer to closing the child).
+    shown_at = models.DateTimeField(null=True, blank=True)
+    shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+
+    class Meta:
+        ordering = ["created_at", "pk"]
+        indexes = [models.Index(fields=["parent", "created_at"], name="held_report_parent_idx"),
+                   models.Index(fields=["session", "created_at"], name="held_report_child_idx")]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"held-report:{self.session_id}->{self.parent_id}"

@@ -199,10 +199,20 @@ IF_IT_CANNOT_BE_DONE = (
     "starts a repair. Finding nothing to do is a run that is done.")
 
 
+#: Said after that to a run whose schedule reports to the chat it was set up in (`canopy_sessions/schedule_results.py`).
+REPORT_TO_CHAT = (
+    "(canopy adds this too.) This schedule reports to the chat it was set up in. When you have the result, post it there "
+    "with canopy's `post_schedule_result`: once, whole and in plain words, since a run posts one. It starts nothing there, "
+    "and you cannot read that chat. If it is refused, say so and give the result in your closing message.")
+
+
 def _prompt(schedule) -> str:
     """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
     command is read from the first one."""
-    return "" if schedule.job else f"{schedule.prompt}\n\n{IF_IT_CANNOT_BE_DONE}"
+    if schedule.job:
+        return ""
+    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else [])]
+    return "\n\n".join(said)
 
 
 def _turn_routing(schedule) -> str:
@@ -258,6 +268,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     slot is consumed and that run returned (a run past `grace_minutes` is released
     as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
+    from .sent_to_fix import of_schedule  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services -> this
     from .services import enqueue_turn  # services.py imports this module
 
     if schedule.paused_until and slot < schedule.paused_until:
@@ -306,6 +317,8 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # for it (spec D3), recorded so a later phase can bound the turn.
             initiator=schedule_initiator(schedule),
             ownership=own(schedule.agent),
+            # The one finding it checks. Not on Run now: somebody pressed that.
+            fixes=of_schedule(schedule),
         )
         if created:
             turn = _skip_if_running(turn, running)

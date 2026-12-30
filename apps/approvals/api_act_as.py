@@ -178,7 +178,7 @@ def _out(grant: ActAsGrant) -> ActAsRequestOut:
         reason=grant.reason, turn_id=str(grant.turn_id), session_url=_session_url(grant),
         created_at=grant.created_at, approved_at=grant.approved_at,
         approval_url=cards.url(approval) if approval is not None and approval.is_pending else "",
-        bound_actions=grant.bound_actions or [], bound_summary=act_as.describe_bound(grant.bound_actions),
+        bound_actions=act_as.shown_actions(grant.bound_actions), bound_summary=act_as.describe_bound(grant.bound_actions),
         token_ready=act_as.token_ready(grant))
 
 
@@ -227,7 +227,7 @@ def create_act_as_request(request: HttpRequest, payload: ActAsRequestIn):
     except services.ApprovalError as exc:
         raise ProblemError(exc.status, "Could not ask", type_=TYPE_CONFLICT, detail=str(exc)) from exc
     return 201, ActAsCreatedOut(id=grant.pk, status=grant.status, approve_url=cards.page_url(approval),
-                                expires_at=grant.request_expires_at, bound_actions=grant.bound_actions,
+                                expires_at=grant.request_expires_at, bound_actions=act_as.shown_actions(grant.bound_actions),
                                 bound_summary=act_as.describe_bound(grant.bound_actions),
                                 never_reaches=list(act_as.NEVER_REACHES),
                                 advice="" if grant.bound_actions else _ADVICE)

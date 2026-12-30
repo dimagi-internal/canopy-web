@@ -226,7 +226,7 @@ export function EmbedChat({
                         () => keyRef.current, keyOpen),
     [client, sessionId, isContact, expanded, keyRef, appUpdates, keyOpen, pageGrant, withGrant, grantForCard])
 
-  usePageDeclarations(client, link, sessionId)
+  usePageDeclarations(client, link, sessionBase(isContact, sessionId))
 
   // The opening message, into the transcript. It was sent over HTTP before this
   // component existed, so no frame announces it and it is not a server row

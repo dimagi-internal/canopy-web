@@ -95,6 +95,7 @@ RULES: dict[str, str] = {
     "harness.RunnerDrill.runner": KEEP,
     "harness.MachineSample.runner": KEEP,  # pruned by age (`machine_samples.prune`)
     "harness.RunnerProjectRequest.runner": KEEP,
+    "harness.TaskComputer.runner": KEEP,  # it waits for nothing now; the card says so (`task_computers`)
     "harness.RunnerMint.runner": KEEP,
     "harness.SignInRequest.runner": KEEP,
     "harness.RunnerInvitation.runner": KEEP,

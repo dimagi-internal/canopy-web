@@ -8,15 +8,16 @@ so a change of size can be judged against the months before it.
 """
 from __future__ import annotations
 
+import bisect
 import datetime as dt
 import math
 from collections import Counter
 
-from django.db.models import Max, Sum
+from django.db.models import Exists, F, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
-from . import capacity
-from .models import MachineSample, Runner, RunnerFleet, RunnerFleetMinute, Turn
+from . import capacity, turn_access
+from .models import MachineSample, Runner, RunnerFleet, RunnerFleetMinute, RunnerFleetReplacement, Turn
 
 KEEP_DAYS = 180
 #: One row a minute, whatever the tick's own pace; a tick that did something always has one.
@@ -160,8 +161,85 @@ def _replay(minutes: list[tuple[float, float]], cpus: int, mem_mb: int, base_mb:
             "limited_by_memory": round(sum(m > c for m, c in zip(by_mem, by_cpu)) / n, 3)}
 
 
-def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
-    """Were there enough machines, too many, and are they the right size?"""
+#: A run that started later than this after it was sent is a late start.
+LATE = dt.timedelta(seconds=60)
+#: How many of the longest waits are named.
+LONGEST = 5
+#: A machine whose disk is this full clears old files (`cloud_runner.DISK_WARN_PCT`).
+DISK_FULL = 0.8
+
+
+def _longest(late: list[tuple], reader) -> list[dict]:
+    """The longest waits of `late`, (seconds, why, turn id) each, naming the run and what canopy last said it waited
+    for. To a `reader` who may not read that run's log, only that there is one."""
+    top = sorted(late, key=lambda w: w[0], reverse=True)[:LONGEST]
+    turns = Turn.objects.select_related("agent", "chat_session", "claimed_by").in_bulk([pk for *_, pk in top])
+    out, memo = [], {}
+    for waited, why, pk in top:
+        turn = turns.get(pk)
+        may = reader is not None and turn is not None and turn_access.can_read_turn_log(reader, turn, memo)
+        last = (turn.events.filter(kind="waiting", payload__has_key="why").order_by("-seq")
+                .values_list("payload", flat=True).first()) if may else None
+        out.append({"turn_id": pk if may else None, "sent_at": turn.created_at if may else None, "waited_s": waited,
+                    "why": why, "said": str((last or {}).get("why") or ""), "withheld": not may})
+    return out
+
+
+def _late_starts(ran, rows: list[RunnerFleetMinute], reader=None) -> dict:
+    """Why runs started late. Only `no_machine` is about the number of machines: more of them
+    does nothing for a message sent while its own chat was still working on the one before."""
+    # A run an agent was sent on, or a scheduled one, names its chat in `canopy_session`, not in
+    # `chat_session`. One that ended within `LATE` of the message did not make it late.
+    before = Turn.objects.filter(
+        Q(finished_at__isnull=True) | Q(finished_at__gt=OuterRef("created_at") + LATE),
+        created_at__lt=OuterRef("created_at"), claimed_at__isnull=False)
+    late = (ran.filter(claimed_at__gt=F("created_at") + LATE)
+            .annotate(behind=Exists(before.filter(chat_session=OuterRef("chat_session")))
+                      | Exists(before.filter(canopy_session=OuterRef("chat_session"))))
+            .values_list("pk", "created_at", "claimed_at", "behind"))
+    short = [r.at for r in rows if r.starving or r.stuck]
+    out = {"runs": 0, "own_chat_busy": 0, "no_machine": 0, "other": 0, "longest_no_machine_s": 0}
+    waits = []
+    for pk, made, claimed, behind in late:
+        waited = int((claimed - made).total_seconds())
+        i = bisect.bisect_left(short, made)
+        why = ("own_chat_busy" if behind else
+               "no_machine" if i < len(short) and short[i] <= claimed else "other")
+        out["runs"] += 1
+        out[why] += 1
+        if why == "no_machine":
+            out["longest_no_machine_s"] = max(out["longest_no_machine_s"], waited)
+        waits.append((waited, why, pk))
+    return out | {"longest": _longest(waits, reader)}
+
+
+def _added(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
+    """The machines removed because the fleet no longer needed them, and how many of those never
+    ran anything: they were started for work that had passed by the time they were up."""
+    gone = set(fleet.replacements.filter(
+        reason=RunnerFleetReplacement.IDLE, status=RunnerFleetReplacement.DONE,
+        ended_at__gte=since, ended_at__lte=until).values_list("instance_id", flat=True))
+    used = set(Turn.objects.filter(claimed_by__fleet=fleet, claimed_by__instance_id__in=gone)
+               .values_list("claimed_by__instance_id", flat=True).distinct())
+    return {"removed": len(gone), "never_used": len(gone - used)}
+
+
+def _disk(iid: dict, since: dt.datetime, until: dt.datetime) -> dict:
+    """How full the machines' disks got: the fullest, and how many cleared files to make room."""
+    most: dict[str, float] = {}
+    for pk, used in (
+            MachineSample.objects.filter(runner__in=iid, at__gte=since, at__lte=until, disk_total_mb__gt=0,
+                                         disk_free_mb__isnull=False)
+            .values("runner_id").annotate(used=Max(1 - F("disk_free_mb") * 1.0 / F("disk_total_mb")))
+            .values_list("runner_id", "used")):
+        most[iid[pk]] = max(most.get(iid[pk], 0), used)
+    return {"fullest": round(max(most.values()), 3) if most else None,
+            "machines": len(most), "nearly_full": sum(v >= DISK_FULL for v in most.values())}
+
+
+def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime, reader=None) -> dict:
+    """Were there enough machines, too many, and are they the right size? Names a run only to a
+    `reader` who may read its log."""
     rows = list(fleet.minutes.filter(at__gte=since, at__lte=until).order_by("at"))
     n = len(rows)
     share = lambda k: round(k / n, 3) if n else None  # noqa: E731
@@ -207,6 +285,7 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
         "spare": share(sum(r.spare for r in rows)),
         "stuck": share(sum(r.stuck > 0 for r in rows)),
         "wait_seconds": _spread(waits), "turns": len(waits), "oom_kills": ooms,
+        "late_starts": _late_starts(ran, rows, reader), "added": _added(fleet, since, until), "disk": _disk(iid, since, until),
         "turn_peak_mb": _spread(facts["peak_mb"]), "turn_average_mb": _spread(facts["average_mb"]),
         "turn_cpu_seconds": _spread(facts["cpu_seconds"]), "turn_peak_cores_pct": _spread(facts["peak_cores_pct"]),
         "shapes": [{"shape": name, "processors": c, "memory_mb": mb, **_replay(minutes, c, mb, base)}

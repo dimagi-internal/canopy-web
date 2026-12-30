@@ -18,7 +18,7 @@ from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_VALIDATION, Prob
 from apps.api.route_gates import gate
 from apps.canopy_sessions.models import Session
 from apps.events import audit
-from apps.harness import sensitivity, turn_asker
+from apps.harness import mail_anchor, turn_asker
 from apps.passkeys import services as passkeys
 from apps.passkeys import stepup
 from apps.passkeys.schemas import PasskeyOptionsOut
@@ -71,7 +71,7 @@ def _asked_in(request: HttpRequest):
     if served is None:
         return None
     turn, session_id = served
-    return Session.objects.filter(pk=session_id).first() if session_id else sensitivity.conversation_of(turn)
+    return Session.objects.filter(pk=session_id).first() if session_id else mail_anchor.answers_in(turn)
 
 
 def _named_is_visible(request: HttpRequest, params) -> None:
@@ -131,7 +131,7 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
 def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     """File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-    the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
+    the one who asked). Replaying `idempotency_key` returns your original (200); one used for another kind or workspace, or by somebody else, is a 409. The preview people read is
     rendered from `params`; your `reason` and `evidence` are shown as yours.
 
     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -155,6 +155,8 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     if workspace not in visible_agent_workspaces(request) or not perms.can(
             request.user, workspace, perms.AGENT_WORK):
         raise HttpError(404, f"workspace {workspace!r} not found")
+    if not perms.can(request.user, workspace, kind.files_with):
+        raise HttpError(403, f"your role in {workspace} cannot ask for this: an admin of it files {kind.slug}")
     try:
         req, created = services.create(
             kind=payload.kind, params=payload.params, requested_by_agent=agent,
@@ -164,6 +166,8 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
             idempotency_key=payload.idempotency_key or None, asked_in=_asked_in(request) if agent else None)
     except services.ApprovalError as exc:
         _raise(exc)
+    if req.workspace_id != workspace:  # a replay of their own key, for a workspace they may since have left
+        raise HttpError(409, "that idempotency_key was already used for another request. Choose another")
     return (201 if created else 200), cards.build(req, viewer=request.user)
 
 

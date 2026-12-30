@@ -415,9 +415,10 @@ def _in_slack_thread(session) -> bool:
     return "slack_thread" in (session.metadata or {})
 
 
-def held(viewer, session, **_legacy) -> str:
+def held(viewer, session, *, drives: bool = False, **_legacy) -> str:
     """Why `session` stays off `viewer`'s feed and phone whatever its move: NOT_YOURS when
     they may not act in it, PARKED when its runner is paused or offline, "" otherwise.
+    `drives`: they are who drives it (`reopened.writer`), so it is theirs on anybody's box.
     (`auto=` is accepted and ignored: auto is provenance, not a hold.)"""
     # Every card on the feed is one you can answer and close: never one the
     # session's own rule would refuse you. A list marks this once for its page
@@ -426,7 +427,7 @@ def held(viewer, session, **_legacy) -> str:
         return NOT_YOURS
     binding = getattr(session, "runner_binding", None)
     runner = binding.runner if (binding is not None and binding.runner_id) else None
-    if runner is not None and not _is_yours(viewer, session, runner):
+    if runner is not None and not drives and not _is_yours(viewer, session, runner):
         return NOT_YOURS
     # Unbound counts as live: a web chat gets its runner on its first send.
     if runner is not None and runner.live_status != Runner.ONLINE:

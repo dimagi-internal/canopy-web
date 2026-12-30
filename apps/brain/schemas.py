@@ -204,6 +204,28 @@ class BrainOutputTask(StrictModel):
         description="backlog | unstarted | started | completed | canceled | triage: where that status stands.")
 
 
+class BrainConcern(StrictModel):
+    type: str = Field(description="project | skill | agent | repo | area")
+    object: str = Field(description="As `body.facts` names it, to say it again when you restate the output.")
+    name: str
+    url: str = Field("", description="Its page, for a project and for the specialty a skill belongs to.")
+
+
+class BrainTookIn(StrictModel):
+    id: int
+    learner: str = Field(description="The learner that found it.")
+    title: str
+    by_itself: bool = Field(description="canopy merged it, not a person.")
+    may_split: bool = Field(False, description="Whether you may take it out again.")
+
+
+class BrainLookAlike(StrictModel):
+    id: int
+    learner: str = Field(description="The slug of the learning feature that found it.")
+    title: str
+    may_merge: bool = Field(description="Whether you may merge it into this one, or say they are different.")
+
+
 class BrainFixProof(StrictModel):
     how: Literal["prevents", "catches", "corrects", "stopped"] = Field(description="How the fix stops the problem "
                                                                        "(`apps/brain/proof.py`).")
@@ -289,9 +311,18 @@ class BrainOutputOut(StrictModel):
     rank: float = Field(0, description="Its impact, times how sure to be of it today (`sure_now`); higher is first.")
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
                        "as a whole.")
+    concerns: list[BrainConcern] = Field(default_factory=list, description="What else it is about, of what you read: "
+                                         "projects, agents, repos, product areas, a specialty's skills.")
+    looks_like: list[BrainLookAlike] = Field(default_factory=list, description="Open findings another learner made that "
+                                             "look like the same problem. Merge one into this (`/merge`) or say they "
+                                             "differ (`/apart`). Most repeats merge by themselves; these could "
+                                             "not.")
+    took_in: list[BrainTookIn] = Field(default_factory=list, description="Findings merged into this one as the same "
+                                       "problem. Take one out again with `/apart`.")
     may_set_status: bool = Field(False, description="Whether you may change its status, or restate it.")
     sent_to_fix: bool = Field(False, description="You are the agent sent to fix it, in this turn: you may set it `done` "
-                              "with its proof, and nothing else. `body.evidence` then holds only quotes from sessions "
+                              "with its proof, and nothing else; when a schedule sent you to check its fix, also `open` "
+                              "with `why`. `body.evidence` then holds only quotes from sessions "
                               "you may read, and `body.evidence_withheld` counts the rest.")
     fixer: BrainOutputAgent | None = Field(None, description="The agent asked unless you choose another: its "
                                            "learner's operator.")
@@ -307,6 +338,7 @@ class BrainOutputOut(StrictModel):
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
     fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
+    reason_before: str = Field("", description="The `status_why` that stood before it was set done, which `done` replaced.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")
@@ -364,6 +396,11 @@ class BrainReadProvenance(StrictModel):
                         "a failure investigation (a stall, a message never picked up, a stop mid-work).")
 
 
+class BrainReadNamed(StrictModel):
+    object: str = Field(description="What to put as `object` in `body.facts`: `project:<id>` or `skill:<specialty id>/<skill>`.")
+    name: str
+
+
 class BrainReadSource(StrictModel):
     source: int
     kind: str
@@ -381,6 +418,9 @@ class BrainReadSource(StrictModel):
     directives: list[str] = Field(description="Words the people in this source asked every reader to be shown.")
     projects: list[str] = Field(default_factory=list, description="In a joint run, which of its projects this session "
                                 "is tied to, by handle.")
+    may_name: list[BrainReadNamed] = Field(default_factory=list, description="What a finding from this session may name "
+                                           "in `body.facts` as also about: the projects it is firmly tied to, and the "
+                                           "skills of a specialty it loaded.")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
     whole: bool = Field(False, description="Rows served whole (`whole`), for a closer look at a source already read.")
     provenance: BrainReadProvenance | None = Field(None, description="How the session went: who started it, in "
@@ -544,6 +584,8 @@ class BrainReportIn(StrictModel):
     detail: str = Field(max_length=500, description="What stopped the run, in a line: about the run, never what a "
                         "session said. Scrubbed.")
     sources: list[int] = Field(default_factory=list, description="The sources it concerns, by id, if any.")
+    fixed_by: str = Field("", max_length=300, description="The address of the open GitHub pull request that already fixes "
+                          "it, if you know one. While it is open, no agent is sent to look into this again.")
 
 
 class BrainRunProblem(StrictModel):
@@ -802,6 +844,12 @@ class BrainTargetBudgetIn(StrictModel):
                                                      "own map whole, `{}` clears it (the defaults stay).")
     dismiss_cooldown_days: int | None = Field(None, ge=1, le=365, description="How long a dismissed finding takes its "
                                               "repeats in and stays dismissed.")
+
+
+class BrainOutputApartIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    other: int = Field(description="The id of the finding in `looks_like` or `took_in` that is a different problem.")
 
 
 class BrainOutputMergeIn(StrictModel):
@@ -1084,6 +1132,13 @@ class BrainRunContextDismissed(StrictModel):
     why: str = Field("", description="What the people it is for said of it when they set where it stands, in their words.")
 
 
+class BrainRunContextOther(StrictModel):
+    id: int
+    learner: str
+    kind: str
+    title: str = ""
+
+
 class BrainRunContextPrediction(StrictModel):
     id: int
     title: str = ""
@@ -1132,6 +1187,9 @@ class BrainRunContext(StrictModel):
         default_factory=list, description="The findings dismissed lately (within the cooldown), most recently dismissed "
         "first and capped: do not raise one again unless something changed; a repeat of its key folds into it and "
         "stays dismissed.")
+    others_findings: list[BrainRunContextOther] = Field(
+        default_factory=list, description="Open findings of other learners about the same subject, as far as this learner "
+        "may read what they rest on: name one by `same_as` when a finding is the same problem.")
     predictions_due: list[BrainRunContextPrediction] = Field(
         default_factory=list, description="Predictions of this learner's earlier findings here whose day has come, oldest "
         "first and capped: check each and mark it (`brain_mark_prediction`).")

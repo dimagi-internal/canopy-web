@@ -20,6 +20,7 @@ from ninja.errors import AuthenticationError, HttpError, ValidationError
 
 from apps.api.route_gates import gate
 
+from . import nearest
 from .auth import session_auth
 from .errors import (
     TYPE_AUTH,
@@ -170,6 +171,7 @@ api = CanopyNinjaAPI(
     docs_url=None,  # Scalar is mounted separately in config/urls.py
     openapi_url="/openapi.json",
 )
+nearest.names_routes_of(api)
 
 # Every route is wrapped by the settings audit (`apps/events/audit.py`): a no-op
 # except on the routes declared `@gate(..., setting=True)`, where the change and its
@@ -462,6 +464,7 @@ from apps.host_grants.runner_attestations_api import router as runner_attestatio
 from apps.host_grants.sign_offs_api import router as sign_offs_router  # noqa: E402
 from apps.host_grants.sign_offs_api import sites_router as site_sign_offs_router  # noqa: E402
 from apps.host_grants.contact_records_api import router as site_contacts_router  # noqa: E402
+from apps.host_grants.site_usage_api import router as site_usage_router  # noqa: E402
 from apps.capabilities.site_leases import router as site_capability_leases_router  # noqa: E402
 from apps.host_grants.sign_offs_api import embed_router as embed_sign_offs_router  # noqa: E402
 from apps.host_grants.grants_api import embed_grant_router  # noqa: E402
@@ -696,6 +699,7 @@ api.add_router("/sites", sites_router)
 api.add_router("/sites/sign-offs", site_sign_offs_router)
 api.add_router("/sites/runner-attestations", runner_attestations_router)
 api.add_router("/sites/contacts", site_contacts_router)
+api.add_router("/sites/usage", site_usage_router)
 api.add_router("/sites/capability-leases", site_capability_leases_router)
 api.add_router("/sign-offs", sign_offs_router)
 api.add_router("/embed/sign-offs", embed_sign_offs_router)  # the same, decided in the site's frame

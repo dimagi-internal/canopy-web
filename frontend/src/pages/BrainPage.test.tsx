@@ -635,6 +635,16 @@ describe('BrainPage', () => {
     await waitFor(() => expect(setOutputStatus).toHaveBeenCalledWith('dimagi', 1, 'dismissed', 'Fast enough already.'))
   })
 
+  it('shows on a done finding the reason that stood before it was fixed, and not while it is open', async () => {
+    const reason_before = 'Yes, on the big boards only.'
+    serve([{ ...OUTPUTS[0], reason_before }, { ...OUTPUTS[0], id: 90, title: 'A fixed one', status: 'done', needs: 'closed', reason_before }])
+    setup(true, '/w/dimagi/brain?tab=findings&group=start')
+    expect(within(await openFinding('The runner idles without a delegation')).queryByText('Yes, on the big boards only.')).toBeNull()
+    cleanup()
+    setup(true, '/w/dimagi/brain?tab=findings&group=closed')
+    expect(within(await openFinding('A fixed one')).getByText('Yes, on the big boards only.')).toBeTruthy()
+  })
+
   it('closes a question on no, and starts nothing', async () => {
     serve([QUESTION])
     getFixPlan.mockResolvedValue(PLAN)

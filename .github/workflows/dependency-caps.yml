@@ -13,7 +13,7 @@ name: Dependency caps
 # hang the merge queue — see CLAUDE.md — which is fine here because it is not.)
 on:
   schedule:
-    - cron: "0 8 * * *"   # 08:00 UTC daily, an hour after the contract nightly
+    - cron: "0 8 * * *"   # 08:00 UTC daily
   pull_request:
     paths:
       - pyproject.toml

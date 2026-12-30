@@ -235,6 +235,7 @@ WRITES_REF = {
     "apps/harness/dispatch_approval.py::withdraw": "stops the yes it carries",
     "apps/harness/local_turns.py::open_turn": "the person's own local turn",
     "apps/harness/mail_coalesce.py::_fold_into": "adds a later message, which `person_wrote` then tells apart",
+    "apps/harness/riders.py::delivered_late": "removes its own key", "apps/harness/riders.py::queue_again": "adds a key",
     "apps/harness/services.py::_apply_capability": "adds a key", "apps/harness/services.py::_back_in_queue": "adds a key",
     "apps/harness/services.py::enqueue_turn": "the one place turns are made",
     "apps/harness/services.py::finish_turn": "adds a key", "apps/harness/services.py::requeue_capped_session": "adds a key",

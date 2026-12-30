@@ -14,14 +14,20 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.approvals import asker
+from apps.approvals import services as approvals
+from apps.approvals.models import ApprovalRequest
 from apps.canopy_sessions import close_policy, control, housekeeping, ownership
 from apps.canopy_sessions.models import Message, Session
-from apps.harness import mail_anchor, session_sync
-from apps.harness.models import Runner, Turn
+from apps.harness import mail_anchor, routing, session_sync
+from apps.harness.models import Runner, Turn, TurnAgentToken
 from apps.harness.schemas.turns import TurnOut
 from apps.harness.turn_close import close_turn
+from apps.tokens.models import PersonalToken
 from apps.workspaces.models import Workspace, WorkspaceMembership
+from apps.workspaces.testing import a_user
 from tests.fixtures.built_once import built_once
+from tests.token_helpers import bearer_client
 
 pytestmark = pytest.mark.django_db
 
@@ -259,3 +265,46 @@ def test_a_mail_turn_names_and_links_the_session_it_ran_in(mail):
     assert (turn.home_session, turn.home_session_id) == (work, work.pk)
     assert TurnOut.resolve_canopy_session_id(turn) == work.pk
     assert TurnOut.resolve_canopy_session_url(turn).endswith(f"/w/w1/sessions/{work.pk}")
+
+
+# -- what comes back to an email's work --------------------------------------------------------
+
+def _file(w, turn):
+    """An approval request filed from inside `turn`, with the login canopy gave it."""
+    a_user("newcomer@dimagi.com")
+    raw, token = PersonalToken.create_for_user(user=w.login, label="turn")
+    TurnAgentToken.objects.create(turn=turn, token=token, runner=w.box)
+    r = bearer_client(raw).post("/api/approvals/", {
+        "kind": "workspace.member.add", "params": {"workspace": "w1", "email": "newcomer@dimagi.com", "role": "editor"}},
+        content_type="application/json")
+    assert r.status_code == 201, r.content
+    return ApprovalRequest.objects.get(pk=r.json()["id"])
+
+
+def test_an_approval_asked_for_in_an_email_is_told_where_its_work_is(mail, django_capture_on_commit_callbacks):
+    turn = _turn(mail)
+    work = _record(mail, turn)
+    req = _file(mail, turn)
+    assert req.session == work
+    with django_capture_on_commit_callbacks(execute=True):
+        approvals.decide(req.pk, mail.jj, "approve")
+    told = Turn.objects.get(initiator_via=asker.VIA)
+    assert told.chat_session_id == work.pk and told.origin_ref["thread_key"] == THREAD
+    assert THREAD in told.prompt and "reply on that thread" in told.prompt
+    # Decided while the mail is still being answered: it waits, and never starts beside it.
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    assert routing.blocking_turn(told) == turn
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    assert routing.blocking_turn(told) is None
+
+
+def test_the_thread_keeps_what_its_person_could_not_be_told_in_the_work_session(mail):
+    """A sender who is no admin of the agent only reads the work session, so nothing may be said there in their name."""
+    editor = User.objects.create_user("ed", "ed@dimagi.com", "pw")
+    WorkspaceMembership.objects.create(user=editor, workspace_id="w1", role=WorkspaceMembership.EDITOR)
+    turn = _turn(mail, initiator_user=editor)
+    work = _record(mail, turn)
+    turn.refresh_from_db()
+    assert turn.home_session == work and mail_anchor.answers_in(turn) == mail.anchor
+    turn.initiator_user = mail.jj
+    assert mail_anchor.answers_in(turn) == work

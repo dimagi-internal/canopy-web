@@ -10,7 +10,7 @@ import pytest
 from apps.agents.models import AgentAdmin, AgentDefinitionRevision
 from apps.approvals import services as approvals
 from apps.harness import claim, turn_close
-from apps.harness.models import Runner, Turn
+from apps.harness.models import Runner, Turn, TurnEvent
 from tests.fixtures.accounts import stepped_up as _browser
 from tests.fixtures.stored_agents import SLUG, _draft, _post, _runner_client
 
@@ -79,6 +79,49 @@ def test_a_check_that_does_not_pass_leaves_the_draft_and_says_why(w, agent, box,
     assert "assert 1 == 2" in seen["check"]["note"]
     again = _publish(_browser(w["owner"])).json()["check"]     # asking again tests again
     assert again["status"] == "running" and again["turn_id"] != seen["check"]["turn_id"]
+
+
+def _failed_with(w, output, note=""):
+    """The note on a draft whose check printed `output`, of which the runner's own note holds the end."""
+    turn = _asked(w)
+    half = len(output) // 2
+    for seq, text in enumerate((output[:half], output[half:]), 9001):    # as a box streams it, cut anywhere
+        TurnEvent.objects.create(turn=turn, seq=seq, kind="status", payload={"source": "job", "text": text})
+    _end(turn, Turn.FAILED, note or f"The job failed with exit code 1.\nLast lines:\n{output[-1500:]}")
+    return _rev().publish_check["note"]
+
+
+LONG = "".join(f"tests/test_more.py line {n} of a long output\n" for n in range(200)) + "1 failed, 40 passed in 3.1s\n"
+
+
+@pytest.mark.parametrize("error", [
+    "E   ConnectionRefusedError: [Errno 111] Connection refused",
+    "E   urllib.error.URLError: <urlopen error [Errno 111] Connection refused>",
+    "Error: connect ECONNREFUSED 127.0.0.1:8123",
+    "curl: (7) Failed to connect to localhost port 8123 after 0 ms: Connection refused",
+    "curl: (7) Failed to connect to 127.0.0.1 port 9 after 0 ms: Couldn't connect to server",
+    "curl: (7) Failed to connect to localhost port 8123 after 0 ms: Could not connect to server",
+])
+def test_a_refused_local_connection_is_named_though_the_last_lines_miss_it(w, agent, box, error):
+    note = _failed_with(w, f"{error}\n{LONG}")
+    assert "nothing on itself (localhost)" in note.splitlines()[0]
+    assert "exit code 1" in note and note.endswith("1 failed, 40 passed in 3.1s\n") and len(note) <= 2000
+
+
+def test_the_first_error_is_shown_not_only_the_last_lines(w, agent, box):
+    note = _failed_with(w, f"E       assert 'left' == 'right'\nE       assert 3 == 4\n{LONG}")
+    assert note.splitlines()[0] == "First error: assert 'left' == 'right'"
+    assert "localhost" not in note
+
+
+def test_an_error_the_last_lines_already_show_is_not_said_twice(w, agent, box):
+    note = _failed_with(w, "E       assert 1 == 2\n1 failed\n")
+    assert note == "The job failed with exit code 1.\nLast lines:\nE       assert 1 == 2\n1 failed\n"
+
+
+def test_a_long_note_keeps_what_was_found_and_the_end(w, agent, box):
+    note = _failed_with(w, "ConnectionRefusedError: no\n", note="x" * 5000 + "the end")
+    assert "localhost" in note and note.endswith("the end") and len(note) == 2000
 
 
 def test_asking_twice_runs_one_check(w, agent, box):

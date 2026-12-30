@@ -1184,3 +1184,23 @@ def test_who_may_read_and_subscribe_through_a_view(w, host):
         mcp_apps_views.may_read(w["mine"], mcp_apps_views.Viewer(user=outsider, person=True, chat_surface=True))
     mcp_apps_views.may_read(w["mine"], mcp_apps_views.Viewer(user=w["owner"], person=True, chat_surface=True))
     assert mcp_apps_views.view_facts(w["mine"], viewer, w["grants"]["owner"]) is None
+
+
+@pytest.mark.parametrize("copy, kept", [
+    (lambda said: json.dumps(said), False),
+    # Connect Labs: the text is the JSON of its own content list, whose text is the JSON.
+    (lambda said: json.dumps([{"type": "text", "text": json.dumps(said)}]), False),
+    (lambda said: json.dumps([{"type": "text", "text": "Three rows were left out."}]), True),
+    (lambda said: json.dumps([{"type": "text", "text": None}]), True),
+    (lambda said: "Three rows were left out.", True),
+])
+def test_the_agent_is_given_an_answer_once(copy, kept):
+    """A text block that only repeats `structured` doubles what the agent reads, and can push an
+    answer past the size it can receive; one that says something else is kept."""
+    from apps.host_grants import host_gateway
+
+    said = {"rows": [[1, "a"]], "notes": ["one"]}
+    result = SimpleNamespace(content=[SimpleNamespace(text=copy(said))], structured_content=said, is_error=False)
+    answer = host_gateway.agent_answer("connect-labs", "data_query", result)
+    assert answer["structured"] == said
+    assert bool(answer["content"]) is kept

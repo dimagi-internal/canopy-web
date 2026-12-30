@@ -9,7 +9,7 @@ name: HCP spec probe (weekly)
 # makes the repo check say "no-access", which opens or comments on an issue, since a probe that
 # cannot read the repo would otherwise miss every new draft) and always exits 0: a site that is down or has changed shape must
 # never fail anyone's work, so this is its own workflow, not part of ci.yml or the
-# contract nightly. The only write is one issue per kind of news (fixed title prefix
+# contract tests. The only write is one issue per kind of news (fixed title prefix
 # "HCP spec:"), commented on instead of duplicated.
 
 on:

@@ -226,6 +226,22 @@ export async function setOutputStatus(ws: string, id: number, status: BrainOutpu
   return unwrap(res, 'Could not change its status') as BrainOutput
 }
 
+/** Fold `duplicate` into `id` as the same problem; the one kept takes its sightings and evidence. */
+export async function mergeOutputs(ws: string, id: number, duplicate: number): Promise<BrainOutput> {
+  const res = await apiV2.POST('/api/brain/outputs/{output_id}/merge', {
+    params: { path: { output_id: id } }, body: { duplicate }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not merge them') as BrainOutput
+}
+
+/** Say two findings are different problems: one merged into the other is taken out, and they are never one again. */
+export async function keepOutputsApart(ws: string, id: number, other: number): Promise<BrainOutput> {
+  const res = await apiV2.POST('/api/brain/outputs/{output_id}/apart', {
+    params: { path: { output_id: id } }, body: { other }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not record that') as BrainOutput
+}
+
 export type BrainFixPlan = components['schemas']['BrainOutputFixPlanOut']
 export type BrainFixStarted = components['schemas']['BrainOutputFixOut']
 

@@ -9,6 +9,7 @@ as HCP's governance plane refuses them. `tests/test_brain_person_only.py`."""
 from __future__ import annotations
 
 from apps.api.errors import TYPE_FORBIDDEN, ProblemError
+from apps.api.never_act_as import refuses_act_as
 from apps.contacts import people
 from apps.harness import acting_person
 from apps.tokens import kinds
@@ -33,6 +34,7 @@ def is_person(request) -> bool:
     return refusal(request) is None
 
 
+@refuses_act_as("only the person may do this, as themselves")
 def the_person(request):
     """The person, as themselves, else a 403 naming nothing about why."""
     if refusal(request) is not None:

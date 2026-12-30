@@ -16,6 +16,7 @@ from django.utils import timezone
 from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Turn
+from apps.harness.session_ownership import MANAGED
 
 from . import (
     access,
@@ -30,6 +31,7 @@ from . import (
 )
 from . import placement as session_placement
 from .models import Message, Session
+from .ownership import REAPED
 
 IDEMPOTENCY_KEY_MAX = Turn._meta.get_field("idempotency_key").max_length
 
@@ -176,7 +178,8 @@ def send_message(
     """`_send_message`, plus the `chat.message` analytics fact — once per send,
     whichever of its two paths (ledger or transcript-sourced) carried it, and never
     for a retried send that collapsed onto an existing turn. An archived session
-    is unarchived first (`control.unarchive_session`)."""
+    is unarchived first (`control.unarchive_session`), and what the reaper had decided about a
+    managed child it reopens no longer holds: whose it is now, `reopened.py` says."""
     from apps.events import activity
 
     # Before anything else. Read fresh, as a send path's instance may predate the delete.
@@ -185,12 +188,16 @@ def send_message(
         raise ValueError(access.CONTENT_DELETED_REFUSAL)
     # A send into an archived session brings it back: the turn it starts is one
     # somebody is waiting on, and it must be where they can see it answered.
-    control.unarchive_session(session, user=user, reason="sent to")
+    was_closed = control.unarchive_session(session, user=user, reason="sent to")
     message, turn = _send_message(
         session=session, text=text, user=user, client_id=client_id, placement=placement,
         origin=origin, initiator=initiator, origin_ref=origin_ref, capability=capability,
         parent=parent,
     )
+    if session.ownership == MANAGED and session.reap_state and (was_closed or session.reap_state == REAPED):
+        # After the turn is there: with none, the reaper would close it again.
+        session.reap_state = ""
+        Session.objects.filter(pk=session.pk).update(reap_state="")
     if turn is not None:
         activity.emit(activity.CHAT_MESSAGE, workspace=session.workspace_id, actor=user,
                       agent=session.agent, surface=turn.origin, ref=str(turn.pk), dedupe=True,

@@ -19,8 +19,8 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import alerts
 from apps.attention.models import Alert
-from apps.harness import alert_work, auto_debug
-from apps.harness.models import FailureInvestigation, Turn
+from apps.harness import alert_work, auto_debug, turn_agent_tokens
+from apps.harness.models import FailureInvestigation, Runner, Turn
 from apps.products import own_errors, problem_work, problems
 from apps.products import canopy_usage
 from apps.products.models import ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
@@ -29,6 +29,8 @@ from tests.fixtures.accounts import logged_in as as_user
 from tests.fixtures.built_once import built_once
 from tests.fixtures.http_calls import post_json as post
 from tests.fixtures.repair_agent import looks_into_failures
+from tests.fixtures.turns import asked_turn
+from tests.token_helpers import bearer_headers
 
 User = get_user_model()
 Inv = FailureInvestigation
@@ -133,7 +135,7 @@ def test_a_refused_key_in_a_background_job_is_one_problem_one_alert_and_comes_ba
     assert mail.outbox == []                                    # an agent has it: nobody is told
 
     c = as_user(world["login"])                                 # its agent fixes it
-    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key.", "still_broken": ""})
+    r = post(c, f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Replaced the key.", "still_broken": "", "could_repeat": ""})
     assert r.status_code == 200, r.content
     row.refresh_from_db()
     alert.refresh_from_db()
@@ -833,3 +835,86 @@ def test_what_happened_since_a_release_is_only_for_who_may_read_the_product(worl
     report(world, problem(), release=NEW)
     other = User.objects.create(username="other", email="other@x.org")
     assert _since(other, NEW).status_code == 404
+
+
+def _resolve(world, row, **said):
+    r = post(as_user(world["login"]), f"/api/harness/failure-investigations/{row.investigation_id}/resolve",
+             {"note": "My own check of the site set it off.", "still_broken": "", **said})
+    row.refresh_from_db()
+    return r
+
+
+def test_an_error_that_can_happen_again_is_not_closed_with_nothing_changed(world):
+    report(world, problem(count=3))
+    row = ProductProblem.objects.get()
+    assert "`could_repeat`" in turns().get().prompt
+    for said, words in (({}, "could_repeat"), ({"could_repeat": "The next check sends it again."}, "decide_product_problem"),
+                        ({"could_repeat": "It still does.", "pr": "https://github.com/x/shop/pull/1", "merged": True},
+                         "decide_product_problem")):
+        r = _resolve(world, row, **said)
+        assert r.status_code == 409 and words in r.json()["detail"], r.content
+        assert (row.status, row.investigation.status) == ("open", Inv.OPEN)
+    assert f"problem_id {row.pk}" in r.json()["detail"] and "`shop`" in r.json()["detail"]
+
+    _decide(row, "ignored", note="Our own check.")               # the way it names: the next check starts nothing
+    report(world, problem(count=3))
+    row.refresh_from_db()
+    assert (row.status, turns().count()) == ("ignored", 1)
+
+
+def test_an_error_that_cannot_happen_again_or_has_a_fix_is_closed(world):
+    report(world, problem(count=3))
+    row = ProductProblem.objects.get()
+    assert _resolve(world, row, could_repeat="").status_code == 200 and row.status == "fixed"
+    report(world, problem(file="shop/pay/card.py", count=3))
+    row = ProductProblem.objects.get(file="shop/pay/card.py")
+    r = _resolve(world, row, pr="https://github.com/x/shop/pull/1", merged=True)
+    assert r.status_code == 200 and row.status == "fixed", r.content
+
+
+def test_one_that_can_repeat_is_not_closed_along_with_another(world):
+    report(world, problem(count=3), problem(file="shop/pay/card.py", count=3))
+    first, second = ProductProblem.objects.order_by("pk")
+    r = _resolve(world, first, also=[second.investigation_id], could_repeat="The same card.")
+    second.refresh_from_db()
+    assert (r.status_code, first.status, second.status) == (409, "open", "open")
+
+
+def test_a_silence_and_a_person_are_not_asked_what_could_repeat(world):
+    report(world, problem(count=3))
+    row = ProductProblem.objects.get()
+    r = post(as_user(world["owner"]), f"/api/harness/failure-investigations/{row.investigation_id}/resolve", {"note": "Fixed."})
+    assert r.status_code == 200, r.content
+    ProductProblem.objects.filter(pk=row.pk).update(kind="silence", status="open")
+    assert problem_work.quieting(row.investigation) == ""
+
+
+def test_an_agent_has_no_other_way_to_call_such_an_error_fixed(world):
+    """The alert's "It is fixed" and the product page's `fixed` ask nothing: they stay a person's."""
+    WorkspaceMembership.objects.filter(user=world["login"]).update(role="admin")
+    report(world, problem(count=3))
+    row, alert = ProductProblem.objects.get(), Alert.objects.get()
+    box = Runner.objects.create(name="cloud-1", kind=Runner.CLOUD, owner=world["owner"], workspace=world["acme"],
+                                last_heartbeat_at=timezone.now(), status=Runner.ONLINE)
+    turn = asked_turn(world["owner"], agent=world["keeper"], prompt="look", status=Turn.RUNNING, claimed_by=box,
+                      initiator_kind="user", initiator_via="chat", initiator_assurance="session")
+    login = bearer_headers(turn_agent_tokens.issue(turn, box)["token"])
+    decide, act = f"/api/products/shop/problems/{row.pk}/decide", f"/api/me/alerts/{alert.pk}/act"
+
+    def as_agent(path, body):
+        return Client().post(path, body, content_type="application/json", **login)
+
+    for r, code in ((as_agent(decide, {"status": "fixed", "note": "The next check sends it again."}), 422),
+                    (as_agent(decide, {"status": "fixed", "next_release": True}), 422),
+                    (as_agent(act, {"action": "mark_resolved"}), 409)):
+        assert r.status_code == code and "resolve_failure_investigation" in r.json()["detail"], r.content
+    row.refresh_from_db()
+    alert.refresh_from_db()
+    assert (row.status, alert.status) == ("open", Alert.OPEN)
+    assert as_agent(decide, {"status": "ignored", "note": "Our own check."}).status_code == 200
+    r = as_agent(decide, {"status": "fixed", "note": "Nothing changed."})       # nor by way of ignoring it first
+    assert r.status_code == 422 and "resolve_failure_investigation" in r.json()["detail"], r.content
+
+    report(world, problem(file="shop/pay/card.py", count=3))
+    alert = Alert.objects.get(status=Alert.OPEN)
+    assert post(as_user(world["owner"]), f"/api/me/alerts/{alert.pk}/act", {"action": "mark_resolved"}).status_code == 200

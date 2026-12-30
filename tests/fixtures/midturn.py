@@ -1,4 +1,4 @@
-"""A conversation with one laptop runner that delivers follow-ups mid-turn."""
+"""A conversation with one runner (a laptop unless `kind` says otherwise) that delivers follow-ups mid-turn."""
 from __future__ import annotations
 
 from django.contrib.auth.models import User
@@ -15,14 +15,14 @@ from apps.workspaces.models import Workspace, WorkspaceMembership
 BY_CANOPY = _initiator.system(via="test")
 
 
-def midturn_ctx(*, midturn=True):
+def midturn_ctx(*, midturn=True, kind=Runner.EMDASH):
     user = User.objects.create_user("jj", "jj@dimagi.com", "pw")
     ws = Workspace.objects.create(slug="w1", display_name="W1", created_by=user)
     WorkspaceMembership.objects.create(user=user, workspace=ws, role=WorkspaceMembership.OWNER)
     agent = Agent.objects.create(slug="ace", name="Ace", workspace=ws)
     session = Session.objects.create(workspace=ws, created_by=user, agent=agent, title="t")
     runner = Runner.objects.create(
-        name="acedimagi-mbp-cdp", kind=Runner.EMDASH, host="h", owner=user, workspace_id=ws.pk,
+        name="acedimagi-mbp-cdp", kind=kind, host="h", owner=user, workspace_id=ws.pk,
         status=Runner.ONLINE, last_heartbeat_at=timezone.now(),
         capabilities={"sessions": True, "midturn": int(midturn)})
     RunnerAssignment.objects.create(agent=agent, runner=runner, rank=0)

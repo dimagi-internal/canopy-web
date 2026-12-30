@@ -29,6 +29,8 @@ class AgentTaskCallIn(OwnershipFields, StrictModel):
 
 class AgentTaskResultIn(StrictModel):
     result: Any
+    # What the caller must know that `output_schema` has no field for, e.g. a doubt about a figure.
+    notes: str = Field("", max_length=8_000)
 
 
 class AgentTaskCallOut(StrictModel):
@@ -38,6 +40,9 @@ class AgentTaskCallOut(StrictModel):
     status: AgentTaskCallStatus
     # Set once `status` is done.
     result: Any = None
+    # What the agent said beside the result, for whoever reads it: read it before relying on
+    # `result` ("" when it said nothing).
+    notes: str = ""
     # Why it failed or was cancelled.
     error: str = ""
     # Follow-up turns sent because a turn ended without a result.

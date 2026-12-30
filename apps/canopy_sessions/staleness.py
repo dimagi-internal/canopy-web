@@ -96,7 +96,7 @@ def is_transferring(binding, now=None) -> bool:
     return binding.live_seen_at is None or binding.live_seen_at < binding.transferred_at
 
 
-def _driving_q(session_pk, agent_id, session_key) -> Q:
+def driving_q(session_pk, agent_id, session_key) -> Q:
     """The turns that drive one session: a chat send names the session
     (`chat_session`), a turn the runner opened a session for names it too
     (`Turn.canopy_session`, written by record-session), and an agent turn carries
@@ -110,10 +110,10 @@ def _driving_q(session_pk, agent_id, session_key) -> Q:
 
 def driving_turns():
     """The turns that drive each session, for use under a Session queryset
-    (`_driving_q` against the outer row)."""
+    (`driving_q` against the outer row)."""
     Turn = apps.get_model("harness", "Turn")
     return Turn.objects.filter(
-        _driving_q(OuterRef("pk"), OuterRef("agent"), OuterRef("runner_binding__session_key")))
+        driving_q(OuterRef("pk"), OuterRef("agent"), OuterRef("runner_binding__session_key")))
 
 
 def driving_turns_of(session):
@@ -121,7 +121,7 @@ def driving_turns_of(session):
     Turn = apps.get_model("harness", "Turn")
     binding = getattr(session, "runner_binding", None)
     key = binding.session_key if binding is not None else ""
-    return Turn.objects.filter(_driving_q(session.pk, session.agent_id, key))
+    return Turn.objects.filter(driving_q(session.pk, session.agent_id, key))
 
 
 def person_turn_q() -> Q:
@@ -317,7 +317,7 @@ def cloud_finished_by_first_turn(idle_cutoff) -> Q:
     own = ~(web_chat | slack_thread) | by_agent
     ran_on_its_own = own & ~person_mail & ~for_a_person
     conversation = web_chat | slack_thread | person_mail | for_a_person
-    driven = _driving_q(OuterRef(OuterRef("pk")), OuterRef(OuterRef("agent")),
+    driven = driving_q(OuterRef(OuterRef("pk")), OuterRef(OuterRef("agent")),
                         OuterRef(OuterRef("runner_binding__session_key")))
     recent = Turn.objects.filter(driven, Q(created_at__gte=idle_cutoff) | Q(finished_at__gte=idle_cutoff))
     # It started on its own, but a person has written in it since: theirs now, so it is

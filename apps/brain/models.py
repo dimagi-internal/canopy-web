@@ -320,6 +320,8 @@ class BrainOutput(models.Model):
                                   related_name="+")
     #: When somebody last looked at it and said where it stands or said it again: what `recheck` counts from.
     checked_at = models.DateTimeField(null=True, blank=True)
+    #: When a person last set its status, or said again the one it has, themselves: a check never goes against that.
+    person_said_at = models.DateTimeField(null=True, blank=True)
     #: What makes two outputs the same thing, as the run that emitted it names it (a short slug); "" never folds.
     key = models.CharField(max_length=200, blank=True, default="", db_default="")
     #: How many emits folded into it (the first counts), and when the last one did.
@@ -328,6 +330,9 @@ class BrainOutput(models.Model):
     #: The output this one was merged into as the same problem (`findings.merge`, status `duplicate`): a repeat of its
     #: key folds there.
     merged_into = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="merged")
+    #: On a duplicate, what the merge moved into the other one, so it can be undone (`findings.split`): ids, hashes and
+    #: the other one's notes of sessions out of its count, never a quote. {} otherwise, and on one merged before this was kept.
+    merge_took = models.JSONField(default=dict, blank=True, db_default={})
     #: The `done` finding of the same kind and key this one is a repeat of (`findings.came_back_of`): it came back after
     #: it was acted on, which is how a learner's fixes are measured.
     recurs_of = models.ForeignKey("self", null=True, blank=True, on_delete=models.SET_NULL, related_name="recurrences")
@@ -392,12 +397,32 @@ class OutputLineage(models.Model):
     source = models.ForeignKey(BrainSource, on_delete=models.CASCADE, related_name="lineage")
     participant_scope = models.JSONField(default=list, blank=True)
     cited = models.BooleanField(default=True, db_default=True)
+    #: The OTHER learners whose reads of this source fed the output, `[slug, purpose]` each (`alike`): a person who stops
+    #: one of them reading their sessions reaches the output as one who stops its own learner does (`cascade`).
+    learners = models.JSONField(default=list, blank=True, db_default=[])
     created_at = models.DateTimeField(auto_now_add=True)
 
     class Meta:
         constraints = [models.UniqueConstraint(fields=["output_kind", "output_id", "source"],
                                                name="brain_lineage_one")]
         indexes = [models.Index(fields=["output_kind", "output_id"], name="brain_lineage_by_output")]
+
+
+class LookAlike(models.Model):
+    """Two open findings of different learners that look like one problem (`alike.look`) and could not be merged by
+    themselves, offered to the people who read both. Ids and a score, never a word. `apart_at` is when one of them said
+    they are different: it stays, so the pair is neither merged nor offered again."""
+
+    older = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")
+    newer = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="+")
+    score = models.FloatField()
+    apart_at = models.DateTimeField(null=True, blank=True)
+    apart_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                 related_name="+")
+    created_at = models.DateTimeField(auto_now_add=True)
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["older", "newer"], name="brain_look_alike_one")]
 
 
 class BrainRun(models.Model):

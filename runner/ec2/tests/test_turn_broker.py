@@ -163,6 +163,18 @@ def test_spawn_writes_the_attempt_and_starts_the_relay_as_the_agent(tb, box, tmp
     assert box.ask(ask, body)["unit"] == f"canopy-turn-{T}-2"
 
 
+def test_root_notes_whose_turn_it_is_and_its_chat(tb, box):
+    """What the AWS broker opens a chat's secrets by, out of reach of the runner and the turn."""
+    import broker_base
+
+    chat = "b0ab46b4-4f83-4943-b7ba-86592e51cc96"
+    for env, noted in (({"CANOPY_CHAT_SESSION": chat}, chat), ({}, ""), ({"CANOPY_CHAT_SESSION": "../x"}, "")):
+        body = json.dumps(env).encode()
+        attempt = pathlib.Path(box.ask({**SPAWN, "cwd": box.cwd, "size": len(body)}, body)["attempt"])
+        assert broker_base.read_turn_note(attempt.parent) == ("ada", noted)
+        assert (attempt.parent / broker_base.TURN_NOTE).stat().st_mode & 0o777 == 0o600
+
+
 def test_a_turns_folder_stays_roots_so_nothing_in_it_can_be_swapped(tb, box):
     """The turn's user and the runner could both rename an attempt, or the copies mounted from it."""
     made = []

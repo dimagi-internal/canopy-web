@@ -17,6 +17,8 @@ const brain = vi.hoisted(() => ({
   listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
   addOutputTask: vi.fn<typeof BrainApi.addOutputTask>(),
   setOutputStatus: vi.fn<typeof BrainApi.setOutputStatus>(),
+  mergeOutputs: vi.fn<typeof BrainApi.mergeOutputs>(),
+  keepOutputsApart: vi.fn<typeof BrainApi.keepOutputsApart>(),
   addTarget: vi.fn<typeof BrainApi.addTarget>(async () => partial({})),
   listUnsureSessions: vi.fn<typeof BrainApi.listUnsureSessions>(async () => []),
 }))
@@ -27,7 +29,7 @@ vi.mock(import('@/api/learning'), async (orig) => ({ ...(await orig()), declareM
 vi.mock(import('@/api/work'), async (orig) => ({ ...(await orig()), ...work }))
 vi.mock(import('@/components/people/ActorChip'), async (orig) => ({ ...(await orig()), useAgentName: () => (s: string) => s }))
 
-const { LearnedSection, ProjectLearningTab } = await import('./ProjectLearning')
+const { LearnedSection, ProjectLearningTab, ReadsNothing } = await import('./ProjectLearning')
 const { useProjectLearning } = await import('./useProjectLearning')
 const { Outlet } = await import('react-router-dom')
 
@@ -37,14 +39,14 @@ const DETAIL = partial<ProjectDetail>({
 const reload = vi.fn()
 
 /** The page around the tab, as far as the tab uses it. */
-function Page() {
-  const learning = useProjectLearning(DETAIL, 'dimagi', 'talk')
-  return <Outlet context={partial({ detail: DETAIL, workspace: 'dimagi', handle: 'talk', lead: 'eva', learning, reload } as object)} />
+function Page({ detail }: { detail: ProjectDetail }) {
+  const learning = useProjectLearning(detail, 'dimagi', 'talk')
+  return <Outlet context={partial({ detail, workspace: 'dimagi', handle: 'talk', lead: 'eva', learning, reload } as object)} />
 }
-function show(at = '/w/dimagi/projects/talk/learning') {
+function show(at = '/w/dimagi/projects/talk/learning', detail = DETAIL) {
   const router = createMemoryRouter([
-    { path: '/w/:workspace/projects/:handle', element: <Page />, children: [
-      { index: true, element: <LearnedSection /> }, { path: 'learning', element: <ProjectLearningTab /> }] },
+    { path: '/w/:workspace/projects/:handle', element: <Page detail={detail} />, children: [
+      { index: true, element: <><ReadsNothing /><LearnedSection /></> }, { path: 'learning', element: <ProjectLearningTab /> }] },
   ], { initialEntries: [at] })
   render(<RouterProvider router={router} />)
 }
@@ -88,6 +90,74 @@ describe('a project’s Learning tab', () => {
     expect(reload).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('tab', { name: /Taken up/ }))
     expect((await screen.findByRole('link', { name: 'DIM-4' })).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
+  })
+
+  describe('a finding that looks like another learner’s', () => {
+    const twin = (may_merge: boolean) => found({ looks_like: [{ id: 9, learner: 'team-learning', title: 'Outline never went out', may_merge }] })
+    const open = async (one: BrainOutput) => {
+      brain.listProjectFindings.mockResolvedValue([one])
+      show()
+      fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+      return screen.findByRole('region', { name: 'Same problem found again' })
+    }
+
+    it('is merged into this one when somebody says so', async () => {
+      const one = twin(true)
+      brain.mergeOutputs.mockResolvedValue({ ...one, looks_like: [], body: { merged_from: [{ id: 9, title: 'Outline never went out' }] } })
+      const offer = await open(one)
+      expect(offer.textContent).toContain('Outline never went out')
+      brain.listProjectFindings.mockResolvedValue([{ ...one, looks_like: [] }])
+      fireEvent.click(within(offer).getByRole('button', { name: 'Merge into this one: Outline never went out' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
+      expect(brain.mergeOutputs).toHaveBeenCalledWith('dimagi', 1, 9)
+    })
+
+    it('is said to be different, and the offer goes', async () => {
+      const one = twin(true)
+      brain.keepOutputsApart.mockResolvedValue({ ...one, looks_like: [] })
+      const offer = await open(one)
+      fireEvent.click(within(offer).getByRole('button', { name: 'Not the same: Outline never went out' }))
+      await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
+      expect(brain.keepOutputsApart).toHaveBeenCalledWith('dimagi', 1, 9)
+    })
+
+    it('is only shown to somebody who may not decide', async () => {
+      expect(within(await open(twin(false))).queryByRole('button')).toBeNull()
+    })
+  })
+
+  it('says what canopy merged into a finding, and takes it out again when somebody says it is another problem', async () => {
+    const one = found({ took_in: [{ id: 9, learner: 'team-learning', title: 'Outline never went out', by_itself: true, may_split: true }] })
+    brain.listProjectFindings.mockResolvedValue([one])
+    brain.keepOutputsApart.mockResolvedValue({ ...one, took_in: [] })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+    const merged = await screen.findByRole('region', { name: 'Same problem found again' })
+    expect(merged.textContent).toContain('Merged by canopy as the same problem: Outline never went out')
+    brain.listProjectFindings.mockResolvedValue([{ ...one, took_in: [] }])
+    fireEvent.click(within(merged).getByRole('button', { name: 'Not the same: Outline never went out' }))
+    await waitFor(() => expect(screen.queryByRole('region', { name: 'Same problem found again' })).toBeNull())
+    expect(brain.keepOutputsApart).toHaveBeenCalledWith('dimagi', 1, 9)
+  })
+
+  it('asks only about what learning is sure enough of, and keeps the rest apart', async () => {
+    brain.listProjectFindings.mockResolvedValue([found({}), found({ id: 2, title: 'Seen once, long ago', needs: 'wait' })])
+    show()
+    expect(await screen.findByText('Send the outline')).toBeTruthy()
+    expect(screen.queryByText('Seen once, long ago')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Not sure yet/ }))
+    expect(await screen.findByText('Seen once, long ago')).toBeTruthy()
+  })
+
+  it('says what else a finding is about, and lists on a specialty what names it without offering to read it', async () => {
+    brain.listProjectFindings.mockResolvedValue([found({ concerns: [
+      { type: 'project', object: 'project:4', name: 'Roads', url: '/w/dimagi/projects/roads' }, { type: 'agent', object: 'agent:hal', name: 'hal', url: '' }] })])
+    show(undefined, { ...DETAIL, kind: 'specialty' })
+    fireEvent.click(await screen.findByRole('button', { name: /Send the outline/, expanded: false }))
+    expect((await screen.findByRole('link', { name: 'Roads' })).getAttribute('href')).toBe('/w/dimagi/projects/roads')
+    expect(screen.getByText('hal', { exact: false })).toBeTruthy()
+    expect(brain.getProjectLearning).not.toHaveBeenCalledWith('dimagi', 'talk')
+    expect(screen.queryByTestId('learning-off')).toBeNull()
   })
 
   it('offers to settle a finding once its task has ended, and not before', async () => {
@@ -151,10 +221,66 @@ describe('the overview', () => {
   it('shows the best three nobody decided on, never an update', async () => {
     brain.listProjectFindings.mockResolvedValue([
       ...[1, 2, 3, 4].map((n) => found({ id: n, title: `Step ${n}`, rank: n })), found({ id: 9, title: 'Draft', needs: 'read', kind: 'update_draft', rank: 99 }),
+      found({ id: 10, title: 'Unsure', needs: 'wait', rank: 98 }),
     ])
     show('/w/dimagi/projects/talk')
     const all = await screen.findByRole('link', { name: 'All 4' })
     expect(all.getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
     expect(screen.getAllByRole('listitem').map((l) => l.textContent)).toEqual(['Next stepStep 4', 'Next stepStep 3', 'Next stepStep 2'])
+  })
+})
+
+describe('a project whose learning is on and reads nothing', () => {
+  const DAY = 24 * 3600 * 1000
+  const since = (days: number) => ({ ...reader, created_at: new Date(Date.now() - days * DAY).toISOString() })
+  const none = { core: 1, adjacent: 0, candidate: 0, eligible: 0, blocked: [{ reason: 'no_consent', sessions: 1, explanation: 'not everyone in it agreed' }] }
+  const overview = async (over: DeepPartial<ProjectLearning>) => {
+    brain.getProjectLearning.mockResolvedValue(setup(over))
+    brain.listProjectFindings.mockResolvedValue([found({})])
+    show('/w/dimagi/projects/talk')
+    await screen.findByText('Send the outline')
+    await waitFor(() => expect(brain.getProjectLearning).toHaveBeenCalled())
+    return screen.queryByTestId('reads-nothing')
+  }
+
+  it('says so on the overview after a week, with why and the way to change it', async () => {
+    await overview({ targets: [since(8)], sessions: none })
+    const said = await screen.findByTestId('reads-nothing')
+    expect(said.textContent).toContain('1 conversation not read: not everyone in it agreed.')
+    expect(within(said).getByRole('link').getAttribute('href')).toBe('/w/dimagi/projects/talk/learning')
+  })
+
+  it('says when no conversation is known to be about it, or only maybe', async () => {
+    await overview({ targets: [since(8)], sessions: { ...none, core: 0, blocked: [] } })
+    expect((await screen.findByTestId('reads-nothing')).textContent).toContain('no conversation is known to be about this project')
+    cleanup()
+    await overview({ targets: [since(8)], sessions: { ...none, core: 0, candidate: 2, blocked: [] } })
+    expect((await screen.findByTestId('reads-nothing')).textContent).toContain('2 conversations might be about this project')
+  })
+
+  it('gives what stops a run first, also when there is something to read', async () => {
+    await overview({ targets: [{ ...since(8), why_not: 'talk is not an active workspace project' }], sessions: { ...none, eligible: 2 } })
+    const said = (await screen.findByTestId('reads-nothing')).textContent
+    expect(said).toContain('cannot run: talk is not an active workspace project.')
+    expect(said).not.toContain('agreed')
+  })
+
+  it.each([
+    ['when it read something this week', { targets: [{ ...since(28), last_run: { id: 1, state: 'done', created_at: since(2).created_at } }], sessions: none }],
+    ['when its next run has something to read', { targets: [{ ...since(8), due: 1 }], sessions: none }],
+    ['in its first week', { targets: [since(6)], sessions: none }],
+    ['when it may read one', { targets: [since(8)], sessions: { ...none, eligible: 1 } }],
+    ['when it is paused', { targets: [{ ...since(8), enabled: false }], sessions: none }],
+    ['to somebody who cannot change it', { can_manage: false, targets: [since(8)], sessions: { ...none, blocked: [] } }],
+    ['when it is off', { targets: [], sessions: none }],
+  ])('says nothing %s', async (_when, over) => {
+    expect(await overview(over)).toBeNull()
+  })
+
+  it('says at once, when it is turned on, that there is nothing to read yet', async () => {
+    brain.getProjectLearning.mockResolvedValue(setup({ targets: [], sessions: none }))
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Turn on' }))
+    expect((await screen.findByRole('status')).textContent).toContain('There is nothing it may read yet: 1 conversation not read')
   })
 })

@@ -7,9 +7,10 @@ in its `.git/hooks` (`install`, called by conftest.py and scripts/ci_local.py), 
 pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes past it.
 
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
-frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. The slow guards are
-left to scripts/guards.py and CI. A push never waits longer than `TURN` and `LIMIT`: on a busy machine what has
-not finished by then is named and the push goes on.
+frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
+changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
+are left to scripts/guards.py and CI. A push never waits longer than `TURN` and `allowed`: on a busy machine what has
+not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
 
@@ -26,11 +27,13 @@ from pathlib import Path
 ROOT = Path(__file__).resolve().parents[1]
 sys.path.insert(0, str(ROOT))
 
-from scripts import ci_scope, gen_api_types, guards  # noqa: E402 — the path above finds them
+from scripts import access_review, ci_scope, gen_api_types, guards  # noqa: E402 — the path above finds them
 
-#: An agent's command is cut off after two minutes unless it asked for more, and a push is one.
+#: An agent's command is cut off after two minutes unless its machine gives more (`allowed`), and a push is one.
 LIMIT = 80
-#: What it first waits for another test run on the machine to end; with LIMIT still inside those two minutes.
+#: The most it takes where a command may run longer: agents often put a limit of 200 s on a push themselves.
+MOST = 150
+#: What it first waits for another test run on the machine to end; with the limit still inside the command's own.
 TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
 QUICK = 3
@@ -82,10 +85,25 @@ def install(root: Path = ROOT) -> bool:
     return True
 
 
-def quick_guards(root: Path = ROOT) -> list[str]:
+def allowed() -> int:
+    """Seconds the checks may take. canopy's cloud machines give a command 270 s (`BASH_DEFAULT_TIMEOUT_MS`, which Claude
+    Code reads), and beside another session's tests the guards need more than LIMIT."""
+    given = os.environ.get("BASH_DEFAULT_TIMEOUT_MS", "")
+    # The rest is for TURN, for the push itself and to spare.
+    return max(LIMIT, min(MOST, int(given) // 1000 - 75)) if given.isdecimal() else LIMIT
+
+
+def quick_guards(root: Path = ROOT, changed: list[str] = ()) -> list[str]:
+    """The guards that take seconds: those about a `changed` file first, by its name, so a run cut short had them."""
     weights = json.loads((root / "tests/fixtures/shard_weights.json").read_text())
-    # The longest first, or one worker is left with them at the end while the others have nothing to do.
-    return sorted((f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK), key=lambda f: -weights.get(f, QUICK))
+    names = {Path(f).name for f in changed} - {"__init__.py", "models.py", "api.py", "services.py"}
+
+    def about(f: str) -> bool:
+        return f in changed or any(name in (root / f).read_text(encoding="utf-8") for name in names)
+
+    # Then the longest first, or one worker is left with them at the end while the others have nothing to do.
+    return sorted((f for f in guards.guard_files(root) if weights.get(f, 0) <= QUICK),
+                  key=lambda f: (not about(f), -weights.get(f, QUICK)))
 
 
 def unbumped(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
@@ -125,10 +143,17 @@ def api_types(changed: list[str]) -> dict[str, list[str]]:
     return {"The frontend's API types": ["sh", "-c", script, "sh", sys.executable, "scripts/gen_api_types.py", "--check"]}
 
 
+def workers(cores: int) -> int:
+    """Test workers for the guards. Each loads the whole project first, 20 s of a core: on a machine with more to do than
+    cores, four of them were cut off before any had run a test. There, one process and no worker."""
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0
+    return 0 if load > cores else max(1, min(4, cores) - 1)
+
+
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     """What to run for these files: a name and its command."""
     python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
-    files = quick_guards()
+    files = quick_guards(changed=changed)
     if not ci_scope.needed(changed)["backend"]:
         from tests._outside import reads_outside
 
@@ -136,18 +161,37 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     return {
         "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
-        "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
+        "The quick guards": [*new, "-v", "--no-header", "-n", str(workers(cores)), "--dist", "loadfile",
                              "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
         **api_types(changed),
         **late_answers(changed),
     }
 
 
-def run(commands: dict[str, list[str]], limit: float = LIMIT, root: Path = ROOT) -> tuple[list[str], list[str]]:
+def review_needed(base: str) -> str:
+    """What to say when the push changes an access rule: its pull request fails without a review in its text."""
+    try:
+        rules = access_review.compare(base, "HEAD")
+    except (SystemExit, SyntaxError, ValueError) as exc:  # CI has the word
+        return f"Could not tell whether an access rule changes ({type(exc).__name__}): run scripts/access_review.py."
+    if not rules:
+        return ""
+    return "\n  ".join((
+        "This changes an access rule, so the pull request's text needs a review section, or CI fails it:", *rules,
+        "What it must say: uv run --extra dev python scripts/access_review.py (with --body <file> it checks the text)."))
+
+
+def _ended(how: str, said: str) -> set[str]:
+    """The tests a verbose pytest run says ended `how`: "FAILED a.py::test" from its workers, "a.py::test FAILED" without."""
+    return {a or b for a, b in re.findall(rf"{how} (\S+::\S+)|(\S+::\S+) {how}\b", said)}
+
+
+def run(commands: dict[str, list[str]], limit: float | None = None, root: Path = ROOT) -> tuple[list[str], list[str]]:
     """Run them together. (those that failed, those the limit cut short)"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
     logs = {name: Path(_git("rev-parse", "--absolute-git-dir", cwd=root), f"pre-push-{i}.log")
             for i, name in enumerate(commands)}
+    limit = limit or allowed()
     started = time.monotonic()
     running = {}
     for name, command in commands.items():
@@ -155,20 +199,27 @@ def run(commands: dict[str, list[str]], limit: float = LIMIT, root: Path = ROOT)
             running[name] = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log,
                                              stdin=subprocess.DEVNULL, start_new_session=True)
     failed, unfinished = [], []
-    for name, process in running.items():
-        try:
-            code = process.wait(max(0.1, limit - (time.monotonic() - started)))
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)  # its test workers too
-            process.wait()
-            unfinished.append(name)
-            if known := sorted(set(re.findall(r"FAILED (\S+::\S+)", logs[name].read_text(errors="replace")))):
+    try:
+        for name, process in running.items():
+            try:
+                code = process.wait(max(0.1, limit - (time.monotonic() - started)))
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)  # its test workers too
+                process.wait()
+                said = logs[name].read_text(errors="replace")
+                ran = len({test.split("::")[0] for test in _ended("PASSED", said)})
+                unfinished.append(name + (f" ({ran} test file(s) done)" if ran else ""))
+                if known := sorted(_ended("FAILED", said)):
+                    failed.append(name)
+                    print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
+                continue
+            if code not in (0, 5):  # 5: no test to run
                 failed.append(name)
-                print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
-            continue
-        if code not in (0, 5):  # 5: no test to run
-            failed.append(name)
-            print(f"\n== {name}\n{logs[name].read_text(errors='replace')[-6000:]}", file=sys.stderr)
+                print(f"\n== {name}\n{logs[name].read_text(errors='replace')[-6000:]}", file=sys.stderr)
+    finally:  # stopped itself (a limit on the push): what it started does not stay behind on the machine
+        for process in running.values():
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
     return failed, unfinished
 
 
@@ -177,6 +228,7 @@ def main() -> int:
     changed = _git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines() if base else []
     if not changed:
         return 0
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `run` ends what it started
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
     with guards.machine_turn("the push's check", most=TURN):
         started = time.monotonic()
@@ -184,6 +236,8 @@ def main() -> int:
     if same := unbumped(base, changed):
         failed.append("Published packages need a new version")
         print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
+    if review := review_needed(base):
+        print(f"\n{review}\n", file=sys.stderr)
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",

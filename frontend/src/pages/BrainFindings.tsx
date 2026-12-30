@@ -12,7 +12,7 @@ import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { UndoBar } from '@/components/UndoBar'
 import { useLoad } from '@/hooks/useLoad'
 import {
-  FindingRow, FindingsHead, lastHappened, plain, repoOf, statusOf, str, surenessOf, whereOf, type Facts,
+  FindingRow, FindingsHead, lastHappened, mergedIds, plain, repoOf, statusOf, str, surenessOf, whereOf, type Facts,
 } from './BrainFinding'
 
 // The findings of the brain page. "Your answer" is what only a person can decide, and "Ready to hand off" what an agent
@@ -111,7 +111,9 @@ export function Findings({ ws }: { ws: string }): JSX.Element {
     const byId = new Map<number, BrainOutput>()
     for (const o of [...(live.data ?? []), ...(closed.data ?? []), ...(linked.data ? [linked.data] : [])]) byId.set(o.id, o)
     for (const [id, c] of changed) byId.set(id, c.now)
-    return [...byId.values()].filter((o) => o.status !== 'duplicate')
+    // One merged into another here is still among what was read: it is that other one now.
+    const gone = new Set([...byId.values()].flatMap((o) => mergedIds(o.body?.merged_from)))
+    return [...byId.values()].filter((o) => o.status !== 'duplicate' && !gone.has(o.id))
   }, [live.data, closed.data, linked.data, changed])
   const choose = (next: Need) => {
     setChanged((m) => new Map([...m].map(([id, c]) => [id, { now: c.now }])))

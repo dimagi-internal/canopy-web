@@ -10,7 +10,7 @@ runnable by hand with a dry run, each with a kill switch.
   (`control.archive_session`, history kept). Never one with a turn queued, running or waiting on
   a person, a dialog up, a handoff (unless someone's to themselves, `reaper.own_handoff_q`)
   or a `needs_judgment` decision open, one set to stay open (`close_policy`), a managed child (the
-  orphan reaper's), a Slack thread, a learning run's own conversation, or a sensitive one.
+  orphan reaper's; `reopened.py` has the exception), a Slack thread, a learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
   (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
   to the person accountable for the work when its last reply asks something (a
@@ -56,7 +56,8 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, blocked, close_policy, control, judging, ownership, reaper, staleness, stopped_midwork, transcript_read
+from . import access, blocked, close_policy, control, judging, ownership, reaper, reopened, staleness, stopped_midwork
+from . import transcript_read
 from .models import BRAIN_RUN_METADATA_KEY, PullRequestWatch, Session, SessionOwnershipEvent, SessionSweepSwitch
 
 logger = logging.getLogger(__name__)
@@ -208,6 +209,9 @@ def _why_not_orphan(s: Session, *, ignore_ttl: bool) -> str:
                 "quiet for SESSION_QUIET_CLOSE_AFTER with nothing waiting on it")
     if s.status == Session.ARCHIVED:
         return "already closed"
+    if reopened.taken_up(s):
+        return ("somebody wrote in it after it was closed, so it is theirs, not its parent's: closed only when quiet for "
+                "SESSION_QUIET_CLOSE_AFTER")
     if s.reap_state:
         return f"already decided by the reaper ({s.reap_state})"
     if s.parent_turn_id and s.parent_turn.status not in Turn.TERMINAL:
@@ -249,12 +253,13 @@ def answers_to_nobody_q() -> Q:
 def quiet_candidates_q() -> Q:
     """A session that answers to nobody, or that someone handed to themselves
     (`reaper.own_handoff_q`), which a cloud runner holds and nothing waits on: open (any other
-    handoff waits on its person, a managed child is the orphan reaper's), no decision
+    handoff waits on its person, a managed child is the orphan reaper's unless somebody else took it up after it was
+    closed, `reopened.py`), no decision
     left for a person, no dialog up, not bound to a Slack thread (a reply into a closed
     thread is not delivered) and not a learning run's own conversation."""
     no_dialog = Q(runner_binding__pending_question__isnull=True) | Q(runner_binding__pending_question={})
     to_themselves = Q(parent_session__isnull=True, parent_turn__isnull=True) & reaper.own_handoff_q()
-    return ((answers_to_nobody_q() | to_themselves) & ~blocked.unanswered_q()
+    return ((answers_to_nobody_q() | to_themselves | reopened.taken_up_q()) & ~blocked.unanswered_q()
             & (Q(close_when_finished__isnull=True) | Q(close_when_finished=True))
             & ~Q(status=Session.ARCHIVED) & ~Q(reap_state=ownership.NEEDS_JUDGMENT)
             & ~Q(metadata__has_key="slack_thread") & ~Q(metadata__has_key=BRAIN_RUN_METADATA_KEY)
@@ -333,7 +338,7 @@ def _why_not(session: Session) -> str:
     if access.is_brain_conversation(session):
         return "a learning run's own conversation: the run closes it, and no one is handed it"
     if session.pull_request_watches.filter(ended_at__isnull=True).exists():
-        return "waiting for a pull request: canopy starts its next turn when that is over"
+        return "waiting for a pull request or a time: canopy starts its next turn when that is over"
     if session.reap_state:
         return f"already decided: {session.reap_state}"
     if session.reaped_at and not staleness.driving_turns_of(session).filter(created_at__gt=session.reaped_at).exists():

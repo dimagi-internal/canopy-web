@@ -13,7 +13,9 @@ from django.utils import timezone
 from apps.agents.models import Agent, AgentGrant, AgentProject
 from apps.brain import fixes, sources
 from apps.brain.models import BrainOutput, BrainRun, LearningGroup, LearningGroupMember, OutputLineage
-from apps.canopy_sessions.models import Message, Session
+from apps.canopy_sessions import carry_on, pr_watches
+from apps.canopy_sessions.models import Message, PullRequestWatch, Session
+from apps.common import github_public
 from apps.events.models import Event
 from apps.harness import act_as, caller_tokens, turn_agent_tokens
 from apps.harness.models import ActAsGrant, FailureInvestigation, Runner, SentToFix, Turn
@@ -411,3 +413,165 @@ def test_a_learning_run_sends_nobody(w):
     for kind, record in (("finding", w["finding"]), ("investigation", w["inv"])):
         assert _dispatch(_login(w, turn), kind, record).status_code in (403, 404)
     assert not SentToFix.objects.exists()
+
+
+# ---- the later turns canopy itself starts to go on with it ------------------------------------------------------
+
+@pytest.fixture
+def pull(monkeypatch):
+    """Pull request 7 of a public repository, open: the wait ends when its time is up."""
+    page = {"state": "open", "merged": False, "mergeable_state": "blocked", "base": {"ref": "main"}}
+    monkeypatch.setattr(github_public, "pull_request", lambda repo, number: page)
+    monkeypatch.setattr(github_public, "get", lambda *a, **kw: [])
+    return page
+
+
+def _unasked(w):
+    """ada, in a turn the clock started: no person asked for what it dispatches."""
+    return _login(w, _asked(w, "ada", w["owner"], initiator_kind="system", initiator_via="cron",
+                            initiator_assurance="internal"))
+
+
+def _in_conversation(w, turn) -> Session:
+    """The conversation a runner made for `turn`."""
+    session = Session.objects.create(workspace=w["ws"], agent=w["otto"], origin=Session.ORIGIN_WEB)
+    Turn.objects.filter(pk=turn.pk).update(canopy_session=session)
+    return session
+
+
+def _waits(client, status=200):
+    r = client.post("/api/canopy-sessions/pull-request-watches", {"repo": "acme/site", "number": 7}, content_type=J)
+    assert r.status_code == status, r.content
+
+
+def _woken(w, session) -> Turn:
+    """The turn canopy starts when the wait is over."""
+    Turn.objects.filter(chat_session=session).update(status=Turn.DONE)
+    pr_watches.tick(now=timezone.now() + timezone.timedelta(hours=7))
+    return _running(PullRequestWatch.objects.latest("pk").woke, w)
+
+
+@pytest.mark.parametrize("asked", [False, True])
+def test_after_its_wait_it_still_marks_it_done(w, pull, asked):
+    first = _sent(w, "finding", w["finding"], None if asked else _unasked(w))
+    session = _in_conversation(w, first)
+    _waits(_login(w, first))
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    second = _woken(w, session)
+    _waits(_login(w, second))                                   # and once more, for the deploy
+    third = _woken(w, session)
+    assert third.pk != second.pk and third.initiator_kind == "system"
+    otto = _login(w, third)
+    assert _get(otto, w["other"]).status_code == 403 and _set(otto, w["other"]).status_code in (403, 404)
+    for refused in ({"status": "open", "why": "x"}, {"status": "dismissed"}):
+        assert _set(otto, w["finding"], **refused).status_code == 403
+    assert _set(otto, w["finding"], status="done").status_code == 422
+    assert _set(otto, w["finding"]).status_code == 200
+
+
+def _from(w, asker, **sent) -> Turn:
+    """otto's turn on the investigation, sent by ada from a turn of this asker. `fixes` None: the same, naming nothing."""
+    kw = {"unverified": {"initiator_assurance": "unverified"},
+          "nobody": {"initiator_kind": "system", "initiator_user": None, "initiator_assurance": "internal"},
+          "the clock": {"initiator_kind": "system", "initiator_via": "cron", "initiator_assurance": "internal"}}[asker]
+    r = _login(w, _asked(w, "ada", w["owner"], **kw)).post("/api/harness/turns/", {
+        "agent_slug": "otto", "origin": "api", "idempotency_key": uuid.uuid4().hex, "prompt": "fix it",
+        "ownership": "managed", "fixes": {"kind": "investigation", "id": w["inv"].pk}, **sent}, content_type=J)
+    assert r.status_code == 201, r.content
+    return _running(Turn.objects.get(pk=r.json()["id"]), w)
+
+
+@pytest.mark.parametrize("asker,status", [("unverified", 403), ("nobody", 200), ("the clock", 200)])
+def test_it_waits_as_itself_only_when_someone_answers_or_nobody_asked(w, pull, asker, status):
+    turn = _from(w, asker)
+    _in_conversation(w, turn)
+    _waits(_login(w, turn), status)
+    assert PullRequestWatch.objects.exists() is (status == 200)
+
+
+@pytest.mark.parametrize("said", [{}, {"fixes": None}, {"origin_ref": {"unattended_dispatch": True}},
+                                  {"origin_ref": "a turn nobody asked for"}])
+def test_a_sender_canopy_cannot_vouch_for_gains_nothing_by_what_it_says(w, pull, said):
+    if isinstance(said.get("origin_ref"), str):
+        said = {"origin_ref": {"continues_turn": str(_from(w, "nobody").pk)}}
+    turn = _from(w, "unverified", **said)
+    _in_conversation(w, turn)
+    _waits(_login(w, turn), 403)
+
+
+def test_cut_off_and_carried_on_a_turn_nobody_asked_for_still_waits(w, pull):
+    first = _from(w, "nobody")
+    session = _in_conversation(w, first)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.FAILED)
+    _waits(_login(w, _running(carry_on.after_cut_off(session, first, ref={}), w)))
+
+
+def test_after_its_wait_it_resolves_its_investigation(w, pull):
+    first = _sent(w, "investigation", w["inv"], _unasked(w))
+    session = _in_conversation(w, first)
+    _waits(_login(w, first))
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    assert _resolve(_login(w, _woken(w, session)), w["inv"]).status_code == 200
+
+
+@pytest.mark.parametrize("cut", ["moved", "a fault"])
+def test_cut_off_and_carried_on_it_still_marks_it_done(w, cut):
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.FAILED)
+    on = (carry_on.where_it_is(session, source="cloud-1", turn=first, question=None, key="k") if cut == "moved"
+          else carry_on.after_cut_off(session, first, ref={}))
+    assert _set(_login(w, _running(on, w)), w["finding"]).status_code == 200
+
+
+def test_it_ends_after_the_wait_too_when_the_sender_lost_the_right(w, pull):
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    _waits(_login(w, first))
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    otto = _login(w, _woken(w, session))
+    assert _get(otto, w["finding"]).status_code == 200
+    WorkspaceMembership.objects.filter(user=w["ada"].user).update(role=WorkspaceMembership.VIEWER)
+    _nothing(w, otto)
+
+
+@pytest.mark.parametrize("by", ["a person", "another agent", "canopy's news"])
+def test_a_message_in_the_same_conversation_carries_nothing(w, pull, by):
+    """Not the turn it starts, nor the one canopy starts when THAT turn's wait is over."""
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    who = {"a person": {}, "another agent": {"initiator_user": w["ada"].user},
+           "canopy's news": {"initiator_kind": "system", "initiator_via": "child_idle"}}[by]
+    said = {"continues_turn": str(first.pk)}                    # the sender's own word: nothing
+    turn = asked_turn(w["alice"], chat_session=session, status=Turn.RUNNING, claimed_by=w["box"], origin_ref=said, **who)
+    _nothing(w, _login(w, turn))
+    PullRequestWatch.objects.create(session=session, turn=turn, accountable=w["otto"].user, repo="acme/site", number=7,
+                                    expires_at=timezone.now())
+    _nothing(w, _login(w, _woken(w, session)))
+
+
+def test_a_conversation_another_agent_took_over_carries_nothing(w):
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    eve = _agent(w, "eve", WorkspaceMembership.EDITOR)
+    Session.objects.filter(pk=session.pk).update(agent=eve)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.FAILED)
+    on = carry_on.after_cut_off(Session.objects.get(pk=session.pk), first, ref={})
+    assert not SentToFix.objects.filter(turn=on).exists()
+
+
+@pytest.mark.parametrize("what", ["confined", "sensitive", "learning run"])
+def test_the_later_turn_is_refused_where_the_first_would_be(w, what):
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    Turn.objects.filter(pk=first.pk).update(status=Turn.FAILED)
+    on = _running(carry_on.after_cut_off(session, first, ref={}), w)
+    otto = _login(w, on)
+    assert _get(otto, w["finding"]).status_code == 200
+    if what == "confined":
+        Turn.objects.filter(pk=on.pk).update(capability="read")
+    else:
+        Session.objects.filter(pk=session.pk).update(metadata=(
+            {"brain_run": 1} if what == "learning run" else {"runner_requirements": ["sensitive_data"]}))
+    _nothing(w, otto)

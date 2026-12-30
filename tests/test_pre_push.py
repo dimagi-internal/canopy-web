@@ -5,6 +5,7 @@ import json
 import os
 import subprocess
 import sys
+import time
 
 import pytest
 
@@ -102,6 +103,63 @@ def test_the_longest_quick_guards_start_first():
     assert "--no-loadscope-reorder" in command          # or pytest-xdist puts them in its own order
 
 
+def test_the_guards_about_a_changed_file_go_before_all_others():
+    """Cut short on a busy machine, the check had not reached the runner file's size, and CI failed on it."""
+    first = pre_push.quick_guards(changed=["runner/ec2/cloud_runner.py"])
+    about = [f for f in first if "cloud_runner.py" in (pre_push.ROOT / f).read_text()]
+    assert about and set(first[:len(about)]) == set(about)
+    assert sorted(first) == sorted(pre_push.quick_guards())
+    command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+    assert next(a for a in command if a.startswith(("tests/test_", "apps/"))) in about
+
+
+def test_a_busy_machine_gets_one_process_that_starts_with_the_guards_about_the_change(monkeypatch):
+    """Seen with eight sessions on four cores: 150 s went by and no worker had run a test."""
+    for load, count in ((0.5, "3"), (20.0, "0")):
+        monkeypatch.setattr(pre_push.os, "getloadavg", lambda load=load: (load, load, load))
+        command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+        assert command[command.index("-n") + 1] == count
+
+
+@pytest.mark.parametrize("line", ["tests/test_a.py::test_x FAILED  [ 5%]", "[gw0] [ 5%] FAILED tests/test_a.py::test_x"])
+def test_a_rule_that_broke_before_the_cut_stops_the_push_with_workers_or_without(clone, capfd, line):
+    code = f"import time; print({line!r}, flush=True); time.sleep(30)"
+    failed, unfinished = pre_push.run({"Guards": [sys.executable, "-c", code]}, limit=3, root=clone[0])
+    assert failed == ["Guards"] and unfinished == ["Guards"]
+    assert "tests/test_a.py::test_x" in capfd.readouterr().err
+
+
+def test_a_push_that_is_stopped_leaves_no_check_running(clone):
+    code = ("import signal, sys; sys.path.insert(0, %r); from scripts import pre_push; "
+            "signal.signal(signal.SIGTERM, lambda *_: sys.exit(1)); "
+            "pre_push.run({'Guards': ['sh', '-c', 'echo $$ > pid; exec sleep 60']}, 50, root=pre_push.Path('.'))")
+    push = subprocess.Popen([sys.executable, "-c", code % str(pre_push.ROOT)], cwd=clone[0])
+    pid = clone[0] / "pid"
+    for _ in range(300):
+        if pid.exists() and pid.read_text().strip():
+            break
+        time.sleep(0.1)
+    push.terminate()
+    push.wait(20)
+    with pytest.raises(ProcessLookupError):
+        for _ in range(50):   # its new parent may take a moment to clear it
+            os.kill(int(pid.read_text()), 0)
+            time.sleep(0.1)
+
+
+def test_a_check_cut_short_says_how_far_it_got(clone, capfd):
+    line = "import time; print('tests/test_a.py::test_x PASSED', flush=True); time.sleep(30)"
+    failed, unfinished = pre_push.run({"Guards": [sys.executable, "-c", line]}, limit=3, root=clone[0])
+    assert not failed and unfinished == ["Guards (1 test file(s) done)"]
+
+
+@pytest.mark.parametrize("given,seconds", [("", 80), ("120000", 80), ("270000", 150), ("600000", 150), ("soon", 80)])
+def test_the_check_takes_the_time_the_machine_gives_a_command(monkeypatch, given, seconds):
+    monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", given)
+    assert pre_push.allowed() == seconds
+    assert not given.isdecimal() or pre_push.TURN + seconds < int(given) / 1000
+
+
 def test_a_published_package_changed_without_a_new_version_is_told_before_the_push(clone):
     """Only CI said so, after the pull request had been handed over as finished."""
     work, git, _ = clone
@@ -153,3 +211,22 @@ def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clo
         assert pre_push.run({name: command}, root=clone[0]) == (refused, [])
     monkeypatch.setattr(pre_push.shutil, "which", lambda name: None)
     assert not pre_push.api_types(["apps/agents/api.py"])
+
+
+def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeypatch, capfd):
+    """The pull request's own check was the first to say so, after the push and everything else had passed."""
+    monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
+    monkeypatch.setattr(pre_push, "checks", lambda *args: {})
+    monkeypatch.setattr(pre_push, "run", lambda commands: ([], []))
+    monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {"apps/agents/access.py may_read": "x"})
+    assert pre_push.main() == 0  # the text is not written yet: said, never refused
+    said = capfd.readouterr().err
+    assert "apps/agents/access.py may_read" in said and "scripts/access_review.py" in said
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
+    assert pre_push.main() == 0 and "access_review" not in capfd.readouterr().err
+
+    def cannot(base, head):
+        raise SystemExit("git merge-base: no such commit")
+    monkeypatch.setattr(pre_push.access_review, "compare", cannot)
+    assert pre_push.main() == 0

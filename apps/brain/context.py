@@ -25,7 +25,7 @@ import json
 from apps.canopy_sessions import access
 from apps.harness.models import Turn
 
-from . import budget, findings, judgment
+from . import alike, budget, findings, judgment
 from .models import BRAIN_RUN_KEY, BrainRun
 from .reading import candidates, projects_read, verdicts
 from .schemas import BrainRunContext
@@ -87,6 +87,7 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
         "open_findings_total": total, "open_findings": known,
         "dismissed_findings_total": gone_total, "dismissed_findings": gone,
+        "others_findings": alike.for_run(run, workspace=run.scope or None),
         "predictions_due": judgment.due_for(run) if run.state == BrainRun.OPEN else [],
         "budget": {"max_sources_per_run": lim.max_sources_per_run, "max_outputs_per_run": lim.max_outputs_per_run,
                    "sources_left": left["sources"], "outputs_left": left["outputs"]},
@@ -95,7 +96,12 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "`key` naming what it is so a repeat folds into the open finding. Before you emit, check the open "
                 "findings: when one is the same problem, emit with its key (or `same_as` its id) so it folds (more "
                 "evidence, seen + 1); mint a new key only for a problem none of them is, and never two findings for "
-                "one problem in a run. Do not raise a dismissed finding again unless something changed (a repeat "
+                "one problem in a run. When one of `others_findings`, what another learner found about the same subject, "
+                "is the same problem, emit with `same_as` its id: it is counted there and not filed twice. When a finding "
+                "also concerns something besides this run's subject, say so in `body.facts`, {predicate: about, object}: "
+                "agent:<slug>, or an `object` from the session's `may_name` (projects it belongs to, a specialty's "
+                "skills it loaded). Name a skill only when its method is what went wrong or well, not because it was "
+                "loaded. Do not raise a dismissed finding again unless something changed (a repeat "
                 "of its key folds into it and stays dismissed). A finding's `why` is what the people it is for said of "
                 "it, quoted: apply it to findings like it, not only to that one. What is given here of a finding "
                 "(id, key, title, why) is all a run is given: `get_output`, `list_outputs` and `restate_output` are not "
@@ -163,7 +169,7 @@ def _triage_lines(b: dict) -> list[str]:
 
 
 def _finding_lines(b: dict) -> list[str]:
-    return [*_open_lines(b), *_dismissed_lines(b), *_prediction_lines(b)]
+    return [*_open_lines(b), *_others_lines(b), *_dismissed_lines(b), *_prediction_lines(b)]
 
 
 def _prediction_lines(b: dict) -> list[str]:
@@ -185,6 +191,14 @@ def _open_lines(b: dict) -> list[str]:
             + (f"; the {more} oldest are not listed" if more > 0 else "") + "); reuse a key when it is the same problem:")
     return [head, *(f"- #{f['id']} key `{f['key'] or '(none)'}`: {f['title']} (seen {f['seen']}, last "
                      f"{f['last_seen_at'][:10]}){_said(f)}" for f in known)]
+
+
+def _others_lines(b: dict) -> list[str]:
+    others = b.get("others_findings") or []
+    if not others:
+        return []
+    return ["Open findings of other learners about the same subject; name one with `same_as` when it is the same problem:",
+            *(f"- #{f['id']} ({f['learner']}, {f['kind']}): {f['title']}" for f in others)]
 
 
 def _said(f: dict) -> str:

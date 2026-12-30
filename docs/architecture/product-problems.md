@@ -69,7 +69,10 @@ happened since it was first heard from, of any status, with `new_since_release` 
 problem waits on the page and in its managers' alerts. Each problem has one `FailureInvestigation`
 (`normalized_note` `product-problem:<id>`), kept through every return, and that investigation's `turn_failure` alert. The
 agent holds it and nobody is told; it ends it with `resolve_failure_investigation` (naming a `pr` or `fix_commit` means
-fixed in the next release) or `hand_off_failure_investigation`, the one time a person hears.
+fixed in the next release) or `hand_off_failure_investigation`, the one time a person hears. With neither it says in
+`could_repeat` what could set the error off again (its own check of the product, say), and only "" is taken: what can
+repeat needs a change in the product, or to be ignored (`problem_work.quieting`). The alert's "It is fixed" and
+the page's `fixed` do not ask, so an agent is refused both and sent to this one.
 
 The prompt also names what that agent already has running on the product's repositories, with the pull requests canopy
 saw it open, so one fault is not fixed twice (`apps/canopy_sessions/work_under_way.py`; a failed turn's prompt has the

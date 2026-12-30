@@ -849,7 +849,7 @@ class SessionConsumer(AsyncJsonWebsocketConsumer):
     @database_sync_to_async
     def _snapshot(self):
         parts = [serializers.participant_dto(p)
-                 for p in self.session.participants.select_related("user").all()]
+                 for p in self.session.participants.select_related("user").order_by("created_at", "pk")]
         # Someone reading through a leg other than a participant row (a
         # runner-discovered session, their agent's thread) has no row, and no
         # longer gets one by connecting. They still belong on the roster while

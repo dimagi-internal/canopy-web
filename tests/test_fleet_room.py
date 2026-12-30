@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session, SessionHandoff
-from apps.harness import capacity, claim, fleet_minutes, fleets, routing_orders
+from apps.harness import capacity, claim, fleet_admins, fleet_minutes, fleets, ledger, routing_orders
 from apps.harness.models import (
     MachineSample,
     Runner,
@@ -21,6 +21,7 @@ from apps.harness.models import (
     Turn,
 )
 from apps.harness.models import RunnerFleetReplacement as Row
+from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.runner_fleets import CURRENT_SHA, STALE_SHA, approved_fleet, fake_aws
 from tests.fixtures.runner_fleets import member as _member
 from tests.fixtures.runner_fleets import turn as _turn
@@ -427,6 +428,82 @@ def test_the_report_replays_the_work_on_other_shapes(two, aws):
     assert big["machines"]["median"] == 1
     assert out["turn_peak_mb"]["median"] == 900 and out["turn_cpu_seconds"]["most"] == 40
     assert out["machines"]["most"] == 2 and out["minutes"] == 1
+
+
+def _report(world):
+    now = timezone.now()
+    return fleet_minutes.report(world["fleet"], now - dt.timedelta(hours=2), now + dt.timedelta(minutes=1))
+
+
+def test_the_report_says_why_runs_started_late(two):
+    """More machines help only the runs no machine could take, so those are counted apart."""
+    now = timezone.now()
+
+    def ran(key, sent, began, ended=None, **kw):
+        t = _turn(None if "chat_session" in kw else two["agent"], key, status=Turn.DONE, claimed_by=two["first"], **kw)
+        ago = {k: v and now - dt.timedelta(minutes=v) for k, v in
+               {"created_at": sent, "claimed_at": began, "finished_at": ended}.items()}
+        Turn.objects.filter(pk=t.pk).update(**ago)
+
+    chat = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    ran("first", 60, 60, 40, chat_session=chat)
+    ran("behind-it", 55, 40, 39, chat_session=chat)
+    ran("on-time", 30, 30, 29, chat_session=chat)
+    ran("just-ending", 100, 90, 88, chat_session=chat)  # the one before it ended moments after: not why
+    ran("just-ended", 105, 105, 99.8, chat_session=chat)
+    sent = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    ran("scheduled", 80, 80, 70, canopy_session=sent)
+    ran("behind-scheduled", 78, 70, 69, chat_session=sent)
+    RunnerFleetMinute.objects.create(fleet=two["fleet"], at=now - dt.timedelta(minutes=19), starving=1)
+    ran("no-machine", 20, 15, 10)
+    ran("unexplained", 9, 6, 5)
+    late = _report(two)["late_starts"]
+    longest = late.pop("longest")
+    assert late == {"runs": 5, "own_chat_busy": 2, "no_machine": 1, "other": 2, "longest_no_machine_s": 300}
+    assert [(w["waited_s"], w["why"]) for w in longest] == [
+        (900, "own_chat_busy"), (600, "other"), (480, "own_chat_busy"), (300, "no_machine"), (180, "other")]
+
+
+def test_the_longest_waits_name_their_run_to_whoever_may_open_it(two, client):
+    """Or a long wait in the report can be explained by nobody."""
+    now = timezone.now()
+    chat = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    waited = _turn(None, "waited", status=Turn.DONE, claimed_by=two["first"], chat_session=chat)
+    Turn.objects.filter(pk=waited.pk).update(created_at=now - dt.timedelta(minutes=97), claimed_at=now)
+    ledger.append_events(waited, [{"kind": "waiting", "payload": {"why": "It waits for the first thing."}},
+                                  {"kind": "waiting", "payload": {"why": "It waits for the move."}},
+                                  {"kind": "waiting", "payload": {"runner": "a", "skipped": "busy"}}])
+    admin = User.objects.create_user(username="keeper", email="keeper@example.org")
+    WorkspaceMembership.objects.create(workspace=two["org"]["ws"], user=admin, role=WorkspaceMembership.EDITOR)
+    fleet_admins.grant(two["fleet"], admin, by=two["org"]["user"])
+    url = f"/api/harness/runner-fleets/{two['fleet'].pk}/report"
+
+    def longest(user):
+        client.force_login(user)
+        return client.get(url).json()["late_starts"]["longest"]
+
+    (theirs,) = longest(two["org"]["user"])
+    assert theirs["turn_id"] == str(waited.pk) and theirs["waited_s"] == 97 * 60 and not theirs["withheld"]
+    assert theirs["said"] == "It waits for the move." and theirs["sent_at"]
+    (hidden,) = longest(admin)
+    assert hidden == {"turn_id": None, "sent_at": None, "waited_s": 97 * 60, "why": "other", "said": "", "withheld": True}
+
+
+def test_the_report_counts_machines_that_came_and_went_unused(two):
+    now = timezone.now()
+    for instance in (I2, I3):
+        Row.objects.create(fleet=two["fleet"], instance_id=instance, reason=Row.IDLE, status=Row.DONE, ended_at=now)
+    Row.objects.create(fleet=two["fleet"], instance_id=I1, reason=Row.AGE, status=Row.DONE, ended_at=now)
+    _turn(two["agent"], "t", status=Turn.DONE, claimed_by=two["last"], claimed_at=now)
+    assert _report(two)["added"] == {"removed": 2, "never_used": 1}
+
+
+def test_the_report_says_how_full_the_disks_got(two):
+    assert _report(two)["disk"] == {"fullest": None, "machines": 0, "nearly_full": 0}
+    for runner, free in ((two["first"], 50), (two["first"], 10), (two["last"], 60)):
+        MachineSample.objects.create(runner=runner, at=timezone.now() - dt.timedelta(minutes=free),
+                                     disk_total_mb=100, disk_free_mb=free)
+    assert _report(two)["disk"] == {"fullest": 0.9, "machines": 2, "nearly_full": 1}
 
 
 def test_only_the_fleets_owner_reads_its_report(two, client):

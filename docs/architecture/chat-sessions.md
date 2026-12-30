@@ -48,9 +48,15 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   `midturn` only on an ACP box whose adapter advertises steering). One it cannot
   deliver is finished `failed` with no session, which queues it again behind the turn.
   On the cloud runner one that arrives while the turn is still being set up waits for its
-  session (`canopy_acp/rider.py`), a moved chat's hand-over turn above all; if the turn ends
-  first, `turn_close.close_riders` queues it again (a rider still CLAIMED was never put in),
-  except after a stop.
+  session (`canopy_acp/rider.py`), a moved chat's hand-over turn above all.
+  A dispatched turn runs in its `canopy_session`, and takes a rider there only on a cloud box
+  (`routing_orders.ridden_conversation`); on a laptop the message waits for it. It is
+  acted on with that turn's authority, so it rides only when its sender gains nothing by that
+  (`harness/rider_standing.py`); any other waits. It never runs as a second process there.
+  A rider still CLAIMED when its turn ends or its box is lost was never put in, so it is
+  queued again (`harness/riders.py`; a move's cut-off too), unless a person stopped the turn
+  after sending it. A report that it was put in after all still counts while it is queued:
+  the start names its claim (`riders.delivered_late`).
   A cloud box at its own limit (turns, memory, disk) still takes one: it asks
   `claim-riders`, which offers nothing else, since a rider starts no process.
   The cloud runner opens a rider with a line naming its sender; `authorship.as_sent` takes
@@ -465,6 +471,18 @@ turn in flight.
   sensitive-data allowlist, and `transcript_noise`'s harness-marker prefixes. A second
   CLI maps onto these or goes without them; there is no `thinking` role (a reasoning
   block consumes its ordinal and emits no row).
+
+## A reply a check sent back
+
+A Stop hook can send a finished reply back, and the agent then writes the whole of it again. The hook's own
+record is harness output and is not stored, so ingest puts its place on the reply before it (`content.sent_back`,
+`transcript_ingest._mark_sent_back`; live, `chat.sent_back`). The chat folds a marked reply behind one line once
+two thirds of it stand word for word, in the same order and under the same heading and lead-in, in a later
+finished reply of the same turn. It shows the rest under the line with what it stood under, or folds nothing when
+that would read differently (never compare by likeness: it hides the one word that differs;
+`frontend/packages/canopy-ui/src/chat/sentBack.ts`).
+Nothing is removed. Replies stored before the mark existed have none. Slack, a turn's `result_note` and shared
+sessions do not read it.
 
 ## Live end-to-end check: `scripts/e2e_session_chat.py`
 

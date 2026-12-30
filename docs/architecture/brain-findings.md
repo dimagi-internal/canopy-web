@@ -53,18 +53,30 @@ after. The question stays with what the run wrote, inside the fence; only the ye
 it, and no pull request named there is still open on GitHub, or closed with none merged. GitHub is asked without a
 credential, so a private repository's is taken on the agent's word. A `check` never closes itself: its answer is there to
 be read. What the fixer wants people to know but needs no answer to is `worth_knowing` on the status route, one line
-kept on the finding's body and shown on its page.
+kept on the finding's body and shown on its page. The reason that stood before `done` (a person's yes, say) stays beside its proof
+(`reason_before`), whether or not `done` gives one of its own.
 
 **An agent sent to fix one finding closes it** (`apps/brain/fixer.py`), though it manages no learning: it reads that one
 finding (`get_output`) and sets it `done` from open or accepted, with the references and proof any agent gives. No other
 status, no other finding, no list. Sent is a fact canopy recorded: a dispatch whose sender may set the status named it
 (`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation, until they
 ask only to check or talk there. A dispatch
-carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn only, and
-ends when the sender may no longer set the status. The agent is a member of the finding's workspace, in its own
+carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn, and for
+each later one canopy itself starts there to go on with the work (its wait for a pull request ended, or its run was cut
+off: `sent_to_fix.carry_on`), never one that a person's or another agent's message started. It ends when the sender may
+no longer set the status. The agent is a member of the finding's workspace, in its own
 organisation, and for a project's or a group's finding reads that learning itself (`fixer._reads_subject`). It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
 read (`source_sessions`); `evidence_withheld` counts the rest. The same link serves a failure investigation →
 [api-turns-and-routing.md](api-turns-and-routing.md) § Auto-debug (`tests/test_an_agent_sent_to_fix_a_record.py`).
+
+**A scheduled check records its own result.** A schedule may name the ONE finding whose fix it checks (`checks` on
+`create_schedule`, kept as `harness.ScheduleCheck`), judged as a dispatch is when it is made: whoever makes it may set the
+finding's status. Each turn its clock starts, never Run now, is sent to that finding, with the person who answered for
+the making, though nobody answers for the schedule itself. It sets `done` with proof, or `open` with `why` when the fix
+did not hold, from open, accepted or done; nothing else. Each check records one result, a carried-on one included, and none once a
+person has set the status, or said the same one again, since it started (`fixer.Sent.take_result`). An agent whose turn
+may set the finding's status anyway is not held to this: being sent never narrows. An edit of more than its pause or notices, with a
+login that could not have given `checks`, drops the link and says so (`schedule_services._recheck`, `tests/test_a_scheduled_check_records_its_result.py`).
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
@@ -127,8 +139,8 @@ is how a learner learns what people want from it. The next status replaces it; t
 that are one problem are merged (`POST /api/w/<ws>/brain/outputs/{id}/merge`, by the rule that sets a status, on both;
 `findings.merge`): the kept one takes the other's sightings, lineage and a `merged_from` note, the other becomes
 `duplicate` with `merged_into`, a repeat of its key folds into the kept one, and an `output.merged` event records it.
-Both are of one learner, workspace and subject, or a system learner's finding about one agent goes into its finding about
-the workspace, because the same people read both (`findings._may_be_one`). A repeat of the agent's key by its later
+Both are of one learner, workspace and subject, or of two project learners about one subject (below), or a system
+learner's finding about one agent goes into its finding about the workspace, because the same people read both (`findings._may_be_one`). A repeat of the agent's key by its later
 runs is a sighting of the kept one and leaves its words as they are; those runs are not told of it.
 An open or accepted finding no run re-saw within the fade window of its type is **faded** (`findings.faded`,
 computed, nothing deleted). The window is by its body's `type`, else its `signal` (`budget.fade_days_for`,
@@ -141,6 +153,35 @@ A month after it happened, or after somebody last checked it (`checked_at`), a l
 again; this asks whether it is still true. It closes nothing: who looks closes it with what overtook it, or says it still
 holds (its own status again, or a restatement), which starts the month again. The steps are canopy's
 `brain-recheck` skill; an agent that manages learning runs them.
+
+## One problem, several learners and several things (`apps/brain/alike.py`, `apps/brain/concerns.py`)
+
+There is one Brain. A specialty, a project and an agent are things a finding is about, not separate learners each with
+its own copy of the problem.
+
+**Two learners, one problem.** Findings of two `project` learners about the same subject have the same readers
+(`alike.same_readers`: same workspace, subject and audience), so they may be one. A run's context lists the other
+learners' open findings on its subject (`others_findings`) and it names one with `same_as`; the finding keeps its words
+and gains the sighting. Each knowledge tick `alike.look` pairs open ones that share at least half the sessions of the one
+citing fewer (`SESSIONS_AT`) and enough words (`WORDS_AT`), and merges them: into the one somebody took up, else the one
+learning is surer of. The kept one lists what it took in (`took_in`), and a person who may set both takes one out again
+(`…/apart`, `findings.split`): it gets back its status, sightings and quotes (`BrainOutput.merge_took`), and the two are
+never merged again. Where both were taken up, or neither learner may read what the other rests on, each shows the other as
+`looks_like` instead, for a person to merge (`…/merge`) or keep apart. A project's finding and its learning group's have different readers and are never one.
+
+**Consent follows.** `OutputLineage.learners` names each other learner whose reads fed a finding, and
+`cascade.lineage_reason` judges the row for all of them. A merge is refused when the kept finding's learner may not read
+what the other rests on, and keeps everyone who was in a session when either read it (`participant_scope`). Not reached: a session with no person in it, whose owner answers for it when it is read but is
+not in its scope (`cascade.removed_reason`), merged or not; a run is told only of findings resting wholly on sessions its own learner may read, and adds
+to one only if that finding's learner may read all the run has read.
+
+**What it also concerns.** `body.facts` names other projects, agents, repos, areas and a specialty's skills;
+`brain_read` gives each session's `may_name`. A skill (`skill:<specialty id>/<skill>`) may be named only when a cited
+session loaded it, from the call log (`concerns.skills_used`); a session with no canopy turn has none. The project and
+specialty named list the finding (`GET …/outputs/?project=`), still only for those `outputs.visible_to` already lets
+read it. A reader is given the names of projects they read (`concerns`), never `body.facts` itself, and
+a skill never enters the knowledge graph. A specialty that is personal, of another organisation or keeps its learning to its
+people is not named.
 
 ## How sure, and what happens next (`apps/brain/judgment.py`)
 
@@ -215,7 +256,9 @@ the reads never acknowledged and what its own turn reported with `brain_report`;
 with theirs and the runs list shows it per run. A run with trouble is looked into like a failed turn: its end opens a
 failure investigation for each separate fault and one debug turn for all of them (`health.investigate`,
 `auto_debug.on_turn_troubles`), except one that only said where its budget ended. A fault an open investigation already
-has, going by what the run said of it and the sessions it named, counts there whatever kind it was filed under. While a target's latest finished run could not read (`health.could_not_read`) it has a
+has, going by what the run said of it and the sessions it named, counts there whatever kind it was filed under. One
+the run says an open pull request fixes (`fixed_by`, read from GitHub when it is reported) sends nobody to look: it counts on the investigation
+that pull request came from, else stays on the run. While a target's latest finished run could not read (`health.could_not_read`) it has a
 `learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
 accountable person's after two in a row that no agent has in hand (`alerts_run_health._in_hand`). A run that read what it was served and left notes raises no alert.
 

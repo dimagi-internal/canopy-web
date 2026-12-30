@@ -198,7 +198,7 @@ export function useJoinActions({ client, sessionId, unlockVault, confirmPerson }
   }, [client, sessionId, unlockVault, confirmPerson])
 }
 
-export function usePageDeclarations(client: CanopyClient, link: HostLink, sessionId: string) {
+export function usePageDeclarations(client: CanopyClient, link: HostLink, base: string) {
   // Tell canopy what this page can do, so the agent's tool list includes it.
   // Re-sent whenever the host's set changes — a page the user navigated to
   // offers different things, and a stale declaration is one the agent would
@@ -208,8 +208,8 @@ export function usePageDeclarations(client: CanopyClient, link: HostLink, sessio
     // it true as the user navigates mid-conversation. Both paths go through
     // `declarePage`, so there is one description of the page rather than two
     // that can disagree.
-    return link.onActionsChanged(() => void declarePage(client, link, sessionId))
-  }, [client, link, sessionId])
+    return link.onActionsChanged(() => void declarePage(client, link, base))
+  }, [client, link, base])
 
   // Tell canopy what this page is SHOWING, and keep telling it.
   //
@@ -221,8 +221,8 @@ export function usePageDeclarations(client: CanopyClient, link: HostLink, sessio
   // "close the ones I'm looking at" is answerable on turn nine, not only turn
   // one.
   useEffect(() => {
-    return link.onPageStateChanged(() => void declarePage(client, link, sessionId))
-  }, [client, link, sessionId])
+    return link.onPageStateChanged(() => void declarePage(client, link, base))
+  }, [client, link, base])
 }
 
 export function useMenuAnswer(client: CanopyClient, sessionId: string) {

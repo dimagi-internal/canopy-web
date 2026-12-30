@@ -35,7 +35,7 @@ from apps.harness import acting_person
 from apps.harness import initiator as who
 from apps.harness import services as harness
 from apps.harness.claim_reach import turn_reach
-from apps.harness.models import ActAsGrant, Turn
+from apps.harness.models import ActAsGrant, Turn, TurnEvent
 from apps.harness.routing_orders import DEFINITION_JOB_PREFIX
 from apps.harness.session_ownership import own
 from apps.harness.signals import turn_closed
@@ -49,6 +49,15 @@ JOB = "check"
 JOBS_FILE = ".canopy/jobs.yaml"
 _TEST = re.compile(r"tests/(?:.+/)?(?:test_[^/]+|[^/]+_test)\.py")
 _NOTE_CHARS = 2000
+#: What a refused connection prints: Python's, Node's, Go's and curl's (from 8 on, the last).
+_REFUSED = re.compile(r"ConnectionRefusedError|ECONNREFUSED|[Cc]onnection refused|(?:Couldn't|Could not) connect to server")
+#: The box refuses these on purpose (docs/architecture/runner-jobs.md, Network). Said, because the same test passes for its author.
+NO_LOCAL = ("A connection was refused. The machine that runs these tests lets them reach the internet, but nothing on itself "
+            "(localhost) or on a private network, so a test cannot start a server and connect to it there. Test without "
+            "the connection: call the handler, or fake the client.")
+#: The first error a run shows: pytest's own line for it, else the last line of a traceback.
+_ERROR = (re.compile(r"^E {2,}(\S.*)$", re.M), re.compile(r"^((?:\w+\.)*\w*(?:Error|Exception)\b.*)$", re.M))
+_ERROR_CHARS = 300
 #: An approved draft's check that no runner can take yet.
 WAITS = ("No machine could run its tests when it was approved. One runs them as soon as it can, and it goes live if they pass. "
          "To publish it now, run them yourself with `canopy agent definition publish`, or publish it without them.")
@@ -168,6 +177,22 @@ def _ended(sender, turn, **kwargs):
         transaction.on_commit(lambda: _settle(turn.pk))
 
 
+def _why(turn: Turn) -> str:
+    """What the person or agent that asked reads when the tests did not pass: how the job ended and its last lines, as
+    the runner said, and first what those can miss, from the whole output it sent."""
+    said = turn.result_note or f"The check ended {turn.status}."
+    sent = TurnEvent.objects.filter(turn=turn, kind="status", payload__source="job").order_by("seq")
+    output = "".join(str(text or "") for text in sent.values_list("payload__text", flat=True))
+    first = []
+    if _REFUSED.search(output) or _REFUSED.search(said):
+        first.append(NO_LOCAL)
+    error = next((found[1].strip()[:_ERROR_CHARS] for shape in _ERROR if (found := shape.search(output))), "")
+    if error and error not in said:
+        first.append(f"First error: {error}")
+    head = "".join(f"{line}\n" for line in first)
+    return head + said[-(_NOTE_CHARS - len(head)):]
+
+
 def _settle(turn_pk) -> None:
     """The check's turn is over: publish, or say why not. Never raises into the close."""
     try:
@@ -181,7 +206,7 @@ def _settle(turn_pk) -> None:
             if revision_checked_by(turn) is None:
                 return
             ok = turn.status == Turn.DONE
-            note = "" if ok else (turn.result_note or f"The check ended {turn.status}.")[-_NOTE_CHARS:]
+            note = "" if ok else _why(turn)
             check = rev.publish_check = {**rev.publish_check, "status": PASSED if ok else FAILED, "note": note}
             rev.save(update_fields=["publish_check"])
         if ok:

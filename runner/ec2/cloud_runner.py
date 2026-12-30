@@ -12836,11 +12836,10 @@ def _rider_refusal(turn: dict, agent) -> str:
 
 
 def deliver_rider(turn: dict) -> bool:
-    """Deliver a claimed rider into its running turn. True if it was delivered. One whose
-    turn is still starting waits for it: refused, it would wait for that turn's END.
-
-    Never raises. A rider not delivered is finished `failed` with nothing reported
-    as typed, which canopy-web reads as "run it when the turn ends"."""
+    """Deliver a claimed rider into its running turn. True if it was delivered. One whose turn is still
+    starting waits for its session: refused, it would wait for that turn's END. Never raises. One not
+    delivered is finished `failed` with nothing reported as typed, which canopy-web reads as "run it when
+    the turn ends"."""
     turn_id = str(turn["id"])
     _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
@@ -12870,8 +12869,11 @@ def deliver_rider(turn: dict) -> bool:
     _log(f"rider {turn_id[:8]} delivered into turn {host[:8]} {_provenance_brief(turn)}")
     with _STOP_LOCK:
         session = _TURN_SESSIONS.get(host, "")
-    rider.report(lambda: _api("POST", f"/turns/{turn_id}/start", {"session_id": session})[0],
-                 retry=_finish_retryable)
+    started = {"session_id": session, "claimed_at": turn.get("claimed_at")}   # the claim: it may arrive late
+    for attempt in range(40):   # eight minutes. Never reported, it is run again when its turn ends, and answered twice
+        if not _finish_retryable(_api("POST", f"/turns/{turn_id}/start", started)[0]):
+            break
+        time.sleep(min(attempt + 1, 15))
     _api("POST", f"/turns/{turn_id}/events", {"events": [{"kind": "status", "payload": {
         "status": "delivered_midturn", "rides_turn": host}}]})
     return True
@@ -18649,9 +18651,8 @@ def _prepare_in_background(slug: str, session_id: str) -> None:
 #: How many run here at once, beside turns: each is one short Claude Code process. 0 turns it off.
 SITE_CALLS_MAX = int(os.environ.get("SITE_CALLS_MAX", "") or 3)
 _SITE_CALL_ROOM = threading.Semaphore(SITE_CALLS_MAX)
-#: How often the answer so far is sent, and how often a quiet one says it is alive.
-SITE_CALL_SEND_SECONDS = 0.1
-SITE_CALL_ALIVE_SECONDS = 15.0
+#: The reports of the calls being answered now (`_drain_site_calls`).
+_SITE_REPORTS: set = set()
 
 
 def _site_call_logins(now: float | None = None) -> list[tuple[str, str, str]]:
@@ -18684,63 +18685,21 @@ def _site_call_fault(error: dict) -> str | None:
     return "dead" if status == 401 or _is_auth_required(text) else None
 
 
-class _SiteCallReport:
-    """Sends a call's events to canopy-web in numbered parts, from a thread of its own so the
-    model's stream never waits on the network."""
-
-    def __init__(self, path: str, post=None):
-        self._post = post or (lambda body: _api("POST", path, body))
-        self._events: list[dict] = []
-        self._lock = threading.Lock()
-        self._over = threading.Event()
-        self._error: dict | None = None
-        self.listening = True
-        self.sent_any = False
-        self._thread = threading.Thread(target=self._loop, daemon=True, name="site-call-report")
-        self._thread.start()
-
-    def emit(self, event: dict) -> bool:
-        self.sent_any = True
-        with self._lock:
-            self._events.append(event)
-        return self.listening
-
-    def finish(self, error: dict | None) -> None:
-        self._error = error and {k: error[k] for k in ("status", "type", "message")}
-        self._over.set()
-        self._thread.join(60)
-
-    def _loop(self) -> None:
-        # The first part goes at once: it tells the site its call was taken.
-        seq, last = 0, float("-inf")
-        while self.listening:
-            over = self._over.wait(SITE_CALL_SEND_SECONDS)
-            with self._lock:
-                events, self._events = self._events, []
-            if not (events or over or time.monotonic() - last >= SITE_CALL_ALIVE_SECONDS):
-                continue
-            status, body = self._post({"seq": seq, "events": events, "done": over,
-                                       "error": self._error if over else None})
-            seq, last = seq + 1, time.monotonic()
-            # Not retried: canopy-web may have had it, and a part twice reads as one lost.
-            self.listening = status == 200 and bool((body or {}).get("listening"))
-            if over:
-                return
-
-
 def _serve_site_call(runner_id: str, call_id: str) -> bool:
     """Take one offered call and answer it. False when there was nothing to take or no login."""
     from canopy_acp import model_call  # noqa: PLC0415 — off the clone, exposed at start
 
     logins = _site_call_logins()
-    if not logins:
+    # No `Report`: the clone is older than this file until the bootstrap syncs it.
+    if not logins or not hasattr(model_call, "Report"):
         return False
     path = f"/runners/{runner_id}/model-calls/{call_id}"
     status, call = _api("POST", f"{path}/take", {}, quiet=True)
     if status != 200 or not call:
         return False  # another runner has it
     started = time.time()
-    report = _SiteCallReport(f"{path}/parts")
+    report = model_call.Report(lambda body: _api("POST", f"{path}/parts", body))
+    _SITE_REPORTS.add(report)
     error: dict | None = {"status": 502, "type": "api_error", "message": "the runner failed"}
     label = ""
     try:
@@ -18758,6 +18717,7 @@ def _serve_site_call(runner_id: str, call_id: str) -> bool:
                      {"status": 503, "type": "api_error", "message": "canopy's Claude login needs attention"})
     finally:
         report.finish(error)
+        _SITE_REPORTS.discard(report)
         _log(f"site call {call_id[:8]}: {(error or {}).get('status', 200)} on {label} "
              f"in {time.time() - started:.1f}s")
     return True
@@ -18775,6 +18735,23 @@ def _site_call_in_background(runner_id: str, call_id: str) -> None:
         finally:
             _SITE_CALL_ROOM.release()
     threading.Thread(target=run, daemon=True, name=f"site-call-{call_id[:8]}").start()
+
+
+def _drain_site_calls(deadline: float) -> None:
+    """Let the calls being answered finish before this daemon leaves: they run on its threads, so
+    no next daemon can adopt them. One still running at `deadline` (monotonic) is told to ask
+    again, instead of waiting out canopy-web's `SILENCE_SECONDS` for a runner that is gone."""
+    # Every room taken: none is running, and none can start.
+    if all([_SITE_CALL_ROOM.acquire(timeout=max(deadline - time.monotonic(), 0.0))
+            for _ in range(SITE_CALLS_MAX)]):
+        return
+    left = list(_SITE_REPORTS)
+    _log(f"stopping: {len(left)} site call(s) not finished; telling their sites to ask again")
+    for report in left:
+        report.restarting()
+    until = time.monotonic() + 5
+    for report in left:
+        report.join(max(until - time.monotonic(), 0.0))
 
 
 def _model_env(env: dict) -> dict:
@@ -21877,7 +21854,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
     stop_bootstrap()
     if _HANDOFF:
         # An update: the turns keep running under their relays, and the next daemon
-        # adopts them. Only a finish already being posted is waited for.
+        # adopts them. Only a finish already being posted, and a site's model calls, are waited for.
         ids = _in_flight_ids()
         _, pinned = _adoptable_in_flight()
         _log(f"handoff: leaving {len(ids)} turn(s) to the next daemon "
@@ -21887,6 +21864,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
         deadline = time.monotonic() + HANDOFF_FINISH_WAIT_SECONDS
         while _FINISHING and time.monotonic() < deadline:
             time.sleep(0.2)
+        _drain_site_calls(deadline)
         return
     _log("stopping: waiting for the turns in flight" if _in_flight_ids() else "stopping")
     deadline = time.monotonic() + (STOP_DRAIN_SECONDS if drain_seconds is None else drain_seconds)
@@ -21894,6 +21872,7 @@ def _finish_stop(*, drain_seconds: float | None = None) -> None:
         threads = [t for t in _IN_FLIGHT.values() if t is not None]
     for thread in threads:
         thread.join(timeout=max(deadline - time.monotonic(), 0.0))
+    _drain_site_calls(deadline)
     if _SHUTTING_DOWN:
         try:
             forget_all_kept_conversations("the box is shutting down")

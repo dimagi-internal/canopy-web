@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, mail_reading, turn_snapshot
+from . import isolation, mail_reading, riders, shared_lane, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -55,7 +55,6 @@ from .models import (
     WorkspaceRunnerOrder,
 )
 from .routing import (
-    MIDTURN_FAILED,
     agent_held_session_ids,
     agent_tenant_q,
     assignment_allows,
@@ -68,6 +67,7 @@ from .routing import (
     project_repo_refusal,
     kind_allows,
     load_assignment_rows,
+    may_ride,
     profile_q,
     project_session_allows,
     repo_order_allows,
@@ -129,15 +129,22 @@ def sweep_expired_leases() -> int:
         Turn.objects.filter(
             status__in=[Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN],
             lease_expires_at__lt=now,
-        ).select_related("claimed_by")
+        ).select_related("claimed_by", "rides_turn")
     )
     count = 0
     for turn in expired:
+        # A message its box never put in is not lost with the box: it is queued again,
+        # whether it or the turn it rode is swept first. Unless a person stopped them.
+        holder = turn.rides_turn
+        stopped = holder is not None and riders.stopped(turn, holder)
+        if (holder is not None and riders.undelivered(turn) and not stopped
+                and riders.queue_again(turn, holder, lease_expires_at__lt=now)):
+            continue
         # A turn with cancel_requested already in its ledger closes CANCELLED
         # instead of LOST — the runner never got the chance to act on the
         # cancel signal before its lease expired, but the intent was still to
         # stop, not to lose the turn.
-        requested = turn.events.filter(kind="cancel_requested").exists()
+        requested = stopped or turn.events.filter(kind="cancel_requested").exists()
         status = Turn.CANCELLED if requested else Turn.LOST
         summary = (
             "drill turn cancelled (lease expired after cancel was requested)"
@@ -145,14 +152,15 @@ def sweep_expired_leases() -> int:
             else "runner lost the turn (lease expired mid-drill)"
         )
         # A note the runner already left stands; otherwise the lapse is explained,
-        # so a LOST turn never ends with an empty note (`lease_lapse_note`). Riders
-        # are not ended with it — each holds its own lease and is swept on its own.
+        # so a LOST turn never ends with an empty note (`lease_lapse_note`). Delivered
+        # riders are not ended with it — each holds its own lease and is swept on its own.
         note = None if (turn.result_note or "").strip() else lease_lapse_note(turn, now)
         if close_turn(turn, status, note, from_states=Turn.NON_TERMINAL,
                       where={"lease_expires_at__lt": now}, now=now,
                       event={"reason": "lease_expired"}, riders=False,
                       drill_summary=summary):
             count += 1
+            riders.queue_undelivered(turn)
     # The catch-all: a turn requeued or ended by any other queryset update.
     revoke_stale()
     return count
@@ -376,8 +384,9 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         .filter(Q(chat_session_id__in=staying) if staying is not None else Q())
         .filter(Q(chat_session_id__in=list(ridable)) if riders_only else Q())
         .exclude(chat_session_id__in=busy_sessions)
-        # A conversation an agent or project turn is still running in waits for it.
-        .exclude(chat_session_id__in=agent_held_session_ids())
+        # A conversation an agent or project turn is still running in waits for it, unless
+        # this runner can deliver into that turn; the claim below then makes it a rider.
+        .exclude(Q(chat_session_id__in=agent_held_session_ids()) & ~Q(chat_session_id__in=list(ridable)))
         # A session mid-transfer runs its transfer turn first (`transfer_held_q`).
         .exclude(transfer_held_q())
         # The AGENT hold (Agent.held): none of a held agent's turns — its own or a
@@ -395,6 +404,11 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                         "chat_session__agent", "enqueued_by")
         .order_by("created_at")
     )
+    # Two canopy sessions one Claude session serves (a mail thread's record and the session its mail is worked on in), and a
+    # dispatched turn that names the thread: a turn of the one waits for the other's. A rider starts no process, so it is not asked.
+    lanes = shared_lane.running({key[0] for t in candidates if (key := shared_lane.key_of(t)) is not None})
+    candidates = [t for t in candidates
+                  if t.chat_session_id in ridable or shared_lane.holder_of(t, lanes) is None]
     candidates = hold_back_drills(runner, candidates)
     # Two-pass: materialize candidates above, then batch-load every candidate
     # agent's ranked assignment list in one query rather than per-turn. Includes
@@ -625,23 +639,34 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         if admission.at_claim(turn, runner, mode.mode if mode else ""):
             continue
         rides = ridable.get(turn.chat_session_id) if turn.chat_session_id else None
-        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)
-                                  or modes.held_to(turn) is not None):
-            # A confined turn never rides into the owner's session, nor one held to
-            # its own review into a turn that may run without it; one whose
-            # mid-turn delivery already failed waits for the turn to end.
-            continue
-        if rides is not None and cli != (Turn.objects.filter(pk=rides).values_list(
-                "cli", flat=True).first() or clis.CLAUDE_CODE):
-            # A rider is typed into the running session, so it runs on that session's
-            # CLI or not at all (a turn claimed before CLIs ran on Claude Code); it
-            # waits for the turn to end rather than switch the conversation's CLI.
-            continue
+        if rides is not None:
+            holder = (Turn.objects.select_related("agent", "claimed_by", "initiator_user", "canopy_session")
+                      .filter(pk=rides).first())
+            if holder is None or not may_ride(turn, holder) or modes.held_to(turn) is not None:
+                # The rule `blocking_turn` asks too, on what this turn is stamped now: a confined
+                # turn never rides into the owner's session, nor one whose sender would gain by a
+                # dispatched turn's authority; one whose mid-turn delivery already failed waits for
+                # the turn to end. Nor one held to its own review into a turn that may run without it.
+                continue
+            if cli != (holder.cli or clis.CLAUDE_CODE):
+                # A rider is typed into the running session, so it runs on that session's
+                # CLI or not at all (a turn claimed before CLIs ran on Claude Code); it
+                # waits for the turn to end rather than switch the conversation's CLI.
+                continue
         try:
             # Own atomic block per attempt: an IntegrityError from the
             # one_executing_turn_per_session index (concurrent claim for the
             # same conversation) must not poison an outer transaction.
             with transaction.atomic():
+                # The turn it rides is still running, and cannot end before this commits: its end
+                # then finds the rider (`turn_close.close_riders`). Joined to one already over,
+                # nothing would ever close or queue it again.
+                if rides is not None and Turn.objects.select_for_update().filter(
+                        pk=rides, claimed_by=runner, status__in=[Turn.CLAIMED, Turn.RUNNING],
+                ).values_list("pk", flat=True).first() is None:
+                    continue
+                if rides is None and not shared_lane.still_free(turn):
+                    continue
                 # Guarded on the stamp it was resolved to, so a turn restamped in
                 # between is not run on this answer.
                 updated = Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED, capability=turn.capability).update(
