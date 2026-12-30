@@ -12,8 +12,8 @@ from django.utils import timezone
 
 from apps.agent_tasks.models import AgentTask
 from apps.agents.models import Agent
-from apps.canopy_sessions import handoff, runner_leave
-from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions import carry_on, control, handoff, person_wrote, runner_leave, staleness
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
 from apps.harness import auto_debug, services, triggers
 from apps.harness import initiator as who
 from apps.harness import runner_requirements as rr
@@ -21,7 +21,7 @@ from apps.harness.models import AgentSchedule, Runner, RunnerLeave, Turn
 from apps.harness.turn_close import close_turn
 from apps.workspaces.models import WorkspaceMembership
 
-from .fixtures.runner_leave import _bound_to, _session, _turn, ctx  # noqa: F401 — the fixture
+from .fixtures.runner_leave import _bound_to, _runner, _session, _turn, ctx  # noqa: F401 — the fixture
 
 pytestmark = pytest.mark.django_db
 _WORLD = ctx
@@ -372,3 +372,264 @@ def test_work_for_someone_who_lost_the_agent_is_reported_not_carried_on(
     h = handoff.settle(SessionHandoff.objects.get(session=s))
     assert not h.carry_on and h.turn.status == Turn.QUEUED and h.turn.initiator_user == ctx.user
     assert "Do not carry on" in h.turn.prompt and "continues_turn" not in h.turn.origin_ref
+
+
+@pytest.mark.parametrize("checks", [0, 2])
+def test_a_scheduled_auto_run_cut_off_carries_on_though_its_session_reads_as_finished(
+        ctx, django_capture_on_commit_callbacks, checks):  # noqa: F811
+    """29 December 2026: an unattended run's session is no longer listed once nothing runs in it, so two cut runs
+    were taken for closed conversations, parked on the new machine, and nobody carried on."""
+    services.heartbeat(ctx.old, active_turn_ids=[], pack_check=checks)
+    agent, s, run = _agent_session(
+        ctx, origin=Turn.ORIGIN_CANOPY_SCHEDULER, turn_mode="auto",
+        **who.system(via="trigger", accountable=ctx.user).fields())
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    if checks:   # it is stopped once the box has said its folder can be packed
+        ctx.c.post(f"/api/harness/runners/{ctx.old.id}/pack-checks", content_type="application/json",
+                   data={"session_id": str(s.pk), "ok": True, "why": "", "work": True})
+        runner_leave.tick()
+    assert len(_asked(run)) == 1
+    with django_capture_on_commit_callbacks() as after:
+        services.finish_turn(run, status=Turn.CANCELLED, result_note="stopped on request \u2014 I was merging.")
+    assert not staleness.active(Session.objects.filter(pk=s.pk)).exists(), "the case: it reads as finished"
+    for hook in after:
+        hook()
+    h = SessionHandoff.objects.get(session=s)
+    assert h.carry_on and h.carries_on_from_id == run.pk and not h.closed_session and not h.quiet
+    turn = handoff.settle(h).turn
+    assert turn is not None and "carry on with it" in turn.prompt
+    out = ctx.c.get(f"/api/harness/runners/{ctx.old.id}/leave").json()
+    assert (out["stopped"], out["finished"], out["closed_to_check"]) == (1, 0, 0)
+    run.refresh_from_db()
+    assert "move" in run.result_note and "on request" not in run.result_note
+    assert run.result_note.endswith("I was merging.")
+
+
+def test_a_laptops_note_names_the_move_too(ctx):  # noqa: F811
+    _agent, _s, run = _agent_session(ctx)
+    services.cancel_turn(run, by=runner_leave.STOPPED_BY, for_move=True)
+    services.finish_turn(run, status=Turn.CANCELLED, result_note="cancelled by user")
+    run.refresh_from_db()
+    assert run.result_note == services.MOVED_NOTE
+
+
+def test_a_run_a_person_stopped_still_says_it_was_stopped_on_request(ctx):  # noqa: F811
+    _agent, _s, run = _agent_session(ctx)
+    services.cancel_turn(run, by="ann")
+    services.finish_turn(run, status=Turn.CANCELLED, result_note="stopped on request")
+    run.refresh_from_db()
+    assert run.result_note == "stopped on request"
+
+
+def _cut_and_moved(ctx, capture):  # noqa: F811
+    """A scheduled auto run, stopped by the leave of its box and moved: (its session, the run, the move)."""
+    _agent, s, run = _agent_session(
+        ctx, origin=Turn.ORIGIN_CANOPY_SCHEDULER, turn_mode="auto",
+        **who.system(via="trigger", accountable=ctx.user).fields())
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    _box_reports_stopped(run, capture)
+    return s, run, SessionHandoff.objects.get(session=s)
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_the_new_box_replaced_before_it_starts_the_work_hands_it_on_again(
+        ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    s, run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    RunnerLeave.objects.create(runner=ctx.new, to_runner=third, started_by=ctx.user)
+    runner_leave.tick()
+    assert _bound_to(s) == third.pk
+    turn = handoff.settle(SessionHandoff.objects.get(session=s)).turn
+    assert turn is not None and turn.status == Turn.QUEUED and turn.pinned_runner_id == third.pk
+    assert "carry on with it" in turn.prompt and turn.origin_ref["continues_turn"] == str(run.pk)
+    assert Turn.objects.filter(status=Turn.QUEUED).count() == 1, "carried on once"
+
+
+def test_work_a_person_stopped_while_it_waited_on_the_new_box_is_not_handed_on(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    services.cancel_turn(handoff.settle(h).turn)
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    RunnerLeave.objects.create(runner=ctx.new, to_runner=third, started_by=ctx.user)
+    runner_leave.tick()
+    for moved in SessionHandoff.objects.filter(session=s, settled_at__isnull=True):
+        handoff.settle(moved)
+    assert not Turn.objects.filter(status=Turn.QUEUED).exists()
+
+
+@pytest.mark.parametrize("ended", ["stopped", "closed"])
+def test_a_person_who_ends_it_while_the_old_box_still_packs_is_obeyed(
+        ctx, django_capture_on_commit_callbacks, ended):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if ended == "stopped":
+        assert control.stop_session(s, by="ann") == "turns"
+    else:
+        control.archive_session(s)
+    h = handoff.settle(SessionHandoff.objects.get(pk=h.pk))
+    assert h.parked and not h.carry_on and "do not carry on" in h.brief
+    assert not Turn.objects.filter(status=Turn.QUEUED).exists()
+
+
+def test_the_work_waits_while_the_new_box_leaves_with_nowhere_to_go(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    turn = handoff.settle(h).turn
+    Runner.objects.filter(pk=ctx.old.pk).update(status=Runner.RETIRED)
+    RunnerLeave.objects.create(runner=ctx.new, to_any=True, started_by=ctx.user)
+    RunnerBinding.objects.filter(session=s).update(transferred_at=timezone.now() - dt.timedelta(hours=1))
+    runner_leave.tick()
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED
+    assert not runner_leave.report(RunnerLeave.objects.get(runner=ctx.new))["done"], "the box is kept for it"
+    runner_leave.cancel(ctx.new)
+    turn.refresh_from_db()
+    assert turn.status == Turn.QUEUED and _bound_to(s) == ctx.new.pk
+
+
+def _writes(ctx, session, text="never mind, stop this work"):  # noqa: F811
+    return services.enqueue_turn(session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, idempotency_key=f"said:{text}",
+                                 prompt=text, initiator=who.for_user(ctx.user, via="chat", assurance=who.SESSION))[0]
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_a_message_written_during_the_move_comes_before_the_work(
+        ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    """"never mind" was read only after the new machine had carried on with the work it ended."""
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    said = _writes(ctx, s)
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    h.turn.refresh_from_db()
+    assert not h.carry_on and h.turn.status == Turn.QUEUED and h.turn.created_at != said.created_at
+    assert carry_on.WROTE_BRIEF in h.turn.prompt and "carry on with it and finish it.\n\nFirst" in h.turn.prompt
+    assert "Nobody asked for the work to stop: carry on" not in h.turn.prompt
+    said.refresh_from_db()
+    assert said.status == Turn.QUEUED, "and their message still runs"
+
+
+def test_a_message_of_before_the_cut_does_not_hold_the_work(ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    old = _writes(ctx, s)
+    Turn.objects.filter(pk=old.pk).update(created_at=run.created_at - dt.timedelta(hours=1), status=Turn.DONE)
+    assert handoff.settle(h).carry_on
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_a_line_typed_in_the_terminal_during_the_move_ends_the_work(
+        ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    now = timezone.now()
+    Message.objects.create(session=s, turn_index=9000, role="user", typed=True, plaintext="leave that",
+                           content={"text": "leave that", "record": {"at": now.isoformat()}})
+    person_wrote.typed_in_the_terminal(s, [9000])
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    h.turn.refresh_from_db()
+    assert not h.carry_on and carry_on.TYPED_BRIEF in h.turn.prompt
+
+
+@pytest.mark.parametrize("settled", [True, False], ids=["its turn waits", "still being packed"])
+def test_cancelling_the_run_that_was_cut_ends_its_work(ctx, django_capture_on_commit_callbacks, settled):  # noqa: F811
+    s, run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    if settled:
+        handoff.settle(h)
+    assert ctx.c.post(f"/api/harness/turns/{run.pk}/cancel").status_code == 200
+    h = SessionHandoff.objects.get(pk=h.pk)
+    h = h if settled else handoff.settle(h)
+    assert not h.carry_on and "do not carry on" in h.brief
+    waiting = Turn.objects.filter(status=Turn.QUEUED)
+    assert waiting.count() == int(settled) and all("do not carry on" in t.prompt for t in waiting)
+
+
+def _cut_with_nowhere_to_go(ctx, capture):  # noqa: F811
+    """A scheduled run stopped by a leave to any box, and no box is online when it ends: (its session, the run)."""
+    _agent, s, run = _agent_session(ctx, origin=Turn.ORIGIN_CANOPY_SCHEDULER, turn_mode="auto",
+                                    **who.system(via="trigger", accountable=ctx.user).fields())
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    RunnerLeave.objects.filter(runner=ctx.old).update(to_runner=None, to_any=True)
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now() - dt.timedelta(hours=1))
+    _box_reports_stopped(run, capture)
+    assert _bound_to(s) == ctx.old.pk, "the case: it cannot move yet"
+    return s, run
+
+
+@pytest.mark.parametrize("stops", [True, False])
+def test_a_stop_while_the_cut_run_has_nowhere_to_go_holds_when_a_box_is_back(
+        ctx, django_capture_on_commit_callbacks, stops):  # noqa: F811
+    s, run = _cut_with_nowhere_to_go(ctx, django_capture_on_commit_callbacks)
+    if stops:
+        assert ctx.c.post(f"/api/canopy-sessions/{s.pk}/stop").status_code == 200
+    Runner.objects.filter(pk=ctx.new.pk).update(last_heartbeat_at=timezone.now())
+    runner_leave.tick()
+    for h in SessionHandoff.objects.filter(session=s, settled_at__isnull=True):
+        handoff.settle(h)
+    assert Turn.objects.filter(status=Turn.QUEUED, origin_ref__continues_turn=str(run.pk)).exists() is not stops
+
+
+@pytest.mark.parametrize("did", ["nothing", "stop", "cancel", "write"])
+def test_a_leave_called_off_after_the_cut_goes_by_what_a_person_did_since(
+        ctx, django_capture_on_commit_callbacks, did):  # noqa: F811
+    s, run = _cut_with_nowhere_to_go(ctx, django_capture_on_commit_callbacks)
+    if did == "stop":
+        control.stop_session(Session.objects.get(pk=s.pk), by="ann")
+    elif did == "cancel":
+        ctx.c.post(f"/api/harness/turns/{run.pk}/cancel")
+    elif did == "write":
+        _writes(ctx, s)
+    runner_leave.cancel(ctx.old)
+    on = Turn.objects.filter(status=Turn.QUEUED, origin_ref__continues_turn=str(run.pk)).first()
+    assert (on is None) == (did in ("stop", "cancel"))
+    assert on is None or (carry_on.WROTE_HERE in on.prompt) == (did == "write")
+
+
+def test_a_message_taken_back_while_the_old_box_packs_does_not_hold_the_work(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    assert ctx.c.post(f"/api/harness/turns/{_writes(ctx, s).pk}/cancel").status_code == 200
+    assert handoff.settle(h).carry_on
+
+
+def test_an_agent_task_follows_the_turn_that_waits_for_a_message(ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    agent, s, run = _agent_session(ctx, **who.for_user(ctx.user, via="api", assurance=who.PAT).fields())
+    now = timezone.now()
+    task = AgentTask.objects.create(agent=agent, name="x", instructions="do", input={}, output_schema={},
+                                    timeout_s=3600, deadline_at=now + dt.timedelta(hours=1), created_by=ctx.user, turn=run,
+                                    status=AgentTask.RUNNING)
+    Turn.objects.filter(pk=run.pk).update(origin_ref={"agent_task": str(task.pk)})
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    run.refresh_from_db()
+    _box_reports_stopped(run, django_capture_on_commit_callbacks)
+    _writes(ctx, s, "please also cc me")
+    h = handoff.settle(SessionHandoff.objects.get(session=s))
+    task.refresh_from_db()
+    assert not h.carry_on and task.turn_id == h.turn_id
+
+
+def test_files_and_work_go_on_to_a_second_machine_after_a_message_too(
+        ctx, django_capture_on_commit_callbacks):  # noqa: F811
+    s, _run, h = _cut_and_moved(ctx, django_capture_on_commit_callbacks)
+    SessionHandoff.objects.filter(pk=h.pk).update(capture_status=SessionHandoff.CAPTURED, manifest={"branch": "b"})
+    handoff.settle(SessionHandoff.objects.get(pk=h.pk))
+    said = _writes(ctx, s, "also check the tests")
+    third = _runner("cloud-third", ctx.user, ctx.ws)
+    RunnerLeave.objects.create(runner=ctx.new, to_runner=third, started_by=ctx.user)
+    runner_leave.tick()
+    turn = handoff.settle(SessionHandoff.objects.get(session=s)).turn
+    assert _bound_to(s) == third.pk and turn.pinned_runner_id == third.pk
+    assert "NO SNAPSHOT" not in turn.prompt and carry_on.WROTE_BRIEF in turn.prompt
+    said.refresh_from_db()
+    assert said.status == Turn.QUEUED and Turn.objects.filter(status=Turn.QUEUED).count() == 2
