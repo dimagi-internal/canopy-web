@@ -20,9 +20,10 @@ const domain = {
   agent_addresses: false, agent_addresses_skipped: [] as string[],
   records: [
     { purpose: 'spf', type: 'TXT', name: 'marshellis.com',
-      value: 'v=spf1 include:zohomail.com include:amazonses.com -all', priority: null, ok: false, found: [] },
+      value: 'v=spf1 include:zohomail.com include:amazonses.com -all', priority: null, ok: false, found: [], note: '' },
     { purpose: 'mx', type: 'MX', name: 'marshellis.com',
-      value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10, ok: false, found: ['10 mx.zoho.com.'] },
+      value: 'inbound-smtp.us-east-1.amazonaws.com', priority: 10, ok: false, found: ['10 mx.zoho.com.'],
+      note: 'This may be an old answer.' },
   ],
   routes: [{ id: 9, local_part: '*', address: '*@marshellis.com', kind: 'forward', agent_slug: '',
              forward_to_user_id: 1, forward_to_email: 'jjackson@dimagi.com', enabled: true, auto: false, keep_copy: false }],
@@ -69,6 +70,11 @@ describe('WorkspaceEmailPage', () => {
     renderPage()
     expect(await screen.findByText('*@marshellis.com')).toBeTruthy()
     expect(screen.getByText('jjackson@dimagi.com')).toBeTruthy()
+  })
+  it('says on a record that its answer may be old', async () => {
+    renderPage()
+    const table = await screen.findByTestId('mail-records')
+    expect(table.textContent).toContain('found: 10 mx.zoho.com.This may be an old answer.')
   })
   it('warns when several SPF records exist', async () => {
     const spf = domain.records[0]

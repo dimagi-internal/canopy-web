@@ -6,6 +6,8 @@ from dataclasses import dataclass, field
 
 from django.conf import settings
 
+from . import zones
+
 _KNOWN_MX = {
     "zoho.com": "Zoho", "zoho.eu": "Zoho", "google.com": "Google", "googlemail.com": "Google",
     "outlook.com": "Microsoft 365", "amazonaws.com": "canopy (Amazon SES)",
@@ -22,9 +24,15 @@ class DnsRecord:
     priority: int | None = None
     ok: bool | None = None
     found: list[str] = field(default_factory=list)
+    note: str = ""
+
+
+MAYBE_OLD = ("The domain's own name servers did not answer canopy, so this comes from a shared one that can be hours "
+             "behind. If you changed it recently, check again later.")
 
 
 def _resolve(name: str, rtype: str) -> list[str]:
+    """What the machine's shared resolver says: possibly what was true before the last change."""
     import dns.exception
     import dns.resolver
 
@@ -32,10 +40,25 @@ def _resolve(name: str, rtype: str) -> list[str]:
         answer = dns.resolver.resolve(name, rtype, lifetime=4)
     except (dns.exception.DNSException, OSError):
         return []
-    if rtype == "TXT":
-        # A TXT rdata is a list of <=255-byte strings; the value is their concatenation.
-        return [b"".join(r.strings).decode("utf-8", "replace") for r in answer]
-    return [r.to_text() for r in answer]
+    return zones.texts(answer, rtype)
+
+
+class _Lookup:
+    """Every answer of one check, each asked once: from the domain's own name servers, else the shared resolver."""
+
+    def __init__(self):
+        self._zones = zones.Zones()
+        self._got: dict[tuple[str, str], tuple[list[str], bool]] = {}
+
+    def up(self, name: str, rtype: str) -> tuple[list[str], bool]:
+        """What is published, and whether it may be old."""
+        if (name, rtype) not in self._got:
+            try:
+                got = self._zones.ask(name, rtype), False
+            except zones.Unreachable:
+                got = _resolve(name, rtype), True
+            self._got[name, rtype] = got
+        return self._got[name, rtype]
 
 
 _SPF_INCLUDE = "include:amazonses.com"
@@ -71,11 +94,12 @@ def mx_provider(hosts: list[str]) -> str:
     return hosts[0].split()[-1].rstrip(".") if hosts else ""
 
 
-def expected_records(domain) -> list[DnsRecord]:
+def expected_records(domain, look: _Lookup | None = None) -> list[DnsRecord]:
+    look = look or _Lookup()
     name = domain.name
     region = settings.MAIL_SES_REGION
     mail_from = f"{domain.mail_from_subdomain}.{name}"
-    spf_all = [t for t in _resolve(name, "TXT") if _is_spf(t)]
+    spf_all = [t for t in look.up(name, "TXT")[0] if _is_spf(t)]
     spf_now = spf_all[0] if spf_all else ""
     recs = [DnsRecord(f"dkim-{i}", "CNAME", f"{tok}._domainkey.{name}", f"{tok}.dkim.amazonses.com")
             for i, tok in enumerate(domain.dkim_tokens, start=1)]
@@ -102,8 +126,11 @@ def _matches(rec: DnsRecord, found: list[str]) -> bool:
 
 def check(domain) -> list[DnsRecord]:
     out = []
-    for rec in expected_records(domain):
-        rec.found = _resolve(rec.name, rec.type)
+    look = _Lookup()
+    look.up(domain.name, "MX")  # first: where mail goes matters most, and slow name servers get only so long
+    for rec in expected_records(domain, look):
+        rec.found, maybe_old = look.up(rec.name, rec.type)
         rec.ok = _matches(rec, rec.found)
+        rec.note = MAYBE_OLD if maybe_old else ""
         out.append(rec)
     return out
