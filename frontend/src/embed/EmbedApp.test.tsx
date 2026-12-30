@@ -120,6 +120,34 @@ const created = () =>
       (/\/canopy-sessions\/$/.test(c.url) || /\/contact\/sessions$/.test(c.url)),
   )
 
+/** The page changes after the first message: what it shows, then what it can do. Both must reach
+ *  the conversation at `base`. Sent to the bare conversation id, they go to a host name that does
+ *  not exist and are swallowed: the agent answers about the view the chat opened on. */
+async function changeReaches(agent: string, base: string) {
+  let state: Record<string, unknown> = { filters: { workflow: null } }
+  const changed: { state?: () => void; actions?: () => void } = {}
+  const link = fakeLink({
+    init: { agent },
+    pageState: () => state,
+    onPageStateChanged: (l) => { changed.state = l as () => void; return () => undefined },
+    onActionsChanged: (l) => { changed.actions = l as () => void; return () => undefined },
+  })
+  render(<EmbedApp link={link} app="canopy-web" />)
+  await say('what am I looking at?')
+  await waitFor(() => expect(changed.state && changed.actions).toBeTruthy())
+  await requestsSettled()
+
+  for (const change of [changed.state!, changed.actions!]) {
+    calls.length = 0
+    state = { filters: { workflow: 9 }, n: Number(state.n ?? 0) + 1 }
+    act(() => change())
+    const sent = (what: string) => calls.find((c) => c.url.endsWith(`${base}/${what}`))
+    await waitFor(() => expect(sent('page-state')).toBeTruthy())
+    expect(JSON.parse(String(sent('page-state')!.init?.body))).toEqual({ state })
+    expect(sent('page-actions')).toBeTruthy()
+  }
+}
+
 describe('snapping the rail into the page', () => {
   it('offers snap only when the host allows it, and asks the host', async () => {
     const requestSnap = vi.fn()
@@ -486,6 +514,11 @@ describe('a contact behind the frame', () => {
     expect(created()!.url).not.toContain('/api/w/')
   })
 
+  it('tells canopy about a page change on the contact surface', async () => {
+    asContact()
+    await changeReaches('echo', '/api/contact/sessions/sess-c')
+  })
+
   it('asks the embed surface first, so a user pays nothing for the probe', async () => {
     asContact()
     render(<EmbedApp link={fakeLink()} app="connect-labs" />)
@@ -683,6 +716,8 @@ describe('the page is declared BEFORE the turn is queued', () => {
     await waitFor(() => expect(order()).toContain('send'))
     before('actions', 'send')
   })
+
+  it('tells canopy about a change made mid-conversation', () => changeReaches('hal', '/api/canopy-sessions/sess-1'))
 
   it('still sends when the host declares no state at all', async () => {
     // A host that does not use the channel must not have its chat blocked on a
