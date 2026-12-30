@@ -112,6 +112,20 @@ def test_the_guards_about_a_changed_file_go_before_all_others():
     assert next(a for a in command if a.startswith(("tests/test_", "apps/"))) in about
 
 
+def test_a_busy_machine_gets_one_process_that_starts_with_the_guards_about_the_change(monkeypatch):
+    """Seen with eight sessions on four cores: 150 s went by and no worker had run a test."""
+    for load, count in ((0.5, "3"), (20.0, "0")):
+        monkeypatch.setattr(pre_push.os, "getloadavg", lambda load=load: (load, load, load))
+        command = pre_push.checks("main", ["runner/ec2/cloud_runner.py"], 4)["The quick guards"]
+        assert command[command.index("-n") + 1] == count
+
+
+def test_a_check_cut_short_says_how_far_it_got(clone, capfd):
+    line = "import time; print('tests/test_a.py::test_x PASSED', flush=True); time.sleep(30)"
+    failed, unfinished = pre_push.run({"Guards": [sys.executable, "-c", line]}, limit=3, root=clone[0])
+    assert not failed and unfinished == ["Guards (1 test file(s) done)"]
+
+
 @pytest.mark.parametrize("given,seconds", [("", 80), ("120000", 80), ("270000", 150), ("600000", 150), ("soon", 80)])
 def test_the_check_takes_the_time_the_machine_gives_a_command(monkeypatch, given, seconds):
     monkeypatch.setenv("BASH_DEFAULT_TIMEOUT_MS", given)

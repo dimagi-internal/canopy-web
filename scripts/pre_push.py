@@ -10,7 +10,7 @@ It runs the lint, the guards that take seconds, the docs' own checks, the versio
 frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
 changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
 are left to scripts/guards.py and CI. A push never waits longer than `TURN` and `allowed`: on a busy machine what has
-not finished by then is named and the push goes on. The guards about the changed files go first, so they have run.
+not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
 
@@ -143,6 +143,13 @@ def api_types(changed: list[str]) -> dict[str, list[str]]:
     return {"The frontend's API types": ["sh", "-c", script, "sh", sys.executable, "scripts/gen_api_types.py", "--check"]}
 
 
+def workers(cores: int) -> int:
+    """Test workers for the guards. Each loads the whole project first, 20 s of a core: on a machine with more to do than
+    cores, four of them were cut off before any had run a test. There, one process and no worker."""
+    load = os.getloadavg()[0] if hasattr(os, "getloadavg") else 0
+    return 0 if load > cores else max(1, min(4, cores) - 1)
+
+
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     """What to run for these files: a name and its command."""
     python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
@@ -154,7 +161,7 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     return {
         "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
-        "The quick guards": [*new, "-v", "--no-header", "-n", str(max(1, min(4, cores) - 1)), "--dist", "loadfile",
+        "The quick guards": [*new, "-v", "--no-header", "-n", str(workers(cores)), "--dist", "loadfile",
                              "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
         **api_types(changed),
         **late_answers(changed),
@@ -193,7 +200,8 @@ def run(commands: dict[str, list[str]], limit: float | None = None, root: Path =
         except subprocess.TimeoutExpired:
             os.killpg(process.pid, signal.SIGKILL)  # its test workers too
             process.wait()
-            unfinished.append(name)
+            ran = len(set(re.findall(r"(\S+\.py)::\S+ PASSED|PASSED (\S+\.py)::", logs[name].read_text(errors="replace"))))
+            unfinished.append(name + (f" ({ran} test file(s) done)" if ran else ""))
             if known := sorted(set(re.findall(r"FAILED (\S+::\S+)", logs[name].read_text(errors="replace")))):
                 failed.append(name)
                 print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
