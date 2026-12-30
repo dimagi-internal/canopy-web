@@ -9,7 +9,7 @@ from django.utils import timezone
 
 from apps.brain import consent, learning_reads, registry, sources, targets
 from apps.brain.models import BrainCapability, BrainRun
-from apps.canopy_sessions.models import Session, SessionParticipant
+from apps.canopy_sessions.models import Message, Session, SessionParticipant
 from apps.harness.models import Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.accounts import user_with_password as user
@@ -32,6 +32,13 @@ def read_page(run, limit=5, **kw) -> dict:
     if page["sources"]:
         reading.acknowledge(run, after=page["next_after"], index=page["next_index"])
     return page
+
+
+def said(session, by=None):
+    """One row in `session`, so a run has something to read there (a session with none is not due); returns it."""
+    Message.objects.create(session=session, role=Message.USER, turn_index=0, plaintext="hello",
+                           author={"user_id": by.pk} if by is not None else {})
+    return session
 
 
 def aim(cap, workspace, project=None, by=None, **kw):
