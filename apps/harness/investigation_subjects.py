@@ -32,6 +32,12 @@ def register(prefix: str, subject: Subject) -> None:
     _by_prefix[prefix] = subject
 
 
+def quieting(inv: FailureInvestigation) -> str:
+    """`Subject.quieting` of `inv`; "" when it is about a failed turn."""
+    subject = of(inv)
+    return subject.quieting(inv) if subject is not None else ""
+
+
 def of(inv: FailureInvestigation) -> Subject | None:
     note = inv.normalized_note or ""
     return next((s for prefix, s in _by_prefix.items() if note.startswith(prefix)), None)
