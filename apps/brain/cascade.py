@@ -205,7 +205,7 @@ def withdraw(outputs) -> int:
     RederiveRequest.objects.filter(output__in=ids, done_at__isnull=True).update(done_at=now)
     with transaction.atomic():
         n = BrainOutput.objects.filter(pk__in=ids).update(state=BrainOutput.WITHDRAWN, body={}, title="", status_why="",
-                                                          judgment={}, updated_at=now)
+                                                          judgment={}, fix_proof={}, updated_at=now)
         _off_their_tasks(ids)
     return n
 

@@ -327,6 +327,7 @@ class BrainOutputOut(StrictModel):
                                         "done or added after (`/refs`): pull requests, commits, tasks, regression "
                                         "tests, links.")
     fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
+    reason_before: str = Field("", description="The `status_why` that stood before it was set done, which `done` replaced.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")

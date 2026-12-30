@@ -56083,6 +56083,12 @@ export interface components {
             /** @description How that stops the problem, and what was tried. */
             readonly fix_proof?: components["schemas"]["BrainFixProof"] | null;
             /**
+             * Reason Before
+             * @description The `status_why` that stood before it was set done, which `done` replaced.
+             * @default
+             */
+            readonly reason_before: string;
+            /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
              */

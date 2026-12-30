@@ -587,7 +587,9 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
              "fix_refs": [r for r in (o.fix_refs or []) if isinstance(r, dict)],
-             "fix_proof": o.fix_proof or None,
+             "fix_proof": ({"how": o.fix_proof["how"], "checked": o.fix_proof.get("checked", "")}
+                           if (o.fix_proof or {}).get("how") else None),
+             "reason_before": (o.fix_proof or {}).get(findings.REASON_BEFORE, ""),
              "task": filed.get(o.pk), "may_add_task": may_file(o),
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),

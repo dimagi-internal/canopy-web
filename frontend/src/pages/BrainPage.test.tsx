@@ -636,8 +636,8 @@ describe('BrainPage', () => {
   })
 
   it('shows on a done finding the reason that stood before it was fixed, and not while it is open', async () => {
-    const body = { ...OUTPUTS[0].body, reason_before: 'Yes, on the big boards only.' }
-    serve([{ ...OUTPUTS[0], body }, { ...OUTPUTS[0], id: 90, title: 'A fixed one', status: 'done', needs: 'closed', body }])
+    const reason_before = 'Yes, on the big boards only.'
+    serve([{ ...OUTPUTS[0], reason_before }, { ...OUTPUTS[0], id: 90, title: 'A fixed one', status: 'done', needs: 'closed', reason_before }])
     setup(true, '/w/dimagi/brain?tab=findings&group=start')
     expect(within(await openFinding('The runner idles without a delegation')).queryByText('Yes, on the big boards only.')).toBeNull()
     cleanup()

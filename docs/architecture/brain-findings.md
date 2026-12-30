@@ -53,7 +53,7 @@ after. The question stays with what the run wrote, inside the fence; only the ye
 it, and no pull request named there is still open on GitHub, or closed with none merged. GitHub is asked without a
 credential, so a private repository's is taken on the agent's word. A `check` never closes itself: its answer is there to
 be read. What the fixer wants people to know but needs no answer to is `worth_knowing` on the status route, one line
-kept on the finding's body and shown on its page. The reason that stood before `done` (a person's yes, say) is kept there too
+kept on the finding's body and shown on its page. The reason that stood before `done` (a person's yes, say) stays beside its proof
 (`reason_before`), whether or not `done` gives one of its own.
 
 **An agent sent to fix one finding closes it** (`apps/brain/fixer.py`), though it manages no learning: it reads that one
