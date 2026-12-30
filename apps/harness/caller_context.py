@@ -698,7 +698,7 @@ def _tools_that_fit(turn, cs) -> dict:
 
         return situations.envelope_block(situations.facts_of_turn(
             turn, slack=_slack_location(cs), managing=child_signals.is_managing(cs),
-            reports=not reopened.by_others(cs)))
+            reports=not reopened.by_others(cs or turn.home_session)))
     except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
         logger.warning("situational tools for turn %s could not be worked out", turn.pk, exc_info=True)
         return {"situations": [], "tools": []}

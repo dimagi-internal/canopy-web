@@ -119,7 +119,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
     person must know, do or answer. It then starts no turn there and nobody is written to: the answer's `status` is
     `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent. Any
-    other kind is sent at once whatever this says, and so is an update that asks a question.
+    other kind is sent at once whatever this says, and so is an update that asks for something.
 
     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
@@ -584,9 +584,8 @@ _WHOLE = ("Reply in this conversation with the report below, as its outcome: you
           "every result, decision and link.")
 #: An interim one is news, not the outcome: passed on whole, several bury what the person has to do.
 _CHANGED = ("Reply in this conversation with two or three lines, not the report: only what changed since the last "
-            "update, anything newly needed from the person, and a link to that session for the detail. A request "
-            "they were already given here and that is still open is not said again: name it only when something about it "
-            "changed. ")
+            "update, anything newly needed from the person, and a link to that session for the detail. "
+            f"{lineage.NOT_AGAIN} ")
 _INTERIM = _CHANGED + "Leave out everything else: the final report carries every result."
 
 
@@ -687,7 +686,8 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     # A person who reports it themselves may: that is their own message to the parent.
     if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
         raise ReportRefusedError(409, TAKEN_UP)
-    if nothing_new and held_reports.holds(child, kind=kind, summary=summary):
+    if nothing_new and held_reports.holds(child, parent, kind=kind, summary=summary, asker=asker,
+                                             initiator=initiator):
         try:
             held_reports.keep(child, parent, asker=asker, initiator=initiator, summary=summary)
         except send_paths.NotInIt as e:

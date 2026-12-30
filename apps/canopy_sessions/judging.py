@@ -107,6 +107,30 @@ def asks_something(text: str) -> bool:
     return bool(_needs_you(text) or _asking_lines(text))
 
 
+def ask_from(text: str) -> str:
+    """The part of a reply from where it starts asking, for telling whether two replies ask the same: what a sentence
+    before it says (how far the work got) is left out. The whole paragraph when the ask is on a later line of one, and
+    the whole reply when it is in a list or cannot be placed: then more has to be the same."""
+    whole = (text or "").strip()
+    for paragraph in re.finditer(r"\S.*?(?=\n\s*\n|\Z)", whole, re.DOTALL):
+        for at, line in enumerate(paragraph[0].splitlines()):
+            if _NEEDS_YOU.match(line):
+                return whole[paragraph.start():]
+            if not asks_something(line):
+                continue
+            if re.match(r"\s*(?:[-*•]|\d+[.)])\s", line):
+                return whole
+            if at:
+                return whole[paragraph.start():]
+            start = 0
+            for sentence in re.split(r"(?<=[.!?]) ", line):
+                if asks_something(sentence):
+                    return whole[paragraph.start() + start:]
+                start += len(sentence) + 1
+            return whole[paragraph.start():]
+    return whole
+
+
 def asking_line(text: str) -> str:
     """The line of a reply that asks — the last one with a question mark or a waiting-on-you
     phrase in its tail — as one line of at most `ownership.REASON_MAX`."""

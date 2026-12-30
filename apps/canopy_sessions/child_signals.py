@@ -20,7 +20,7 @@ remember to look:
   heard the end of that work, so the parent is told as soon as the child's closing words are
   stored (`_reply_landed`: they can trail the turn's end) rather than after
   `SESSION_ORPHAN_TTL`, with the child's last reply (clipped), its asking line when that asks
-  something, and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
+  something (and not again while it waits for the same, `_told_already`), and the other sessions it messaged that turn instead (`side_send_note`). One message per turn.
   Never for a sensitive child: its words cannot be read to tell idle from just started.
   A child that DID report finished is closed at once when it is clearly done
   (`reaper.reap` for that one session, the reaper's own rule).
@@ -56,6 +56,7 @@ from django.utils import timezone
 from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.harness.models import Turn
+from apps.harness.routing import EXECUTING
 from apps.harness.signals import session_menu_changed, sessions_closed, transcript_rows_streamed, turn_closed
 from apps.harness.turn_close import close_turn
 from apps.workspaces import links
@@ -72,6 +73,8 @@ VIA_ASKED, VIA_ANSWERED, VIA_IDLE = "child_asked", "child_answered", "child_idle
 #: to, newest last (`side_send_note`); and the turn whose going idle its parent was told of.
 SIDE_SENDS_KEY = "side_sends"
 IDLE_TOLD_KEY = "idle_told_turn"
+#: And what it asked when its parent was last told it went idle: {turn: the parent's, ask, reply: digests} (`_told_already`).
+IDLE_ASKED_KEY = "idle_asked"
 _SIDE_SENDS_KEPT = 20
 
 #: How far back the backstop looks for a child turn whose end it has not judged yet.
@@ -326,6 +329,24 @@ def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
         plaintext="").exists()
 
 
+def _digest(text: str) -> str:
+    return hashlib.sha256(" ".join(text.split()).encode()).hexdigest()[:16]
+
+
+def _told_already(child: Session, reply: str, *, held: bool) -> bool:
+    """Whether the parent read, in an earlier idle message, just what `reply` asks now. The child must have said that
+    nothing is new for the person (`held`), or its whole reply be the same. Not once somebody wrote in the child since:
+    they wait to hear what came of it."""
+    last = (child.metadata or {}).get(IDLE_ASKED_KEY) or {}
+    same = last.get("ask") == _digest(judging.ask_from(reply)) if held else last.get("reply") == _digest(reply)
+    if not same:
+        return False
+    told = Turn.objects.filter(pk=last.get("turn"), chat_session_id=child.parent_session_id,
+                               status__in=[Turn.DONE, *EXECUTING]).first()
+    return told is not None and not staleness.driving_turns_of(child).filter(
+        created_at__gt=told.created_at, initiator_kind__in=[who.USER, who.CONTACT, who.AGENT]).exists()
+
+
 def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     """`turn`, `child`'s newest, ended done. If the child is now idle and sent its parent no
     report during that turn, tell the parent (once per turn). If it reported finished and is
@@ -363,6 +384,9 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     if not _reply_landed(child, turn, reply):
         return None  # told when the rest arrives (`_on_rows`), or by the backstop
     asking = why if verdict == judging.ASKS else ""
+    if asking and _told_already(child, reply, held=held):
+        _note_idle(child, turn, (child.metadata or {}).get(IDLE_ASKED_KEY))
+        return None
     others = _side_sends_since(child, turn.created_at)
     unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
@@ -375,16 +399,22 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         + ("Read the rest there if you need it" if len(reply) > _REPLY_MAX else
            "Judge from that where it stands" if reply else "Read where it stands")
         + ", then close it (close_session) if its work is finished, send it what it needs, "
-        "or tell the person here what is waiting on them."
+        f"or tell the person here what is newly waiting on them. {lineage.NOT_AGAIN}"
         + (" This replaces an earlier message about the same session, which you had not read: what it had "
            "said by then is in that session." if unread else "")))
     if told is not None:
         _withdraw(unread, "withdrawn: a newer message about the same session replaces it")
-    with transaction.atomic():
-        locked = Session.objects.select_for_update().get(pk=child.pk)
-        locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk)}
-        locked.save(update_fields=["metadata", "updated_at"])
+    _note_idle(child, turn, {"turn": str(told.pk), "ask": _digest(judging.ask_from(reply)), "reply": _digest(reply)}
+               if told is not None and asking else None)
     return told
+
+
+@transaction.atomic
+def _note_idle(child: Session, turn: Turn, asked: dict | None) -> None:
+    """The end of `turn` is judged; `asked` is what the parent knows `child` waits for."""
+    locked = Session.objects.select_for_update().get(pk=child.pk)
+    locked.metadata = {**(locked.metadata or {}), IDLE_TOLD_KEY: str(turn.pk), IDLE_ASKED_KEY: asked}
+    locked.save(update_fields=["metadata", "updated_at"])
 
 
 def _close_if_done(child: Session) -> str | None:

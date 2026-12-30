@@ -22510,7 +22510,7 @@ export interface paths {
          *     Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
          *     person must know, do or answer. It then starts no turn there and nobody is written to: the answer's `status` is
          *     `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent. Any
-         *     other kind is sent at once whatever this says, and so is an update that asks a question.
+         *     other kind is sent at once whatever this says, and so is an update that asks for something.
          *
          *     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
          *     the person behind the work. A closing summary or a `final` sent before that does not end the wait;

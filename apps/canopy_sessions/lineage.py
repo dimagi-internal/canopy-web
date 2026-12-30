@@ -46,6 +46,9 @@ INHERITS_PEOPLE = frozenset({DISPATCH})
 #: (`lineage_api.report_back`).
 REPORTS_KEY = "reports_back"
 REPORTS_KEPT = 20
+#: Said to a parent's agent with an interim update and when a child goes idle.
+NOT_AGAIN = ("A request the person was already given here and that is still open is not said again: name it only when "
+             "something about it changed.")
 DEFAULT_ASK = "Carry on from here."
 
 

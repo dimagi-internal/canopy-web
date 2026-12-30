@@ -298,6 +298,9 @@ def add_runner_requirements(session: Session, reqs, *, refuse_keyless: bool = Fa
                 _drop_attachments(s)
                 # What its people had typed and not sent stays in their browsers now.
                 drafts.forget_words(s)
+                from . import held_reports  # noqa: PLC0415 — it imports this module
+
+                held_reports.withhold(s)
                 # Every open socket on it re-asks `reads_content`: a token's, or a
                 # co-tenant's who is not in it, closes now rather than reading on.
                 transaction.on_commit(lambda pk=s.pk: recheck_sockets(pk))

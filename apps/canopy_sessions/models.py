@@ -1606,7 +1606,12 @@ class HeldReport(models.Model):
     #: The child that sent it, and the conversation it is for.
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports_sent")
     parent = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="held_reports")
-    text = models.TextField()
+    #: Whom it is for, as a report's turn would run for them, and the rest of that turn's initiator (kind, via,
+    #: assurance, written_by): the parent agent's access rule is asked of both again when it is given.
+    person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    sent_as = models.JSONField(default=dict)
+    #: Emptied when either conversation is made private.
+    text = models.TextField(blank=True)
     created_at = models.DateTimeField(auto_now_add=True)
     #: When the parent's agent was first given it, and in which turn (none: in the answer to closing the child).
     shown_at = models.DateTimeField(null=True, blank=True)
