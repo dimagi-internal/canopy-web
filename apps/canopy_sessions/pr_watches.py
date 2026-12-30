@@ -12,9 +12,13 @@ or GitHub wrote is in the message, only the pull request's address and canopy's 
 one record (`harness.sent_to_fix`) waits as itself when no person asked, and the woken turn is still sent to that record.
 
 **Reading GitHub.** canopy-web receives no GitHub webhook and holds no credential, so it reads public repositories
-only (`common.github_public`), on a clock (`tick`). One request answers for every watched pull request of a repository
-(its events: merged, closed, queued, dropped). A pull request's own page and checks are read less often, for a
-conflict or a failed check. `PER_HOUR` bounds it all: with many watches each is read later, never more.
+only (`common.github_public`), on a clock (`tick`). Two requests answer for every watched pull request of a repository:
+its events (merged, closed, queued, dropped) and its failed workflow runs, after which the checks of the one that
+failed are read. A pull request's own page is read less often, for a conflict or a check no workflow run reported, and
+gives way to those. `PER_HOUR` bounds it all: with many watches each is read later, never more.
+
+**A failed check** ends the wait when the base branch requires it and it is not being run again (`_by_checks`). Checks
+that have already failed when the watch is set are answered at once, and no watch is set.
 
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
@@ -24,7 +28,10 @@ from __future__ import annotations
 import datetime as dt
 import logging
 import re
+from collections import Counter
+from collections.abc import Iterator
 from dataclasses import dataclass
+from urllib.parse import quote
 
 from django.core.cache import cache
 from django.db import transaction
@@ -54,13 +61,17 @@ SESSION_CLOSED, STOPPED = "session_closed", "stopped"
 MAX_HOURS = 24
 MAX_LIVE = 10
 #: A pull request moving between auto-merge and the queue is briefly in neither.
-QUEUE_GRACE = dt.timedelta(minutes=3)
+QUEUE_GRACE = dt.timedelta(seconds=90)
 #: How long after the merge (or the watch) a deploy may still be about to be started.
 DEPLOY_GRACE = dt.timedelta(minutes=15)
 #: A wake that keeps failing on canopy's side is given up this long after the watch ran out.
 GIVE_UP_AFTER = dt.timedelta(hours=1)
 
-EVENTS_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 12 * 60
+EVENTS_EVERY_S, FAILED_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 5 * 60, 12 * 60
+#: When there is not enough for all, a pull request's page waits this many times longer than what answers for them all.
+PAGE_YIELDS = 3
+#: What a branch requires changes rarely.
+REQUIRED_FOR_S = 6 * 3600
 #: Of the 60 requests an hour GitHub gives, the most this spends, and the most at once.
 PER_HOUR, BURST = 40, 6
 _ALLOWANCE = "pr-watch:allowance"
@@ -68,6 +79,10 @@ _ALLOWANCE = "pr-watch:allowance"
 _REPO = re.compile(r"[\w.-]+/[\w.-]+")
 _WORKFLOW = re.compile(r"[\w.-]+\.ya?ml")
 _FAILED = {"failure", "timed_out", "cancelled", "startup_failure", "action_required"}
+#: What an answer that is not the shape GitHub documents raises.
+_NOT_ITS_SHAPE = (KeyError, TypeError, AttributeError, ValueError)
+#: GitHub's `mergeable_state` when no check holds the merge. It is "unknown" for a while each time the base moves.
+_MERGEABLE = {"clean", "unstable", "has_hooks"}
 _QUEUE_EVENTS = {"added_to_merge_queue", "removed_from_merge_queue", "auto_merge_enabled", "auto_merge_disabled"}
 
 
@@ -181,7 +196,15 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
         if (end := _by_page(watch, page)) is not None:
             _end_live(session, repo, number, STOPPED)
             return None, end
-        _mark_read(f"page:{repo}#{number}", now)
+        try:
+            end = _by_page_checks(watch, page, fresh=True)
+        except (github_public.Unread, *_NOT_ITS_SHAPE):
+            pass  # the clock reads them as soon as it can, and never does a check stand in the way of a wait
+        else:
+            _mark_read(f"page:{repo}#{number}", now)
+        if end is not None:
+            _end_live(session, repo, number, STOPPED)
+            return None, end
     with transaction.atomic():
         Session.objects.select_for_update().get(pk=session.pk)
         live = PullRequestWatch.objects.filter(session=session, ended_at__isnull=True)
@@ -247,20 +270,44 @@ def _by_events(watch: PullRequestWatch, rows: list, now) -> End | None:
     if last["event"] in ("added_to_merge_queue", "auto_merge_enabled"):
         return None
     at = max(filter(None, (parse_datetime(last.get("created_at") or ""), watch.created_at)))
-    return End(LEFT_QUEUE) if now - at >= QUEUE_GRACE else None
+    if now - at >= QUEUE_GRACE:
+        return End(LEFT_QUEUE)
+    _mark_read(f"events:{watch.repo}", at + QUEUE_GRACE - dt.timedelta(seconds=EVENTS_EVERY_S))  # due when it is over
+    return None
 
 
-def _by_checks(runs: list) -> End | None:
-    """Every check finished and one failed. A check run again leaves the old one listed: the newest of each counts."""
-    newest: dict = {}
-    for run in runs:
-        key = (run.get("name"), (run.get("app") or {}).get("id"))
-        if key not in newest or (run.get("started_at") or "") >= (newest[key].get("started_at") or ""):
-            newest[key] = run
-    if any(r.get("status") != "completed" for r in newest.values()):
-        return None
-    failed = next((r for r in newest.values() if r.get("conclusion") in _FAILED), None)
-    return End(CHECK_FAILED, failed.get("html_url") or "") if failed else None
+def _by_checks(runs: list, required: set) -> tuple[End | None, bool]:
+    """(the end, when a check in `required` has failed; whether one is being run again, which may undo that).
+
+    `runs` has every attempt, and the newest of each check counts. A second attempt lists a check only once those
+    before it are done, so until then the old failure is still the newest. What shows it is a check that had run before
+    and is running again, or has been run more often than the failed one and since it failed."""
+    newest, times = {}, Counter()
+    for run in sorted(runs, key=lambda r: (r.get("started_at") or "", r.get("id") or 0)):
+        newest[_key(run)] = run
+        times[_key(run)] += 1
+        times[_key(run), _suite(run)] += 1
+    failed = next((r for r in newest.values() if r.get("name") in required and r.get("conclusion") in _FAILED), None)
+    if failed is None:
+        return None, False
+    suite = _suite(failed)
+    for key, run in newest.items():
+        if run.get("status") != "completed":
+            again = times[key] > 1
+        else:
+            again = (_suite(run) == suite and times[key, suite] > times[_key(failed), suite]
+                     and (run.get("started_at") or "") > (failed.get("completed_at") or ""))
+        if again:
+            return None, True
+    return End(CHECK_FAILED, failed.get("html_url") or ""), False
+
+
+def _key(run: dict) -> tuple:
+    return run.get("name"), (run.get("app") or {}).get("id")
+
+
+def _suite(run: dict):
+    return (run.get("check_suite") or {}).get("id")
 
 
 def _by_deploys(watch: PullRequestWatch, runs: list, now) -> End | None:
@@ -319,17 +366,17 @@ def tick(now=None) -> list[PullRequestWatch]:
                     over(watch, end)
         except github_public.Unread:
             continue
-        except (KeyError, TypeError, AttributeError, ValueError):  # not the shape GitHub documents
+        except _NOT_ITS_SHAPE:
             logger.exception("could not make sense of what GitHub said")
     return ended
 
 
 def _due(live: list, now) -> list:
     """`(watches, read)` for each read whose time has come, the most overdue first."""
-    reads: dict[str, tuple[float, list, object]] = {}
+    reads: dict[str, tuple[float, int, list, object]] = {}
 
-    def add(key, every, watch, read):
-        reads.setdefault(key, (every, [], read))[1].append(watch)
+    def add(key, every, watch, read, *, yields=1):
+        reads.setdefault(key, (every, yields, [], read))[2].append(watch)
 
     for watch in live:
         repo = watch.repo
@@ -338,13 +385,15 @@ def _due(live: list, now) -> list:
                 lambda ws: _read_deploys(ws, now))
             continue
         add(f"events:{repo}", EVENTS_EVERY_S, watch, lambda ws: _read_events(ws, now))
-        add(f"page:{repo}#{watch.number}", PAGE_EVERY_S, watch, _read_page)
+        if not watch.in_queue:  # there, what happens to it is an event
+            add(f"failed:{repo}", FAILED_EVERY_S, watch, _read_failed)
+            add(f"page:{repo}#{watch.number}", PAGE_EVERY_S, watch, _read_page, yields=PAGE_YIELDS)
     late = []
-    for key, (every, watches, read) in reads.items():
+    for key, (every, yields, watches, read) in reads.items():
         at = cache.get(f"pr-watch:read:{key}")
         overdue = (now.timestamp() - at) / every if at is not None else float("inf")
         if overdue >= 1:
-            late.append((overdue, key, watches, read))
+            late.append((overdue / yields, key, watches, read))
     late.sort(key=lambda r: -r[0])
 
     def marked(key, read):
@@ -361,15 +410,62 @@ def _read_events(watches: list, now) -> list:
     return [(w, _by_events(w, rows, now)) for w in watches]
 
 
-def _read_page(watches: list) -> list:
-    first = watches[0]
-    page = _get(f"/repos/{first.repo}/pulls/{first.number}")
-    failed = None
-    if page.get("mergeable_state") == "blocked" and not first.in_queue:
-        sha = str((page.get("head") or {}).get("sha") or "")
-        failed = _by_checks(_get(f"/repos/{first.repo}/commits/{sha}/check-runs", {"per_page": 100})
-                            .get("check_runs") or [])
-    return [(w, _by_page(w, page) or failed) for w in watches]
+def _read_failed(watches: list) -> Iterator[tuple[PullRequestWatch, End | None]]:
+    """The repository's newest failed workflow runs, then the checks of a watched pull request whose commit has one.
+    A run being run again is not listed. One whose failure holds nothing is looked into once."""
+    repo = watches[0].repo
+    runs = _get(f"/repos/{repo}/actions/runs", {"status": "failure", "per_page": 30}, keep=False)["workflow_runs"]
+    failed: dict[int, tuple[str, list]] = {}
+    for run in runs:
+        for pull in run.get("pull_requests") or []:
+            if pull["head"]["sha"] == run["head_sha"]:  # the pull request's commit now, and the run's
+                seen = f"pr-watch:looked:{repo}#{pull['number']}:{run['id']}:{run.get('run_attempt')}"
+                if cache.get(seen) is None:
+                    failed.setdefault(pull["number"], (pull["base"]["ref"], []))[1].append(seen)
+    for number in {w.number for w in watches} & failed.keys():
+        base, seen = failed[number]
+        end, again = _checks(repo, number, base)
+        if end is None and not again:  # a wake that did not go through is tried again
+            cache.set_many(dict.fromkeys(seen, True), 24 * 3600)
+        yield from ((w, end) for w in watches if w.number == number)
+
+
+def _read_page(watches: list) -> Iterator[tuple[PullRequestWatch, End | None]]:
+    page = _get(f"/repos/{watches[0].repo}/pulls/{watches[0].number}")
+    for watch in watches:
+        yield watch, _by_page(watch, page) or _by_page_checks(watch, page)
+
+
+def _by_page_checks(watch: PullRequestWatch, page: dict, *, fresh: bool = False) -> End | None:
+    """A failed check of an open pull request, read unless its page says none holds it."""
+    if page.get("merged") or page.get("mergeable_state") in _MERGEABLE:
+        return None
+    return _checks(watch.repo, watch.number, page["base"]["ref"], fresh=fresh)[0]
+
+
+def _checks(repo: str, number: int, base: str, *, fresh: bool = False) -> tuple[End | None, bool]:
+    """`_by_checks` for the pull request's commit as it is now."""
+    runs = _get(f"/repos/{repo}/commits/refs/pull/{number}/head/check-runs", {"filter": "all", "per_page": 100},
+                fresh=fresh).get("check_runs") or []
+    if not any(r.get("conclusion") in _FAILED for r in runs):
+        return None, False
+    return _by_checks(runs, _required(repo, base))
+
+
+def _required(repo: str, base: str) -> set[str]:
+    """The checks a pull request into `base` must pass: by the repository's rules, and by classic branch protection."""
+    key = f"pr-watch:required:{repo}:{quote(base, safe='')}"
+    if (known := cache.get(key)) is not None:
+        return set(known)
+    names, branch = set(), quote(base, safe="")
+    for rule in _get(f"/repos/{repo}/rules/branches/{branch}", {"per_page": 100}):
+        if rule.get("type") == "required_status_checks":
+            names |= {c["context"] for c in rule["parameters"]["required_status_checks"]}
+    if not names:
+        protection = _get(f"/repos/{repo}/branches/{branch}").get("protection") or {}
+        names |= set((protection.get("required_status_checks") or {}).get("contexts") or [])
+    cache.set(key, sorted(names), REQUIRED_FOR_S)
+    return names
 
 
 def _read_deploys(watches: list, now) -> list:
@@ -382,9 +478,11 @@ def _mark_read(key: str, now) -> None:
     cache.set(f"pr-watch:read:{key}", now.timestamp(), 24 * 3600)
 
 
-def _get(path: str, params: dict | None = None, **kw):
-    _spend(1)
-    return github_public.get(path, params, **kw)
+def _get(path: str, params: dict | None = None, *, fresh: bool = False, **kw):
+    """`fresh`: for a watch being set. It takes from the clock what is there, and leaves it no debt: many set at once
+    would stop the clock for all."""
+    _spend(1, debt=not fresh)
+    return github_public.get(path, params, fresh=fresh, **kw)
 
 
 def _allowance(now) -> float:
@@ -401,9 +499,9 @@ def _may_read(now) -> bool:
     return left >= 1
 
 
-def _spend(n: int) -> None:
+def _spend(n: int, *, debt: bool = True) -> None:
     left, at = cache.get(_ALLOWANCE) or (BURST, timezone.now().timestamp())
-    cache.set(_ALLOWANCE, (left - n, at), 24 * 3600)
+    cache.set(_ALLOWANCE, (left - n if debt else min(left, max(left - n, 0)), at), 24 * 3600)
 
 
 # -- the wake ----------------------------------------------------------------------
@@ -413,7 +511,7 @@ _SAYS = {
     CLOSED: "was closed without being merged.",
     CONFLICT: "conflicts with its base branch, so it cannot merge as it is.",
     LEFT_QUEUE: "is out of the merge queue and its auto-merge is off, unmerged: nothing will merge it now.",
-    CHECK_FAILED: "has a failed check and none still running, so it will not merge as it is.",
+    CHECK_FAILED: "failed a check it must pass, so it will not merge as it is.",
     DEPLOYED: "is merged, and a deploy that began after the merge finished.",
     DEPLOY_FAILED: "is merged, and the deploy that began after the merge failed.",
     NO_DEPLOY: "is merged, and no deploy has been started since.",

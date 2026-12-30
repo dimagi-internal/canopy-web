@@ -31,6 +31,12 @@ pytestmark = pytest.mark.django_db
 URL = "/api/canopy-sessions/pull-request-watches"
 REPO = "acme/site"
 LINK = "https://github.com/acme/site/pull/7"
+RUNS = f"/repos/{REPO}/actions/runs"
+RULES = f"/repos/{REPO}/rules/branches/main"
+
+
+def _checks_of(number=7):
+    return f"/repos/{REPO}/commits/refs/pull/{number}/head/check-runs"
 
 
 class World:
@@ -68,7 +74,8 @@ class GitHub:
 
     def __init__(self):
         self.asked = []
-        self.pages = {}
+        self.pages = {RUNS: {"workflow_runs": []}}
+        self.requires("t")
         self.page()
         self.events()
 
@@ -76,7 +83,12 @@ class GitHub:
         self.pages[f"/repos/{REPO}/pulls/{number}"] = {
             "state": "open", "merged": False, "mergeable_state": "blocked", "base": {"ref": "main"},
             "head": {"sha": "abc"}} | kw
-        self.pages.setdefault(f"/repos/{REPO}/commits/abc/check-runs", {"check_runs": []})
+        self.pages.setdefault(_checks_of(number), {"check_runs": []})
+
+    def requires(self, *names):
+        """What the base branch's rules say a pull request must pass."""
+        self.pages[RULES] = [{"type": "deletion"}, {"type": "required_status_checks", "parameters": {
+            "required_status_checks": [{"context": n} for n in names]}}]
 
     def events(self, *rows):
         """`(event, when)`, or `(event, when, number)`, oldest first."""
@@ -84,8 +96,15 @@ class GitHub:
             {"event": r[0], "created_at": r[1].isoformat(), "issue": {"number": r[2] if len(r) > 2 else 7}}
             for r in reversed(rows)]
 
-    def checks(self, *runs):
-        self.pages[f"/repos/{REPO}/commits/abc/check-runs"] = {"check_runs": list(runs)}
+    def checks(self, *runs, number=7):
+        self.pages[_checks_of(number)] = {"check_runs": list(runs)}
+
+    def fails(self, *checks, number=7, run_id=1, sha="abc", attempt=1):
+        """A workflow run on the pull request's commit `sha` ended red, leaving `checks`."""
+        self.checks(*checks, number=number)
+        self.pages[RUNS]["workflow_runs"].insert(0, {
+            "id": run_id, "run_attempt": attempt, "head_sha": sha, "conclusion": "failure",
+            "pull_requests": [{"number": number, "head": {"sha": "abc"}, "base": {"ref": "main"}}]})
 
     def deploys(self, *runs):
         self.pages[f"/repos/{REPO}/actions/workflows/deploy-labs.yml/runs"] = {"workflow_runs": list(runs)}
@@ -128,6 +147,13 @@ def _wakes(turn):
 def _tick(minutes=0):
     """The clock, `minutes` from now."""
     return pr_watches.tick(now=timezone.now() + dt.timedelta(minutes=minutes))
+
+
+def _check(name="t", conclusion="failure", at="10:00", done="10:05", suite=1):
+    """One check, as GitHub lists it; still running without a conclusion."""
+    return {"name": name, "status": "completed" if conclusion else "in_progress", "conclusion": conclusion,
+            "started_at": f"2026-01-01T{at}:00Z", "completed_at": f"2026-01-01T{done}:00Z" if conclusion else None,
+            "html_url": f"https://x/{name}", "check_suite": {"id": suite}}
 
 
 def _run(run_id, created, *, conclusion="success", ended=None, **kw):
@@ -185,10 +211,9 @@ def test_every_other_way_it_can_end_wakes_the_conversation_and_says_which(w, git
     lambda g, now: g.events(("removed_from_merge_queue", now), ("auto_merge_enabled", now)),
     lambda g, now: g.events(("merged", now, 8), ("closed", now, 8)),
     lambda g, now: g.events(("closed", now - dt.timedelta(hours=1)), ("reopened", now)),
-    lambda g, now: g.checks({"name": "t", "status": "completed", "conclusion": "failure"},
-                            {"name": "u", "status": "in_progress"}),
-    lambda g, now: g.checks({"name": "t", "status": "completed", "conclusion": "failure", "started_at": "2026-01-01"},
-                            {"name": "t", "status": "completed", "conclusion": "success", "started_at": "2026-01-02"}),
+    lambda g, now: g.fails(_check(), _check(conclusion="success", at="10:06", done="10:09")),   # passed when run again
+    lambda g, now: g.fails(_check("u"), _check()) or g.requires("other"),                       # none that holds it
+    lambda g, now: g.fails(_check(), sha="old") or g.checks(),                                  # a commit since replaced
     lambda g, now: g.pages.clear(),
 ])
 def test_a_pull_request_still_on_its_way_wakes_nobody(w, github, change):
@@ -205,7 +230,7 @@ def test_a_pull_request_between_the_queue_and_its_merge_is_given_a_moment(w, git
     github.events(("removed_from_merge_queue", timezone.now() + dt.timedelta(minutes=4)))
     _tick(5)
     assert _wakes(turn) == []
-    _tick(9)
+    _tick(6)  # asked again once the moment is over, not a whole round later
     assert len(_wakes(turn)) == 1
 
 
@@ -249,6 +274,153 @@ def test_the_time_limit_wakes_it_even_when_github_says_nothing(w, github):
     _tick(60)
     [woken] = _wakes(turn)
     assert "the time you gave the wait is up" in woken.prompt
+
+
+# -- a failed check ------------------------------------------------------------------
+
+def _minutes_to_wake(turn, start, limit=60):
+    """The clock ticks every minute from `start`: how many until `turn`'s conversation is started again."""
+    for minute in range(start, start + limit):
+        _tick(minute)
+        if _wakes(turn):
+            return minute - start
+    return None
+
+
+@pytest.mark.parametrize("state", ["blocked", "unknown"])  # unknown: main moved, and GitHub has not worked it out yet
+def test_a_failed_check_is_told_within_minutes_whatever_github_says_of_the_merge(w, github, state):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.page(mergeable_state=state)
+    for minute in range(1, 4):
+        _tick(minute)
+    github.fails(_check())
+    assert _minutes_to_wake(turn, 4) <= 4
+    [woken] = _wakes(turn)
+    assert "failed a check it must pass" in woken.prompt and "https://x/t" in woken.prompt
+
+
+def test_a_failed_check_is_told_within_minutes_on_a_busy_evening(w, github):
+    """Ten other waits, two of them for deploys: the reads that answer for everyone go before the one-by-one ones."""
+    merged = timezone.now()
+    for n in range(20, 22):
+        github.page(n, state="closed", merged=True, merged_at=merged.isoformat())
+        _watch(w.login(w.turn(w.owner)), number=n, until="deployed")
+    github.deploys(_run(1, merged + dt.timedelta(minutes=1), conclusion=None))
+    for n in range(10, 18):
+        github.page(n)
+        _watch(w.login(w.turn(w.owner)), number=n)
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.asked.clear()
+    for minute in range(1, 60):
+        _tick(minute)
+    github.fails(_check())
+    assert _minutes_to_wake(turn, 60) <= 7
+    assert len(github.asked) <= pr_watches.PER_HOUR * 67 / 60 + 2 * pr_watches.BURST
+
+
+def test_a_check_that_holds_the_merge_is_told_while_others_still_run(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check(), _check("slow", None))
+    _tick(4)
+    assert len(_wakes(turn)) == 1
+
+
+def test_a_failure_being_run_again_wakes_nobody_until_it_fails_again(w, github):
+    """As GitHub lists a run's second attempt: both attempts, and the last check only once those before it are done."""
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    first = [_check("part", at="10:00", done="10:04"), _check("t", at="10:05", done="10:06"),
+             _check("report", "skipped", at="10:07", done="10:07")]
+    github.fails(*first)
+    github.checks(*first, _check("part", None, at="10:08"))
+    for minute in range(1, 20):
+        _tick(minute)
+    github.checks(*first, _check("part", at="10:08", done="10:12"))
+    for minute in range(20, 40):
+        _tick(minute)
+    assert _wakes(turn) == []
+    github.pages[RUNS]["workflow_runs"].clear()
+    github.fails(*first, _check("part", at="10:08", done="10:12"), _check("t", at="10:13", done="10:14"),
+                 _check("report", "skipped", at="10:15", done="10:15"), attempt=2)
+    assert _minutes_to_wake(turn, 40) <= 4
+
+
+def test_a_cancelled_check_replaced_by_a_new_run_wakes_nobody(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.checks(_check("part", "cancelled"), _check("t", "cancelled"), _check("part", None, at="10:01", suite=2))
+    for minute in range(1, 40):
+        _tick(minute)
+    assert _wakes(turn) == []
+
+
+def test_a_failure_that_holds_nothing_is_looked_into_once(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.page(mergeable_state="unstable")
+    github.fails(_check("optional"), _check(conclusion="success"))
+    github.asked.clear()
+    for minute in range(1, 60):
+        _tick(minute)
+    assert _wakes(turn) == [] and github.asked.count(_checks_of()) == 1
+
+
+def test_a_wake_for_a_failed_check_that_did_not_go_through_is_tried_again_soon(w, github, monkeypatch):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check())
+    with monkeypatch.context() as down:
+        down.setattr(pr_watches.send_paths, "send_from", lambda *a, **kw: 1 / 0)
+        _tick(1)
+    assert _wakes(turn) == []
+    assert _minutes_to_wake(turn, 2) <= 4
+
+
+def test_a_check_that_has_already_failed_is_told_at_once(w, github):
+    turn = w.turn(w.owner)
+    agent = w.login(turn)
+    _watch(agent)
+    github.checks(_check())
+    said = _watch(agent)
+    assert (said["watching"], said["outcome"]) == (False, "check_failed") and "https://x/t" in said["note"]
+    _tick(60 * 24)
+    assert _wakes(turn) == []  # nor is it told again by the wait it had
+
+
+def test_the_answer_is_about_the_commit_just_pushed_not_one_read_a_moment_ago(w, github, monkeypatch):
+    monkeypatch.setattr(github_public, "FRESH_S", 60)
+    agent = w.login(w.turn(w.owner))
+    github.checks(_check())
+    assert _watch(agent)["watching"] is False
+    github.checks(_check(conclusion=None))
+    assert _watch(agent)["watching"] is True
+
+
+@pytest.mark.parametrize("checks", [
+    [_check(conclusion=None)], [_check("optional"), _check(conclusion="success")],
+    [_check(), _check("t", None, at="10:06")]])
+def test_a_wait_is_set_while_nothing_that_holds_it_has_failed(w, github, checks):
+    github.checks(*checks)
+    assert _watch(w.login(w.turn(w.owner)))["watching"] is True
+
+
+def test_a_wait_is_set_when_the_checks_cannot_be_read(w, github):
+    github.pages.pop(_checks_of())
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.checks(_check())
+    _tick(1)  # and they are read as soon as they can be
+    assert len(_wakes(turn)) == 1
+
+
+def test_a_check_required_by_classic_branch_protection_counts_too(w, github):
+    github.requires()
+    github.pages[f"/repos/{REPO}/branches/main"] = {"protection": {"required_status_checks": {"contexts": ["t"]}}}
+    github.checks(_check())
+    assert _watch(w.login(w.turn(w.owner)))["outcome"] == "check_failed"
 
 
 # -- one watch, one wake -------------------------------------------------------------

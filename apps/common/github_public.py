@@ -38,11 +38,11 @@ def _raw_get(path: str, params: dict | None):
                         headers={"Accept": "application/vnd.github+json"})
 
 
-def get(path: str, params: dict | None = None, *, keep: bool = True):
+def get(path: str, params: dict | None = None, *, keep: bool = True, fresh: bool = False):
     """The JSON at `path` ("/repos/<owner>/<repo>/…"). Raises NotPublic or Unread. `keep=False` for an answer too big
-    to put in the cache."""
+    to put in the cache; `fresh=True` when one from a moment ago would mislead."""
     key = f"github-public:{path}?{urlencode(params or {})}"
-    if (known := cache.get(key)) is not None:
+    if not fresh and (known := cache.get(key)) is not None:
         return known["body"]
     if cache.get(_SPENT):
         raise Unread("the hour's allowance for reading GitHub is used up")

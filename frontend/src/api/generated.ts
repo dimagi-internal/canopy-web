@@ -22795,10 +22795,11 @@ export interface paths {
         /**
          * End your turn and be started again when a pull request is settled
          * @description Instead of holding your turn open for a merge queue or a deploy: set this, then end your turn. canopy starts
-         *     your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check or
-         *     leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
+         *     your next turn in this same conversation when the pull request merges, is closed, conflicts, fails a check it must
+         *     pass or leaves the merge queue unmerged, with `until: deployed` when a deploy that began after the merge finished, and at
          *     the latest after `hours`. The message says which, with the link. You are started once; setting it again for the
-         *     same pull request changes the wait you have.
+         *     same pull request changes the wait you have. `watching: false` when there is nothing to wait for: it is settled
+         *     already, or a check it must pass has already failed.
          *
          *     For an agent, from inside its running turn, with the login canopy gave that turn (403 otherwise): the conversation
          *     is that turn's own. The next turn answers to the person this one is for, as a schedule you set up for them would,
@@ -68389,7 +68390,7 @@ export interface components {
         /**
          * PullRequestWatchOut
          * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
-         *     wait for, and `outcome` says how it stands (merged | closed | conflict).
+         *     wait for, and `outcome` says how it stands (merged | closed | conflict | check_failed).
          */
         readonly PullRequestWatchOut: {
             /** Watching */
