@@ -861,6 +861,12 @@ def mark_running(turn: Turn, *, session_id: str = "", claimed_at: dt.datetime | 
     return turn
 
 
+#: How a box begins the note of a run it stopped because canopy-web asked it to
+#: (`runner/ec2/cloud_runner.py`), and what the note says when canopy asked, to move the session.
+ON_REQUEST = "stopped on request"
+MOVED_NOTE = "stopped by canopy to move this session to another machine, not by a person"
+
+
 def finish_turn(
     turn: Turn, *, status: str, result_note: str = "", allow_queued: bool = False,
     claimed_at: dt.datetime | None = None,
@@ -1022,6 +1028,9 @@ def finish_turn(
         # It ran to the end on this CLI, so its conversation's history is there,
         # whether or not the box ever reported the session (`clis.pin_conversation`).
         cli_vocab.pin_conversation([turn.chat_session_id, turn.canopy_session_id], turn.cli)
+    if (status == Turn.CANCELLED and result_note.startswith(ON_REQUEST)
+            and _only_for_move(turn)):
+        result_note = MOVED_NOTE + result_note[len(ON_REQUEST):]
     from_states = [Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN]
     if allow_queued:
         from_states.append(Turn.QUEUED)
@@ -1276,9 +1285,13 @@ def cut_off_for_move(turn: Turn) -> bool:
     """Was this turn stopped by canopy to move its session (`runner_leave`), and by
     nobody else? Its work is not over: another turn carries on with it on the next
     runner, so what ends with a turn (an agent task, a brain run) does not end here."""
+    return turn.status == Turn.CANCELLED and _only_for_move(turn)
+
+
+def _only_for_move(turn: Turn) -> bool:
+    """Was a stop asked of `turn`, and every one of them canopy's, to move its session?"""
     asked = [ev.payload or {} for ev in turn.events.filter(kind="cancel_requested")]
-    return (turn.status == Turn.CANCELLED and bool(asked)
-            and all(p.get("for") == FOR_MOVE for p in asked))
+    return bool(asked) and all(p.get("for") == FOR_MOVE for p in asked)
 
 
 def stopped_by(turn: Turn) -> str:

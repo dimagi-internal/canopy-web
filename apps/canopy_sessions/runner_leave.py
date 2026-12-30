@@ -210,11 +210,15 @@ def _may_move_onto(user, source: Runner, target: Runner) -> bool:
 def open_sessions(runner: Runner):
     """The sessions the leave must empty: bound to `runner` and open
     (`staleness.active`, the one rule for open sessions) — or, open or not, with a
-    message waiting: the box claims nothing new, so one left there would never run."""
+    message waiting: the box claims nothing new, so one left there would never run — or
+    with a run this leave stopped: an unattended session reads as finished as soon as
+    nothing runs in it, and its work is still to be carried on."""
     bound = Session.objects.filter(runner_binding__runner=runner, status=Session.ACTIVE)
     waiting = Turn.objects.filter(status=Turn.QUEUED, chat_session__isnull=False)
+    stops = RunnerLeave.objects.filter(runner=runner).values_list("stops", flat=True).first()
     return bound.filter(Q(pk__in=staleness.active(bound).values("pk"))
-                        | Q(pk__in=waiting.values("chat_session_id")))
+                        | Q(pk__in=waiting.values("chat_session_id"))
+                        | Q(pk__in=list(stops or {})))
 
 
 def drain(runner_id, *, session_ids=None) -> dict | None:

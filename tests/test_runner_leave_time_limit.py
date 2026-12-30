@@ -12,7 +12,7 @@ from django.utils import timezone
 
 from apps.agent_tasks.models import AgentTask
 from apps.agents.models import Agent
-from apps.canopy_sessions import handoff, runner_leave
+from apps.canopy_sessions import handoff, runner_leave, staleness
 from apps.canopy_sessions.models import RunnerBinding, Session, SessionHandoff
 from apps.harness import auto_debug, services, triggers
 from apps.harness import initiator as who
@@ -372,3 +372,44 @@ def test_work_for_someone_who_lost_the_agent_is_reported_not_carried_on(
     h = handoff.settle(SessionHandoff.objects.get(session=s))
     assert not h.carry_on and h.turn.status == Turn.QUEUED and h.turn.initiator_user == ctx.user
     assert "Do not carry on" in h.turn.prompt and "continues_turn" not in h.turn.origin_ref
+
+
+@pytest.mark.parametrize("checks", [0, 2])
+def test_a_scheduled_auto_run_cut_off_carries_on_though_its_session_reads_as_finished(
+        ctx, django_capture_on_commit_callbacks, checks):  # noqa: F811
+    """29 December 2026: an unattended run's session is no longer listed once nothing runs in it, so two cut runs
+    were taken for closed conversations, parked on the new machine, and nobody carried on."""
+    services.heartbeat(ctx.old, active_turn_ids=[], pack_check=checks)
+    agent, s, run = _agent_session(
+        ctx, origin=Turn.ORIGIN_CANOPY_SCHEDULER, turn_mode="auto",
+        **who.system(via="trigger", accountable=ctx.user).fields())
+    _leave(ctx)
+    _past_deadline(ctx)
+    runner_leave.tick()
+    if checks:   # it is stopped once the box has said its folder can be packed
+        ctx.c.post(f"/api/harness/runners/{ctx.old.id}/pack-checks", content_type="application/json",
+                   data={"session_id": str(s.pk), "ok": True, "why": "", "work": True})
+        runner_leave.tick()
+    assert len(_asked(run)) == 1
+    with django_capture_on_commit_callbacks() as after:
+        services.finish_turn(run, status=Turn.CANCELLED, result_note="stopped on request \u2014 I was merging.")
+    assert not staleness.active(Session.objects.filter(pk=s.pk)).exists(), "the case: it reads as finished"
+    for hook in after:
+        hook()
+    h = SessionHandoff.objects.get(session=s)
+    assert h.carry_on and h.carries_on_from_id == run.pk and not h.closed_session and not h.quiet
+    turn = handoff.settle(h).turn
+    assert turn is not None and "carry on with it" in turn.prompt
+    out = ctx.c.get(f"/api/harness/runners/{ctx.old.id}/leave").json()
+    assert (out["stopped"], out["finished"], out["closed_to_check"]) == (1, 0, 0)
+    run.refresh_from_db()
+    assert "move" in run.result_note and "on request" not in run.result_note
+    assert run.result_note.endswith("I was merging.")
+
+
+def test_a_run_a_person_stopped_still_says_it_was_stopped_on_request(ctx):  # noqa: F811
+    _agent, _s, run = _agent_session(ctx)
+    services.cancel_turn(run, by="ann")
+    services.finish_turn(run, status=Turn.CANCELLED, result_note="stopped on request")
+    run.refresh_from_db()
+    assert run.result_note == "stopped on request"
