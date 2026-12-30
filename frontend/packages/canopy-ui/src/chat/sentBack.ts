@@ -16,42 +16,88 @@ import { mustStayVisible, rowIsInFlight } from "./turnWork";
 const MIN_WORDS = 40;
 /** A later reply longer than this many times the earlier one is more than its correction. */
 const MAX_GROWTH = 2;
-/** How much of a sentence one sentence of the later reply must hold to say it again. */
-const SAME_SENTENCE = 0.7;
-/** More sentences than this left unsaid, and the later reply does not replace the earlier. */
-const MAX_LEFT = 2;
+/** How much of the earlier reply, by length, the later one must hold word for word. */
+const MIN_REPEATED = 2 / 3;
+/** A shorter piece says too little by itself ("No.", "Dr.", "1."), so it stays with the next. */
+const MIN_PIECE = 20;
 
-const NEGATION = /^(?:no|not|never|none|nothing|without|cannot|\p{L}+n't)$/u;
+/** Source Markdown may draw nothing for: a link's definition, a comment, a tag. */
+const UNDRAWN = /^\s*\[[^\]]+\]:|<[^>]*>|<!--/m;
 
-function wordsOf(text: string): string[] {
-  return text.toLowerCase().replace(/’/g, "'").match(/[\p{L}\p{N}]+(?:'\p{L}+)?/gu) ?? [];
+const flat = (text: string) => text.replace(/\s+/g, " ").trim();
+const TABLE_RULE = /^\s*\|?\s*:?-+:?\s*(?:\|\s*:?-+:?\s*)*\|?\s*$/;
+
+/** Is no link, code or emphasis still open at the end of `text`? */
+function isClosed(text: string): boolean {
+  const count = (re: RegExp) => (text.match(re) ?? []).length;
+  return (
+    count(/\[/g) === count(/\]/g) && count(/\(/g) === count(/\)/g) && count(/</g) === count(/>/g) &&
+    [/`/g, /~~/g, /_/g, /(?<!^\s*)\*/g].every((re) => count(re) % 2 === 0)
+  );
 }
 
-function sentencesOf(text: string): string[] {
-  return text
-    .split(/\n+|(?<=[.!?])\s+/)
-    .map((s) => s.replace(/^\s*(?:[-*+>]|#+|\d+[.)])(?:\s+|$)/, "").trim())
-    .filter((s) => wordsOf(s).length > 0);
+function sentencesOf(line: string): string[] {
+  const out: string[] = [];
+  let from = 0;
+  for (const end of line.matchAll(/[.!?؟।]+(?=\s+[^\s\p{Ll}\p{N}])|[。！？]+/gu)) {
+    const to = end.index + end[0].length;
+    const piece = line.slice(from, to);
+    if (piece.trim().length < MIN_PIECE || !isClosed(piece)) continue;
+    out.push(piece);
+    from = to;
+  }
+  return [...out, line.slice(from)].filter((s) => s.trim());
 }
 
-/** Does `later` say `sentence` again? Most of its words, every number, and the same yes or no. */
-function repeats(later: Set<string>, sentence: Set<string>): boolean {
-  const said = [...sentence];
-  if (said.some((w) => /\p{N}/u.test(w) && !later.has(w))) return false;
-  if (said.some((w) => NEGATION.test(w)) !== [...later].some((w) => NEGATION.test(w))) return false;
-  return said.filter((w) => later.has(w)).length >= said.length * SAME_SENTENCE;
+/** `source` in the pieces that are compared: a sentence of a prose line, else a whole line;
+ *  a code block and a table are one piece each, as neither reads in part. When in doubt a
+ *  bigger piece. Together they are the whole source, white space aside. */
+export function piecesOf(source: string): string[] {
+  const lines = source.split("\n");
+  const out: string[] = [];
+  for (let i = 0; i < lines.length; i++) {
+    const from = i;
+    const fence = /^\s*(?:(?:[-*+>]|\d+[.)])\s+)*(`{3,}|~{3,})/.exec(lines[i])?.[1];
+    if (fence) {
+      do i += 1;
+      while (i < lines.length && !(lines[i].trim().startsWith(fence) && /^[`~]+$/.test(lines[i].trim())));
+      out.push(lines.slice(from, i + 1).join("\n"));
+    } else if (lines[i].includes("|") && lines[i + 1]?.includes("-") && TABLE_RULE.test(lines[i + 1])) {
+      while (i + 1 < lines.length && lines[i + 1].trim()) i += 1;
+      out.push(lines.slice(from, i + 1).join("\n"));
+    } else if (/^(?: {4}|\t)/.test(lines[i]) || lines[i].includes("|")) {
+      if (lines[i].trim()) out.push(lines[i]);
+    } else {
+      out.push(...sentencesOf(lines[i]));
+    }
+  }
+  return out;
 }
 
-/** The sentences only `earlier` has, or null when `later` is not that reply again. */
-function leftUnsaid(earlier: string, later: string): string[] | null {
-  const length = wordsOf(earlier).length;
-  if (length < MIN_WORDS || wordsOf(later).length > length * MAX_GROWTH) return null;
-  const again = sentencesOf(later).map((s) => new Set(wordsOf(s)));
-  const left = sentencesOf(earlier).filter((s) => {
-    const sentence = new Set(wordsOf(s));
-    return !again.some((l) => repeats(l, sentence));
-  });
-  return left.length <= MAX_LEFT ? left : null;
+/** The Markdown only `earlier` has ("" for none), or null when too little of it stands in
+ *  `later`. A piece is there only as the very same source text: likeness would hide the one
+ *  word, link or sign that differs. */
+function compare(earlier: string, later: string): string | null {
+  if ((earlier.match(/[\p{L}\p{N}]+/gu) ?? []).length < MIN_WORDS || later.length > earlier.length * MAX_GROWTH) return null;
+  const there = new Set(piecesOf(later).map(flat));
+  const pieces = piecesOf(earlier);
+  const left = pieces.filter((p) => !there.has(flat(p)));
+  const size = (list: string[]) => list.reduce((sum, p) => sum + flat(p).length, 0);
+  if (size(left) > size(pieces) * (1 - MIN_REPEATED)) return null;
+  if (left.some((p) => UNDRAWN.test(p))) return null;
+  // Apart, so a line that stood in a paragraph is not drawn as part of its new neighbour.
+  return left.map((p) => (p.includes("\n") ? p : p.trim())).join("\n\n");
+}
+
+/** Each pair's answer, kept while its messages are: a chat is redrawn on every frame. */
+const compared = new WeakMap<Message, WeakMap<Message, { left: string | null }>>();
+
+function leftUnsaid(earlier: Message, later: Message): string | null {
+  const known = compared.get(earlier) ?? new WeakMap<Message, { left: string | null }>();
+  compared.set(earlier, known);
+  const answer = known.get(later) ?? { left: compare(earlier.plaintext, later.plaintext) };
+  known.set(later, answer);
+  return answer.left;
 }
 
 /** A reply whose words are here: not the CLI's error notice, nor a private conversation's
@@ -71,22 +117,23 @@ function wasSentBack(row: ChatRow, next: ChatRow | undefined): boolean {
 }
 
 /** The rows in `body` (one turn's, so no person wrote in between) that a check sent back
- *  and a later, finished reply in sight says again: row key -> what only the row says. */
-export function replacedReplies(body: ChatRow[]): ReadonlyMap<string, string[]> {
-  const out = new Map<string, string[]>();
-  const inSight: string[] = [];
+ *  and a later, finished reply in sight says again: row key -> the Markdown only the
+ *  row has, "" for none. */
+export function replacedReplies(body: ChatRow[]): ReadonlyMap<string, string> {
+  const out = new Map<string, string>();
+  const inSight: Message[] = [];
   for (let i = body.length - 1; i >= 0; i--) {
     const row = body[i];
     const reply = replyOf(row);
     if (!reply) continue;
     if (wasSentBack(row, body[i + 1]) && !mustStayVisible(row)) {
-      const left = inSight.map((later) => leftUnsaid(reply.plaintext, later)).find((l) => l !== null);
-      if (left) {
+      const left = inSight.map((later) => leftUnsaid(reply, later)).find((l) => l !== null);
+      if (left !== undefined && left !== null) {
         out.set(row.key, left);
         continue;
       }
     }
-    if (!rowIsInFlight(row)) inSight.push(reply.plaintext);
+    if (!rowIsInFlight(row)) inSight.push(reply);
   }
   return out;
 }

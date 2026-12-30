@@ -88,6 +88,17 @@ def test_a_line_not_shown_to_be_the_harnesss_own_marks_nothing(record):
     assert _marked(s) == []
 
 
+@pytest.mark.parametrize("claimed", [True, "yes", 5, None, {"a": 1}])
+def test_a_mark_a_runner_ships_is_ignored(claimed):
+    s = _session()
+    first = {**FIRST, "content": {"sent_back": claimed}}
+    transcript_ingest.persist_transcript_rows(s, [SAID, first])
+    assert _marked(s) == []
+    transcript_ingest.persist_transcript_rows(s, [CHECK, {**SECOND, "content": {"sent_back": claimed}}])
+    assert Message.objects.get(session=s, turn_index=64).content["sent_back"] == CHECK["index"]
+    assert _marked(s) == [64]
+
+
 def test_a_check_that_arrives_before_its_reply_ends_on_that_reply():
     """Its reply is shipped later with the history: the older reply loses the mark."""
     s = _session()

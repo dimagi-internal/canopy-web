@@ -645,7 +645,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             index = -1 if index is None else int(index)
             if role == Message.USER and is_system_noise(text):
                 # `isMeta` is what tells the hook's record from a person typing its first words.
-                record = (row.get("content") or {}).get("record")
+                content = row.get("content")
+                record = content.get("record") if isinstance(content, dict) else None
                 if (index >= 0 and is_reply_sent_back(text)
                         and isinstance(record, dict) and record.get("meta") is True):
                     checks.append(placed(index))
@@ -679,6 +680,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             content = row.get("content")
             if not isinstance(content, dict):
                 content = {}
+            # canopy's own mark (`_mark_sent_back`), never a runner's to give.
+            content = {k: v for k, v in content.items() if k != "sent_back"}
             author = turn_hex = None
             client_id = ""
             if role == Message.USER:
@@ -799,7 +802,8 @@ def _mark_sent_back(session, checks: list[int]) -> dict[str, int]:
             continue
         content = row.content if isinstance(row.content, dict) else {}
         # Two hooks can send one reply back: the first one's place stands.
-        if content.get("sent_back", at + 1) <= at or content.get("api_error"):
+        held = content.get("sent_back")
+        if (isinstance(held, int) and held <= at) or content.get("api_error"):
             continue
         row.content = {**content, "sent_back": at}
         row.save(update_fields=["content"])

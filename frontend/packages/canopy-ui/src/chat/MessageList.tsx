@@ -236,9 +236,9 @@ export function MessageList({
       />
     );
     const only = replaced.get(row.key);
-    if (only) {
+    if (only !== undefined) {
       return (
-        <SentBackFold key={row.key} only={only.map((s) => renderMarkdown?.(s) ?? s)}>
+        <SentBackFold key={row.key} only={only && (renderMarkdown?.(only) ?? <span className="whitespace-pre-wrap">{only}</span>)}>
           {item}
         </SentBackFold>
       );
