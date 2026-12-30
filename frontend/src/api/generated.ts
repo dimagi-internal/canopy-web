@@ -14078,6 +14078,55 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/workspaces/{slug}/usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Tokens and list price by person, agent, site, model, day or conversation
+         * @description What was spent on Claude over UTC days `since` to `until` (both included; the last 30 when
+         *     left out, at most 400), over this workspace and, with `tree`, every one below it the caller
+         *     may read: totals, one row per day, and the spend by `group_by` (`person`, `agent`, `site`,
+         *     `model`, `day` or `conversation`), the most first. Filter by `agent`, host `site`, `sub` (a
+         *     site's id for its visitor), `user_id`, `model` or `conversation`. Counted from what each
+         *     machine reports, so it covers work on a subscription too; `list_price_microusd` is millionths
+         *     of a dollar at Anthropic's list price, not what the subscription cost. Admin and above.
+         */
+        readonly get: operations["workspace_usage"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/workspaces/{slug}/usage/records": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        /**
+         * Usage records as they change: one per turn, model and day, to meter and charge from
+         * @description Every usage record in the order it last changed, `limit` (1-1000) at a time, with the
+         *     filters of `/usage`. Pass `next_cursor` back as `after`, and keep the newest copy of each `id`: a
+         *     record grows while its turn runs, and one that no longer holds comes back with zeros. Admin
+         *     and above.
+         */
+        readonly get: operations["workspace_usage_records"];
+        readonly put?: never;
+        readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/workspaces/{slug}/teams": {
         readonly parameters: {
             readonly query?: never;
@@ -14548,7 +14597,9 @@ export interface paths {
          * @description Change what a host site may do. A change to what it may sign — its
          *     Signing keys URL (`jwks_url`), Public key (`public_keys`) or Sign-in issuer
          *     (`host_issuer`) — or to its Reply webhook URL (`reply_webhook_url`) needs a person at a browser who just confirmed with their
-         *     passkey (403 `step_up_required` otherwise); a token is refused it.
+         *     passkey (403 `step_up_required` otherwise); a token is refused it. Not an owner?
+         *     To add Site URLs or agents, or set a first Default agent, file the approval
+         *     `workspace.host_site.change` (`file_approval`) and an owner says yes.
          */
         readonly patch: operations["update_host_site"];
         readonly trace?: never;
@@ -15017,6 +15068,59 @@ export interface paths {
          *     not be deleted: what is done stays done, and sending again finishes the rest.
          */
         readonly post: operations["erase_contacts"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/sites/usage": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A host site reads what its visitors spent, signed
+         * @description What the site's own visitors spent with agents: totals, one row per UTC day, and the
+         *     spend by `group_by` (`person`, `agent`, `model`, `day` or `conversation`), the most first.
+         *
+         *     The body is a compact JWS signed by the site's own key (`Content-Type: application/jwt`):
+         *     `typ` `canopy-usage-read+jwt`, `iss` = its host-site name, `aud` = this URL, at most 60 s,
+         *     single-use `jti`, optional `canopy_workspace`, and `query`: `{since?, until?, sub?, agent?,
+         *     group_by?}`, days as `YYYY-MM-DD`, both included, the last 30 when left out. Send it with
+         *     `canopy_sdk.host.usage.usage_summary`. Without `sub` it is every visitor's, and an empty one is
+         *     refused; the answer repeats it. `list_price_microusd` is millionths of a dollar at
+         *     Anthropic's list price, whatever canopy itself pays.
+         */
+        readonly post: operations["site_usage"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/sites/usage/records": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * A host site reads its visitors' usage records as they change, signed
+         * @description Every usage record of the site's own visitors (one per turn, model and UTC day), in the
+         *     order it last changed. Signed as `POST /api/sites/usage`, `aud` = this URL, `query`:
+         *     `{after?, limit?, since?, until?, sub?, agent?}`. Pass `next_cursor` back as `after`, and keep the
+         *     newest copy of each `id`: a record grows while its turn runs, and one that no longer holds
+         *     comes back with zeros. Send it with `canopy_sdk.host.usage.usage_records`.
+         */
+        readonly post: operations["site_usage_records"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -22053,7 +22157,7 @@ export interface paths {
          * File a request
          * @description File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
          *     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-         *     the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
+         *     the one who asked). Replaying `idempotency_key` returns your original (200); one used for another kind or workspace, or by somebody else, is a 409. The preview people read is
          *     rendered from `params`; your `reason` and `evidence` are shown as yours.
          *
          *     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -22431,7 +22535,7 @@ export interface paths {
          *     turn in the session makes it unknown again until you say it again.
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
-         *     may do that for a turn it is running in a chat, or in a session started to close when finished — or with `session_id` if you may write in it.
+         *     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
          *     shortly.
          */
@@ -53187,6 +53291,178 @@ export interface components {
             /** Truncated */
             readonly truncated: boolean;
         };
+        /** UsageDayTotalOut */
+        readonly UsageDayTotalOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+        };
+        /** UsageGroupOut */
+        readonly UsageGroupOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /** Key */
+            readonly key: string;
+            /** Label */
+            readonly label: string;
+            /** Kind */
+            readonly kind: string;
+            /** Site */
+            readonly site: string;
+            /**
+             * Last Day
+             * Format: date
+             */
+            readonly last_day: string;
+        };
+        /** UsageSummaryOut */
+        readonly UsageSummaryOut: {
+            /**
+             * Since
+             * Format: date
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            readonly until: string;
+            /** Group By */
+            readonly group_by: string;
+            readonly totals: components["schemas"]["UsageTotalsOut"];
+            /** Days */
+            readonly days: readonly components["schemas"]["UsageDayTotalOut"][];
+            /** Groups */
+            readonly groups: readonly components["schemas"]["UsageGroupOut"][];
+        };
+        /** UsageTotalsOut */
+        readonly UsageTotalsOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number;
+            /** Unpriced Messages */
+            readonly unpriced_messages: number;
+            /** Turns */
+            readonly turns: number;
+            /** Updated At */
+            readonly updated_at?: string | null;
+        };
+        /** UsageRecordOut */
+        readonly UsageRecordOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number | null;
+            /** Id */
+            readonly id: number;
+            /** Source */
+            readonly source: string;
+            /** Workspace */
+            readonly workspace: string;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Agent */
+            readonly agent: string;
+            /** Model */
+            readonly model: string;
+            /** Site */
+            readonly site: string;
+            /** Sub */
+            readonly sub: string;
+            /** Person */
+            readonly person: string;
+            /** Asked By Agent */
+            readonly asked_by_agent: string;
+            /** Conversation */
+            readonly conversation: string;
+            /** Turn */
+            readonly turn: string;
+            /** Precise */
+            readonly precise: boolean;
+        };
+        /** UsageRecordsOut */
+        readonly UsageRecordsOut: {
+            /** Records */
+            readonly records: readonly components["schemas"]["UsageRecordOut"][];
+            /** Next Cursor */
+            readonly next_cursor: string;
+            /** More */
+            readonly more: boolean;
+        };
         /** TeamOut */
         readonly TeamOut: {
             /** Slug */
@@ -55908,6 +56184,85 @@ export interface components {
         readonly ContactErasuresOut: {
             /** Results */
             readonly results: readonly components["schemas"]["ContactErasureResultOut"][];
+        };
+        /** SiteUsageSummaryOut */
+        readonly SiteUsageSummaryOut: {
+            /**
+             * Since
+             * Format: date
+             */
+            readonly since: string;
+            /**
+             * Until
+             * Format: date
+             */
+            readonly until: string;
+            /** Group By */
+            readonly group_by: string;
+            readonly totals: components["schemas"]["UsageTotalsOut"];
+            /** Days */
+            readonly days: readonly components["schemas"]["UsageDayTotalOut"][];
+            /** Groups */
+            readonly groups: readonly components["schemas"]["UsageGroupOut"][];
+            /** Sub */
+            readonly sub: string | null;
+        };
+        /** SiteUsageRecordOut */
+        readonly SiteUsageRecordOut: {
+            /** Messages */
+            readonly messages: number;
+            /** Input Tokens */
+            readonly input_tokens: number;
+            /** Output Tokens */
+            readonly output_tokens: number;
+            /** Cache Read Tokens */
+            readonly cache_read_tokens: number;
+            /** Cache Creation Tokens */
+            readonly cache_creation_tokens: number;
+            /** Cache 1H Tokens */
+            readonly cache_1h_tokens: number;
+            /** Web Searches */
+            readonly web_searches: number;
+            /** List Price Microusd */
+            readonly list_price_microusd: number | null;
+            /** Id */
+            readonly id: number;
+            /**
+             * Day
+             * Format: date
+             */
+            readonly day: string;
+            /**
+             * Started At
+             * Format: date-time
+             */
+            readonly started_at: string;
+            /**
+             * Updated At
+             * Format: date-time
+             */
+            readonly updated_at: string;
+            /** Sub */
+            readonly sub: string;
+            /** Agent */
+            readonly agent: string;
+            /** Model */
+            readonly model: string;
+            /** Conversation */
+            readonly conversation: string;
+            /** Turn */
+            readonly turn: string;
+            /** Precise */
+            readonly precise: boolean;
+        };
+        /** SiteUsageRecordsOut */
+        readonly SiteUsageRecordsOut: {
+            /** Records */
+            readonly records: readonly components["schemas"]["SiteUsageRecordOut"][];
+            /** Next Cursor */
+            readonly next_cursor: string;
+            /** More */
+            readonly more: boolean;
         };
         /** SignOffOut */
         readonly SignOffOut: {
@@ -61997,6 +62352,81 @@ export interface components {
             readonly sessions?: readonly components["schemas"]["UsageSessionIn"][];
         };
         /**
+         * UsageSegmentIn
+         * @description What one prompt spent on one model on one UTC day (`usage_scan._segments`); zeros are left out.
+         */
+        readonly UsageSegmentIn: {
+            /**
+             * At
+             * @description When its first call answered.
+             */
+            readonly at: string;
+            /**
+             * Asked At
+             * @description When what it worked for was asked, if not `at`.
+             * @default
+             */
+            readonly asked_at: string;
+            /**
+             * Model
+             * @default
+             */
+            readonly model: string;
+            /**
+             * Messages
+             * @default 0
+             */
+            readonly messages: number;
+            /**
+             * Input Tokens
+             * @default 0
+             */
+            readonly input_tokens: number;
+            /**
+             * Output Tokens
+             * @default 0
+             */
+            readonly output_tokens: number;
+            /**
+             * Cache Read Tokens
+             * @default 0
+             */
+            readonly cache_read_tokens: number;
+            /**
+             * Cache Creation Tokens
+             * @default 0
+             */
+            readonly cache_creation_tokens: number;
+            /**
+             * Cache 1H Tokens
+             * @description The part of the cache writes kept an hour.
+             * @default 0
+             */
+            readonly cache_1h_tokens: number;
+            /**
+             * Web Searches
+             * @default 0
+             */
+            readonly web_searches: number;
+            /**
+             * Fast
+             * @default false
+             */
+            readonly fast: boolean;
+            /**
+             * Long Prompt
+             * @description Calls whose prompt was over 100,000 tokens.
+             * @default false
+             */
+            readonly long_prompt: boolean;
+            /**
+             * Merged
+             * @description Several prompts counted together, in a very long session.
+             * @default false
+             */
+            readonly merged: boolean;
+        };
+        /**
          * UsageSessionIn
          * @description One Claude Code session's whole history, as `canopy_transcript.scan_usage`
          *     reads it: usage and a little identity, never content.
@@ -62026,6 +62456,8 @@ export interface components {
             readonly last_at: string;
             /** Days */
             readonly days?: readonly components["schemas"]["UsageDayIn"][];
+            /** Segments */
+            readonly segments?: readonly components["schemas"]["UsageSegmentIn"][];
         };
         /**
          * ChatFileOut
@@ -98098,6 +98530,73 @@ export interface operations {
             };
         };
     };
+    readonly workspace_usage: {
+        readonly parameters: {
+            readonly query?: {
+                readonly since?: string | null;
+                readonly until?: string | null;
+                readonly group_by?: string;
+                readonly tree?: boolean;
+                readonly agent?: string;
+                readonly site?: string;
+                readonly sub?: string;
+                readonly user_id?: number | null;
+                readonly model?: string;
+                readonly conversation?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UsageSummaryOut"];
+                };
+            };
+        };
+    };
+    readonly workspace_usage_records: {
+        readonly parameters: {
+            readonly query?: {
+                readonly after?: string;
+                readonly limit?: number;
+                readonly since?: string | null;
+                readonly until?: string | null;
+                readonly tree?: boolean;
+                readonly agent?: string;
+                readonly site?: string;
+                readonly sub?: string;
+                readonly user_id?: number | null;
+                readonly model?: string;
+                readonly conversation?: string | null;
+            };
+            readonly header?: never;
+            readonly path: {
+                readonly slug: string;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["UsageRecordsOut"];
+                };
+            };
+        };
+    };
     readonly list_teams: {
         readonly parameters: {
             readonly query?: never;
@@ -99154,6 +99653,54 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["ContactErasuresOut"];
+                };
+            };
+        };
+    };
+    readonly site_usage: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/jwt": string;
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteUsageSummaryOut"];
+                };
+            };
+        };
+    };
+    readonly site_usage_records: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/jwt": string;
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["SiteUsageRecordsOut"];
                 };
             };
         };

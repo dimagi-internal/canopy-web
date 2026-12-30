@@ -123,7 +123,7 @@ def under_way(turn: Turn | None) -> list[str]:
         else:
             ends[p.get("tool_use_id")] = bool(p.get("is_error")) and REFUSED in str(p.get("content"))
     out, named = [], set()
-    for a in RunnerBinding.objects.filter(session_id=turn.canopy_session_id or turn.chat_session_id).values_list(
+    for a in RunnerBinding.objects.filter(session_id=turn.home_session_id).values_list(
             "subagents", flat=True).first() or []:
         if isinstance(a, dict) and a.get("state") == "running":
             named.add(a.get("tool_use_id"))

@@ -510,6 +510,21 @@ export async function getWorkspaceAnalytics(
   return res.data as unknown as WorkspaceAnalyticsOut
 }
 
+export type UsageSummaryOut = components['schemas']['UsageSummaryOut']
+export type UsageDayTotalOut = components['schemas']['UsageDayTotalOut']
+export type UsageGroupBy = 'person' | 'agent' | 'site' | 'model' | 'conversation'
+
+/** Who spent which tokens, and their list price, over the UTC days since..until. */
+export async function getWorkspaceUsage(
+  slug: string, opts: { since: string; until: string; groupBy: UsageGroupBy; tree: boolean },
+): Promise<UsageSummaryOut> {
+  const res = await apiV2.GET('/api/workspaces/{slug}/usage', {
+    params: { path: { slug }, query: { since: opts.since, until: opts.until, group_by: opts.groupBy, tree: opts.tree } },
+  })
+  ensureOk(res, 'Failed to load usage')
+  return res.data as unknown as UsageSummaryOut
+}
+
 export type MyInviteOut = components['schemas']['MyInviteOut']
 
 /** Invites addressed to the signed-in person that they have not accepted yet. */

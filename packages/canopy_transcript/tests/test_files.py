@@ -67,3 +67,12 @@ def test_a_pipe_is_refused_and_not_waited_on(home):
     path = home / "projects" / "-w-repo" / "p.jsonl"
     os.mkfifo(path)
     assert read_records(path) == []
+
+
+@pytest.mark.parametrize("mark", ["\u2028", "\u2029", "\x85"])
+def test_every_reader_counts_a_record_holding_a_unicode_line_break_once(tmp_path, mark):
+    """The readers number rows by record, so one that counts differently stores them twice."""
+    path = tmp_path / "s.jsonl"
+    recs = [{"n": 0}, {"n": 1, "text": f"a{mark}b"}, {"n": 2}]
+    path.write_text("".join(json.dumps(r, ensure_ascii=False) + "\n" for r in recs), encoding="utf-8")
+    assert read_records(path) == read_tail_records(path) == TailReader(path).read_new() == recs

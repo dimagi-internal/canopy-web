@@ -27,7 +27,7 @@ from apps.harness.models import Turn
 from apps.push.models import NotificationPreference
 from apps.slack import approvals as slack_cards
 from apps.workspaces import services as wsvc
-from apps.workspaces.models import WorkspaceMembership, WorkspaceInvite
+from apps.workspaces.models import Workspace, WorkspaceInvite, WorkspaceMembership
 from apps.workspaces.testing import a_user, a_workspace
 from apps.passkeys.testing import grant_step_up
 from tests.fixtures.passkey_confirm import approve_approval, give_passkey
@@ -115,7 +115,7 @@ def test_the_kinds_are_a_closed_catalog_with_typed_params(world):
     assert set(cat) == {"workspace.member.add", "workspace.member.set_role", "agent.admin.add", "agent.aws_role", "agent.run_turns", "agent.work_request",
                         "agent.outbound", "local_app.release", "vault.attach_agent", "agent.definition.publish", "agent.act_as",
                         "agent.credential_change", "workspace.test_account.adopt", "fleet.new_key",
-                        "workspace.host_site.connect", "agent.own_chat_note",
+                        "workspace.host_site.connect", "workspace.host_site.change", "agent.own_chat_note",
                         "app.job"}
     add = cat["workspace.member.add"]
     assert add["needs"] and add["does"]
@@ -156,6 +156,19 @@ def test_filing_is_idempotent_and_needs_a_working_member_of_the_workspace(world)
     outsider = a_user("eve@elsewhere.org")
     assert _post(_client(outsider), "/api/approvals/", ADD).status_code == 404
     assert _post(_client(world["viewer"]), "/api/approvals/", ADD).status_code == 404   # a viewer can't file
+
+
+def test_somebody_elses_key_is_refused_and_shows_nothing_of_their_request(world):
+    file(world, {**ADD, "idempotency_key": "k1"})
+    other = Workspace.objects.create(slug="other", display_name="Other", created_by=world["alice"])
+    eve = a_user("eve@elsewhere.org")
+    wsvc.ensure_member(other, eve, WorkspaceMembership.OWNER)
+    wsvc.ensure_member(other, world["hal_login"], WorkspaceMembership.ADMIN)
+    theirs = {**ADD, "params": {**ADD["params"], "workspace": "other"}, "idempotency_key": "k1"}
+    for who in (eve, world["hal_login"], world["alice"]):      # an outsider; the filer, elsewhere; a colleague, here
+        body = {**ADD, "idempotency_key": "k1"} if who == world["alice"] else theirs
+        said = file(world, body, as_user=who, expect=409)
+        assert "wouter" not in str(said).lower() and "already used" in said["detail"]
 
 
 def test_nothing_is_filed_that_nobody_could_approve(world):

@@ -35,6 +35,7 @@ def routes(settings, monkeypatch):
 def _mail(sender, to, first=None):
     i = next(_n)
     return SimpleNamespace(
+        headers_whole=True,
         message_id=f"<m{i}@x>", in_reply_to=first or "", references=[first] if first else [],
         from_addr=sender, from_name="", to=[to], cc=[], reply_to="", subject="Deck", text="hi", html="",
         attachments=[], automated=False, headers=[])

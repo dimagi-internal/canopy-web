@@ -97,6 +97,19 @@ def test_reaper_apply_acts_and_logs_the_caller(w, ada_operates):
     assert [s["id"] for s in listed.json()] == [str(child.pk)]
 
 
+def test_a_reaped_child_somebody_reopened_is_left_until_it_is_worked_in_again(w, ada_operates):
+    from apps.canopy_sessions import control
+
+    child = _orphan(w)
+    named = {"dry_run": False, "session_ids": [str(child.pk)]}
+    assert _post(ada_operates, "reaper/run", named).json()["counts"]["reaped"] == 1
+    child.refresh_from_db()
+    assert control.unarchive_session(child, user=w["jj"])
+    assert _post(ada_operates, "reaper/run", named).json()["counts"]["reaped"] == 0
+    child.refresh_from_db()
+    assert child.status == Session.ACTIVE
+
+
 def test_ignore_ttl_takes_a_fresh_orphan(w, ada_operates):
     child = _managed_child(w)
     Turn.objects.filter(pk=w["turn"].pk).update(status=Turn.DONE)
@@ -433,7 +446,7 @@ def test_new_mail_reopens_a_settled_work_session(w):
     housekeeping.settle(dry_run=False)
     s.refresh_from_db()
     assert s.status == Session.ARCHIVED
-    mail = Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_EMAIL, prompt="re:", status=Turn.RUNNING,
+    mail = Turn.objects.create(agent=w["hal"], canopy_session=s, origin=Turn.ORIGIN_EMAIL, prompt="re:", status=Turn.RUNNING,
                                idempotency_key=uuid.uuid4().hex)
     session_sync._reopen_for_mail(mail, s)
     s.refresh_from_db()

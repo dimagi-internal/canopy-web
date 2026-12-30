@@ -47,7 +47,7 @@ def _tell_parent(turn_id) -> Turn | None:
     turn = Turn.objects.select_related(
         "chat_session", "canopy_session", "parent_session", "parent_turn__initiator_user").get(pk=turn_id)
     # A dispatched turn that ended before its runner made a session is its own child.
-    child = turn.chat_session or turn.canopy_session or turn
+    child = turn.home_session or turn
     parent = child.parent_session
     person = child.parent_turn.initiator_user if child.parent_turn_id else None
     if (child.ownership != ownership.MANAGED or parent is None or parent.status == Session.ARCHIVED

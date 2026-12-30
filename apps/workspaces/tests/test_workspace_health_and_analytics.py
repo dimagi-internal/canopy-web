@@ -221,7 +221,8 @@ def test_analytics_counts_turns_people_and_tokens_across_the_tree(tree, django_c
     t1 = _turn(tree["hal"], "a1", tree["builder"])
     _turn(tree["eva"], "a2", tree["ceo"])
     _turn(tree["eva"], "a3")  # canopy itself: a turn, not a person
-    Turn.objects.filter(pk=t1.pk).update(session_key="claude-a1")
+    Turn.objects.filter(pk=t1.pk).update(
+        session_key="claude-a1", claimed_by=_box(tree), claimed_at=timezone.now())
     usage.record(_box(tree), [_report("claude-a1", "hal", inp=300)])
 
     body = _get(tree["ceo"], "/api/workspaces/dimagi/analytics?days=7").json()
@@ -487,8 +488,8 @@ def _report(cs, repo, *, day=None, inp=1, out=2, cache=3):
 
 def test_a_report_is_matched_to_the_turn_that_ran_it_and_replaces_itself(tree):
     turn = _turn(tree["hal"], "r1", tree["builder"])
-    Turn.objects.filter(pk=turn.pk).update(session_key="claude-x")
-    box = _box(tree)
+    Turn.objects.filter(pk=turn.pk).update(
+        session_key="claude-x", claimed_by=(box := _box(tree)), claimed_at=timezone.now())
     assert usage.record(box, [_report("claude-x", "hal", out=10)]) == {"stored": 1, "matched": 1, "unknown": []}
     usage.record(box, [_report("claude-x", "hal", out=12)])  # the session grew: replaced, not added
     row = SessionUsage.objects.get()

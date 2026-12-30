@@ -52,7 +52,7 @@ def mail(sender, to, cc=(), first=None):
     return SimpleNamespace(
         message_id=f"<m{i}@x>", in_reply_to=first or "", references=[first] if first else [],
         from_addr=sender, from_name="", to=list(to), cc=list(cc), reply_to=[], subject="The plan", text="hi",
-        html="", attachments=[], automated=False, headers=[])
+        html="", attachments=[], automated=False, headers_whole=True, headers=[])
 
 
 def receive(parsed):

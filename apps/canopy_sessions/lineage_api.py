@@ -201,12 +201,15 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     turn in the session makes it unknown again until you say it again.
 
     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
-    may do that for a turn it is running in a chat, or in a session started to close when finished — or with `session_id` if you may write in it.
+    may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
     shortly.
     """
-    session = (access.own_turn_session(request.user, payload.turn_id)
-               or access.own_closing_session(request.user, payload.turn_id)) if payload.turn_id else None
+    session = None
+    if payload.turn_id:
+        if not payload.session_id and access.own_turn_awaits_session(request.user, payload.turn_id):
+            raise HttpError(409, NOT_LINKED_YET)
+        session = access.own_handback_session(request.user, payload.turn_id)
     if session is None:
         session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
     now = timezone.now() if payload.kind else None
@@ -410,7 +413,7 @@ def _session_by(request: HttpRequest, *, turn_id: str, session_id: str):
             turn = Turn.objects.filter(pk=uuid.UUID(str(turn_id))).first()
         except ValueError:
             turn = None
-        target = (turn.chat_session_id or turn.canopy_session_id) if turn is not None else None
+        target = turn.home_session_id if turn is not None else None
         if target is None and access.own_turn_awaits_session(request.user, turn_id):
             raise HttpError(409, NOT_LINKED_YET)
     else:
@@ -456,11 +459,12 @@ def _managed_child_of(user, *, turn_id: str, session_id: str):
             return None
         turn = (Turn.objects.select_related("chat_session", "canopy_session", "agent", "chat_session__agent")
                 .filter(pk=pk, status__in=list(Turn.NON_TERMINAL - {Turn.QUEUED})).first())
-        child = (turn.chat_session or turn.canopy_session) if turn is not None else None
+        child = turn.home_session if turn is not None else None
         if child is None or child.ownership != ownership.MANAGED:
             return None
         runs_as = turn.acting_agent
-        if not ((runs_as is not None and runs_as.pk == agent.pk) or child.owner_agent_id == agent.pk):
+        works_it = runs_as is not None and runs_as.pk == agent.pk and child.agent_id in (None, agent.pk)
+        if not (works_it or child.owner_agent_id == agent.pk):
             return None
     elif session_id:
         try:
@@ -679,7 +683,7 @@ def relay_closeout(turn) -> Turn | None:
 
 
 def _relay_closeout(turn) -> Turn | None:
-    child = turn.chat_session or turn.canopy_session
+    child = turn.home_session
     if child is None or child.ownership != ownership.MANAGED or not child.parent_session_id:
         return None
     if child.reported_back_at is not None and child.reported_back_at >= turn.created_at:

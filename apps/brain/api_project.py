@@ -62,7 +62,7 @@ def readiness(project: AgentProject, *, reasons: bool) -> dict:
     purpose = (cap.purposes or [""])[0] if cap is not None else ""
     blocked: Counter = Counter()
     core = list(_tied(project, SourceLink.CORE).order_by("-pk")[:MAX_JUDGED])
-    ok = set(eligibility.eligible_sources(cap, purpose).filter(pk__in=[s.pk for s in core])
+    ok = set(eligibility.eligible_sources(cap, purpose, among=Q(pk__in=[s.pk for s in core]))
              .values_list("pk", flat=True)) if cap is not None else set()
     for source in core if reasons else []:             # only the ones stopped are asked why, and only when it is shown
         if source.pk in ok:

@@ -122,7 +122,7 @@ def projects_read(run: BrainRun) -> list[AgentProject]:
 def eligible_for(run: BrainRun):
     """The eligible sources of this run's feature, subject and scope (no window, nothing left out for having been read)."""
     cap = run.capability
-    qs = eligible_sources(cap, run.purpose, run.subject_user_id)
+    qs = BrainSource.objects.all()
     if run.subject_type == "project" and run.purpose == JUDGE:
         # What the judge rules on: sessions only weakly tied to the project, never one already judged or
         # declared (a link above `signals` is settled).
@@ -141,7 +141,7 @@ def eligible_for(run: BrainRun):
         qs = qs.filter(session__workspace__in=LearningGroup.objects.filter(pk=run.subject).values("workspace_id"))
     if run.scope:
         qs = qs.filter(session__workspace_id__in=subtree(run.scope))
-    return qs
+    return eligible_sources(cap, run.purpose, run.subject_user_id, among=Q(pk__in=qs.values("pk")))
 
 
 def candidates(run: BrainRun):
