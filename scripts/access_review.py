@@ -992,21 +992,35 @@ What to do, before this merges:
 # ── CI ──────────────────────────────────────────────────────────────────────────
 
 
+#: Seconds one question to GitHub may hang, and the waits between the three times it is asked. Two questions are asked,
+#: so a GitHub that hangs costs a queue entry 80 seconds at most, and those behind it as much.
+HANGS, WAITS = 10, (3, 7, 0)
+
+
 class Unknown(SystemExit):
     """What GitHub was asked could not be learned."""
+
+
+def _on_one_line(text: str, most: int = 300) -> str:
+    """Words of a commit, or of a tool, for a line of the job's log: GitHub obeys a line that starts with `::`, and turns
+    `%0A` in such a line into a new one."""
+    return " ".join("".join(c if c.isprintable() else " " for c in text).split())[:most].replace("%", "%25")
 
 
 def _pull_request_now(number: int) -> dict:
     """The pull request as it is now. Never what the run's event says of it: that is from when the run began, so a
     review taken out since would still count. When GitHub does not answer, the check fails."""
-    for wait in (5, 15, 0):
+    for wait in WAITS:
         try:
             out = subprocess.run(["gh", "api", f"repos/{os.environ.get('GITHUB_REPOSITORY', '')}/pulls/{number}"],
-                                 capture_output=True, text=True, encoding="utf-8", timeout=30, check=True).stdout
+                                 capture_output=True, text=True, encoding="utf-8", timeout=HANGS, check=True).stdout
             found = json.loads(out)
-            return {"body": found["body"] or "", "branch": found["head"]["ref"],
-                    "repo": (found["head"]["repo"] or {}).get("full_name")}  # none: a fork that was deleted
-        except (OSError, subprocess.SubprocessError, ValueError, KeyError) as exc:
+            now = {"body": found["body"] or "", "branch": found["head"]["ref"],
+                   "repo": found["head"]["repo"] and found["head"]["repo"]["full_name"]}  # none: a fork that was deleted
+            if not (isinstance(now["body"], str) and isinstance(now["branch"], str) and isinstance(now["repo"], str | None)):
+                raise ValueError("not a pull request")
+            return now
+        except (OSError, subprocess.SubprocessError, ValueError, LookupError, TypeError) as exc:
             print(f"GitHub did not give the pull request's text ({type(exc).__name__}).")
             time.sleep(wait)
     raise Unknown("::error::GitHub does not say what the pull request's text is now, so whether its changed access "
@@ -1020,14 +1034,15 @@ def _newest_commit(number: str, now: dict) -> str:
     mine = now["repo"] == os.environ.get("GITHUB_REPOSITORY")
     where = "origin" if mine else f"https://github.com/{now['repo']}.git"
     said = ""
-    for wait in (5, 15, 0):
+    for wait in WAITS:
+        until = time.monotonic() + HANGS
         try:
             for source in ([(where, f"refs/heads/{now['branch']}")] if now["repo"] else []) + [("origin", f"refs/pull/{number}/head")]:
                 got = subprocess.run(["git", "fetch", "--quiet", *source], cwd=ROOT, capture_output=True, text=True,
-                                     encoding="utf-8", timeout=30, env={**os.environ, "LC_ALL": "C"})
+                                     encoding="utf-8", errors="replace", timeout=max(0.1, until - time.monotonic()), env={**os.environ, "LC_ALL": "C"})
                 if not got.returncode:
                     return _git("rev-parse", "FETCH_HEAD").strip()
-                said = " ".join(got.stderr.split())[:300]
+                said = _on_one_line(got.stderr)
                 if "couldn't find remote ref" not in said:
                     break
         except (OSError, subprocess.SubprocessError) as exc:
@@ -1093,16 +1108,18 @@ def _is_queued(head: str, number: str) -> None:
     By what they hold: GitHub squashes a pull request in the queue and records nowhere which commit it took. So a newest commit
     that changes nothing here (main merged into the branch) passes, for nothing is lost without it."""
     merged = subprocess.run(["git", "merge-tree", "--write-tree", "--name-only", "HEAD^1", head], cwd=ROOT,
-                            capture_output=True, text=True, encoding="utf-8")
+                            capture_output=True, text=True, encoding="utf-8", errors="replace")
     if merged.returncode == 1:
         raise SystemExit(f"::error::The pull request's newest commit, {head}, does not merge onto what is in front of it "
-                         f"in the queue: {' '.join((merged.stderr + merged.stdout).split())[:500]}. Bring its branch up to "
-                         "date with main, and queue it again.")
+                         f"in the queue: {_on_one_line(merged.stderr + merged.stdout, 500)}. Bring its branch up to date with "
+                         "main (merge main into it, or rebase it) and queue it again: that settles it, once what is in "
+                         "front of it has merged.")
     if merged.returncode:
         raise Unknown(f"::error::git could not merge the pull request's newest commit, {head}, so whether it is what is queued "
-                      f"is unknown: {' '.join(merged.stderr.split())[:300]}")
+                      f"is unknown: {_on_one_line(merged.stderr)}")
     if merged.stdout.split("\n")[0] != _git("rev-parse", "HEAD^{tree}").strip():
-        title = _git("log", "-1", "--format=%s", head).strip()
+        title = _on_one_line(subprocess.run(["git", "log", "-1", "--format=%s", head], cwd=ROOT, capture_output=True, text=True,
+                                            encoding="utf-8", errors="replace").stdout)
         raise SystemExit(f"::error::The queue was about to merge pull request #{number} without its newest commit, {head} "
                          f"({title}), so queue it again: `gh pr merge {number} --auto`.")
 

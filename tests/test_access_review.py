@@ -10,6 +10,7 @@ import re
 import subprocess
 import time
 from pathlib import Path
+from types import SimpleNamespace
 
 import pytest
 
@@ -940,7 +941,8 @@ def test_a_branch_only_brought_up_to_date_with_main_passes(queued, tmp_path):
 def test_a_newest_commit_that_no_longer_merges_is_refused(queued, tmp_path):
     check = queued("", **ORDINARY)
     head = _pushed(tmp_path, ("apps/agents/access.py", WIDER))  # what is in front changed this file too
-    with pytest.raises(SystemExit, match=f"{head}.*does not merge.*apps/agents/access.py"):
+    with pytest.raises(SystemExit, match=f"{head}.*does not merge.*apps/agents/access.py.*(merge main into it, or rebase it).*queue it again"
+                       .replace("(", r"\(").replace(")", r"\)")):
         check()
 
 
@@ -993,6 +995,62 @@ def test_when_github_does_not_say_only_a_changed_rule_is_held(queued, monkeypatc
 def test_when_github_does_not_say_a_changed_rule_does_not_pass(queued, monkeypatch, tmp_path, away):
     with pytest.raises(SystemExit, match="is unknown"):
         away(queued(""), monkeypatch, tmp_path)
+
+
+@pytest.mark.parametrize("answer", [
+    "null", "[]", "3", '"gone"', "{}", '{"body": null, "head": null}', '{"body": "", "head": []}',
+    '{"body": "", "head": {"sha": "1", "ref": null, "repo": null}}', '{"body": "", "head": {"sha": "1", "ref": "change", "repo": "o/r"}}',
+    '{"body": 3, "head": {"sha": "1", "ref": "change", "repo": null}}'])
+def test_an_odd_answer_is_no_answer(queued, monkeypatch, tmp_path, capsys, answer):
+    check, given = queued("", **ORDINARY), ar.json.loads
+    monkeypatch.setattr(ar.json, "loads", lambda text: given(answer if '"head": {"sha"' in text else text))
+    assert check() == 0
+    assert "::warning::" in capsys.readouterr().out
+    monkeypatch.setattr(ar, "between", lambda base, head: {RULE: "x"})
+    with pytest.raises(SystemExit, match="is unknown"):
+        check()
+
+
+@pytest.mark.parametrize("title", [
+    b"one\r::error::two", b"one\x1b[2K\x0b::stop-commands::x", b"one\xc2\x85::error::two", b"one\xe2\x80\xa8::error::two",
+    b"caf\xe9 100%0A::error::two"])
+def test_a_commits_title_cannot_write_a_line_of_its_own(queued, tmp_path, title):
+    check = queued("", **ORDINARY)
+    head = _pushed(tmp_path, ("apps/things/services.py", "def total(): return 2\n"))
+    raw = subprocess.run(["git", "cat-file", "commit", head], cwd=tmp_path, check=True, capture_output=True).stdout
+    made = subprocess.run(["git", "hash-object", "-t", "commit", "-w", "--stdin"], cwd=tmp_path, check=True, capture_output=True,
+                          input=raw.replace(b"newer", title)).stdout.decode().strip()
+    subprocess.run(["git", "update-ref", "refs/heads/change", made], cwd=tmp_path, check=True)
+    with pytest.raises(SystemExit, match=f"without its newest commit, {made}") as stopped:
+        check()
+    said = str(stopped.value)
+    assert said.isprintable() and "%0A" not in said, repr(said)
+
+
+def test_a_github_that_hangs_holds_the_queue_for_a_minute_and_a_half_at_most(queued, monkeypatch, capsys):
+    check, run, clock = queued("", **ORDINARY), subprocess.run, [0.0]
+    assert check() == 0
+
+    def wait(seconds):
+        clock[0] += seconds
+
+    def hangs(args, **kwargs):
+        if args[0] == "gh" and clock[0] < 25:  # it answers at the last try, so that the branch is asked for too
+            wait(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        if args[:2] == ["git", "fetch"]:
+            if args[-1].startswith("refs/heads/"):  # slow to say that the branch is gone, and then nothing
+                wait(kwargs["timeout"] * 0.9)
+                return subprocess.CompletedProcess(args, 128, "", "fatal: couldn't find remote ref")
+            wait(kwargs["timeout"])
+            raise subprocess.TimeoutExpired(args, kwargs["timeout"])
+        return run(args, **kwargs)
+
+    monkeypatch.setattr(ar, "time", SimpleNamespace(sleep=wait, monotonic=lambda: clock[0]))
+    monkeypatch.setattr(ar.subprocess, "run", hangs)
+    assert ar.main([]) == 0
+    assert "::warning::" in capsys.readouterr().out
+    assert 40 < clock[0] < 85
 
 
 def test_github_is_asked_again_before_it_is_given_up(queued, monkeypatch, tmp_path):
