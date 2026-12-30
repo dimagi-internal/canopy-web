@@ -9,13 +9,14 @@ result to it (`post`, the tool `post_schedule_result`). Nothing below rests on w
   the schedule fires for may write in, and an ordinary one with them alone (`own_chat_notes._unfit`): never a contact's,
   sensitive, confined, learning, review, Slack, email or host-site one, nor one somebody else takes part in.
 * **Who posts** (`_run_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
-  schedule, while the turn (on a laptop, its session) runs. The run must be as ordinary as the chat.
+  schedule, while the turn runs, or on a laptop, where a turn is done once its session exists, while that session is
+  held. A run that ended any other way posts nothing. The run must be as ordinary as the chat.
 * **Asked again at every post:** all of it, and that the person may still have the schedule (`triggers.refusal`).
 * **An edit by anybody else ends it** (`schedule_services._still_reports`): whoever may not act in the chat may change the
   schedule, not what is posted there.
 * **It is nobody's word and starts nothing:** a row of its own (`models.ScheduleResult`), never a `Message` or a `Turn`; no
   activity, and a closed chat stays closed. Shown to that person alone, on the chat's page (`listed`) and in their
-  attention list until they open it (`attention_schedule_results.py`), and to the chat's agent on its next turn, as
+  attention list until they open it in their own browser (`mark_seen`, `attention_schedule_results.py`), and to the chat's agent on its next turn, as
   automatic data (`envelope_block`).
 
 A refusal says why, and the result stays in the run.
@@ -32,6 +33,7 @@ from apps.common.redact import redact_text
 from apps.harness import initiator as who
 from apps.harness import sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
+from apps.harness.routing import EXECUTING
 
 from . import access
 from .models import ScheduleResult, Session
@@ -43,6 +45,7 @@ FRESH_FOR = dt.timedelta(days=7)
 GIVEN = 5
 
 _STAYS = "The result was not posted. It stays in this run: say it in full in your closing message."
+_NOT_A_RUN = f"only a scheduled run posts a result, while it runs, with the login canopy gave its turn. {_STAYS}"
 
 
 class NotPosted(Exception):
@@ -98,6 +101,22 @@ def _run_of(turn: Turn) -> int | None:
     return pk
 
 
+def _serving_run(user, credential: dict | None) -> Turn | None:
+    """The scheduled run `user`'s login serves, while it may still post. A login held with a laptop's session outlives its
+    turn however that ended, so there only a turn that is done counts."""
+    turn = turn_asker.serving_turn(user, credential=credential, session_login_live=True)
+    if turn is None or turn.status not in (*EXECUTING, Turn.DONE) or _run_of(turn) is None:
+        return None
+    return turn
+
+
+def _name_of(schedule: AgentSchedule) -> str:
+    """The schedule's name to show with a result, cleaned as its words are, on one line: anybody who may edit the
+    schedule chose it."""
+    name, _hidden = redact_text(" ".join(_plain(schedule.name).split()))
+    return name[:ScheduleResult._meta.get_field("schedule_name").max_length] or "A schedule"
+
+
 def _may_post(turn: Turn, schedule: AgentSchedule) -> str:
     """Why this run may not post to the chat its schedule was set up in, or ""."""
     if not schedule.report_to_chat:
@@ -119,24 +138,29 @@ def _may_post(turn: Turn, schedule: AgentSchedule) -> str:
 def post(user, credential: dict | None, *, text: str) -> tuple[ScheduleResult, int]:
     """Post the result of the scheduled run `user`'s login serves: `(the result, how many secrets were taken out)`. Raises
     NotPosted."""
-    turn = turn_asker.serving_turn(user, credential=credential, session_login_live=True)
-    pk = _run_of(turn) if turn is not None else None
-    if pk is None:
-        raise NotPosted(403, "only a scheduled run posts a result, while it runs, with the login canopy gave its turn. "
-                             + _STAYS)
+    turn = _serving_run(user, credential)
+    if turn is None:
+        raise NotPosted(403, _NOT_A_RUN)
     if turn.home_session is None:
         raise NotPosted(409, "canopy does not know this run's session yet: its runner links it shortly after the turn "
                              "starts. Try again shortly")
+    too_long = NotPosted(422, f"a result is at most {MAX_CHARS} characters. Post a shorter one")
+    if len(text) > MAX_CHARS:       # as sent: cleaning costs by the character
+        raise too_long
     text = _plain(text)
     if not text:
         raise NotPosted(422, "a result needs words")
     text, hidden = redact_text(text)
-    if len(text) > MAX_CHARS:
-        raise NotPosted(422, f"a result is at most {MAX_CHARS} characters. Post a shorter one")
+    if len(text) > MAX_CHARS:       # what stands in for a secret may be longer than it
+        raise too_long
     with transaction.atomic():
         # The schedule's row: an edit that ends its right, or a second post of this run, waits or is waited for.
         schedule = (AgentSchedule.objects.select_for_update(of=("self",))
-                    .select_related("agent", "created_by").filter(pk=pk).first())
+                    .select_related("agent", "created_by").filter(pk=_run_of(turn)).first())
+        now = _serving_run(user, credential)    # it may have ended while this waited for the row
+        if now is None or now.pk != turn.pk or now.home_session is None:
+            raise NotPosted(403, _NOT_A_RUN)
+        turn = now
         if schedule is not None:    # and the chat's, so its words are not deleted meanwhile
             schedule.report_session = (Session.objects.select_for_update(of=("self",)).select_related("agent")
                                        .filter(pk=schedule.report_session_id).first())
@@ -146,8 +170,9 @@ def post(user, credential: dict | None, *, text: str) -> tuple[ScheduleResult, i
         if ScheduleResult.objects.filter(turn=turn).exists():
             raise NotPosted(409, "this run posted its result already, and a run posts one. Say anything more in your "
                                  "closing message")
-        return ScheduleResult.objects.create(session=schedule.report_session, turn=turn, person=schedule.created_by,
-                                             schedule_name=schedule.name, text=text), hidden
+        return ScheduleResult.objects.create(
+            session=schedule.report_session, turn=turn, run_session=turn.home_session, person=schedule.created_by,
+            schedule_name=_name_of(schedule), text=text), hidden
 
 
 # -- showing them ------------------------------------------------------------------
@@ -200,9 +225,16 @@ def listed(session: Session, user) -> list[dict]:
             .order_by("-created_at", "-pk")[:LISTED]]
 
 
+def mark_seen(session: Session, user) -> None:
+    """`user` has been shown the results posted to `session` for them. Only for a read in their own browser: a token that
+    reads as them is not them looking."""
+    ScheduleResult.objects.filter(session=session, person_id=user.pk, seen_at=None).update(seen_at=timezone.now())
+
+
 def of_words_in(session_id) -> Q:
     """The results that hold words of this session: posted to it, or by a run in it."""
-    return Q(session_id=session_id) | Q(turn__canopy_session_id=session_id) | Q(turn__chat_session_id=session_id)
+    return (Q(session_id=session_id) | Q(run_session_id=session_id) | Q(turn__canopy_session_id=session_id)
+            | Q(turn__chat_session_id=session_id))
 
 
 def forget(session: Session) -> None:

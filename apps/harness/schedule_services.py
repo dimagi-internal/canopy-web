@@ -614,6 +614,11 @@ REPORTS_NO_MORE = ("Its runs no longer post to the chat it was set up in: somebo
                    "changed it. To have that again, set it up again from the chat.")
 
 
+#: Said to its person when their own edit makes it a job.
+A_JOB_REPORTS_NOTHING = ("Its runs no longer post to the chat it was set up in: a job starts no agent, so it has nothing to "
+                         "post. To have that again, set up a schedule from the chat.")
+
+
 def _still_reports(user, schedule: AgentSchedule, fields: dict) -> bool:
     """Whether a schedule that reports to its chat still does after `user` changes `fields`: only when the person it was
     set up for makes the change, themselves or through its own agent in a turn of theirs. Nobody else may act in that
@@ -651,7 +656,9 @@ def update_schedule(
     if schedule.report_to_chat and not _still_reports(user, schedule, fields):
         fields["report_to_chat"] = False
         schedule.notice = REPORTS_NO_MORE
-    elif fields.get("job"):     # a job starts no agent, so it has nothing to post
+    elif schedule.report_to_chat and fields.get("job"):
+        if fields.get("report_to_chat") is not False:       # they did not turn it off themselves
+            schedule.notice = A_JOB_REPORTS_NOTHING
         fields["report_to_chat"] = False
     if fields.get("report_to_chat") is False:
         fields["report_session"] = None

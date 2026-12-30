@@ -88,6 +88,9 @@ def list_own_chat_notes(request: HttpRequest, session_id: uuid.UUID):
     session = _session_or_404(request, session_id)
     # Canopy hands no token an unsigned note, by any route of its own: this chat's agent reads as the person with one.
     mine = stepup.is_browser(request)
+    results = schedule_results.listed(session, request.user)
+    if mine and results:
+        schedule_results.mark_seen(session, request.user)
     return {"notes": own_chat_notes.listed(session, request.user),
             "waiting_for_you": own_chat_notes.waiting_for(session, request.user) if mine else [],
-            "schedule_results": schedule_results.listed(session, request.user)}
+            "schedule_results": results}

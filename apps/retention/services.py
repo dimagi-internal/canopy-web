@@ -386,7 +386,7 @@ def _chat_candidates(horizon) -> set:
     out |= ids(TransferRequest.objects.filter(created_at__lt=horizon).exclude(brief=""))
     for end in ("session_id", "from_session_id"):  # a note is words of the chat it came from too
         out |= set(OwnChatNote.objects.filter(created_at__lt=horizon).order_by().values_list(end, flat=True).distinct())
-    for end in ("session_id", "turn__canopy_session_id", "turn__chat_session_id"):  # as a result is of its run's
+    for end in ("session_id", "run_session_id", "turn__canopy_session_id", "turn__chat_session_id"):  # as a result is of its run's
         out |= set(ScheduleResult.objects.filter(created_at__lt=horizon, **{f"{end}__isnull": False})
                    .order_by().values_list(end, flat=True).distinct())
     out |= set(

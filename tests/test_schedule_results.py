@@ -13,11 +13,15 @@ import re
 from types import SimpleNamespace
 
 import pytest
+from django.test import RequestFactory
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentAdmin
+from apps.api.route_gates import gate
 from apps.canopy_sessions import close_policy, content_deletion, schedule_results
 from apps.canopy_sessions.models import Message, RunnerBinding, ScheduleResult, Session, SessionParticipant
+from apps.events import audit
+from apps.events.models import SettingChange
 from apps.harness import caller_context, dispatch_approval, schedule_turns, turn_asker
 from apps.harness.models import AgentSchedule, Turn, TurnAgentToken
 from apps.retention import services as retention
@@ -128,15 +132,48 @@ def test_a_run_now_posts_too(w):
     _post(w, turn=w.fire(manual=True))
 
 
-def test_a_run_on_a_laptop_posts_while_its_session_is_held(w):
-    """There the turn is over as soon as its session exists, and the login lives with the session."""
+def _on_a_laptop(w):
+    """A run there: the turn is over as soon as its session exists, and the login lives with the session."""
     turn = w.fire()
     RunnerBinding.objects.create(session=turn.canopy_session, runner=w.box, session_key="c-run")
     Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE, session_key="c-run")
     raw, token = PersonalToken.create_for_user(user=w.login_user, label="session")
     TurnAgentToken.objects.create(turn=turn, token=token, runner=w.box, session=turn.canopy_session)
-    _post(w, client=bearer_client(raw))
-    _refused(w, "already", 409, client=bearer_client(raw))
+    return turn, bearer_client(raw)
+
+
+def test_a_run_on_a_laptop_posts_while_its_session_is_held(w):
+    _turn, client = _on_a_laptop(w)
+    _post(w, client=client)
+    _refused(w, "already", 409, client=client)
+
+
+@pytest.mark.parametrize("status", [Turn.CANCELLED, Turn.MISSED, Turn.FAILED, Turn.LOST, Turn.QUEUED])
+def test_a_run_on_a_laptop_that_did_not_end_done_posts_nothing(w, status):
+    turn, client = _on_a_laptop(w)
+    Turn.objects.filter(pk=turn.pk).update(status=status)
+    assert STAYS in _refused(w, "while it runs", client=client)
+
+
+def test_a_run_a_newer_slot_replaces_posts_nothing(w):
+    turn, client = _on_a_laptop(w)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.RUNNING)
+    w.fire()
+    turn.refresh_from_db()
+    assert turn.status == Turn.MISSED
+    _refused(w, "while it runs", client=client)
+
+
+def test_a_run_that_ends_while_it_posts_posts_nothing(w, monkeypatch):
+    """Its state is asked again once the schedule's row is held, not only when the request came in."""
+    turn, client = _on_a_laptop(w)
+    scrub = schedule_results.redact_text
+
+    def ends_meanwhile(text):
+        Turn.objects.filter(pk=turn.pk).update(status=Turn.CANCELLED)
+        return scrub(text)
+    monkeypatch.setattr(schedule_results, "redact_text", ends_meanwhile)
+    _refused(w, "while it runs", client=client)
 
 
 def test_the_chats_agent_is_given_it_as_automatic_data(w):
@@ -175,7 +212,15 @@ def test_it_waits_in_the_persons_list_until_they_open_the_chat(w):
     [row] = rows(w.jo)
     assert row["title"] == "Backup check" and str(w.here.pk) in row["url"] and WORDS not in json.dumps(row)
     assert rows(w.sam) == [] == rows(w.owner)
-    assert logged_in(w.jo).get(f"/api/canopy-sessions/{w.here.pk}").status_code == 200
+    raw, _ = PersonalToken.create_for_user(user=w.jo, label="cli")
+    page = f"/api/canopy-sessions/{w.here.pk}"
+    for path in (page, f"{page}/own-chat-notes"):      # a token that reads as them is not them looking
+        assert bearer_client(raw).get(path).status_code == 200
+    assert len(rows(w.jo)) == 1
+    SessionParticipant.objects.create(session=w.here, user=w.sam, role=SessionParticipant.VIEWER)
+    assert logged_in(w.sam).get(f"{page}/own-chat-notes").status_code == 200
+    assert len(rows(w.jo)) == 1
+    assert logged_in(w.jo).get(f"{page}/own-chat-notes").status_code == 200
     assert rows(w.jo) == []
 
 
@@ -224,6 +269,31 @@ def test_it_is_off_unless_asked_for(w):
 def test_the_answer_never_says_which_chat(w):
     seen = logged_in(w.sam).get("/api/w/dimagi/agents/hal/triggers/")
     assert seen.json()["items"][0]["report_to_chat"] is True and str(w.here.pk) not in seen.content.decode()
+
+
+def test_the_settings_log_never_says_which_chat(w):
+    """On its creation, an edit that ends it, and its deletion, for everybody who reads the log."""
+    w.edit(logged_in(w.sam), prompt="/hal:other")
+    w.make(name="Second")
+    second = AgentSchedule.objects.get(name="Second")
+    assert w.login(w.turn).delete(f"/api/w/dimagi/agents/hal/schedules/{second.pk}").status_code in (200, 204)
+    held = [side["report_session_id"] for row in SettingChange.objects.order_by("pk") for c in row.changes
+            for side in (c["before"], c["after"]) if side and "report_session_id" in side]
+    assert held == ["[redacted]", "[redacted]", None, "[redacted]", "[redacted]"]
+    for reader in (w.owner, w.sam, w.jo):
+        seen = logged_in(reader).get("/api/w/dimagi/events/setting-changes")
+        assert seen.status_code == 200 and str(w.here.pk) not in seen.content.decode()
+    assert not [r for r in SettingChange.objects.all() if str(w.here.pk) in json.dumps([r.changes, r.request])]
+
+
+def test_the_settings_log_keeps_none_of_a_result_that_a_setting_route_deletes(w, monkeypatch):
+    _post(w)
+    monkeypatch.setattr(audit, "operation_id", lambda func: func.__name__)
+    request = RequestFactory().post("/api/x/")
+    request.user = w.jo
+    audit.audited(gate("self", setting=True)(lambda request: ScheduleResult.objects.get().delete()))(request)
+    assert not ScheduleResult.objects.exists()
+    assert SettingChange.objects.latest("pk").changes == []
 
 
 def test_a_named_session_is_ignored(w):
@@ -359,6 +429,24 @@ def test_an_empty_or_long_result_is_not_posted_and_secrets_are_taken_out(w):
     assert secret not in ScheduleResult.objects.get().text
 
 
+def test_an_oversized_result_is_refused_as_sent_before_it_is_cleaned(w, monkeypatch):
+    def cleaned(text):
+        raise AssertionError("cleaned")
+    monkeypatch.setattr(schedule_results, "_plain", cleaned)
+    _refused(w, "at most", 422, text="\u200b" * (schedule_results.MAX_CHARS + 1))
+
+
+def test_the_schedules_name_is_cleaned_as_the_words_are_on_one_line(w):
+    secret = "ghp_" + "a1B2" * 9
+    AgentSchedule.objects.update(name=f"Backup\u202e\u200b\n\n check {secret}")
+    _post(w)
+    name = ScheduleResult.objects.get().schedule_name
+    assert name.startswith("Backup check ") and secret not in name and "\n" not in name
+    AgentSchedule.objects.update(name="\u200b")
+    _post(w)
+    assert ScheduleResult.objects.latest("pk").schedule_name == "A schedule"
+
+
 # -- editing it --------------------------------------------------------------------
 
 def test_the_persons_own_edit_keeps_it_by_hand_or_through_its_agent(w):
@@ -412,6 +500,21 @@ def test_its_person_can_turn_it_off(w):
     assert w.schedule.report_session_id is None
 
 
+def _made_a_job(w, **fields):
+    AgentAdmin.objects.create(agent=w.hal, user=w.jo)
+    return w.edit(logged_in(w.jo), job="nightly", job_repo="o/r", prompt="", **fields)
+
+
+def test_its_person_is_told_that_a_job_posts_nothing(w):
+    said = _made_a_job(w)
+    assert said["report_to_chat"] is False and "a job starts no agent" in said["notice"]
+    assert w.schedule.report_session_id is None
+
+
+def test_nothing_is_said_when_they_turn_it_off_themselves_with_it(w):
+    assert _made_a_job(w, report_to_chat=False)["notice"] == ""
+
+
 # -- deletion and retention --------------------------------------------------------
 
 @pytest.mark.parametrize("side", ["chat", "run"])
@@ -422,6 +525,15 @@ def test_it_goes_with_the_words_of_the_chat_and_of_the_run(w, side):
     assert ScheduleResult.objects.count() == 1
     schedule_results.forget(w.here if side == "chat" else turn.canopy_session)
     assert not ScheduleResult.objects.exists()
+
+
+@pytest.mark.parametrize("row", ["turn", "session"])
+def test_it_goes_when_a_row_of_its_run_is_removed(w, row):
+    turn = w.fire()
+    _post(w, turn=turn)
+    _post(w)
+    (turn if row == "turn" else turn.canopy_session).delete()
+    assert ScheduleResult.objects.count() == 1 and not ScheduleResult.objects.filter(turn_id=turn.pk).exists()
 
 
 def test_deleting_the_chats_words_deletes_it(w):

@@ -1570,8 +1570,9 @@ class ScheduleResult(models.Model):
     or approved reads this table, and it starts nothing."""
 
     session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="schedule_results")
-    #: The run. One result each.
-    turn = models.OneToOneField("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    #: The run, one result each, and the session it ran in. Its words go when either row does.
+    turn = models.OneToOneField("harness.Turn", on_delete=models.CASCADE, related_name="+")
+    run_session = models.ForeignKey(Session, on_delete=models.CASCADE, related_name="+")
     #: Whose schedule and chat it is: the only person it is listed for.
     person = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
     #: As it was when posted: the schedule may be renamed or deleted since.
@@ -1579,6 +1580,8 @@ class ScheduleResult(models.Model):
     #: Scrubbed of secrets before it is stored, never changed after.
     text = models.TextField()
     created_at = models.DateTimeField(auto_now_add=True)
+    #: When its person was first shown it in their own browser.
+    seen_at = models.DateTimeField(null=True, blank=True)
     #: When the chat's agent was first given it, and in which turn.
     shown_at = models.DateTimeField(null=True, blank=True)
     shown_turn = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
