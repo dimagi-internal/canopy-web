@@ -29,6 +29,7 @@ from . import (
     drills,
     mail_coalesce,
     mail_reading,
+    riders,
     runner_behind,
     runner_checks,
     runner_refresh,
@@ -42,6 +43,7 @@ from .dispatch_approval import KEY as DISPATCH_APPROVAL_KEY
 from .ledger import append_events
 from .models import Runner, RunnerDrill, Turn, TurnEvent
 from .requeue import back_in_queue
+from .riders import FOR_MOVE, UNREPORTED
 from .routing import EXECUTING, MIDTURN_FAILED
 from .session_ownership import NONE as NO_OWNER
 from .session_ownership import Declared
@@ -319,7 +321,7 @@ def enqueue_turn(
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
                   if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
-                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY)}
+                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY, UNREPORTED)}
     if initiator.written_by:
         origin_ref[who.WRITTEN_BY] = dict(initiator.written_by)
     if dispatch_approval is not None:
@@ -548,8 +550,6 @@ def wake_due_runners(now: dt.datetime) -> set:
 #: does not hold it — and the agent's one executing slot — indefinitely.
 CANCEL_GRACE_SECONDS = 300
 
-#: `cancel_requested`'s `for`: canopy stopped the turn to move its session (`cancel_turn`).
-FOR_MOVE = "move"
 #: `origin_ref` key: the turn this one carries on from (`enqueue_turn(continues=…)`). Server-written.
 CONTINUES = "continues_turn"
 
@@ -835,10 +835,11 @@ def heartbeat(
     return runner
 
 
-def mark_running(turn: Turn, *, session_id: str = "") -> Turn:
+def mark_running(turn: Turn, *, session_id: str = "", claimed_at: dt.datetime | None = None) -> Turn:
     """Transition CLAIMED|RUNNING -> RUNNING. A no-op (no event, no field
     writes) if the turn was swept to a terminal state (e.g. lost) underneath
-    the caller — guards against a zombie runner resurrecting a dead turn."""
+    the caller — guards against a zombie runner resurrecting a dead turn.
+    `claimed_at` names the claim that started: any other is left alone."""
     now = timezone.now()
     fields: dict = {"status": Turn.RUNNING}
     if not turn.started_at:
@@ -846,7 +847,8 @@ def mark_running(turn: Turn, *, session_id: str = "") -> Turn:
     if session_id:
         fields["session_id"] = session_id
     updated = Turn.objects.filter(
-        pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING]
+        pk=turn.pk, status__in=[Turn.CLAIMED, Turn.RUNNING],
+        **({"claimed_at": claimed_at} if claimed_at is not None else {}),
     ).update(**fields)
     turn.refresh_from_db()
     if not updated:
@@ -893,6 +895,11 @@ def finish_turn(
     # the running turn ends. Not counted as an attempt — nothing about the request
     # failed, only the shortcut. A rider whose keystrokes DID go out reports its
     # session and stays terminal, so it is never typed twice.
+    #
+    # Unless a person stopped the running turn meanwhile: the stop was for this too.
+    if (status == Turn.FAILED and turn.rides_turn_id and not turn.session_key
+            and riders.stopped(turn, turn.rides_turn)):
+        status, result_note = Turn.CANCELLED, "stopped before it reached the running turn"
     if status == Turn.FAILED and turn.rides_turn_id and not turn.session_key:
         ref = {**(turn.origin_ref or {}), MIDTURN_FAILED: True}
         with transaction.atomic():   # nobody claims it before its logins are revoked

@@ -12878,10 +12878,11 @@ def deliver_rider(turn: dict) -> bool:
     _log(f"rider {turn_id[:8]} delivered into turn {host[:8]} {_provenance_brief(turn)}")
     with _STOP_LOCK:
         session = _TURN_SESSIONS.get(host, "")
-    for attempt in range(3):   # never reported started, it is run again when its turn ends, and answered twice
-        if not _finish_retryable(_api("POST", f"/turns/{turn_id}/start", {"session_id": session})[0]):
+    started = {"session_id": session, "claimed_at": turn.get("claimed_at")}   # the claim: it may arrive late
+    for attempt in range(40):   # eight minutes. Never reported, it is run again when its turn ends, and answered twice
+        if not _finish_retryable(_api("POST", f"/turns/{turn_id}/start", started)[0]):
             break
-        time.sleep(attempt + 1)
+        time.sleep(min(attempt + 1, 15))
     _api("POST", f"/turns/{turn_id}/events", {"events": [{"kind": "status", "payload": {
         "status": "delivered_midturn", "rides_turn": host}}]})
     return True

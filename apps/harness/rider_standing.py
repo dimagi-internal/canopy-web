@@ -59,7 +59,10 @@ def _no_wider(turn: Turn, holder: Turn) -> bool:
         return False
     if sender == answers_to and _asker(turn) == _asker(holder):
         return True
-    # Another asker: a person writing as themselves, or canopy for them, never an agent that names them.
+    # Another asker: a person's own words, or canopy's own turn for them. Never an agent that names them, nor
+    # words an agent or canopy wrote in a turn of theirs (`written_by`).
+    if who.written_by(turn) is not None:
+        return False
     runs_it = turn.initiator_user_id is not None and sender is not None and sender.pk == turn.initiator_user_id
     return runs_it and holder.agent_id is not None and holder.agent.is_admin(sender)
 

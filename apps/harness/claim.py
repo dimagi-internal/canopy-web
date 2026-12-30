@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, mail_reading, turn_snapshot
+from . import isolation, mail_reading, riders, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -129,15 +129,22 @@ def sweep_expired_leases() -> int:
         Turn.objects.filter(
             status__in=[Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN],
             lease_expires_at__lt=now,
-        ).select_related("claimed_by")
+        ).select_related("claimed_by", "rides_turn")
     )
     count = 0
     for turn in expired:
+        # A message its box never put in is not lost with the box: it is queued again,
+        # whether it or the turn it rode is swept first. Unless a person stopped them.
+        holder = turn.rides_turn
+        stopped = holder is not None and riders.stopped(turn, holder)
+        if (holder is not None and riders.undelivered(turn) and not stopped
+                and riders.queue_again(turn, holder, lease_expires_at__lt=now)):
+            continue
         # A turn with cancel_requested already in its ledger closes CANCELLED
         # instead of LOST — the runner never got the chance to act on the
         # cancel signal before its lease expired, but the intent was still to
         # stop, not to lose the turn.
-        requested = turn.events.filter(kind="cancel_requested").exists()
+        requested = stopped or turn.events.filter(kind="cancel_requested").exists()
         status = Turn.CANCELLED if requested else Turn.LOST
         summary = (
             "drill turn cancelled (lease expired after cancel was requested)"
@@ -145,14 +152,15 @@ def sweep_expired_leases() -> int:
             else "runner lost the turn (lease expired mid-drill)"
         )
         # A note the runner already left stands; otherwise the lapse is explained,
-        # so a LOST turn never ends with an empty note (`lease_lapse_note`). Riders
-        # are not ended with it — each holds its own lease and is swept on its own.
+        # so a LOST turn never ends with an empty note (`lease_lapse_note`). Delivered
+        # riders are not ended with it — each holds its own lease and is swept on its own.
         note = None if (turn.result_note or "").strip() else lease_lapse_note(turn, now)
         if close_turn(turn, status, note, from_states=Turn.NON_TERMINAL,
                       where={"lease_expires_at__lt": now}, now=now,
                       event={"reason": "lease_expired"}, riders=False,
                       drill_summary=summary):
             count += 1
+            riders.queue_undelivered(turn)
     # The catch-all: a turn requeued or ended by any other queryset update.
     revoke_stale()
     return count

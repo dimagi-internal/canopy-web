@@ -72,13 +72,14 @@ def test_a_rider_is_steered_into_the_running_turn_and_started(box):
     box._acp_register(HOST, agent)
     box._announce_session(HOST, "acp-session-1")
 
-    assert box.deliver_rider(_rider()) is True
+    assert box.deliver_rider(_rider(claimed_at="2026-01-02T03:04:05.678901Z")) is True
 
     assert len(agent.steered) == 1
     assert "Stop: the plan changed." in agent.steered[0]
     # The running turn's envelope is its own asker's: the sender is named.
     assert "Jo Ann <jo@example.org>" in agent.steered[0]
-    assert ("POST", f"/turns/{RIDER}/start", {"session_id": "acp-session-1"}) in box.calls
+    assert ("POST", f"/turns/{RIDER}/start", {
+        "session_id": "acp-session-1", "claimed_at": "2026-01-02T03:04:05.678901Z"}) in box.calls
     events = [b for m, p, b in box.calls if p == f"/turns/{RIDER}/events"]
     assert events[0]["events"][0]["payload"] == {"status": "delivered_midturn", "rides_turn": HOST}
     # Never finished here: canopy-web closes it with the turn it rode.
@@ -108,7 +109,7 @@ def test_a_start_canopy_did_not_take_is_reported_again(box, monkeypatch):
     """Never started, it would be queued again and answered twice."""
     monkeypatch.setattr(box.time, "sleep", lambda _s: None)
     box._acp_register(HOST, _Agent())
-    answers, starts = [(503, None), (200, {})], []
+    answers, starts = [(503, None)] * 9 + [(200, {})], []   # as long as canopy-web is away
 
     def api(method, path, body=None, **_kw):
         if path.endswith("/start"):
@@ -118,7 +119,7 @@ def test_a_start_canopy_did_not_take_is_reported_again(box, monkeypatch):
 
     monkeypatch.setattr(box, "_api", api)
     assert box.deliver_rider(_rider()) is True
-    assert len(starts) == 2
+    assert len(starts) == 10
 
 
 def test_a_rider_with_attachments_waits_for_a_turn_of_its_own(box):

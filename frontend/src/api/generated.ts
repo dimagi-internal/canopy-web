@@ -64920,6 +64920,8 @@ export interface components {
              * @default
              */
             readonly session_id: string;
+            /** Claimed At */
+            readonly claimed_at?: string | null;
         };
         /** TurnFinishIn */
         readonly TurnFinishIn: {

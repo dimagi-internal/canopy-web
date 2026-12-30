@@ -4,6 +4,7 @@ A sender who would gain by it waits, and their message then runs as a turn of it
 """
 from __future__ import annotations
 
+import dataclasses
 import types
 
 import pytest
@@ -149,6 +150,14 @@ def test_the_dispatching_agent_waits_when_it_now_works_for_someone_else(world, c
 def test_an_agent_that_names_the_person_does_not_join_the_turn_they_started(world):
     first = _dispatched(world, _by(world.owner))
     assert not _joins(world, first, _message(world, _by(world.bot), **_for(world.owner)))
+
+
+@pytest.mark.parametrize("started_by, joins", [("admin", True), ("nobody", False)])
+def test_words_someone_else_wrote_join_only_their_own_askers_turn(world, started_by, joins):
+    """An agent's report runs for the person it reports to. They run the agent, but did not write it."""
+    by = _by(world.admin) if started_by == "admin" else who.system(via="test")
+    report = dataclasses.replace(_by(world.admin), written_by={"name": "Bot", "agent": "bot"})
+    assert _joins(world, _dispatched(world, by), _message(world, report)) is joins
 
 
 def test_a_message_sent_in_a_lower_role_waits(world):
