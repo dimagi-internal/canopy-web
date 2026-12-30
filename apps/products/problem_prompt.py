@@ -105,11 +105,13 @@ def render(product: Product, rows: list[ProductProblem], agent: Agent) -> str:
         f"- FIXED: POST {base}/api/harness/failure-investigations/<id>/resolve (MCP `resolve_failure_investigation`) with "
         "`note` (the cause and what you changed). When the fix is code that is not live yet, give its `pr`: canopy then "
         "only counts the error until the product runs a new release, and opens it again if it still happens there. "
-        f"Without a `pr`, the next time it happens counts as coming back. {auto_debug.STILL_BROKEN_WORDS}",
+        "Without a `pr`, the next time it happens counts as coming back, so say in `could_repeat` what could make it happen "
+        "again, or \"\" when nothing can: canopy does not close an error that can repeat and that nothing was changed for. "
+        f"{auto_debug.STILL_BROKEN_WORDS}",
         f"- NEEDS A PERSON: POST {base}/api/harness/failure-investigations/<id>/hand-off (MCP "
         "`hand_off_failure_investigation`) with `ask`, `found` and `to`, their email (default: "
         f"your own owner). It is the one time a person is told. {auto_debug.HAND_OFF_WORDS} {auto_debug.ONLY_A_YES}",
         "An error that is expected and harmless is best fixed in the product: do not log it as an error, or leave its class "
-        "out of what it reports.",
+        "out of what it reports. That holds for an error your own check of the product set off: the next check would too.",
         *_last_look(rows),
     ])
