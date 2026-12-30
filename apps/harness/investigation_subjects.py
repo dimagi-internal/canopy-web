@@ -13,6 +13,10 @@ class Subject(Protocol):
     def resolved(self, inv: FailureInvestigation, *, by=None) -> None:
         """`inv` was resolved."""
 
+    def quieting(self, inv: FailureInvestigation) -> str:
+        """How to make canopy only count what `inv` is about, for an agent that would close it although it can happen
+        again; "" when closing it with nothing changed is right."""
+
     def name(self, inv: FailureInvestigation) -> str:
         """What the thing `inv` is about is called, for a person."""
 

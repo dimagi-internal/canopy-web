@@ -21137,6 +21137,8 @@ export interface paths {
          *     as an alert of their own, and the failure is still resolved. It may not resolve with a `pr` that is not merged
          *     (409): merge it and put it live first, or hand it off. For canopy-web's own `pr`, live is checked: 409 while what is
          *     running does not have it (a runner fix with its `fix_commit` is kept as pending deploy instead).
+         *     For a product's error with no `pr` or `fix_commit` it says in `could_repeat` what could make it happen again: 409
+         *     unless that is "", because nothing was changed and it would only come back.
          *
          *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) resolves it inside that turn by the same rules, while
          *     it is not resolved yet (409), and never another in `also` (404).
@@ -65893,6 +65895,11 @@ export interface components {
              * @default
              */
             readonly still_broken_with: string;
+            /**
+             * Could Repeat
+             * @description What could make it happen again, in one line: your own check run once more, the same input. "" when nothing can. An agent must give it for a product's error it names no `pr` or `fix_commit` for, and can only resolve that when it is "".
+             */
+            readonly could_repeat?: string | null;
             /**
              * Also
              * @description Other investigations with the same cause: each is resolved with the same note and fix. If one cannot be, none is.
