@@ -64,7 +64,7 @@ export function comparableText(text: string): string {
 export const REDUCER_EVENTS: ReadonlySet<string> = new Set([
   "session.state", "session.activity", "session.stop", "session.menu", "session.subagents",
   "session.turn_status", "session.error", "session.title_updated", "session.queued",
-  "chat.stream_start", "chat.user_message", "chat.delta", "chat.live_text", "chat.stream_complete",
+  "chat.stream_start", "chat.user_message", "chat.delta", "chat.live_text", "chat.stream_complete", "chat.sent_back",
   "chat.stream_error", "chat.stream_cancelled", "chat.tool_use", "chat.tool_result",
   "draft.updated", "draft.typing", "draft.committed", "draft.discarded",
   "presence.joined", "presence.left",
@@ -358,6 +358,14 @@ function reduce(prev: SessionState, frame: WsEvent): SessionState {
                   : {}),
               }
             : m,
+        ),
+      };
+
+    case "chat.sent_back":
+      return {
+        ...prev,
+        messages: prev.messages.map((m) =>
+          m.id === frame.data.message_id ? { ...m, content: { ...m.content, sent_back: true } } : m,
         ),
       };
 

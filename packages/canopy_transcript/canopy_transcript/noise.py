@@ -17,6 +17,10 @@ from __future__ import annotations
 # What Escape writes as a `type: "user"` record (`questions.turn_ended_in_interrupt`).
 INTERRUPT_MARKER = "[request interrupted by user"
 
+# What a Stop hook that sends a reply back writes, as a `type: "user"` record right after
+# that reply (`is_reply_sent_back`).
+STOP_HOOK_MARKER = "stop hook feedback:"
+
 # Matched case-insensitively against the message's leading text.
 SYSTEM_NOISE_PREFIXES = (
     "<task-notification>",
@@ -49,7 +53,7 @@ SYSTEM_NOISE_PREFIXES = (
     # "[Image: source: …" is not listed either: it sits beside a human's
     # attached image, so a person really is there.
     "[image: original ",
-    "stop hook feedback:",
+    STOP_HOOK_MARKER,
 )
 
 
@@ -64,3 +68,9 @@ def is_system_noise(text: str) -> bool:
         return False
     head = text.lstrip().lower()
     return any(head.startswith(p) for p in SYSTEM_NOISE_PREFIXES)
+
+
+def is_reply_sent_back(text: str) -> bool:
+    """True when this record is a check at the end of the turn (a Stop hook) sending the
+    reply before it back to the agent."""
+    return bool(text) and text.lstrip().lower().startswith(STOP_HOOK_MARKER)

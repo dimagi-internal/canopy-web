@@ -268,9 +268,11 @@ export async function sealRaw(plaintext: Uint8Array, key: { publicJwk: RsaJwk | 
 /** What a row reads as once opened: the words in place of the metadata columns
  *  (a client's own `client_id` kept, so the optimistic echo still matches). */
 export function withWords<T extends { plaintext: string; content: Record<string, unknown> }>(row: T, words: Words): T {
-  const clientId = row.content?.client_id
+  // Kept from the row, not its words: the server learns both only after sealing them.
+  const { client_id: clientId, sent_back: sentBack } = row.content ?? {}
   return { ...row, plaintext: words.plaintext,
-           content: { ...words.content, ...(clientId !== undefined ? { client_id: clientId } : {}) } }
+           content: { ...words.content, ...(clientId !== undefined ? { client_id: clientId } : {}),
+                      ...(sentBack === true ? { sent_back: true } : {}) } }
 }
 
 /** A person a conversation key is wrapped to, as canopy-web names them

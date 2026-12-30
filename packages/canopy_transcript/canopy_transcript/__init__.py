@@ -26,7 +26,7 @@ from .paths import (
     resolve_emdash_transcript,
 )
 from .narration import is_narration, spoken_text
-from .noise import SYSTEM_NOISE_PREFIXES, is_system_noise
+from .noise import SYSTEM_NOISE_PREFIXES, is_reply_sent_back, is_system_noise
 from .questions import (
     ASK_TOOL,
     PERMISSION_YES,
@@ -88,7 +88,7 @@ __all__ = [
     "marker_from_hook", "stamp_observed",
     "turn_ended_in_api_error", "turn_ended_in_interrupt", "turn_ended_without_stop",
     "read_tail_records",
-    "SYSTEM_NOISE_PREFIXES", "is_system_noise",
+    "SYSTEM_NOISE_PREFIXES", "is_reply_sent_back", "is_system_noise",
     "TOOL_INPUT_JSON_MAX", "TOOL_INPUT_STR_MAX", "TOOL_TEXT_MAX",
     "TRANSCRIPT_BATCH_MAX_BYTES", "TailReader", "summarize_subagents", "assistant_text", "chunk_raw_lines",
     "chunk_rows", "compose_index", "conversational_messages", "encode_project_dir",

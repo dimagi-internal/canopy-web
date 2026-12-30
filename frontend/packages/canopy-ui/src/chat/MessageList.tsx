@@ -8,6 +8,8 @@ import { ToolCallPair } from "./ToolCallPair";
 import { ActivityLine } from "./ActivityLine";
 import { TodoChecklist, TodoWriteRow } from "./TodoChecklist";
 import { TurnFold } from "./TurnFold";
+import { SentBackFold } from "./SentBackFold";
+import { replacedReplies } from "./sentBack";
 import { AppView } from "./mcpApps/AppView";
 import { LatestAppViewContext } from "./mcpApps/context";
 import { useSecretRequestHost } from "./secretRequest";
@@ -126,6 +128,11 @@ export function MessageList({
   // row (groupToolRuns): an agent mid-task emits long stretches of them, and
   // one row each pushes the prose you actually read off the screen.
   const turns = useMemo(() => segmentTurns(paired), [paired]);
+  // Replies the agent wrote again after a check, each behind one line.
+  const replaced = useMemo(
+    () => new Set(turns.flatMap((t) => [...replacedReplies(t.body)])),
+    [turns],
+  );
   // The newest View opens expanded and every earlier one collapsed.
   const latestApp = useMemo(() => {
     for (let i = messages.length - 1; i >= 0; i--) {
@@ -228,6 +235,7 @@ export function MessageList({
         currentContactId={currentContactId}
       />
     );
+    if (replaced.has(row.key)) return <SentBackFold key={row.key}>{item}</SentBackFold>;
     const clientId = row.message.role === "user" ? row.message.content?.client_id : undefined;
     const queuedTurn = typeof clientId === "string" ? cancellable?.get(clientId) : undefined;
     if (!queuedTurn || !onCancelQueued) return item;

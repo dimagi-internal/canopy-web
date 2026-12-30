@@ -438,6 +438,11 @@ def project(frame: dict, *, thread_id: str, run_id: str = "") -> list[E.BaseEven
         # activity events describe the one agent of a run), so it rides CUSTOM.
         return [_custom(event, {"subagents": data.get("subagents") or []})]
 
+    if event == "chat.sent_back":
+        # A check at the end of the turn sent this reply back, so the agent writes it again.
+        # AG-UI has no event about a message that already ended.
+        return [_custom(event, {"message_id": str(data.get("message_id") or "")})]
+
     if event == "page.invalidate":
         # AG-UI has no native "a resource you are showing changed" event — its
         # state channel is intra-run, and this fires from outside any run (the
