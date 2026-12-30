@@ -5,6 +5,7 @@ is the waiting and the asking.
 """
 from __future__ import annotations
 
+import threading
 import time
 
 from .client import STEER_METHOD
@@ -16,9 +17,14 @@ STEER_TIMEOUT_SECONDS = 30
 #: moved chat's first turn takes a minute to set up; past this it waits for the turn's end.
 START_WAIT_SECONDS = 300
 POLL_SECONDS = 0.5
-#: The session is announced just before the prompt goes in. A rider that waited for it can
-#: get there first, and is offered again for this long.
+#: The session is announced just before the prompt goes in. A rider can get there first, and is
+#: offered again for this long, unless its turn's agent goes away meanwhile.
 PROMPT_GRACE_SECONDS = 10
+
+#: Turn id -> the riders being put into it, in the order they came. Each has a thread of its
+#: own, and those that waited for one start wake together.
+_LINES: dict[str, list] = {}
+_LINES_CHANGED = threading.Condition()
 
 
 def steer(agent, text: str):
@@ -33,21 +39,37 @@ def steer(agent, text: str):
     })
 
 
-def wait_for_start(starting) -> bool:
-    """Wait while `starting()`. True if there was anything to wait for."""
-    deadline, waited = time.monotonic() + START_WAIT_SECONDS, False
+def wait_for_start(starting) -> None:
+    deadline = time.monotonic() + START_WAIT_SECONDS
     while time.monotonic() < deadline and starting():
-        waited = True
         time.sleep(POLL_SECONDS)
-    return waited
 
 
-def put_in(*, starting, agent_of, refusal, steer) -> str:
-    """Put a rider into its running turn. "" once it is in, else why it is not.
+def put_in(host: str, *, starting, agent_of, refusal, steer) -> str:
+    """Put a rider into its running turn `host`, after those that came before it. "" once it is
+    in, else why it is not.
 
     `starting()`: the turn has no session yet. `agent_of()`: the agent driving it, or None.
     `refusal(agent)`: why it cannot take this rider, or "". `steer(agent)`: ask it to."""
-    offer_until = time.monotonic() + PROMPT_GRACE_SECONDS if wait_for_start(starting) else 0
+    me = object()
+    with _LINES_CHANGED:
+        line = _LINES.setdefault(host, [])
+        line.append(me)
+    try:
+        wait_for_start(starting)
+        with _LINES_CHANGED:   # each ahead ends in bounded time
+            _LINES_CHANGED.wait_for(lambda: line[0] is me)
+        return _offer(agent_of=agent_of, refusal=refusal, steer=steer)
+    finally:
+        with _LINES_CHANGED:
+            line.remove(me)
+            if not line:
+                _LINES.pop(host, None)
+            _LINES_CHANGED.notify_all()
+
+
+def _offer(*, agent_of, refusal, steer) -> str:
+    until = time.monotonic() + PROMPT_GRACE_SECONDS
     while True:
         agent = agent_of()
         if reason := refusal(agent):
@@ -59,6 +81,6 @@ def put_in(*, starting, agent_of, refusal, steer) -> str:
         if outcome == "injected":
             return ""
         # `promptRequired`: no prompt is running, and nothing was delivered.
-        if outcome != "promptRequired" or time.monotonic() >= offer_until:
+        if outcome != "promptRequired" or time.monotonic() >= until:
             return "the running turn had just ended"
         time.sleep(POLL_SECONDS)

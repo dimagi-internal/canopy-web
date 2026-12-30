@@ -12844,12 +12844,14 @@ def deliver_rider(turn: dict) -> bool:
     _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
 
-    def starting() -> bool:
-        # Set up here, no session yet. One stopped meanwhile is waited out: canopy-web ends its
-        # riders with it, and one handed back first would run after the person said stop.
+    # This run of it: one that could not start is queued again, this message with it, and both may be back here.
+    run = _STARTED_AT.get(host)
+
+    def starting() -> bool:   # set up here, no session yet
         with _STOP_LOCK:
             known = host in _TURN_SESSIONS
-        return not known and not _carries_files(turn) and host in _in_flight_ids()
+        return (not known and not _carries_files(turn) and host in _in_flight_ids()
+                and _STARTED_AT.get(host) == run)
 
     try:
         _acp_core()
@@ -12857,7 +12859,8 @@ def deliver_rider(turn: dict) -> bool:
     except ImportError:
         rider, reason = None, "this box is being updated"
     else:
-        reason = rider.put_in(starting=starting, agent_of=lambda: _acp_agent_for(host),
+        reason = rider.put_in(host, starting=starting,
+                              agent_of=lambda: _acp_agent_for(host) if _STARTED_AT.get(host) == run else None,
                               refusal=lambda agent: _rider_refusal(turn, agent),
                               steer=lambda agent: rider.steer(agent, _rider_prompt(turn)))
     if reason:
