@@ -181,6 +181,11 @@ def review_needed(base: str) -> str:
         "What it must say: uv run --extra dev python scripts/access_review.py (with --body <file> it checks the text)."))
 
 
+def _ended(how: str, said: str) -> set[str]:
+    """The tests a verbose pytest run says ended `how`: "FAILED a.py::test" from its workers, "a.py::test FAILED" without."""
+    return {a or b for a, b in re.findall(rf"{how} (\S+::\S+)|(\S+::\S+) {how}\b", said)}
+
+
 def run(commands: dict[str, list[str]], limit: float | None = None, root: Path = ROOT) -> tuple[list[str], list[str]]:
     """Run them together. (those that failed, those the limit cut short)"""
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
@@ -194,21 +199,27 @@ def run(commands: dict[str, list[str]], limit: float | None = None, root: Path =
             running[name] = subprocess.Popen(command, cwd=root, env=env, stdout=log, stderr=log,
                                              stdin=subprocess.DEVNULL, start_new_session=True)
     failed, unfinished = [], []
-    for name, process in running.items():
-        try:
-            code = process.wait(max(0.1, limit - (time.monotonic() - started)))
-        except subprocess.TimeoutExpired:
-            os.killpg(process.pid, signal.SIGKILL)  # its test workers too
-            process.wait()
-            ran = len(set(re.findall(r"(\S+\.py)::\S+ PASSED|PASSED (\S+\.py)::", logs[name].read_text(errors="replace"))))
-            unfinished.append(name + (f" ({ran} test file(s) done)" if ran else ""))
-            if known := sorted(set(re.findall(r"FAILED (\S+::\S+)", logs[name].read_text(errors="replace")))):
+    try:
+        for name, process in running.items():
+            try:
+                code = process.wait(max(0.1, limit - (time.monotonic() - started)))
+            except subprocess.TimeoutExpired:
+                os.killpg(process.pid, signal.SIGKILL)  # its test workers too
+                process.wait()
+                said = logs[name].read_text(errors="replace")
+                ran = len({test.split("::")[0] for test in _ended("PASSED", said)})
+                unfinished.append(name + (f" ({ran} test file(s) done)" if ran else ""))
+                if known := sorted(_ended("FAILED", said)):
+                    failed.append(name)
+                    print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
+                continue
+            if code not in (0, 5):  # 5: no test to run
                 failed.append(name)
-                print(f"\n== {name}, as far as they got", *known, sep="\n  ", file=sys.stderr)
-            continue
-        if code not in (0, 5):  # 5: no test to run
-            failed.append(name)
-            print(f"\n== {name}\n{logs[name].read_text(errors='replace')[-6000:]}", file=sys.stderr)
+                print(f"\n== {name}\n{logs[name].read_text(errors='replace')[-6000:]}", file=sys.stderr)
+    finally:  # stopped itself (a limit on the push): what it started does not stay behind on the machine
+        for process in running.values():
+            if process.poll() is None:
+                os.killpg(process.pid, signal.SIGKILL)
     return failed, unfinished
 
 
@@ -217,6 +228,7 @@ def main() -> int:
     changed = _git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines() if base else []
     if not changed:
         return 0
+    signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `run` ends what it started
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
     with guards.machine_turn("the push's check", most=TURN):
         started = time.monotonic()

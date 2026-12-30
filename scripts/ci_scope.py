@@ -213,7 +213,7 @@ def _routes(path: str) -> list[re.Pattern[str]]:
     """How a test writes the address of each route declared in a file; one that is only parameters is none."""
     code = (ROOT / path).read_text(encoding="utf-8") if (ROOT / path).is_file() else ""
     fixed = [[re.escape(part) for part in re.split(r"\{[^}]*\}", route.rstrip("/"))] for route in _ROUTE.findall(code)]
-    return [re.compile(r"[^/\s\"']+".join(parts) + r"(?![\w/{-])") for parts in fixed if re.search("[a-z]", "".join(parts))]
+    return [re.compile(r"[^/\s\"']+".join(parts) + r"/?(?![\w/{-])") for parts in fixed if re.search("[a-z]", "".join(parts))]
 
 
 def about(files: Iterable[str]) -> dict[str, float]:
