@@ -53,7 +53,7 @@ from apps.events import services as events
 from apps.harness import initiator as who
 from apps.harness import mail_anchor, sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
-from apps.harness.models import AgentSchedule
+from apps.harness.models import AgentSchedule, Turn
 
 from . import access, caller_conversation, mail_work, ownership, send_paths
 from .models import PullRequestWatch, Session
@@ -141,10 +141,14 @@ def _serving(user, credential):
 def _where_the_work_is(turn, session: Session, login) -> Session:
     """A child's report to work that began as an email starts its turn on the mail thread's own record, which holds nothing.
     What that turn waits for ends in the thread's work session, when the person it is for may write there and canopy may
-    start a turn there; else in `session`, as before."""
-    if not mail_anchor.is_anchor(session):
-        return session
+    start a turn there; else in `session`, as before. And a mail's own turn, in a work session its person may not write
+    in, waits on that record."""
     person = _accountable(turn, login)
+    if not mail_anchor.is_anchor(session):
+        elsewhere = turn.origin == Turn.ORIGIN_EMAIL and turn.chat_session_id not in (None, session.pk)
+        if elsewhere and person is not None and not _let_in(session, person):
+            return turn.chat_session
+        return session
     for work in mail_anchor.open_work_of(session):
         if refusal(work, person) is None and access.can_write(person, work):
             return work
@@ -186,12 +190,16 @@ def refusal(session: Session, person) -> str | None:
     why = triggers.refusal(AgentSchedule(agent=session.agent, created_by=person, kind=AgentSchedule.CRON))
     if why is not None:
         return why
-    # An agent's own run (no creator: a schedule's, a dispatch's) is nobody's chat: the turn that set the watch ran in it
-    # for this same person. In somebody's chat they must still be let in.
-    of_someone = session.created_by_id is not None or session.contact_id is not None
-    if of_someone and not session.agent.is_own_login(person) and not access.can_write(person, session):
+    if not _let_in(session, person):
         return f"{person.email} may not write in this conversation"
     return None
+
+
+def _let_in(session: Session, person) -> bool:
+    """An agent's own run (no creator: a schedule's, a dispatch's) is nobody's chat: the turn that set the watch ran in it
+    for this same person. In somebody's chat they must still be let in."""
+    of_someone = session.created_by_id is not None or session.contact_id is not None
+    return not of_someone or session.agent.is_own_login(person) or access.can_write(person, session)
 
 
 def _may_wait(user, credential):

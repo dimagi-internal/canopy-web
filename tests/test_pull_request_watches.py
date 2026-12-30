@@ -939,3 +939,41 @@ def test_a_chat_closed_while_it_waited_puts_nothing_on_anybodys_list(w, github):
     _tick(1)
     assert PullRequestWatch.objects.get().outcome == "session_closed" and _stopped(w.owner) == []
     assert not Event.objects.filter(kind="pr_watch.not_woken").exists()
+
+
+@pytest.mark.parametrize("wait", ["merge", "time"])
+def test_a_mail_after_its_works_words_were_deleted_may_still_wait(w, github, wait):
+    """canopy links nothing to a conversation whose words its person deleted, so there is no session to ask again for."""
+    turn = _mailed(w, w.owner)
+    _done(turn)
+    Session.objects.filter(pk=turn.canopy_session_id).update(content_deleted_at=timezone.now())
+    newer = _mailed(w, w.owner, linked=False)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=newer)
+    newer.refresh_from_db()
+    assert newer.canopy_session_id is None
+    client = w.login(newer)
+    if wait == "time":
+        _wake_in(client, 15)
+    else:
+        _watch(client)
+        github.events(("merged", timezone.now()))
+    _done(newer)
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == newer.chat_session_id and MAIL in woken.prompt
+
+
+def test_a_mail_whose_work_session_is_somebody_elses_waits_on_the_thread_itself(w, github):
+    turn = _mailed(w, w.editor)
+    Session.objects.filter(pk=turn.canopy_session_id).update(created_by=w.owner)
+    client = w.login(turn)
+    _wake_in(client, 15)
+    _watch(client)
+    assert {x.session_id for x in PullRequestWatch.objects.filter(ended_at=None)} == {turn.chat_session_id}
+    _wake_in(client, 0)
+    assert PullRequestWatch.objects.get(ended_at=None).number == 7        # taken back from where it was set
+    _done(turn)
+    github.events(("merged", timezone.now()))
+    _tick(16)
+    [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
+    assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt

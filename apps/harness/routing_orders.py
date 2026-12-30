@@ -17,7 +17,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import MAX_DEPTH, Workspace
 
-from . import mail_reading
+from . import mail_reading, shared_lane
 from .models import (
     Runner,
     RunnerAssignment,
@@ -911,6 +911,9 @@ def blocking_turn(turn: Turn) -> Turn | None:
                                      rides_turn__isnull=True))
         if held:
             return None if len(held) == 1 and may_ride(turn, held[0]) else held[0]
+        # A turn of another canopy session that runs in the same Claude session (`shared_lane`).
+        if (beside := shared_lane.holder_of(turn)) is not None:
+            return executing.filter(pk=beside).first()
     return None
 
 

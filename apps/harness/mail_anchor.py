@@ -33,7 +33,7 @@ from django.utils import timezone
 from apps.canopy_sessions import access, lifecycle
 from apps.canopy_sessions.models import RunnerBinding, Session
 
-from . import sensitivity
+from . import sensitivity, shared_lane
 from .models import PendingMail, Turn
 from .session_sync import EMAIL_THREAD_KEY, EMAIL_THREAD_PREFIX, fire_sessions_closed
 
@@ -62,8 +62,13 @@ def is_anchor(session) -> bool:
 
 
 def is_unlinked_mail(turn, session) -> bool:
-    """`session` is only the anchor of the mail `turn` answers: its runner has not told canopy yet which session it runs in."""
-    return turn.origin == Turn.ORIGIN_EMAIL and turn.canopy_session_id is None and is_anchor(session)
+    """`session` is only the anchor of the mail `turn` answers: its runner has not told canopy yet which session it runs in.
+    Not so where the thread's words were deleted: nothing is linked to that session again (`session_sync.record_session`)."""
+    if turn.origin != Turn.ORIGIN_EMAIL or turn.canopy_session_id is not None or not is_anchor(session):
+        return False
+    key = shared_lane.key_of(turn)
+    return key is None or not RunnerBinding.objects.filter(
+        session__agent_id=key[0], thread_key=key[1], session__content_deleted_at__isnull=False).exists()
 
 
 def open_work_of(anchor) -> list:
