@@ -605,8 +605,8 @@ def report_kind(kind: str = "", *, final: bool = True) -> str:
 #: The same, for what was said after a blocked report that nobody has answered (`blocked.py`).
 _STILL_BLOCKED = ("The work there is NOT finished: the session told you earlier that it is blocked, nobody has answered, "
                   "and it stays open until somebody does. What follows is only how its agent closed its turn. If the "
-                  "decision has been made here, send it to that session; if not, say plainly that it is still waiting, "
-                  "and for whom.")
+                  "decision has been made here, send it to that session; if not, and the person was not told yet, say "
+                  "plainly that it is still waiting, and for whom.")
 
 
 def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
@@ -635,6 +635,8 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
                   "what they said is in that session. If one asked the person for something, pass that on too.")
     how = _WHOLE if kind != PROGRESS or still_blocked else _INTERIM_WAITING if unanswered else _INTERIM
+    if relayed and how is _WHOLE:
+        how = f"{how} {lineage.NOT_AGAIN}"
     return (
         f"{head}. {who_said} {state} {how} "
         "The work stays with that session: do not redo it or take it over here unless someone asks you to. "
@@ -725,7 +727,8 @@ def relay_closeout(turn) -> Turn | None:
     """A managed child's turn is over and closed out (`POST /api/agents/{slug}/turns/`) without its
     agent reporting back since that turn started: relay the close-out (its title and summary, the
     agent's own words about its turn; none for a sensitive one) to the parent, once per
-    turn, as a final report, unless the turn reported the work blocked. Returns the parent's new turn, or None when there is nothing to
+    turn, as a final report, unless the turn reported the work blocked. One that says just what the last one relayed
+    said is only recorded (`_relayed_already`). Returns the parent's new turn, or None when there is nothing to
     relay or nobody to relay it to. Never raises: the close-out has already been recorded."""
     try:
         with transaction.atomic():
@@ -733,6 +736,20 @@ def relay_closeout(turn) -> Turn | None:
     except Exception:  # noqa: BLE001 — relaying is never worth a failed close-out
         logger.exception("could not relay the close-out of turn %s", getattr(turn, "pk", None))
         return None
+
+
+def _relayed_already(child: Session, words: str) -> dict | None:
+    """The close-out relayed last, when the parent read just these `words` there and nothing came after it: no other
+    report, nobody writing in the child, no held update saying more. Else None. Compared as a stop's reply is."""
+    last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
+    said = lineage.said(words)
+    if (not last.get("relayed") or last.get("kind") != (BLOCKED if blocked.is_unanswered(child) else FINAL)
+            or not lineage.same_words(last.get("said"), said)):
+        return None
+    after = held_reports.since(child, dt.datetime.fromtimestamp(last.get("at") or 0, tz=dt.UTC))
+    if not all(lineage.same_words(said, lineage.said(row.text)) for row in after):
+        return None
+    return last if child_signals.heard(child, last.get("turn")) is not None else None
 
 
 def _relay_closeout(turn) -> Turn | None:
@@ -751,6 +768,15 @@ def _relay_closeout(turn) -> Turn | None:
     # not answered: `report_back` keeps it open.
     answered = (child.blocked_at is not None and child.blocked_at >= turn.created_at
                 and not blocked.is_unanswered(child))
+    if words and not answered and not reopened.by_others(child) and (last := _relayed_already(child, words)):
+        # It counts as reported, so the child is closed or left waiting as after any close-out; the parent is not told again.
+        if (last.get("at") or 0) < turn.created_at.timestamp():
+            agent = turn.acting_agent
+            lineage.record_report(child, kind=last["kind"], final=last["kind"] == FINAL, by=person,
+                                  turn=Turn.objects.filter(pk=last["turn"]).first(), relayed=True,
+                                  still_blocked=last["kind"] == BLOCKED, words=lineage.said(words),
+                                  agent_slug=agent.slug if agent is not None else "")
+        return None
     summary = words or "(Its close-out carries no words to relay: read the outcome in the session.)"
     try:
         return report_back(child, asker=person, summary=summary, final=not answered, relayed=True,

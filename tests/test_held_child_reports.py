@@ -13,14 +13,14 @@ import pytest
 from django.contrib.auth import get_user_model
 from django.utils import timezone
 
-from apps.agents.models import AgentGrant
+from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions import child_signals, content_deletion, held_reports, lineage_api, reopened, services, session_state
 from apps.canopy_sessions.models import HeldReport, Session, SessionParticipant
 from apps.harness import caller_context, sensitivity
 from apps.harness.models import Turn
 from apps.harness.turn_close import close_turn
 from apps.retention import services as retention
-from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.access_helpers import allow
 from tests.token_helpers import agent_client, pat_client
 
@@ -473,6 +473,106 @@ def test_a_sender_who_lost_that_since_is_not_heard(w, monkeypatch):
     monkeypatch.setattr(held_reports, "_in_full", lambda *a: False)     # as a queued report is asked again at its claim
     assert _held_in(_parent_turn(w)) == []
     assert child_signals.take_reports(child, w["parent"]) == []
+
+
+def _lose(w, what):
+    """jj, whom the held update is for, no longer has the parent's agent; the dispatching turn still names him."""
+    if what == "agent":
+        w["ada"].delete()
+        return
+    Agent.objects.filter(pk=w["ada"].pk).update(owner=w["ada_login"])
+    Workspace.objects.filter(pk=w["ws"].pk).update(created_by=w["ada_login"])
+    AgentGrant.objects.filter(agent=w["ada"]).delete()
+    member = WorkspaceMembership.objects.filter(workspace=w["ws"], user=w["jj"])
+    if what == "membership":
+        member.delete()
+    else:
+        member.update(role=WorkspaceMembership.EDITOR)
+
+
+@pytest.mark.parametrize("end", [Turn.DONE, Turn.FAILED])
+@pytest.mark.parametrize(("sender", "lost", "told"), [
+    ("agent", "", True), ("person", "", True),
+    ("person", "grant", False),
+    ("agent", "grant", True),       # its own report runs in full whoever it is for, as a queued one does at its claim
+    ("agent", "membership", False), ("person", "membership", False),
+    ("agent", "agent", False), ("person", "agent", False),
+])
+def test_no_message_quotes_a_sender_the_agent_no_longer_works_for(
+        w, django_capture_on_commit_callbacks, sender, lost, told, end):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    r = _report(pat_client(w["ada_login" if sender == "agent" else "jj"]), {
+        "session_id": str(child.pk), "summary": "Need the API key.", "kind": "progress", "nothing_new_for_person": True})
+    assert r.json()["status"] == "held", r.content
+    _reply(child, "Stopping here.")
+    if lost:
+        _lose(w, lost)
+    _end(django_capture_on_commit_callbacks, Turn.objects.get(pk=turn.pk), end)
+    said = " ".join(Turn.objects.filter(chat_session=w["parent"]).exclude(pk=w["turn"].pk).values_list("prompt", flat=True))
+    name = "Ada" if sender == "agent" else w["jj"].get_full_name() or w["jj"].email
+    assert (f"{name}, for jj@dimagi.com: “Need the API key.”" in said) is told
+    assert ("Need the API key." in said) is told
+    parent = Session.objects.get(pk=w["parent"].pk)
+    assert bool(held_reports.take(child, parent)) is told
+    HeldReport.objects.update(shown_at=None, shown_turn=None)
+    assert _held_in(_parent_turn(w)) == (["Need the API key."] if told else [])
+
+
+def test_a_failed_child_with_nothing_held_quotes_nothing(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    _end(django_capture_on_commit_callbacks, _child_turn(child), Turn.FAILED, reply_landed=False)
+    assert "“" not in _told(w, "child_failed").get().prompt
+
+
+# -- a close-out relayed for the child ----------------------------------------------------------
+
+def _closes_out(w, child, capture, words, *, before=None, **fields):
+    """One turn of the child that files a close-out and reports nothing. How many reports its parent was sent."""
+    turn = _child_turn(child)
+    Turn.objects.filter(pk=turn.pk).update(**fields)
+    if before:
+        before()
+    Turn.objects.filter(pk=turn.pk).update(reported_at=timezone.now(), report_title="Status", report_summary=words)
+    _end(capture, Turn.objects.get(pk=turn.pk), reply_landed=False)
+    return Turn.objects.filter(chat_session=w["parent"], initiator_via=lineage_api.RELAY_VIA).count()
+
+
+def test_the_same_close_out_is_relayed_once(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    for words in (ASK, ASK.upper(), ASK.replace(" ", "\n"), ASK):
+        assert _closes_out(w, child, django_capture_on_commit_callbacks, words) == 1
+        _read(w)
+        child_signals.idle_tick()
+        Session.objects.filter(pk=child.pk).update(status=Session.ACTIVE)
+    assert not _told(w, child_signals.VIA_IDLE).exists()
+    child.refresh_from_db()
+    newest = child_signals.staleness.driving_turns_of(child).order_by("-created_at").first()
+    assert child.reported_back_at >= newest.created_at             # it still counts as having finished
+    assert "is not said again" in Turn.objects.get(initiator_via=lineage_api.RELAY_VIA).prompt
+
+
+@pytest.mark.parametrize("then", ["Step 2 is ready. May I run it?", "It is live. Step 1 is ready. May I run it?"])
+def test_a_close_out_with_other_words_is_relayed(w, django_capture_on_commit_callbacks, then):
+    child = _managed_child(w)
+    _closes_out(w, child, django_capture_on_commit_callbacks, "Step 1 is ready. May I run it?")
+    _read(w)
+    assert _closes_out(w, child, django_capture_on_commit_callbacks, then) == 2
+
+
+def test_the_same_close_out_is_relayed_when_it_is_news(w, django_capture_on_commit_callbacks):
+    unread, asked, held, own = (_managed_child(w) for _ in range(4))
+    say = django_capture_on_commit_callbacks
+    n = 0
+    for child in (unread, asked, held):
+        n = _closes_out(w, child, say, ASK)
+        _read(w, Turn.FAILED if child is unread else Turn.DONE)
+    assert _closes_out(w, unread, say, ASK) == n + 1                # the parent never read the first
+    assert _closes_out(w, asked, say, ASK, initiator_kind="user", initiator_user=w["jj"]) == n + 2  # somebody wrote
+    assert _closes_out(w, held, say, ASK, before=lambda: _say(w, held, "Need a domain.")) == n + 3   # and brings that
+    _say(w, own, f"Status\n\n{ASK}", nothing_new_for_person=False)
+    _read(w)
+    assert _closes_out(w, own, say, ASK) == n + 4                   # an update said it; that it is finished is new
 
 
 @pytest.mark.parametrize("whose", ["child", "parent"])

@@ -90,6 +90,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   When a turn its agent closed out (`POST /api/agents/{slug}/turns/`) ends without a report back
   since that turn started, canopy relays the close-out's title and summary (none for a sensitive
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
+  One that says just what the last one relayed said (all of it, but for case and spacing), once the parent has read that
+  and with nothing after it, is only recorded: the session counts as reported and the parent is not told again.
 * **A live turn with no session linked yet is told so**: its own agent gets a 409 saying to try again
   (`access.own_turn_awaits_session`); anyone else gets the plain 404.
 * **A report says what it is** (`ReportBackIn.kind`, `lineage_api.KINDS`): `progress`, `blocked` (it

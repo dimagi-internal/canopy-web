@@ -83,7 +83,6 @@ IDLE_BATCH = 50
 _QUESTION_MAX, _OPTION_MAX, _OPTIONS_SHOWN = 600, 160, 8
 #: How much of a quiet child's last reply its parent is told (`tell_idle`).
 _REPLY_MAX = 3000
-_HELD_QUOTED = 5
 
 
 # -- who to tell -----------------------------------------------------------------------
@@ -330,7 +329,7 @@ def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
         plaintext="").exists()
 
 
-def _heard(child: Session, turn_id):
+def heard(child: Session, turn_id):
     """The parent's turn `turn_id` told it of `child`, when the parent read it and nobody has written in the child since:
     whoever wrote waits to hear what came of it. Else None."""
     if not turn_id:
@@ -347,7 +346,7 @@ def repeats_last_report(child: Session, words: list[str] | None) -> bool:
     """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said,
     the numbers of its steps aside: held for that, it is still given to the parent when the child stops."""
     last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
-    return lineage.same_words(last.get("said"), words, any_step=True) and _heard(child, last.get("turn")) is not None
+    return lineage.same_words(last.get("said"), words, any_step=True) and heard(child, last.get("turn")) is not None
 
 
 def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bool:
@@ -360,13 +359,8 @@ def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bo
     known = [last["reply"], *(last.get("held") or [])]
     if not all(any(lineage.same_words(old, new) for old in known) for new in held):
         return False
-    told = _heard(child, last.get("turn"))
+    told = heard(child, last.get("turn"))
     return told is not None and not _reports_since(child, told.created_at)
-
-
-def _quoted(texts: list[str]) -> str:
-    """The newest few of `texts`, each once and clipped."""
-    return ", ".join(f"“{_clip(text, _QUESTION_MAX)}”" for text in list(dict.fromkeys(texts))[-_HELD_QUOTED:])
 
 
 def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
@@ -391,7 +385,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     since = turn.created_at
     if reports:     # it told its parent where it stands this turn, unless an update held after that says more
         since = datetime.fromtimestamp(reports[-1].get("at") or 0, tz=UTC)
-        if all(lineage.same_words(reports[-1].get("said"), lineage.said(text)) for text in held_reports.since(child, since)):
+        if all(lineage.same_words(reports[-1].get("said"), lineage.said(row.text))
+               for row in held_reports.since(child, since)):
             return None
     if not child.parent_session_id:
         return None  # nobody to tell: an agent may start one from no conversation (`ownership.for_create`)
@@ -410,7 +405,7 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return None  # told when the rest arrives (`_on_rows`), or by the backstop
     asking = why if verdict == judging.ASKS else ""
     said = lineage.said(reply) if reply else None
-    held_said = [lineage.said(text) for text in held]
+    held_said = [lineage.said(row.text) for row in held]
     if _told_already(child, said, held_said):
         _note_idle(child, turn, (child.metadata or {}).get(IDLE_SAID_KEY))
         return None
@@ -420,7 +415,7 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         "its turn ended and nothing more is queued, "
         + (f"and {'since its last report ' if reports else ''}it sent this conversation only {len(held)} update(s) with "
            f"nothing new for the person (`held_reports` "
-           f"in who_is_asking has them whole): {_quoted(held)}. " if held else "but it sent this conversation no report. ")
+           f"in who_is_asking has them whole): {held_reports.quoted(held)}. " if held else "but it sent this conversation no report. ")
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
         + (f"Its last reply: “{_clip(reply, _REPLY_MAX)}” " if reply else "")

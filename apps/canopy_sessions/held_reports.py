@@ -18,8 +18,9 @@ its next turn, whatever starts that one: another report, canopy's own message ab
 * **Who may send and read it is as for a report.** `lineage_api.report_back` asks the same questions before it, and `keep`
   the two a send asks (`send_paths.send_from`). A report runs as its sender's standing with the parent's agent allows
   (`turn_context.for_turn`); held, it would reach a turn working for somebody else, so only one that would run in full is held
-  (`_in_full`), and that is asked again when it is given. Each names its sender. Only the parent's agent is given it,
-  in its own unconfined turn.
+  (`_in_full`), and that is asked again whenever its words are given or quoted (`_still_heard`, the one way to them).
+  Each names its sender. The parent's agent is given it in its own unconfined turn, or quoted in canopy's message
+  that the child stopped (`quoted`).
 * **Its words go when either conversation is made private** (`withhold`), as that conversation's own do.
 """
 from __future__ import annotations
@@ -39,6 +40,10 @@ from .own_chat_notes import NOT_TAKEN_IN, mark_given, session_to_tell
 
 #: How many one turn is given, oldest first (the rest come with the next), and how much of each.
 GIVEN, SHOWN_CHARS = 20, 4000
+#: How many canopy's own message about the child quotes, the newest, and how much of each.
+QUOTED, QUOTED_CHARS = 5, 600
+#: In `HeldReport.sent_as`: the parent's agent when it was sent.
+_AGENT = "agent"
 
 HOW_TO_TREAT = ("Interim updates from sessions started from this conversation, each marked by its agent as having nothing "
                 "new for the person, or saying again what you were already told. For you to know where the work stands: do not write to the person about them, unless "
@@ -48,9 +53,12 @@ _WITHHELD = "(A conversation it belongs to is private now, so its words are not 
 
 
 def _in_full(parent: Session, person, sent_as: dict) -> bool:
-    """Whether a report `sent_as` this for `person` would run as the parent's whole agent."""
+    """Whether a report `sent_as` this for `person` would be taken by the parent and run as its whole agent. Not when
+    that agent was deleted since."""
+    if not access.can_write(person, parent):
+        return False
     if parent.agent_id is None:
-        return True
+        return not sent_as.get(_AGENT)
     by = sent_as.get(who.WRITTEN_BY)
     turn = Turn(chat_session=parent, origin=send.default_origin(parent), initiator_user=person,
                 initiator_kind=sent_as.get("kind", ""), initiator_via=sent_as.get("via", ""),
@@ -58,15 +66,15 @@ def _in_full(parent: Session, person, sent_as: dict) -> bool:
     return turn_context.for_turn(turn, parent.agent).access == turn_context.FULL
 
 
-def _sent_as(initiator) -> dict:
-    return {"kind": initiator.kind, "via": initiator.via, "assurance": initiator.assurance,
+def _sent_as(initiator, parent: Session) -> dict:
+    return {_AGENT: str(parent.agent_id or ""), "kind": initiator.kind, "via": initiator.via, "assurance": initiator.assurance,
             who.WRITTEN_BY: initiator.written_by}
 
 
 def holds(child: Session, parent: Session, *, kind: str, asker, initiator) -> bool:
     """Whether an update of `child` with nothing new may wait. When not, it is sent as any report."""
     return (kind == "progress" and not sensitivity.is_sensitive(child)
-            and not access.is_content_deleted(child) and _in_full(parent, asker, _sent_as(initiator)))
+            and not access.is_content_deleted(child) and _in_full(parent, asker, _sent_as(initiator, parent)))
 
 
 def keep(child: Session, parent: Session, *, asker, initiator, summary: str) -> HeldReport:
@@ -78,13 +86,27 @@ def keep(child: Session, parent: Session, *, asker, initiator, summary: str) -> 
     caller_conversation.refuse(parent, initiator=initiator)
     if not sensitivity.reads_content(parent, chat_surface=False, user=asker):
         raise send_paths.NotInIt(parent)
-    return HeldReport.objects.create(session=child, parent=parent, person=asker, sent_as=_sent_as(initiator),
+    return HeldReport.objects.create(session=child, parent=parent, person=asker, sent_as=_sent_as(initiator, parent),
                                      text=summary.strip())
 
 
-def since(child: Session, at) -> list[str]:
-    """The words of the ones `child` sent since `at`, oldest first."""
-    return list(HeldReport.objects.filter(session=child, created_at__gte=at).values_list("text", flat=True))
+def since(child: Session, at) -> list[HeldReport]:
+    """The ones `child` sent since `at` that its parent may still be told of, oldest first."""
+    return _still_heard(HeldReport.objects.filter(session=child, created_at__gte=at)
+                        .select_related("parent__agent", "person"))
+
+
+def not_given(child: Session) -> list[HeldReport]:
+    """The ones of `child` that no turn of its parent has finished with, oldest first."""
+    return _still_heard(HeldReport.objects.filter(NOT_TAKEN_IN, session=child)
+                        .select_related("parent__agent", "person"))
+
+
+def quoted(rows: list[HeldReport]) -> str:
+    """The newest few of `rows`, each once, clipped and with its sender, for canopy's message about their child."""
+    said = [f"{_from(r)}: “{r.text if len(r.text) <= QUOTED_CHARS else r.text[:QUOTED_CHARS] + '…'}”"
+            for r in rows if r.text]
+    return ", ".join(list(dict.fromkeys(said))[-QUOTED:])
 
 
 def envelope_block(turn, reader_user=None) -> dict | None:
@@ -123,6 +145,10 @@ def _writer(row: HeldReport) -> dict:
     return row.sent_as.get(who.WRITTEN_BY) or {"name": (row.person.get_full_name() or "").strip() or row.person.email}
 
 
+def _from(row: HeldReport) -> str:
+    return f"{_writer(row)['name']}, for {row.person.email}"
+
+
 def _shown(text: str) -> str:
     text = text or _WITHHELD
     return text if len(text) <= SHOWN_CHARS else f"{text[:SHOWN_CHARS]}… (cut here: the rest is in that session)"
@@ -145,7 +171,7 @@ def take(child: Session, reader: Session) -> list[str]:
         Q(shown_turn__isnull=True) | Q(shown_turn__status__in=Turn.TERMINAL - {Turn.DONE}))
         .select_related("parent__agent", "person"))
     HeldReport.objects.filter(pk__in=[r.pk for r in rows]).update(shown_at=timezone.now(), shown_turn=None)
-    return [f"Interim update from {_writer(r)['name']}, for {r.person.email}, with nothing new for the person.\n\n"
+    return [f"Interim update from {_from(r)}, with nothing new for the person.\n\n"
             f'<report from_session="{child.pk}">\n{r.text or _WITHHELD}\n</report>'
             for r in rows]
 
