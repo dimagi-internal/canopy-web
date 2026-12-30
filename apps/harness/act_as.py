@@ -364,7 +364,7 @@ def _normalize_route(a: dict) -> dict:
     routes = middleware.caller_token_routes
     if routes is None or not (routes(method, flat) or routes(method, flat + "/")):
         _refuse(f"route: {method} {path} is not a route canopy's MCP server serves as a tool")
-    if flat == path.rstrip("/") and spans_workspaces(flat):
+    if flat == path.rstrip("/") and spans_workspaces(flat, method):
         _refuse(f"route: {method} {path} names no workspace, and for a person in more than one organisation canopy refuses "
                 "that call, after their approval. Bind it, and then make it, as "
                 f"{method} /api/w/<workspace>{path[len('/api'):]}")
@@ -372,21 +372,25 @@ def _normalize_route(a: dict) -> dict:
 
 
 #: Calls about one thing that still look it up among the caller's lists (`wsvc.request_workspace_slugs`).
-_LISTS_BY_KEY = ("/api/ddd/", "/api/harness/machines/")
+_LISTS_BY_KEY = re.compile(
+    r"^/api/(?:ddd/.+|harness/machines/.+|vault-waits/\d+|checkins/runs/[^/]+(?:/finished)?|brain/outputs/[^/]+"
+    r"|slack-ingests/[^/]+(?:/(?:transcript|read-mark|revoke))?|canopy-sessions/[^/]+/settle)$")
 #: Addresses with no id that are about the person, whatever workspace is named.
 _ABOUT_THE_PERSON = re.compile(r"^/api/(?:me|people/me|workspaces|push|account-menu|local-apps|browser)(?:/|$)|/mine$")
+#: But this files something for one workspace, and canopy cannot see at the ask whether its body will name one.
+_FILED_FOR_ONE = ("POST", "/api/local-apps/submissions")
 
 
-def spans_workspaces(flat: str) -> bool:
-    """Whether a call to `flat` is one canopy may refuse for naming no workspace (`wsvc.read_scope`, `creation_workspace`):
+def spans_workspaces(flat: str, method: str) -> bool:
+    """Whether `method` on `flat` is one canopy may refuse for naming no workspace (`wsvc.read_scope`, `creation_workspace`):
     a list, or a create. Told from the address alone, never from whose request it is, so the agent asking learns
     nothing about the person's workspaces."""
     from django.urls import Resolver404, resolve  # noqa: PLC0415 — only a bound ask pays
 
+    if (method, flat) == _FILED_FOR_ONE or _LISTS_BY_KEY.search(flat):
+        return True
     if _ABOUT_THE_PERSON.search(flat):
         return False
-    if f"{flat}/".startswith(_LISTS_BY_KEY):
-        return True
     for path in (flat, f"{flat}/"):
         try:
             return not resolve(path).kwargs

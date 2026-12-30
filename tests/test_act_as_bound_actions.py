@@ -35,6 +35,7 @@ from apps.mcp import api_tools
 from apps.mcp.models import MCPAuditLog
 from apps.mcp.server import mcp
 from apps.passkeys.testing import give_vault_key
+from apps.slack.models import SlackChannelIngest, SlackInstallation
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import WorkspaceMembership as M
 from apps.workspaces.testing import a_workspace
@@ -43,12 +44,15 @@ from tests.fixtures.passkey_confirm import give_passkey
 from tests.token_helpers import bearer_headers
 from tests.fixtures.accounts import logged_in as _browser
 from tests.fixtures.mcp_calls import as_token as _mcp_as, tool_names as _tool_names
+from tests.fixtures.route_reach import asks_for_a_workspace
+from tests.fixtures.route_views import route_views
 from tests.fixtures.turns import asked_turn, box_login as _login
 
 pytestmark = pytest.mark.django_db
 
 REQUESTS = "/api/me/act-as-requests/"
 JJ = "jj@dimagi.com"
+ONE = "3f0c1a2e-0000-4000-8000-000000000001"
 
 # The ask → passkey approve → collect helpers, as in `tests/test_act_as_you_on_canopy.py`.
 
@@ -201,7 +205,12 @@ def test_a_bad_bound_action_is_refused_when_asked(w, action, says):
 
 @pytest.mark.parametrize("method, path", [
     ("GET", "/api/canopy-sessions/"), ("GET", "/api/canopy-sessions/search"), ("GET", "/api/agents"),
-    ("GET", "/api/ddd/runs/r1/"), ("POST", "/api/tasks/")])
+    ("GET", "/api/ddd/runs/r1/"), ("POST", "/api/tasks/"),
+    # One thing by its id, looked up among the lists.
+    ("GET", "/api/vault-waits/7"), ("GET", "/api/checkins/runs/7"), ("POST", "/api/checkins/runs/7/finished"),
+    ("GET", "/api/brain/outputs/7"), ("GET", f"/api/slack-ingests/{ONE}"), ("POST", f"/api/slack-ingests/{ONE}/revoke"),
+    ("GET", f"/api/slack-ingests/{ONE}/transcript"), ("POST", f"/api/slack-ingests/{ONE}/read-mark"),
+    ("POST", f"/api/canopy-sessions/{ONE}/settle"), ("POST", "/api/local-apps/submissions/")])
 def test_a_bound_list_or_create_names_its_workspace_before_anyone_is_asked(w, method, path):
     """Naming none, it would be refused for a person in two organisations, once they had approved."""
     login = _login(w, _turn(w))
@@ -214,29 +223,56 @@ def test_a_bound_list_or_create_names_its_workspace_before_anyone_is_asked(w, me
     assert r.status_code == 201, r.content
 
 
-@pytest.mark.parametrize("path", ["/api/me/", "/api/agents/hal/", "/api/canopy-sessions/3f0c1a2e-0000-4000-8000-000000000001",
-                                  "/api/workspaces/", "/api/vault-grants/mine"])
+@pytest.mark.parametrize("path", ["/api/me/", "/api/agents/hal/", f"/api/canopy-sessions/{ONE}",
+                                  "/api/workspaces/", "/api/vault-grants/mine", "/api/vault-waits/mine",
+                                  "/api/local-apps/submissions/"])
 def test_a_bound_read_of_one_thing_or_of_the_person_needs_no_workspace(w, path):
     r = _ask(_login(w, _turn(w)), scope="read", bound_actions=[{"kind": "route", "method": "GET", "path": path}])
     assert r.status_code == 201, r.content
+
+
+def _bindable(w):
+    """Every call an agent may bind that `spans_workspaces` lets through: (method, template, an address of it, its view)."""
+    views = route_views()
+    ids = {"integer": "1", "uuid": "00000000-0000-4000-8000-000000000001"}
+    for template, item in api_tools.tool_spec(api_tools.api_schema())["paths"].items():
+        for method, op in item.items():
+            if method.upper() not in act_as._METHODS:
+                continue
+            path = template
+            for p in (*item.get("parameters", ()), *op.get("parameters", ())):
+                if p["in"] == "path":
+                    kind = p["schema"]
+                    path = path.replace(f"{{{p['name']}}}", ids.get(kind.get("format")) or ids.get(kind.get("type")) or "x")
+            assert "{" not in path, template
+            flat = path.rstrip("/")
+            if not act_as.excluded(flat, method.upper()) and not act_as.spans_workspaces(flat, method.upper()):
+                yield method.upper(), template, path, views[op["operationId"]]
 
 
 @pytest.mark.guard
 def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_naming_none(w):
     """Every read `spans_workspaces` lets through, made by a person in two organisations."""
     wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
+    install = SlackInstallation.objects.create(team_id="T1", installed_by=w["jj"])
+    ingest = SlackChannelIngest.objects.create(workspace=w["ws"], installation=install, agent=w["hal"], channel_id="C1",
+                                               purpose="x")
     browser = _browser(w["jj"])
     browser.raise_request_exception = False
-    asked, refused = 0, []
-    for template, item in api_tools.tool_spec(api_tools.api_schema())["paths"].items():
-        path = re.sub(r"\{[^}]+\}", "x", re.sub(r"\{[^}]*id[^}]*\}", "00000000-0000-4000-8000-000000000001", template))
-        flat = path.rstrip("/")
-        if "get" not in item or act_as.excluded(flat, "GET") or act_as.spans_workspaces(flat):
-            continue
-        asked += 1
-        if b"workspace-required" in getattr(browser.get(path), "content", b""):
-            refused.append(template)
-    assert asked > 100 and not refused, f"add these to act_as._LISTS_BY_KEY: {refused}"
+    reads = [(t, path) for method, t, path, _view in _bindable(w) if method == "GET"]
+    reads += [(t, t.format(ingest_id=ingest.pk)) for t, _path in reads if set(re.findall(r"{(.+?)}", t)) == {"ingest_id"}]
+    refused = [t for t, path in reads if b"workspace-required" in getattr(browser.get(path), "content", b"")]
+    assert len(reads) > 100 and not refused, f"add these to act_as._LISTS_BY_KEY: {refused}"
+
+
+@pytest.mark.guard
+def test_no_call_that_may_be_bound_naming_no_workspace_asks_for_one(w):
+    """The writes too, and the reads a made-up id never gets far enough in: from each route's code. A read with no id is
+    left to the test above, which makes it."""
+    asked = {f"{method} {t}": way for method, t, _path, view in _bindable(w)
+             if (method != "GET" or "{" in t) and (way := asks_for_a_workspace(view))}
+    assert not asked, f"add these to act_as._LISTS_BY_KEY: {asked}"
+    assert asks_for_a_workspace(route_views()["get_channel_ingest"]).endswith("_ingest_or_404 > request_workspace_slugs")
 
 
 def test_a_bound_write_cannot_be_asked_read_only(w):
