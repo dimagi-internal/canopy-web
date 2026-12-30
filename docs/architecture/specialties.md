@@ -35,6 +35,10 @@ The projects connection writes a call-log row each time a specialty is opened (`
 
 The count to watch is a guide opened while no skill is loaded. The guide only points at the skills, so an agent that stops there has not been given the method. The envelope's line, the card and the guide's own steps each say which skill to load before starting.
 
+## What learning finds about it
+
+A specialty is not read by a learner of its own. A run about a project or a workspace names the specialty's skill when its method is what went wrong or well (`apps/brain/concerns.py`), and the specialty's page then has a Learning tab with those findings, for people who may already read them → [brain-findings.md](brain-findings.md) § One problem, several learners and several things.
+
 ## Where a skill belongs
 
 canopy holds tools and procedures, a specialty holds judgment about a craft, an agent holds what only it does. The rule, how to split a skill that is both, and what to check before moving one: canopy [where a skill belongs](https://github.com/dimagi-internal/canopy/blob/main/plugins/canopy/agent-core/where-skills-belong.md). It is written there only.

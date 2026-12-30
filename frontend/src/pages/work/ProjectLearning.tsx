@@ -260,7 +260,11 @@ function Found(): JSX.Element | null {
         <p className="text-[13px] text-muted-foreground">{of.none}</p>
       ) : (
         <>
-          <p className="text-[13px] text-muted-foreground">{of.means}</p>
+          <p className="text-[13px] text-muted-foreground">
+            {detail.kind === 'specialty' && group === 'open'
+              ? 'Problems and ideas from conversations that used this specialty, best first. Open one to decide what happens to it.'
+              : of.means}
+          </p>
           <div className="overflow-hidden rounded-xl border border-border bg-card">
             <FindingsHead facts={of.facts} choosing={false} />
             <ul className="divide-y divide-border">

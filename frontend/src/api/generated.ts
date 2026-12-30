@@ -26118,8 +26118,8 @@ export interface paths {
          *     to `live` (open or accepted), `closed` (done or dismissed) or `recheck` (live, and a month since it happened or was
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
          *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
-         *     what is about that project, with what spans it and others (the learning groups it is in). An agent that could see
-         *     nothing here is
+         *     what is about that project, with what spans it and others (the learning groups it is in) and what names
+         *     it or, for a specialty, one of its skills. An agent that could see nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.
@@ -26420,10 +26420,31 @@ export interface paths {
          * @description Two findings that are one problem: fold `duplicate` into this one. This one takes its sightings (`seen` adds up),
          *     the sessions it came from and a note of it (`merged_from`); the duplicate's status becomes `duplicate`
          *     (`merged_into` this one), and a later repeat of its key folds here. Both must be of the same learner, workspace and
-         *     subject, or a system learner's finding about one agent folded into its finding about the workspace; and yours to
-         *     set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log.
+         *     subject, or of two project learners about one subject (`looks_like`), or a system learner's finding about one agent
+         *     folded into its finding about the workspace; and yours to set by the rule that sets a status (`set_output_status`). Recorded in the workspace's log.
          */
         readonly post: operations["merge_outputs"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}/apart": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say two findings that look alike are different problems
+         * @description For a pair offered as one problem (`looks_like`): they are not, and the pair is not offered again. Yours when you
+         *     may set the status of both (`set_output_status`).
+         */
+        readonly post: operations["keep_outputs_apart"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -55719,6 +55740,27 @@ export interface components {
             readonly may_add: boolean;
             readonly rule: components["schemas"]["PulseAreaRuleOut"];
         };
+        /** BrainConcern */
+        readonly BrainConcern: {
+            /**
+             * Type
+             * @description project | skill | agent | repo | area
+             */
+            readonly type: string;
+            /**
+             * Object
+             * @description As `body.facts` names it, to say it again when you restate the output.
+             */
+            readonly object: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Url
+             * @description Its page, for a project and for the specialty a skill belongs to.
+             * @default
+             */
+            readonly url: string;
+        };
         /** BrainFixProof */
         readonly BrainFixProof: {
             /**
@@ -55745,6 +55787,23 @@ export interface components {
              * @description Where it is: the pull request, commit or link, a task's page (`/w/<ws>/tasks/<key>`), or a test's file on its repository's default branch (the test id, when one was named, after `#`).
              */
             readonly url: string;
+        };
+        /** BrainLookAlike */
+        readonly BrainLookAlike: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Learner
+             * @description The slug of the learning feature that found it.
+             */
+            readonly learner: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * May Merge
+             * @description Whether you may merge it into this one, or say they are different.
+             */
+            readonly may_merge: boolean;
         };
         /**
          * BrainOutcomeOut
@@ -55971,6 +56030,16 @@ export interface components {
              * @default
              */
             readonly about: string;
+            /**
+             * Concerns
+             * @description What else it is about, of what you read: projects, agents, repos, product areas, a specialty's skills.
+             */
+            readonly concerns?: readonly components["schemas"]["BrainConcern"][];
+            /**
+             * Looks Like
+             * @description Open findings another learner made that look like the same problem. Merge one into this (`/merge`) or say they differ (`/apart`); nothing merges by itself.
+             */
+            readonly looks_like?: readonly components["schemas"]["BrainLookAlike"][];
             /**
              * May Set Status
              * @description Whether you may change its status, or restate it.
@@ -73015,6 +73084,16 @@ export interface components {
              */
             readonly clipped?: number | null;
         };
+        /** BrainReadNamed */
+        readonly BrainReadNamed: {
+            /**
+             * Object
+             * @description What to put as `object` in `body.facts`: `project:<id>` or `skill:<specialty id>/<skill>`.
+             */
+            readonly object: string;
+            /** Name */
+            readonly name: string;
+        };
         /** BrainReadOut */
         readonly BrainReadOut: {
             /** Run */
@@ -73157,6 +73236,11 @@ export interface components {
              * @description In a joint run, which of its projects this session is tied to, by handle.
              */
             readonly projects?: readonly string[];
+            /**
+             * May Name
+             * @description What a finding from this session may name in `body.facts` as also about: the projects it is firmly tied to, and the skills of a specialty it loaded.
+             */
+            readonly may_name?: readonly components["schemas"]["BrainReadNamed"][];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
             /**
@@ -74168,6 +74252,14 @@ export interface components {
              * @description The id of the output that is the same problem: it is folded into this one.
              */
             readonly duplicate: number;
+        };
+        /** BrainOutputApartIn */
+        readonly BrainOutputApartIn: {
+            /**
+             * Other
+             * @description The id of the finding in `looks_like` that is a different problem.
+             */
+            readonly other: number;
         };
         /** BrainRestateIn */
         readonly BrainRestateIn: {
@@ -75255,6 +75347,11 @@ export interface components {
              */
             readonly dismissed_findings?: readonly components["schemas"]["BrainRunContextDismissed"][];
             /**
+             * Others Findings
+             * @description Open findings of other learners about the same subject, as far as this learner may read what they rest on: name one by `same_as` when a finding is the same problem.
+             */
+            readonly others_findings?: readonly components["schemas"]["BrainRunContextOther"][];
+            /**
              * Predictions Due
              * @description Predictions of this learner's earlier findings here whose day has come, oldest first and capped: check each and mark it (`brain_mark_prediction`).
              */
@@ -75340,6 +75437,20 @@ export interface components {
              * @description The projects whose sessions the run reads, by handle: emit what spans them.
              */
             readonly projects: readonly string[];
+        };
+        /** BrainRunContextOther */
+        readonly BrainRunContextOther: {
+            /** Id */
+            readonly id: number;
+            /** Learner */
+            readonly learner: string;
+            /** Kind */
+            readonly kind: string;
+            /**
+             * Title
+             * @default
+             */
+            readonly title: string;
         };
         /** BrainRunContextPerson */
         readonly BrainRunContextPerson: {
@@ -113466,6 +113577,59 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["BrainOutputMergeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly keep_outputs_apart: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOutputApartIn"];
             };
         };
         readonly responses: {

@@ -4,7 +4,7 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  addOutputTask, askFix, getFixPlan, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  addOutputTask, askFix, getFixPlan, keepOutputsApart, mergeOutputs, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
 import { Ago } from '@/components/Ago'
@@ -42,7 +42,7 @@ const QUOTES_SHOWN = 2
 /** The body fields drawn on purpose; every other one is under "More about this finding". */
 const KNOWN = new Set(['severity', 'type', 'signal', 'fix_belongs', 'what_happened', 'suggested_fix', 'evidence', 'proof',
   'not_checked', 'success_measure', 'next_steps', 'done_when', 'merged_from', 'summary', 'first_step', 'worth_knowing',
-  'uncounted'])
+  'uncounted', 'facts'])
 
 export const statusOf = (o: BrainOutput) => o.status || 'open'
 const fixBelongs = (o: BrainOutput): Record<string, unknown> => {
@@ -191,7 +191,10 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
       <FixConversation o={o} className={`px-4 pb-3 ${choosing ? 'sm:pl-14' : ''}`} />
       {open && (
         <div id={detailId} className="grid gap-5 border-t border-border bg-background/40 px-4 py-4 md:grid-cols-[minmax(0,1fr)_17rem]">
-          <FindingDetail o={o} />
+          <div className="min-w-0 space-y-4">
+            <LooksLike ws={ws} o={o} onChange={onChange} onError={onError} />
+            <FindingDetail o={o} />
+          </div>
           <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
         </div>
       )}
@@ -217,6 +220,48 @@ export function FixConversation({ o, className = '' }: { o: BrainOutput; classNa
       {status === 'accepted' ? `${who ?? 'Someone'} is fixing this.` : `${who ?? 'An agent'} was asked about this.`}
       {o.fix_session && <Link className="font-medium text-primary underline" to={o.fix_session}>Open the conversation</Link>}
     </p>
+  )
+}
+
+/** The open findings another learner made that look like this same problem: merged into this one, or said to be
+ *  different, by somebody who may set both (`apps/brain/alike.py`). Nothing merges by itself. */
+function LooksLike({ ws, o, onChange, onError }: {
+  ws: string; o: BrainOutput; onChange: (o: BrainOutput) => void; onError: (e: string) => void
+}): JSX.Element | null {
+  const [busy, setBusy] = useState(false)
+  const act = async (what: () => Promise<BrainOutput>) => {
+    setBusy(true)
+    onError('')
+    try {
+      onChange(await what())
+    } catch (e) {
+      onError(e instanceof Error ? e.message : 'Could not do that')
+    } finally {
+      setBusy(false)
+    }
+  }
+  const twins = o.looks_like ?? []
+  if (twins.length === 0) return null
+  return (
+    <section aria-label="Looks like the same problem" className="space-y-3 rounded-lg border border-border bg-card p-3">
+      {twins.map((t) => (
+        <div key={t.id} className="space-y-2">
+          <p className="break-words text-foreground">Looks like the same problem as <q>{t.title}</q></p>
+          {t.may_merge && (
+            <div className="flex flex-wrap gap-2">
+              <Button size="sm" variant="outline" disabled={busy} aria-label={`Merge into this one: ${t.title}`}
+                      onClick={() => void act(() => mergeOutputs(ws, o.id, t.id))}>
+                Merge into this one
+              </Button>
+              <Button size="sm" variant="ghost" disabled={busy} aria-label={`Not the same: ${t.title}`}
+                      onClick={() => void act(() => keepOutputsApart(ws, o.id, t.id))}>
+                Not the same
+              </Button>
+            </div>
+          )}
+        </div>
+      ))}
+    </section>
   )
 }
 
@@ -251,6 +296,16 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
         <Field label="The fix">
           {str(body.suggested_fix)}
           {where && <span className="mt-1 block text-xs text-muted-foreground">Belongs in {where}</span>}
+        </Field>
+      )}
+      {(o.concerns ?? []).length > 0 && (
+        <Field label="Also about">
+          {(o.concerns ?? []).map((c, i) => (
+            <Fragment key={c.object}>
+              {i > 0 && ', '}
+              {c.url ? <Link className="underline" to={c.url}>{c.name}</Link> : c.name}
+            </Fragment>
+          ))}
         </Field>
       )}
       {steps.length > 0 && (
@@ -663,6 +718,12 @@ function mergedTitles(v: unknown): string[] {
   const notes = Array.isArray(v) ? v : v && typeof v === 'object' ? [v] : []
   return notes.map((n) => (n && typeof n === 'object' ? str((n as Record<string, unknown>).title) : str(n)))
     .filter(Boolean)
+}
+
+/** The ids of the findings that were merged into one (`merged_from`). */
+export function mergedIds(v: unknown): number[] {
+  return (Array.isArray(v) ? v : []).map((n) => (n && typeof n === 'object' ? Number((n as Record<string, unknown>).id) : 0))
+    .filter((id) => id > 0)
 }
 
 /** Any body value in words: a list joined, an object as "key: value" pairs, never "[object Object]". */
