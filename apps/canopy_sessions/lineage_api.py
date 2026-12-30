@@ -73,8 +73,8 @@ logger = logging.getLogger(__name__)
 #: What `set_handback` answers an agent's own turn in a session that takes no handback.
 NO_HANDBACK_HERE = (
     "Nothing was marked, and nothing is wrong: this session was not started from a chat or an email, and is not set to "
-    "close when finished, so it has no handback to give. Do not call this again in this turn. If another agent sent "
-    "this work, report_back_to_parent is how it hears the result or your question.")
+    "close when finished, so it has no handback to give. Do not call this again in this turn. If another agent manages "
+    "this session, report_back_to_parent is how it hears the result or your question.")
 REPORT_VIA = "report_back"
 #: A managed child's close-out relayed to its parent because it did not report back itself.
 RELAY_VIA = "report_back_relay"

@@ -1270,11 +1270,11 @@ def own_handback_session(user, turn_id):
 def own_unmarked_session(user, turn_id):
     """The session an agent's own live turn runs in when it may NOT mark it (`own_handback_session` says None), so the
     refusal can say why. It lets the agent do nothing there. None for anyone else's turn, another agent's session, or
-    a workspace the agent is not in."""
+    when its login is outside the session's workspace or the agent's."""
     turn = _own_live_turn(user, turn_id)
     session = turn.canopy_session if turn is not None else None
     if (session is None or session.agent_id != turn.acting_agent.pk
-            or session.workspace_id not in _tenant_slugs(user)):
+            or not {session.workspace_id, turn.acting_agent.workspace_id} <= set(_tenant_slugs(user))):
         return None
     return session
 

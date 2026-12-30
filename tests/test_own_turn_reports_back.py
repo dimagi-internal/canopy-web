@@ -6,7 +6,7 @@ import pytest
 
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
-from apps.workspaces.models import WorkspaceMembership
+from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.token_helpers import pat_client
 
 from .fixtures.session_ownership import (  # noqa: F401 — the fixture
@@ -146,6 +146,14 @@ def test_a_turn_in_a_workspace_its_agent_left_is_still_refused(w):
     WorkspaceMembership.objects.filter(user=w["hal"].user).delete()
     r = _post(w["hal"].user, "handback", turn_id=str(turn.pk))
     assert r.status_code in (403, 404)
+    _untouched(w, child)
+
+
+def test_a_turn_of_an_agent_moved_out_of_its_logins_reach_is_still_refused(w):
+    child, turn = _work(w)
+    elsewhere = Workspace.objects.create(slug="elsewhere", display_name="Elsewhere", created_by=w["jj"])
+    type(w["hal"]).objects.filter(pk=w["hal"].pk).update(workspace=elsewhere)
+    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code == 404
     _untouched(w, child)
 
 
