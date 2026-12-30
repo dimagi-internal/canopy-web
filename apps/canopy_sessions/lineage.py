@@ -99,9 +99,10 @@ def _digest(words: str) -> str:
     return salted_hmac("canopy_sessions.lineage.said", words).hexdigest()[:20]
 
 
-def same_words(one: list[str] | None, other: list[str] | None) -> bool:
-    """Whether two texts say the same, by what `said` kept of each. Never judged by meaning: other words are news."""
-    return bool(one and other) and (one[0] == other[0] or bool(one[1]) and one[1] == other[1])
+def same_words(one: list[str] | None, other: list[str] | None, *, any_step: bool = False) -> bool:
+    """Whether two texts say the same, by what `said` kept of each; with `any_step`, whatever the numbers of their steps.
+    Never judged by meaning: other words are news."""
+    return bool(one and other) and (one[0] == other[0] or any_step and bool(one[1]) and one[1] == other[1])
 
 
 def record_report(child: Session, *, kind: str, final: bool, by=None, turn=None, agent_slug: str = "",

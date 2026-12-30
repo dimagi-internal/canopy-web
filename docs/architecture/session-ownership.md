@@ -108,7 +108,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
 * **An interim report's message asks for what changed, never for an open request again** (`lineage_api._INTERIM`): the
   person already has it, and a `blocked` one is on their attention list. Nor is the parent woken again by a child that
   goes idle with the very words the parent already read (`child_signals._told_already`), until somebody writes in the child.
-  Words are compared whole, but for case, spacing and the numbers of steps (`lineage.same_words`); other words are news.
+  Words are compared whole, but for case and spacing (`lineage.same_words`); other words are news. For an unmarked update
+  the numbers of steps are left out too, since the stop still brings it to the parent.
 * **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
   `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
   question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a

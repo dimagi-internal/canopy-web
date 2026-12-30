@@ -323,12 +323,12 @@ def _read(w, status=Turn.DONE):
     Turn.objects.filter(chat_session=w["parent"], status=Turn.QUEUED).update(status=status)
 
 
-@pytest.mark.parametrize("update", ["", "Step {i} done. Both requests are still open, nothing changed."])
-@pytest.mark.parametrize("reply", ["Step {i} done. " + ASK, "STEP {i} of 4 done.\n\nBoth requests are still open, nothing changed."])
+@pytest.mark.parametrize("update", ["", "Both requests are still open, nothing changed."])
+@pytest.mark.parametrize("reply", [ASK, "Both requests are still open,\n\nnothing changed."])
 def test_a_child_that_stops_with_the_same_words_wakes_its_parent_once(w, django_capture_on_commit_callbacks, update, reply):
     child = _managed_child(w)
     for i in range(4):
-        assert _stops(w, child, django_capture_on_commit_callbacks, reply.format(i=i), i, update=update.format(i=i)) == 1
+        assert _stops(w, child, django_capture_on_commit_callbacks, reply.upper() if i % 2 else reply, i, update=update) == 1
         _read(w)
         child_signals.idle_tick()
     assert _told(w, child_signals.VIA_IDLE).count() == 1
@@ -347,8 +347,8 @@ def test_words_the_parent_never_heard_wake_it_again(w, django_capture_on_commit_
 @pytest.mark.parametrize("first,then", [
     ("Shall I delete table A?", "Table A is live with customer data. Shall I delete table A?"),
     ("Approve 50 dollars.", "Approve 500 dollars."),
-    ("Step 1 done.", "Step 2 done."),                       # nothing but the step: that is the news
-    ("Step 1: may I run it?", "Step 2: may I run it?"),     # another question
+    ("Step 1 done.", "Step 2 done."),
+    ("Step 1 is ready. May I run it?", "Step 2 is ready. May I run it?"),    # another question: a number is a word
 ])
 def test_new_words_beside_old_ones_wake_it_and_are_given_to_it(w, django_capture_on_commit_callbacks, first, then, update):
     child = _managed_child(w)
@@ -364,6 +364,35 @@ def test_new_words_in_the_held_update_wake_it_too(w, django_capture_on_commit_ca
     _read(w)
     assert _stops(w, child, django_capture_on_commit_callbacks, "Stopping here.", 1, update="Need the API key.") == 2
     assert "Need the API key." in _told(w, child_signals.VIA_IDLE).get(status=Turn.QUEUED).prompt
+
+
+@pytest.mark.parametrize("marked", [False, True])
+@pytest.mark.parametrize("same_turn", [False, True])
+def test_an_update_held_after_a_report_is_given_at_the_stop(w, django_capture_on_commit_callbacks, marked, same_turn):
+    """Unmarked, it is held as a repeat although its step is another: the stop must bring it, also in the report's own turn."""
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    assert _say(w, child, "Step 1 is ready. May I run it?", nothing_new_for_person=False).json()["status"] == "sent"
+    _read(w)
+    if not same_turn:
+        _reply(child, "Asked.")
+        _end(django_capture_on_commit_callbacks, turn)
+        turn = _child_turn(child)
+    assert _say(w, child, "Step 2 is ready. May I run it?", nothing_new_for_person=marked).json()["status"] == "held"
+    _reply(child, "Asked.", index=3)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert "Step 2 is ready. May I run it?" in _told(w, child_signals.VIA_IDLE).get().prompt
+
+
+def test_an_update_that_only_repeats_its_turns_report_does_not_wake_it(w, django_capture_on_commit_callbacks):
+    child = _managed_child(w)
+    turn = _child_turn(child)
+    _say(w, child, ASK, nothing_new_for_person=False)
+    _read(w)
+    _say(w, child, ASK)
+    _reply(child, ASK)
+    _end(django_capture_on_commit_callbacks, turn)
+    assert not _told(w, child_signals.VIA_IDLE).exists()
 
 
 def _written_in(child, w):

@@ -344,14 +344,16 @@ def _heard(child: Session, turn_id):
 
 
 def repeats_last_report(child: Session, words: list[str] | None) -> bool:
-    """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said."""
+    """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said,
+    the numbers of its steps aside: held for that, it is still given to the parent when the child stops."""
     last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
-    return lineage.same_words(last.get("said"), words) and _heard(child, last.get("turn")) is not None
+    return lineage.same_words(last.get("said"), words, any_step=True) and _heard(child, last.get("turn")) is not None
 
 
 def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bool:
     """Whether the parent read all of this in the last idle message: the whole closing reply, and every update held
-    during the turn. Not when the child reported anything since."""
+    during the turn, numbers included ("step 2 is ready, may I run it?" is another question than step 1's). Not when the
+    child reported anything since."""
     last = (child.metadata or {}).get(IDLE_SAID_KEY) or {}
     if not lineage.same_words(last.get("reply"), reply):
         return False
@@ -386,11 +388,14 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return None  # not idle: canopy starts its next turn when its pull request is settled (`pr_watches`)
     if any(r.get("final") for r in reports):
         return _close_if_done(child)
-    if reports:
-        return None  # it told its parent where it stands this turn
+    since = turn.created_at
+    if reports:     # it told its parent where it stands this turn, unless an update held after that says more
+        since = datetime.fromtimestamp(reports[-1].get("at") or 0, tz=UTC)
+        if all(lineage.same_words(reports[-1].get("said"), lineage.said(text)) for text in held_reports.since(child, since)):
+            return None
     if not child.parent_session_id:
         return None  # nobody to tell: an agent may start one from no conversation (`ownership.for_create`)
-    held = held_reports.since(child, turn.created_at)
+    held = held_reports.since(child, since)
     if held and session_state.prime_children_working([child])[0]._children_working:
         return None  # it said it goes on, and a session it manages does: that one's end starts it, or the backstop tells
     if sensitivity.is_sensitive(child):
@@ -413,7 +418,8 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
         "its turn ended and nothing more is queued, "
-        + (f"and it sent this conversation only {len(held)} update(s) with nothing new for the person (`held_reports` "
+        + (f"and {'since its last report ' if reports else ''}it sent this conversation only {len(held)} update(s) with "
+           f"nothing new for the person (`held_reports` "
            f"in who_is_asking has them whole): {_quoted(held)}. " if held else "but it sent this conversation no report. ")
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
