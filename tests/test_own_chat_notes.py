@@ -43,6 +43,7 @@ from apps.canopy_sessions.models import (
 )
 from apps.contacts.models import Contact
 from apps.events.models import Event, SettingChange
+from apps.harness import initiator as who
 from apps.harness import act_as, caller_context, caller_tokens, dispatch_approval, turn_asker
 from apps.harness.models import ActAsGrant, Runner, Turn, TurnAgentToken
 from apps.passkeys.testing import grant_step_up
@@ -512,9 +513,9 @@ MOVED = {"initiator_via": "leave", "initiator_assurance": "", "status": Turn.DON
 @pytest.mark.parametrize("named", ["them", "nobody"])
 @pytest.mark.parametrize("via", ["leave", "fleet"])
 def test_a_chat_canopy_moved_to_another_machine_is_as_before(w, named, via):
-    who = {} if named == "them" else {"initiator_kind": "system", "initiator_user": None}
+    by = who.for_user(w.jo, via=via, assurance="") if named == "them" else who.system(via=via)     # as `runner_leave` does
     for chat in (w.here, w.there):
-        w.run(chat, **MOVED | {"initiator_via": via} | who)
+        w.run(chat, status=Turn.DONE, **by.fields())
     _post(w.login(w.turn), w.there.pk)
 
 

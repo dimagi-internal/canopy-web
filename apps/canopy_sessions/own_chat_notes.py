@@ -164,9 +164,11 @@ def _on_a_box_of(person, session) -> bool:
 def _only_moved_it(turn, person) -> bool:
     """canopy started `turn` to move the chat, in `person`'s name or in nobody's. Each field is the server's own; a move
     somebody asked for in a request carries how they were vouched for, and is judged as any turn of theirs."""
-    if turn.initiator_via not in _MOVES or turn.initiator_assurance:
+    if turn.initiator_via not in _MOVES:
         return False
-    return turn.initiator_user_id in (None, person.pk) and turn.initiator_kind in (who.USER, who.SYSTEM)
+    if turn.initiator_kind == who.SYSTEM:
+        return turn.initiator_user_id is None
+    return turn.initiator_kind == who.USER and turn.initiator_user_id == person.pk and not turn.initiator_assurance
 
 
 def _turns_unfit(session: Session, person, *, emailed: bool = False) -> str:
