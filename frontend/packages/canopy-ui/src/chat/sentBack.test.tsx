@@ -119,7 +119,7 @@ describe("what only the earlier version says", () => {
   });
 
   it("is nothing when every piece is said again, however its lines are spaced", () => {
-    show([ask(), sentBack(BODY), say(`Priya can fill them in.\n${BODY.replaceAll("\n", "\n\n").replaceAll(" its ", "  its ")}`)]);
+    show([ask(), sentBack(BODY), say(`${BODY.replaceAll("\n", "  \n\n")}\n\nPriya can fill them in.`)]);
     expect(folds()).toHaveLength(1);
     expect(only()).toBe("");
   });
@@ -131,51 +131,148 @@ describe("what only the earlier version says", () => {
 
   it("is measured against a reply in sight, never one that is folded too", () => {
     const extra = "Please decide by Friday: should the export be switched off?";
-    show([ask(), sentBack(`${BODY}\n${extra}`), sentBack(`${BODY}\n${extra}\nMore.`), say(BODY)]);
+    show([ask(), sentBack(`${BODY}\n\n${extra}`), sentBack(`${BODY}\n\n${extra}\n\nMore.`), say(BODY)]);
     expect(folds()).toHaveLength(2);
     expect(screen.getAllByTestId("sent-back-only")).toHaveLength(2);
   });
 
-  it("loses no piece, for any pair of replies", () => {
+  const fold = (earlier: string, later: string, over: Partial<Message> = {}) => {
+    const rows = [{ ...sentBack(earlier), ...over }, say(later)]
+      .map((message) => ({ kind: "message" as const, message, key: message.id }));
+    return replacedReplies(rows).get(rows[0].key);
+  };
+  const LONG = Array.from({ length: 6 }, (_, i) => `The bed by gate ${i + 1} has its watering rota and its soil reading.`).join("\n\n");
+
+  it.each([
+    ["a line dropped under one heading and kept under another",
+      "## Production\n\n- Not tested yet\n\n## Staging\n\n- Not tested yet",
+      "## Production\n\n## Staging\n\n- Not tested yet",
+      "## Production\n\n- Not tested yet"],
+    ["items that changed places", "Failed:\n- the night check\n\nPassed:\n- the day check",
+      "Failed:\n- the day check\n\nPassed:\n- the night check",
+      "Failed:\n\n- the night check\n\nPassed:\n\n- the day check"],
+    ["a numbered step", "Do this:\n1. Open the gate\n2. Turn the pump off\n3. Close it", "Do this:\n1. Open the gate\n3. Close it",
+      "Do this:\n\n2. Turn the pump off"],
+    ["an item under its parent", "## Now\n- Pump\n  - runs\n  - leaks\n- Shed", "## Now\n- Pump\n  - runs\n- Shed", "## Now\n\n- Pump\n\n  - leaks"],
+    ["an item moved out from under another", "The state now\n- Pump\n- Shed\n  - leaks", "The state now\n- Pump\n- Shed\n- leaks", "The state now\n\n- Shed\n\n  - leaks"],
+  ])("comes with what it stood under: %s", (_what, earlier, later, shown) => {
+    expect(fold(`${LONG}\n\n${earlier}`, `${LONG}\n\n${later}`)).toBe(shown);
+  });
+
+  it.each<[string, string, string, Partial<Message>?]>([
+    ["steps left with a gap between them", "1. Open it\n2. Turn it\n3. Close it", "2. Turn it"],
+    ["steps all numbered 1", "1. Open it\n1. Turn it\n1. Close it", "1. Open it\n1. Close it"],
+    ["a sentence that would be drawn as a list by itself", "The night check ran and failed. - Next thing to do now.", "The night check ran and failed."],
+    ["a quote", "> Sam must sign", ""],
+    ["a heading made by underlining", "Old rotas\n---\nGone.", "Old rotas\n---"],
+    ["a reference link", "See [the rota][r].\n\n[r]: https://example.com/r", "[r]: https://example.com/r"],
+    ["a footnote", "It is dry.[^1]", ""],
+    ["struck-out text in the later reply", "Done.", "~~Done.~~\n\nDone."],
+    ["a comment in the later reply", "Done.", "Done. <!-- Done. -->"],
+    ["an earlier reply that ended in an error", "Done.", "Done.", { status: "error" }],
+  ])("keeps both replies for %s", (_what, earlier, later, over) => {
+    expect(fold(`${LONG}\n\n${earlier}`, `${LONG}\n\n${later}`, over)).toBeUndefined();
+  });
+
+  /** Can `earlier`, piece by piece and in order, be read off `later` and `shown`, each piece there used once? */
+  function accounted(earlier: string[], later: string[], shown: string[]): boolean {
+    let at = new Set(["0,0"]);
+    for (const piece of earlier) {
+      const next = new Set<string>();
+      for (const [l, s] of [...at].map((p) => p.split(",").map(Number))) {
+        const inLater = later.indexOf(piece, l);
+        const inShown = shown.indexOf(piece, s);
+        if (inLater >= 0) next.add(`${inLater + 1},${s}`);
+        if (inShown >= 0) next.add(`${l},${inShown + 1}`);
+      }
+      at = next;
+    }
+    return at.size > 0;
+  }
+
+  it("loses no piece, nor its count or order, for any pair of replies", () => {
     let seed = 7;
     const pick = (n: number) => (seed = (seed * 48271) % 2147483647) % n;
-    const flat = (t: string) => t.replace(/\s+/g, " ").trim();
     const noun = () => ["rota", "pump", "bed", "café", "水やり", "سقي"][pick(6)];
     const atoms: (() => string)[] = [
-      () => `The ${noun()} number ${pick(99)} is ready for ${noun()} work.`,
-      () => `Is the ${noun()} at ${pick(99)}% e.g. dry?`,
-      () => `See [the ${noun()}. Now](https://example.com/${pick(99)}) and **the ${noun()}. Then** \`a. B ${pick(9)}\`!`,
-      () => `${["✅", "❌"][pick(2)]} ${["-", ""][pick(2)]}${pick(99)} ${noun()}`,
-      () => `花壇${pick(99)}は乾いています。水を${pick(99)}回やってください。`,
-      () => `هل المضخة ${pick(99)} تعمل؟ نعم.`,
-      () => `No. ${pick(99)} failed. Dr. Vale knows.`,
+      () => `The ${noun()} number ${pick(9)} is ready for ${noun()} work.`,
+      () => `Is the ${noun()} at ${pick(9)}% e.g. dry?`,
+      () => `See [the ${noun()}. Now](https://example.com/${pick(9)}) and **the ${noun()}. Then** \`a. B ${pick(9)}\`!`,
+      () => `${["✅", "❌"][pick(2)]} ${["-", ""][pick(2)]}${pick(9)} ${noun()}`,
+      () => `花壇${pick(9)}は乾いています。水を${pick(9)}回やってください。`,
+      () => `هل المضخة ${pick(9)} تعمل؟ نعم.`,
+      () => "Not tested yet.",
     ];
     const blocks: (() => string)[] = [
-      () => `\`\`\`\nrun ${pick(99)}. Then stop\n\nend\n\`\`\``,
-      () => `| a | b |\n|---|---|\n| ${pick(99)} | ${noun()} |`,
-      () => `${["- ", "2. ", "> ", "## ", "    "][pick(5)]}${atoms[pick(atoms.length)]()}`,
+      () => `\`\`\`\nrun ${pick(9)}. Then stop\n\nend\n\`\`\``,
+      () => `| a | b |\n|---|---|\n| ${pick(9)} | ${noun()} |`,
+      () => `${["- ", "- ", "  - ", "2. ", "## ", "### ", "    "][pick(7)]}${atoms[pick(atoms.length)]()}`,
+      () => ["Failed:", "**Passed:**", "Left:"][pick(3)],
       () => Array.from({ length: 1 + pick(4) }, () => atoms[pick(atoms.length)]()).join(" "),
     ];
     const block = () => blocks[pick(blocks.length)]();
+    const join = (list: string[]) => list.join("\n\n");
     let folded = 0;
-    for (let n = 0; n < 1500; n++) {
-      const earlier = Array.from({ length: 6 + pick(8) }, block);
-      const later = earlier.flatMap((b) => (pick(9) === 0 ? [block()] : pick(12) === 0 ? [] : [b]));
-      const rows = [sentBack(earlier.join("\n\n")), say(later.join("\n\n"))]
-        .map((message) => ({ kind: "message" as const, message, key: message.id }));
-      const left = replacedReplies(rows).get(rows[0].key);
+    for (let n = 0; n < 3000; n++) {
+      const earlier = Array.from({ length: 6 + pick(10) }, block);
+      const later = [...earlier];
+      for (let edits = 1 + pick(2); edits > 0; edits--) {
+        const [a, b] = [pick(later.length), pick(later.length)];
+        const how = pick(4);
+        if (how === 0) later.splice(a, 1);
+        else if (how === 1) later[a] = block();
+        else if (how === 2) later.splice(a, 0, block());
+        else [later[a], later[b]] = [later[b], later[a]];
+      }
+      expect(piecesOf(join(earlier)).join("").replace(/\s/g, "")).toBe(earlier.join("").replace(/\s/g, ""));
+      const left = fold(join(earlier), join(later));
       if (left === undefined) continue;
       folded += 1;
-      const there = new Set(piecesOf(later.join("\n\n")).map(flat));
-      const shown = flat(left);
-      for (const piece of piecesOf(earlier.join("\n\n"))) {
-        expect(there.has(flat(piece)) || shown.includes(flat(piece)), piece).toBe(true);
-      }
-      // The pieces themselves leave nothing of the source out.
-      expect(piecesOf(earlier.join("\n\n")).join("").replace(/\s/g, "")).toBe(earlier.join("").replace(/\s/g, ""));
-      expect(left.length).toBeLessThan(earlier.join("\n\n").length * 0.45);
+      expect(accounted(piecesOf(join(earlier)), piecesOf(join(later)), piecesOf(left)), `${join(earlier)}\n=====\n${join(later)}\n=====\n${left}`).toBe(true);
     }
     expect(folded).toBeGreaterThan(300);
+  });
+
+  it("never folds over a line removed from a report, or two that changed places, without showing it", () => {
+    const report = [
+      "The garden export is finished and every bed is in it.", "## Production", "Failed:", "- the night check", "- Not tested yet",
+      "Passed:", "- the day check", "  - on both pumps", "## Staging", "Passed:", "- the night check", "- Not tested yet",
+      "## Next", "Do this in order:", "1. Open the gate", "2. Turn the pump off", "3. Close the gate",
+      "The balance is -40 after the last order.", "The archive keeps every older rota, and nobody has to do anything about it.",
+      "Two beds still lack a soil reading, so their rows are marked empty in the export.",
+    ];
+    // How many of `line` stand in `text`, as lines.
+    const count = (text: string, line: string) => text.split("\n").filter((l) => l === line).length;
+    const source = report.join("\n\n");
+    let folded = 0;
+    for (let a = 0; a < report.length; a++) {
+      const left = fold(source, report.filter((_, i) => i !== a).join("\n\n"));
+      if (left !== undefined) {
+        folded += 1;
+        expect(count(left, report[a]), report[a]).toBeGreaterThan(0);
+      }
+      for (let b = a + 1; b < report.length; b++) {
+        if (report[a] === report[b]) continue;
+        const swapped = [...report];
+        [swapped[a], swapped[b]] = [report[b], report[a]];
+        const both = fold(source, swapped.join("\n\n"));
+        if (both === undefined) continue;
+        folded += 1;
+        expect(count(both, report[a]) + count(both, report[b]), `${report[a]} <> ${report[b]}`).toBeGreaterThan(0);
+      }
+    }
+    expect(folded).toBeGreaterThan(40);
+  });
+
+  it("is looked for in the turn's last few replies only, so a long turn stays fast", () => {
+    let reads = 0;
+    const rows = Array.from({ length: 300 }, (_, i) => {
+      const m = sentBack(`${LONG}\n\nTry ${i}: ${"x".repeat(i)}`);
+      return Object.defineProperty({ ...m }, "plaintext", { enumerable: true, get: () => ((reads += 1), `${LONG}\n\nTry ${i}.`) }) as Message;
+    }).map((message) => ({ kind: "message" as const, message, key: message.id }));
+    const found = replacedReplies([...rows, { kind: "message" as const, message: say(LONG), key: "last" }]);
+    expect([...found.keys()]).toEqual(rows.slice(-5).reverse().map((r) => r.key));
+    expect(reads).toBeLessThan(20);
   });
 
   it("is worked out once for a pair, not at every redraw", () => {
