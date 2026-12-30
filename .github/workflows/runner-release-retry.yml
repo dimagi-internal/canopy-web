@@ -1,16 +1,23 @@
 name: Runner release retry
 
-# GitHub's Apple-silicon machines run out, and a release whose Mac job is never picked
-# up goes out without macOS. This re-runs those jobs until a machine is free. What is
+# GitHub's Mac machines run out, and a release whose job is never picked up goes out
+# without that platform. This re-runs those jobs until a machine is free. What is
 # retried, and what is left alone: scripts/retry_runner_release.py.
 #
-# On a schedule rather than `workflow_run`: GitHub starts no workflow for events its own
-# token caused, so a re-run started here might never report back. The gap also gives
-# capacity time to return.
+# An incomplete release starts this itself, from its last job (runner-release.yml `retry`),
+# and so does each re-run started here. Not `workflow_run`: GitHub starts no workflow for
+# events its own token caused, a dispatch excepted. The schedule is the net under it:
+# GitHub runs it only every few hours.
 on:
   schedule:
     - cron: "13,43 * * * *"
   workflow_dispatch:
+    inputs:
+      wait:
+        description: 'Wait for the newest release to end, and pause before its retry.'
+        type: boolean
+        required: false
+        default: false
 
 permissions:
   contents: read
@@ -23,7 +30,7 @@ jobs:
   retry:
     name: Retry a release GitHub had no Mac for
     runs-on: ubuntu-latest
-    timeout-minutes: 5
+    timeout-minutes: 25
     permissions:
       contents: read
       actions: write   # re-run the failed jobs
@@ -33,4 +40,4 @@ jobs:
       - name: Re-run the newest release if a job was never picked up
         env:
           GH_TOKEN: ${{ github.token }}
-        run: python3 scripts/retry_runner_release.py
+        run: python3 scripts/retry_runner_release.py ${{ inputs.wait && '--wait' || '' }}
