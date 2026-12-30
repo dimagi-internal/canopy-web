@@ -221,6 +221,7 @@ def test_a_bound_read_of_one_thing_or_of_the_person_needs_no_workspace(w, path):
     assert r.status_code == 201, r.content
 
 
+@pytest.mark.guard
 def test_a_read_that_may_be_bound_naming_no_workspace_is_never_refused_for_naming_none(w):
     """Every read `spans_workspaces` lets through, made by a person in two organisations."""
     wsvc.ensure_member(a_workspace("elsewhere"), w["jj"], M.OWNER)
