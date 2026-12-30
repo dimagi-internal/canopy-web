@@ -165,7 +165,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
   one that is back first, naming the agents and the time, for whoever administers it.
 - **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
   running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
-  main did not pass. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
+  main did not pass, or, for a weekly one (`WEEKLY`), whose last run on main did not, one started by hand included. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
 - **`runner_release` tells the same agent that the deployed laptop version has no build for some platform**
   (`apps/harness/alerts/runner_release.py`), an hour and a half after the first release that lacked it. A newer release does not restart that clock
   (`RunnerReleaseGap`), and only one that has the platform closes it.

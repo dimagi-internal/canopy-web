@@ -8,7 +8,8 @@ alert framework starts that agent's work on it (`alert_work`). No person is told
 `WORKFLOWS` is every workflow with a `schedule:` (held by a test). Their runs are read from GitHub with no
 login, as the repository is public, at most once per `EVERY`. A run that was cancelled or ran out of
 time proved nothing, so it counts as red. Only a scheduled run counts, so the alert closes with the next one
-that passes.
+that passes. For a check in `WEEKLY` a run started by hand on main counts too: a fix is shown to work the same
+day, not left open for a week.
 
 GitHub not answering says nothing about main: the last reading stands, and with none `reconcile` raises,
 which leaves every alert as it is (`alerts.tick`).
@@ -59,10 +60,11 @@ def _runs_needed(workflow: str) -> int:
 
 
 def _raw_get(workflow: str):
-    """One workflow's last finished scheduled runs on main. A seam, so tests never reach GitHub (conftest.py)."""
+    """One workflow's last finished runs on main, the scheduled ones only unless it is weekly. A seam, so tests never reach GitHub (conftest.py)."""
+    only = {} if workflow in WEEKLY else {"event": "schedule"}
     return requests.get(
         f"https://api.github.com/repos/{REPO}/actions/workflows/{workflow}/runs",
-        params={"event": "schedule", "branch": "main", "status": "completed", "per_page": RED_RUNS}, timeout=TIMEOUT)
+        params={**only, "branch": "main", "status": "completed", "per_page": RED_RUNS}, timeout=TIMEOUT)
 
 
 def _read() -> dict[str, dict]:
@@ -80,7 +82,7 @@ def _read() -> dict[str, dict]:
 
 def _said(workflow: str) -> str:
     needed = _runs_needed(workflow)
-    return "scheduled run" if needed == 1 else f"{needed} scheduled runs"
+    return "run" if needed == 1 else f"{needed} scheduled runs"
 
 
 def _red(now: datetime) -> dict[str, dict]:
@@ -110,7 +112,8 @@ def reconcile(now) -> list[Raise]:
         title=f"{run['name']}: its last {_said(workflow)} failed", url="",
         body="Canopy checks its own code on a schedule, and this check keeps failing. Nothing you use has stopped.",
         details=(f"{REPO}, .github/workflows/{workflow}, on main. Newest run: {run['url']} "
-                 "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next scheduled run that passes."),
+                 "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next "
+                 f"{'run' if workflow in WEEKLY else 'scheduled run'} on main that passes."),
         scopes=(f"agent:{keeper.slug}", f"workspace:{keeper.workspace_id}"), fingerprint=workflow,
     ) for workflow, run in _red(now).items()]
 

@@ -28,6 +28,7 @@ from apps.api.errors import UNSTORABLE_TITLE
 from apps.api.nul_guard import holds_nul
 from apps.api.openapi_doc import NO_NUL_PATTERN
 from apps.api.renderers import JsonRenderer
+from apps.canopy_sessions.schemas import WakeUpIn
 from apps.common.pg_datetime import OffsetSafeDatetimeDumper
 from apps.common.schemas import TRIMMED_PATTERN, StrictModel
 from apps.embedding.jwks import JwksError, _refuse_private
@@ -399,3 +400,14 @@ def test_a_missing_file_outside_the_api_still_answers_a_page(client):
     r = client.get("/assets/gone.js")
     assert r.status_code == 404
     assert r["content-type"].startswith("text/html")
+
+
+@pytest.mark.guard
+def test_a_wake_up_the_schema_admits_is_one_the_route_takes():
+    """1 to 4 minutes fitted the declared range and was then refused by the route."""
+    schema = api.get_openapi_schema()["components"]["schemas"]["WakeUpIn"]
+    fits = {m for m in range(-1, 1442) if jsonschema.Draft202012Validator(schema).is_valid({"minutes": m})}
+    assert fits == {0, *range(5, 1441)}
+    assert WakeUpIn(minutes=5.0).minutes == 5                 # an integer, to JSON Schema
+    with pytest.raises(ValidationError):
+        WakeUpIn(minutes=False)                               # not the 0 that takes a wait back

@@ -1,7 +1,7 @@
 """Pydantic schemas for /api/canopy-sessions."""
 from __future__ import annotations
 
-from typing import Literal
+from typing import Annotated, Literal
 
 import datetime as dt
 import uuid
@@ -1113,8 +1113,18 @@ class WorkflowRunWatchOut(Schema):
 
 
 class WakeUpIn(Schema):
-    minutes: int = Field(strict=True, ge=0, le=24 * 60, description="How long from now, 5 minutes to 24 hours. 0 takes back the time "
-                                                       "you set")
+    #: The gap from 0 to 5 is in the schema, so a caller sees it before asking (and the contract fuzz honours it).
+    minutes: Annotated[int, Field(ge=0, le=0)] | Annotated[int, Field(ge=5, le=24 * 60)] = Field(
+        description="How long from now, 5 minutes to 24 hours; wait for less than that in this turn. 0 takes back the "
+                    "time you set")
+
+    @field_validator("minutes", mode="before")
+    @classmethod
+    def _false_is_not_zero(cls, value):
+        # Not `strict`: that also refuses 5.0, which JSON Schema calls an integer.
+        if isinstance(value, bool):
+            raise ValueError("a number of minutes")
+        return value
 
 
 class WakeUpOut(Schema):

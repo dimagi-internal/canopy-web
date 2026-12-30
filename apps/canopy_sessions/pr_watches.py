@@ -72,9 +72,8 @@ SESSION_CLOSED, STOPPED = "session_closed", "stopped"
 #: Under the reaper's `SESSION_ORPHAN_TTL`, and a wait longer than a day is a question for a person.
 MAX_HOURS = 24
 MAX_LIVE = 10
-#: How often in a day one conversation is started again at a time it set itself, and the shortest such wait: a shorter
-#: one is waited for in the turn.
-MAX_TIMES, LEAST_MINUTES = 12, 5
+#: How often in a day one conversation is started again at a time it set itself.
+MAX_TIMES = 12
 #: A pull request moving between auto-merge and the queue is briefly in neither.
 QUEUE_GRACE = dt.timedelta(seconds=90)
 #: How long after the merge (or the watch) a deploy may still be about to be started.
@@ -195,14 +194,12 @@ def _may_wait(user, credential):
 
 def wait_for_a_time(user, credential, *, minutes: int, now=None) -> PullRequestWatch | None:
     """Start the caller's conversation again in `minutes`: the watch, or None when 0 took back the one there was. One a
-    conversation: setting it again moves it. Raises WatchRefused."""
+    conversation: setting it again moves it. How short or long is `WakeUpIn`'s to say. Raises WatchRefused."""
     now = now or timezone.now()
     if minutes == 0:
         _turn, session = _serving(user, credential)
         _end_live(session, "", 0, STOPPED)
         return None
-    if not LEAST_MINUTES <= minutes <= MAX_HOURS * 60:
-        raise WatchRefused(422, f"wait {LEAST_MINUTES} minutes to {MAX_HOURS} hours; wait for less than that in this turn")
     turn, session, person = _may_wait(user, credential)
     if session.pull_request_watches.filter(outcome=TIME_UP, ended_at__gt=now - dt.timedelta(days=1)).count() >= MAX_TIMES:
         raise WatchRefused(409, f"this conversation was already started {MAX_TIMES} times in a day at a time it set "
