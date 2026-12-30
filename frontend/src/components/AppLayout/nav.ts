@@ -95,8 +95,8 @@ export const NAV: NavEntry[] = [
       // What Canopy is doing for this workspace, week by week (any member; the platform lens for admins).
       { path: 'pulse', label: 'Pulse', tenant: true },
       { path: 'settings/members', label: 'Members', tenant: true },
-      // Is everything set up right and how is it used, tree-wide. Analytics and
-      // Network are its tabs.
+      // Is everything set up right and how is it used, tree-wide. Analytics,
+      // Usage and Network are its tabs.
       { path: 'health', label: 'Health', tenant: true, capability: 'logs.read' },
       { path: 'timeline', label: 'Timeline', tenant: true },
       // Your own mail: what forwards to your addresses here, and what you send from them.

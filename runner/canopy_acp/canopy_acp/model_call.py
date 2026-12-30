@@ -10,7 +10,7 @@ tools and parameters go out as they were written. It must never go in as a promp
 Code expands `@/path` into the file's contents and runs `/commands`, and the text is a stranger's.
 Its answer is Anthropic's own event stream, which Claude Code prints as `stream_event`s.
 
-Pure but for the subprocess: `cloud_runner` owns the credentials and the reporting.
+Pure but for the subprocess: `cloud_runner` owns the credentials and the network (`Report`'s `post`).
 """
 from __future__ import annotations
 
@@ -22,6 +22,7 @@ import signal
 import subprocess
 import tempfile
 import threading
+import time
 from collections.abc import Callable
 
 #: Claude Code refuses a settings file over 2 MiB, and the request is JSON inside JSON.
@@ -51,6 +52,13 @@ _KINDS = {400: "invalid_request_error", 401: "authentication_error", 403: "permi
           500: "api_error", 504: "timeout_error", 529: "overloaded_error"}
 #: What Claude Code puts before Anthropic's sentence.
 _PREFIX = re.compile(r"^(?:Failed to authenticate\. )?API Error: (?:Request rejected \(\d+\) · |\d{3} )?")
+
+
+#: How often the answer so far is sent, and how often a quiet one says it is alive.
+SEND_SECONDS = 0.1
+ALIVE_SECONDS = 15.0
+#: What a call its runner could not finish before it left is told. Anthropic's SDKs ask again on it.
+RESTARTING = {"status": 529, "type": "overloaded_error", "message": "the runner is restarting; try again"}
 
 
 class TooLarge(Exception):  # noqa: N818 — an answer, not a fault
@@ -154,3 +162,59 @@ def _kill(proc: subprocess.Popen) -> None:
         os.killpg(proc.pid, signal.SIGKILL)
     except (ProcessLookupError, PermissionError):
         pass
+
+
+class Report:
+    """Sends a call's events to canopy-web in numbered parts, from a thread of its own so the
+    model's stream never waits on the network."""
+
+    def __init__(self, post: Callable[[dict], tuple]):
+        self._post = post  # one part's body -> (HTTP status, answer)
+        self._events: list[dict] = []
+        self._lock = threading.Lock()
+        self._over = threading.Event()
+        self._error: dict | None = None
+        self.listening = True
+        self.sent_any = False
+        self._thread = threading.Thread(target=self._loop, daemon=True, name="site-call-report")
+        self._thread.start()
+
+    def emit(self, event: dict) -> bool:
+        self.sent_any = True
+        with self._lock:
+            self._events.append(event)
+        return self.listening
+
+    def finish(self, error: dict | None) -> None:
+        self._end(error)
+        self.join(60)
+
+    def restarting(self) -> None:
+        """The runner leaves before the answer ended: say so, whatever the call says later."""
+        self._end(RESTARTING)
+
+    def join(self, seconds: float) -> None:
+        self._thread.join(seconds)
+
+    def _end(self, error: dict | None) -> None:
+        with self._lock:
+            if not self._over.is_set():  # the first to end the call says how it ended
+                self._error = error and {k: error[k] for k in ("status", "type", "message")}
+                self._over.set()
+
+    def _loop(self) -> None:
+        # The first part goes at once: it tells the site its call was taken.
+        seq, last = 0, float("-inf")
+        while self.listening:
+            over = self._over.wait(SEND_SECONDS)
+            with self._lock:
+                events, self._events = self._events, []
+            if not (events or over or time.monotonic() - last >= ALIVE_SECONDS):
+                continue
+            status, body = self._post({"seq": seq, "events": events, "done": over,
+                                       "error": self._error if over else None})
+            seq, last = seq + 1, time.monotonic()
+            # Not retried: canopy-web may have had it, and a part twice reads as one lost.
+            self.listening = status == 200 and bool((body or {}).get("listening"))
+            if over:
+                return

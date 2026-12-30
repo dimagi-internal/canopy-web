@@ -64,7 +64,11 @@ key, is hidden from it on purpose. So:
   machine's account, named `canopy-<agent>` (the name the approver's browser gave it). Another
   agent's session is refused even to a caller who somehow holds its ciphertext.
 
-The opened keys are never kept or logged.
+It also opens a secret a person shared with a chat (`open_chat_secret`; canopy-web
+`apps/canopy_sessions/secrets.py`), which is sealed to the runner's key too, only for the turn
+driving that chat: the turn from the kernel, its chat from root's own note of it.
+
+What it opens is never kept or logged.
 
 Every session is stamped: `SourceIdentity` = `canopy-agent-<slug>`, session tags `agent`,
 `runner` and `delivery=box`, and `RoleSessionName` `<runner>.<agent>`, all from
@@ -112,6 +116,7 @@ from broker_base import (  # noqa: E402  (sibling files, installed beside this o
     named,
     peer_turn,
     peer_uid,
+    read_turn_note,
     record,
     runner_rows,
     send_line,
@@ -158,6 +163,9 @@ SEALED_ROLES: dict[str, str] = {
 }
 #: What an approver's session is sealed as (canopy-web `aws_sealed.SESSION_NAME`, `session_binding`).
 SESSION_NAME = "AWS_SESSION"
+_SECRET_NAME = re.compile(r"[A-Z][A-Z0-9_]{0,63}")
+#: Root's folders of the turns it started (`turn_names.TURNS_ROOT`).
+TURNS_ROOT = pathlib.Path(os.environ.get("CANOPY_TURNS_ROOT", "/var/lib/canopy-turns"))
 _GRANT = re.compile(r"aws-grant:[0-9]{1,18}")
 _SLUG = re.compile(r"[a-z0-9][a-z0-9_-]{0,99}")
 _SESSION_KEYS = ("AccessKeyId", "SecretAccessKey", "SessionToken", "Expiration")
@@ -430,7 +438,7 @@ def _refuse(why: str) -> dict:
 # ── an approved session, sealed to this runner's key (zk-v1 §6, zk-v3 §6) ─────────────────
 
 class NotOpenedError(Exception):
-    """The value is not a session sealed to this runner. Never carries any of it."""
+    """The value is not one sealed to this runner under this name and binding. Never carries any of it."""
 
 
 def _aesgcm():
@@ -457,7 +465,7 @@ def rsa_kid(jwk: dict) -> str:
 def _ec_point(jwk: dict) -> bytes:
     x, y = b64u_decode(str(jwk.get("x") or "")), b64u_decode(str(jwk.get("y") or ""))
     if len(x) != 32 or len(y) != 32:
-        raise NotOpenedError("the sealed session names no P-256 key")
+        raise NotOpenedError("the sealed value names no P-256 key")
     return b"\x04" + x + y
 
 
@@ -468,20 +476,20 @@ def _entry(value: str, prefix: str, kids) -> tuple[dict, object]:
         rows = [e for e in body["r"] if isinstance(e, dict) and e.get("kind") == "device" and e.get("target") in kids]
         kv = body["kv"]
     except (ValueError, KeyError, TypeError):
-        raise NotOpenedError("the sealed session is not readable") from None
+        raise NotOpenedError("the sealed value is not readable") from None
     if not rows:
         raise NotOpenedError("it is not sealed to this machine: it was sealed to the machines that ran the agent then")
     return rows[0], kv
 
 
-def open_session(value: str, binding: str, runner: dict, kms) -> dict:
-    """The session an approver's browser sealed to `runner`'s own key (canopy's
-    `cred_resolve.open_sealed_for_device`, for this one name and binding shape only)."""
+def open_sealed(value: str, binding: str, name: str, runner: dict, kms) -> bytes:
+    """What a browser sealed to `runner`'s own key under this binding and name (canopy's
+    `cred_resolve.open_sealed_for_device`). Whoever calls it says which bindings may be opened."""
     aesgcm = _aesgcm()
     ec_jwk = kms.public_key(runner["kms_key"])
     jkt = thumbprint(ec_jwk)
-    aad = lambda kv: f"canopy-vault/v1/value|{binding}|{SESSION_NAME}|{kv}".encode()  # noqa: E731
-    what = lambda kv, target: f"seal-value|{binding}|{SESSION_NAME}|{kv}|device:{target}"  # noqa: E731
+    aad = lambda kv: f"canopy-vault/v1/value|{binding}|{name}|{kv}".encode()  # noqa: E731
+    what = lambda kv, target: f"seal-value|{binding}|{name}|{kv}|device:{target}"  # noqa: E731
     try:
         if value.startswith("zks1:"):
             entry, kv = _entry(value, "zks1:", {jkt})
@@ -506,16 +514,16 @@ def open_session(value: str, binding: str, runner: dict, kms) -> dict:
             if alg == "ecdh-es" and target == jkt:
                 epk = b64u_decode(str(entry.get("epk") or ""))
                 if len(epk) != 65 or epk[0] != 4:
-                    raise NotOpenedError("the sealed session names no P-256 key")
+                    raise NotOpenedError("the sealed value names no P-256 key")
                 peer = {"kty": "EC", "crv": "P-256", "x": b64u(epk[1:33]), "y": b64u(epk[33:])}
                 kek = hkdf(kms.derive(runner["kms_key"], peer), epk + _ec_point(ec_jwk), info)
             elif alg == "rsa-oaep-4096" and own_rsa and target == own_rsa:
                 wk = b64u_decode(str(entry.get("wk") or ""))
                 if len(wk) != 512:
-                    raise NotOpenedError("the sealed session's wrapped key is not one RSA-4096 block")
+                    raise NotOpenedError("the sealed value's wrapped key is not one RSA-4096 block")
                 secret = kms.decrypt(rsa_key, wk)
                 if len(secret) != 32:
-                    raise NotOpenedError("the sealed session's wrapped key is not 32 bytes")
+                    raise NotOpenedError("the sealed value's wrapped key is not 32 bytes")
                 kek = hkdf(secret, hashlib.sha256(wk).digest() + b64u_decode(own_rsa), info)
             else:
                 raise NotOpenedError(f"it is sealed with {alg!r}, which this broker does not open")
@@ -523,11 +531,19 @@ def open_session(value: str, binding: str, runner: dict, kms) -> dict:
         else:
             raise NotOpenedError("it is not a sealed value")
     except ValueError:
-        raise NotOpenedError("the sealed session is not readable") from None
+        raise NotOpenedError("the sealed value is not readable") from None
     try:
-        doc = json.loads(aesgcm(kek).decrypt(nonce, ct, aad(kv)))
-    except Exception:  # noqa: BLE001 — InvalidTag, a bad nonce, not JSON: nothing of it in the message
-        raise NotOpenedError("it did not open: altered, or sealed under another name or grant") from None
+        return aesgcm(kek).decrypt(nonce, ct, aad(kv))
+    except Exception:  # noqa: BLE001 — InvalidTag, a bad nonce: nothing of it in the message
+        raise NotOpenedError("it did not open: altered, or sealed under another name or binding") from None
+
+
+def open_session(value: str, binding: str, runner: dict, kms) -> dict:
+    """The session an approver's browser sealed to `runner`'s own key."""
+    try:
+        doc = json.loads(open_sealed(value, binding, SESSION_NAME, runner, kms))
+    except ValueError:
+        doc = None
     if not isinstance(doc, dict) or not all(isinstance(doc.get(k), str) and doc[k] for k in _SESSION_KEYS):
         raise NotOpenedError("it opened to something that is not an AWS session")
     return {"Version": 1, **{k: doc[k] for k in _SESSION_KEYS}}
@@ -581,8 +597,44 @@ def answer_open_session(req: dict, uid: int, runners: dict[int, dict], sts, kms,
     return {**session, "RoleArn": sts.role_arn(SEALED_ROLES[role])}
 
 
+def answer_open_shared(req: dict, uid: int, turn: str, runners: dict[int, dict], kms, user_of=turn_account,
+                            turns_root: pathlib.Path | None = None) -> dict:
+    """`open_chat_secret`: a secret a person shared with a chat, only to the turn driving that chat.
+
+    Nothing the request says decides whose it is. `turn` is the kernel's word (`peer_turn`); its agent
+    and chat are what root noted as it started the turn (`leave_turn_note`), and the caller must be that
+    agent's turn user. The chat is in the seal, so another chat's secret, or a vault value, does not open."""
+    runner, chat = None, ""
+    for r in runners.values() if turn and uid > 0 and uid not in runners else ():
+        rid = str(r.get("id") or "")
+        slug, noted = read_turn_note((turns_root or TURNS_ROOT) / rid / "turns" / turn) if rid else ("", "")
+        if slug and _is_turn_user(user_of(uid), rid, slug):
+            runner, chat = r, noted
+            break
+    if runner is None:
+        return _refuse(f"uid {uid} is not an agent's turn that this machine started")
+    if not chat:
+        return _refuse("this turn drives no chat, so no secret was shared with it")
+    if not runner.get("kms_key"):
+        return _refuse("the runner here has no key of its own, so nothing can be sealed to it")
+    try:
+        _aesgcm()
+        if not req.get("value_zk"):
+            return {"ready": True}
+        name, value = req.get("name"), req["value_zk"]
+        if not isinstance(name, str) or not _SECRET_NAME.fullmatch(name) or not isinstance(value, str):
+            return _refuse("only a chat's secret is opened here")
+        return {"value": open_sealed(value, f"session:{chat}", name, runner, kms).decode()}
+    except NotOpenedError as exc:
+        return _refuse(f"the secret could not be opened: {exc}")
+    except UnicodeDecodeError:
+        return _refuse("the secret is not text")
+    except Exception as exc:  # noqa: BLE001 — every failure is an answer, never a crash
+        return {"error": f"could not open the secret: {str(exc)[:200]}"}
+
+
 def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, kms,
-           now: float | None = None, user_of=turn_account) -> dict:
+           now: float | None = None, user_of=turn_account, turn: str = "") -> dict:
     """The reply to ONE request line from `uid`. Never raises."""
     try:
         first = json.loads(line.decode() or "{}")
@@ -590,6 +642,8 @@ def answer(line: bytes, uid: int, runners: dict[int, dict], sts, cache: Cache, k
         first = None   # answered below, after who is asking
     if isinstance(first, dict) and first.get("op") == "open_session":
         return answer_open_session(first, uid, runners, sts, kms, user_of)
+    if isinstance(first, dict) and first.get("op") == "open_chat_secret":
+        return answer_open_shared(first, uid, turn, runners, kms, user_of)
     runner = runners.get(uid)
     turn_agent = ""
     if runner is None:
@@ -654,7 +708,7 @@ def _record(line: bytes | None, uid: int, reply: dict, turn: str) -> None:
         req = json.loads(line or b"")
     except (ValueError, RecursionError):
         req = None
-    what = named(req, ("open_session",))
+    what = named(req, ("open_session", "open_chat_secret"))
     role = req.get("role") if isinstance(req, dict) else ""
     facts = {"op": what.get("op") or "session", "turn": turn, "agent": what.get("agent"),
              "role": role if isinstance(role, str) and role in {**ROLES, **SEALED_ROLES} else ""}
@@ -687,8 +741,9 @@ class _Handler(socketserver.BaseRequestHandler):
             return
         reply = ({"error": "request too long"} if line is None
                  else answer(line.strip(), uid, server.runners_loader(), server.sts, server.cache,
-                             server.kms))
-        _record(line, uid, reply, turn)
+                             server.kms, turn=turn))
+        # What it opened stays out of the record's reach: only how it went is passed on.
+        _record(line, uid, {k: reply[k] for k in ("error", "refused", "ready") if k in reply}, turn)
         send_line(self.request, reply, max(0.5, deadline - time.monotonic()))
 
 

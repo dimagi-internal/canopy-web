@@ -4,6 +4,7 @@ from __future__ import annotations
 
 import pathlib
 import sys
+import threading
 import time
 
 import pytest
@@ -110,12 +111,56 @@ def test_a_full_box_and_a_sensitive_one_leave_it(box, monkeypatch):
     assert len(served) == box.SITE_CALLS_MAX + 1
 
 
-def test_a_report_stops_when_canopy_says_nobody_listens(cloud_runner):
+def test_a_report_stops_when_canopy_says_nobody_listens(box):
+    from canopy_acp import model_call
+
     posts = []
-    report = cloud_runner._SiteCallReport("x", post=lambda b: posts.append(b) or (200, {"listening": False}))
+    report = model_call.Report(lambda b: posts.append(b) or (200, {"listening": False}))
     deadline = time.time() + 5
     while report.listening and time.time() < deadline:
         time.sleep(0.01)
     assert report.emit(HI) is False
     report.finish(None)
     assert len(posts) == 1
+
+
+@pytest.mark.parametrize("handoff", [True, False])
+def test_a_daemon_that_leaves_lets_a_call_finish(box, monkeypatch, handoff):
+    from canopy_acp import model_call
+
+    def slow(binary, env, body, emit, *, betas=""):
+        time.sleep(0.3)
+        emit(HI)
+
+    monkeypatch.setattr(model_call, "run", slow)
+    monkeypatch.setattr(box, "_HANDOFF", handoff)
+    box._site_call_in_background("r1", CALL)
+    box._finish_stop()
+    parts = _parts(box)
+    assert parts[-1]["done"] and parts[-1]["error"] is None
+    assert sum((p["events"] for p in parts), []) == [HI]
+    box._site_call_in_background("r1", CALL)  # and it takes no other
+    assert [what for what, _ in box.posts].count("take") == 1
+
+
+def test_a_call_too_long_for_a_leaving_daemon_is_told_to_ask_again(box, monkeypatch):
+    from canopy_acp import model_call
+
+    go = threading.Event()
+    monkeypatch.setattr(model_call, "run", lambda *a, **k: go.wait(10) and None)
+    monkeypatch.setattr(box, "_HANDOFF", True)
+    monkeypatch.setattr(box, "HANDOFF_FINISH_WAIT_SECONDS", 0.3)
+    box._site_call_in_background("r1", CALL)
+    box._finish_stop()
+    ends = [p for p in _parts(box) if p["done"]]
+    assert [p["error"] for p in ends] == [model_call.RESTARTING]
+    go.set()  # the call ending later says nothing more
+    time.sleep(0.3)
+    assert [p for p in _parts(box) if p["done"]] == ends
+
+
+def test_a_clone_older_than_the_runner_leaves_the_call_to_another(box, monkeypatch):
+    from canopy_acp import model_call
+
+    monkeypatch.delattr(model_call, "Report")
+    assert box._serve_site_call("r1", CALL) is False and box.posts == []

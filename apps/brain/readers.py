@@ -52,9 +52,9 @@ def project_q(user) -> Q:
     # A project of the session's OWN workspace only: a link left from before a move never opens a read elsewhere.
     readable = (AgentProject.objects.filter(project_learning_q(user)).annotate(key=Cast("pk", CharField()))
                 .filter(key=OuterRef("subject"), workspace_id=OuterRef("source__session__workspace_id")))
-    eligible = eligible_sources(PROJECT_READERS, READ).values("session_id")
-    return Q(pk__in=_core_links().filter(Exists(readable), source__session_id__in=eligible)
-             .values("source__session_id"))
+    tied = _core_links().filter(Exists(readable))
+    eligible = eligible_sources(PROJECT_READERS, READ, among=Q(pk__in=tied.values("source_id")))
+    return Q(pk__in=eligible.values("session_id"))
 
 
 def project_reader_ids(session) -> set[int]:
@@ -65,7 +65,7 @@ def project_reader_ids(session) -> set[int]:
     if not learning_reads.any_on():
         return set()
     source = BrainSource.objects.filter(kind=BrainSource.SESSION, ref=str(session.pk)).first()
-    if source is None or not eligible_sources(PROJECT_READERS, READ).filter(pk=source.pk).exists():
+    if source is None or not eligible_sources(PROJECT_READERS, READ, among=Q(pk=source.pk)).exists():
         return set()
     members = wsvc.member_user_ids(session.workspace_id)
     out: set[int] = set()

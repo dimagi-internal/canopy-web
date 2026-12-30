@@ -318,3 +318,71 @@ class SessionUsage(models.Model):
 
     def __str__(self) -> str:  # pragma: no cover
         return f"session-usage:{self.claude_session}:{self.day}"
+
+
+class UsageRecord(models.Model):
+    """What one turn spent on one model on one UTC day, whose it was, and its list price: the
+    record people are metered and charged by (`metering.py`). `SessionUsage` holds the same
+    tokens per Claude session and day; both are written from the same report."""
+
+    SESSION, SITE_CALL = "session", "site_call"
+    SOURCES = [(SESSION, "A Claude Code session"), (SITE_CALL, "A host site's own call to Claude")]
+
+    ref = models.CharField(max_length=255, unique=True)
+    """What it counts, as one string: the Claude session, turn, day and model."""
+    source = models.CharField(max_length=16, choices=SOURCES, default=SESSION)
+    claude_session = models.CharField(max_length=64, blank=True, default="", db_index=True)
+    day = models.DateField()
+    started_at = models.DateTimeField()
+    model = models.CharField(max_length=100, blank=True, default="")
+    precise = models.BooleanField(default=True)
+    """False when the box named only the day: the total is right, whose it was is the day's last turn's."""
+
+    messages = models.PositiveIntegerField(default=0)
+    """Calls to the model."""
+    input_tokens = models.BigIntegerField(default=0)
+    output_tokens = models.BigIntegerField(default=0)
+    cache_read_tokens = models.BigIntegerField(default=0)
+    cache_creation_tokens = models.BigIntegerField(default=0)
+    cache_1h_tokens = models.BigIntegerField(default=0)
+    """The part of `cache_creation_tokens` kept an hour."""
+    web_searches = models.PositiveIntegerField(default=0)
+    list_price_microusd = models.BigIntegerField(null=True, blank=True)
+    """Millionths of a dollar at Anthropic's list price that day (`pricing.py`); null when it has none."""
+
+    workspace = models.ForeignKey("workspaces.Workspace", on_delete=models.CASCADE, related_name="usage_records")
+    session = models.ForeignKey(
+        "canopy_sessions.Session", on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    turn = models.ForeignKey(
+        "harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    agent = models.ForeignKey(
+        "agents.Agent", on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    agent_slug = models.CharField(max_length=64, blank=True, default="")
+    user = models.ForeignKey(
+        settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    contact = models.ForeignKey(
+        "contacts.Contact", on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    app = models.ForeignKey(
+        "tokens.AppCredential", on_delete=models.SET_NULL, null=True, blank=True, related_name="usage_records",
+    )
+    app_name = models.CharField(max_length=100, blank=True, default="")
+    external_id = models.CharField(max_length=200, blank=True, default="")
+    """The host site's own id for the visitor. Blank once the site has them erased."""
+    asked_by_agent = models.CharField(max_length=64, blank=True, default="")
+    updated_at = models.DateTimeField(auto_now=True)
+
+    class Meta:
+        indexes = [
+            models.Index(fields=["workspace", "day"]),
+            models.Index(fields=["workspace", "updated_at"]),
+            models.Index(fields=["app", "updated_at"]),
+            models.Index(fields=["app", "external_id", "day"]),
+        ]
+
+    def __str__(self) -> str:  # pragma: no cover
+        return f"usage:{self.ref}"

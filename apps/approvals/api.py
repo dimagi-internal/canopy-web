@@ -155,6 +155,8 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     if workspace not in visible_agent_workspaces(request) or not perms.can(
             request.user, workspace, perms.AGENT_WORK):
         raise HttpError(404, f"workspace {workspace!r} not found")
+    if not perms.can(request.user, workspace, kind.files_with):
+        raise HttpError(403, f"your role in {workspace} cannot ask for this: an admin of it files {kind.slug}")
     try:
         req, created = services.create(
             kind=payload.kind, params=payload.params, requested_by_agent=agent,

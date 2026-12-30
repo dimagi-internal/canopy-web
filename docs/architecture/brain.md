@@ -13,7 +13,10 @@ session, never copied.
 - **`BrainSource`**: its `sealed_reason` is only what the last refresh saw; `eligibility` never trusts it.
 - **`SourceParticipant`**: every person whose words are in the source, from rows canopy already has
   (`participants.people_of`), including people since taken out of it. Agents are never participants. A contact is,
-  and makes the source ineligible for every shared use. The rows follow the session (`sources.refresh`, `signals.py`).
+  and makes the source ineligible for every shared use; the address-book entry canopy keeps beside a person with an
+  account who writes in by email is that person, not a contact, when they provably sent it and every message on
+  the mail thread is accounted for and went only to people in the session and agents of the organisation
+  (`participants.own_mail_only`, read live by the listing too). The rows follow the session (`sources.refresh`, `signals.py`).
 - **`LearningConsent`**: one live row per person (`learning_consent_one_live`). **`SourceExclusion`**: one
   person taking one source out, its own row.
 - **`BrainCapability`**: something that learns, in one purpose class (§ What learns).

@@ -12,6 +12,7 @@ docs/architecture/mail.md).
 from __future__ import annotations
 
 import logging
+import re
 from dataclasses import dataclass
 from email.utils import getaddresses
 
@@ -160,8 +161,8 @@ def admit_thread_people(session, origin_ref, contact) -> list:
     if contact.last_auth_result not in Contact.EMAIL_ALIGNED:
         return []
     ref = origin_ref if isinstance(origin_ref, dict) else {}
-    return admit_addresses(session, [contact.email, *_address_list(ref.get("to")),
-                                     *_address_list(ref.get("cc"))])
+    return admit_addresses(session, [contact.email, *address_list(ref.get("to")),
+                                     *address_list(ref.get("cc"))])
 
 
 def admit_mail_people_to_work(session, turn) -> list:
@@ -182,8 +183,8 @@ def admit_mail_people_to_work(session, turn) -> list:
     if not Turn.objects.filter(pk=turn.pk, canopy_session=session).exists():
         return []
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    addresses = [*_address_list(ref.get("from")), *_address_list(ref.get("to")),
-                 *_address_list(ref.get("cc"))]
+    addresses = [*address_list(ref.get("from")), *address_list(ref.get("to")),
+                 *address_list(ref.get("cc"))]
     return admit_addresses(session, addresses, role=SessionParticipant.VIEWER)
 
 
@@ -216,8 +217,11 @@ def admit_addresses(session, addresses, *, role: str = SessionParticipant.EDITOR
 
 MAX_THREAD_ADDRESSES = 50
 
+#: On `origin_ref`, True when its parsed `to` and `cc` lists hold everyone the headers named.
+RECIPIENTS_READ = "recipients_read"
 
-def _address_list(value) -> list[str]:
+
+def address_list(value) -> list[str]:
     """`origin_ref["to"]`/`["cc"]` as a list of addresses: a list, or one header
     string ("A <a@x>, b@y"). Capped, like a send's recipients."""
     if isinstance(value, str):
@@ -227,6 +231,30 @@ def _address_list(value) -> list[str]:
     else:
         return []
     return [a for _, a in getaddresses(values) if a][:MAX_THREAD_ADDRESSES]
+
+
+_ADDRESS_LIKE = re.compile(r"""[^\s<>(),;:"\[\]]+@[^\s<>(),;:"@\[\]]+""")
+
+
+def addresses_in_full(value) -> set[str] | None:
+    """Every address a To or Cc names, lowercased, or None when any part of it cannot be read as one: what a caller asks
+    when an address it missed would matter (`address_list` drops what it cannot parse, and stops at its cap). Text that
+    looks like an address in a display name counts as one."""
+    if value is None or value in ("", [], ()):
+        return set()
+    values = [value] if isinstance(value, str) else value
+    if not isinstance(values, (list, tuple)) or not all(isinstance(v, str) and v.strip() for v in values):
+        return None
+    out: set[str] = set()
+    named = 0
+    for v in values:
+        parsed = [a for _, a in getaddresses([v])]
+        found = _ADDRESS_LIKE.findall(v)
+        if not parsed or any("@" not in a for a in parsed) or ";" in v or len(found) != v.count("@"):
+            return None
+        named += len(parsed)
+        out.update(a.strip("'").lower() for a in [*parsed, *found])
+    return out if named <= MAX_THREAD_ADDRESSES else None
 
 
 def _is_person(user) -> bool:
