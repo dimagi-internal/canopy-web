@@ -1,5 +1,6 @@
 import { configure } from '@testing-library/dom'
 import { webcrypto } from 'node:crypto'
+import { afterEach } from 'vitest'
 
 // Testing Library's 1 s findBy/waitFor default is too tight on a loaded CI runner.
 configure({ asyncUtilTimeout: 5000 })
@@ -18,4 +19,19 @@ const slowMocksMs = Number(process.env.VITEST_SLOW_MOCKS_MS ?? 0)
 if (slowMocksMs > 0) {
   const { installSlowMocks } = await import('./src/testing/slowMocks')
   installSlowMocks(slowMocksMs)
+}
+
+// One click on a closed menu's trigger can be lost on a busy runner: the menu never opens, and the test fails 5 s
+// later in somebody else's merge. It passes everywhere else, so the way it was opened is what fails here.
+if (typeof document !== 'undefined') {
+  let bare: string[] = []
+  document.addEventListener('click', (event) => {
+    const trigger = (event.target as Element | null)?.closest?.('[aria-haspopup="menu"][aria-expanded="false"]')
+    if (trigger && !trigger.hasAttribute('data-test-opens')) bare.push(trigger.getAttribute('aria-label') || trigger.textContent || '')
+  }, true)
+  afterEach(() => {
+    const found = bare
+    bare = []
+    if (found.length) throw new Error(`Open the menu "${found[0].trim()}" with openMenu (@/testing/interact), not one click.`)
+  })
 }

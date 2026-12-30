@@ -767,7 +767,7 @@ jobs:
       - name: Type check
         if: steps.changed.outputs.mode != 'none'
         working-directory: frontend
-        run: npx tsc -b
+        run: npm run typecheck
 
       - name: Vitest (files related to this PR's changes)
         if: steps.changed.outputs.mode == 'related'

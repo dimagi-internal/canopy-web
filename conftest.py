@@ -29,8 +29,13 @@ import time
 
 import pytest
 
-from tests.fixtures.built_once import browser, built_once
-from tests.fixtures.process_state import forget_process_state
+from tests._packages import missing
+
+if _missing := missing():
+    raise SystemExit(_missing)
+
+from tests.fixtures.built_once import browser, built_once  # noqa: E402: it needs the packages
+from tests.fixtures.process_state import forget_process_state  # noqa: E402
 
 # No test reaches the real canopy, whatever address its environment names: an agent's turn carries
 # production's, and a test that forgot to fake a call sent it there (seen as 401s in production's log).
@@ -533,6 +538,23 @@ def pytest_collection_modifyitems(config, items):
     for item in items:
         if item.get_closest_marker("needs_migrations"):
             item.add_marker(skip)
+
+
+@pytest.hookimpl(wrapper=True, tryfirst=True)
+def pytest_terminal_summary(terminalreporter):
+    """The last word on a failed `advisory` check: whether it holds a pull request up. Read off the test alone, it
+    looks like any failure, and most of what these find is on lines the change never touched."""
+    result = yield
+    if failed := {r.nodeid.split("::")[0] for r in terminalreporter.stats.get("failed", []) if "advisory" in r.keywords}:
+        from scripts.ci_scope import DOC_CHECKS
+
+        terminalreporter.section("advisory checks", sep="-")
+        if only_warn := sorted(failed - set(DOC_CHECKS)):
+            terminalreporter.write_line(f"{', '.join(only_warn)}: this only warns. It never blocks a merge.")
+        if new_only := sorted(failed & set(DOC_CHECKS)):
+            terminalreporter.write_line(f"{', '.join(new_only)}: blocks a pull request only for what it adds or makes worse.")
+        terminalreporter.write_line("What is wrong in lines you did not change was there before, and can be left alone.")
+    return result
 
 
 def pytest_configure(config):

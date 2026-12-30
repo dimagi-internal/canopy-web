@@ -26,6 +26,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest-xdist>=3.6,<4.0", "dimagi-canopy[test]"]
 # The optional Django integration (`canopy_sdk.django`).
 django = ["django>=4.2"]
 # The optional on-demand runner (`canopy_sdk.ondemand`): EC2/SSM lifecycle + Redis lease/jobs.

@@ -11,6 +11,10 @@ dependencies = [
     "pyyaml>=6.0,<7.0",
 ]
 
+[project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest>=9.1,<10.0"]
+
 [project.scripts]
 # `canopy-runtime publish-capabilities --dir infra/capabilities --agent <slug>`.
 canopy-runtime = "canopy_runtime.cli:main"

@@ -2,12 +2,20 @@
 import { expect } from 'vitest'
 import { fireEvent, screen, waitFor } from '@testing-library/react'
 
+/** Click a menu's trigger only while it is closed, for a caller that asks again until it is open.
+ *  The mark tells `vitest.setup.ts`, which fails a test that clicks one any other way. */
+export function clickClosed(trigger: HTMLElement): void {
+  if (trigger.getAttribute('aria-expanded') === 'true') return
+  trigger.setAttribute('data-test-opens', '')
+  fireEvent.click(trigger)
+}
+
 /** Open a Base UI menu/popover trigger and wait until it says it is open. A single click can be
  *  dropped or undone on a busy runner (the popup closes again before it renders), so click
  *  again only while the trigger still reports `aria-expanded="false"` — never toggling it shut. */
 export async function openMenu(trigger: HTMLElement): Promise<void> {
   await waitFor(() => {
-    if (trigger.getAttribute('aria-expanded') !== 'true') fireEvent.click(trigger)
+    clickClosed(trigger)
     expect(trigger.getAttribute('aria-expanded')).toBe('true')
   })
 }

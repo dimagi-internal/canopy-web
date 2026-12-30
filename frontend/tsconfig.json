@@ -1,14 +1,12 @@
 {
-  "files": [],
-  "references": [
-    { "path": "./tsconfig.app.json" },
-    { "path": "./tsconfig.node.json" },
-    { "path": "./packages/canopy-ui" }
-  ],
+  // Everything `npm run typecheck` checks, in one program, so that a plain `tsc --noEmit` or `tsc -b` cannot pass by
+  // checking nothing: the app and its tests, vite.config.ts and packages/canopy-ui. That command, which is CI's, also
+  // holds each part to its own options.
+  "extends": "./tsconfig.app.json",
   "compilerOptions": {
-    "baseUrl": ".",
-    "paths": {
-      "@/*": ["./src/*"]
-    }
-  }
+    "tsBuildInfoFile": "./node_modules/.tmp/tsconfig.tsbuildinfo",
+    "types": ["vite/client", "node"],
+    "erasableSyntaxOnly": false // packages/canopy-ui uses parameter properties
+  },
+  "include": ["src", "vite.config.ts", "packages/canopy-ui/src"]
 }

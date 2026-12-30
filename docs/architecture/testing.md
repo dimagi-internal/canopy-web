@@ -124,7 +124,9 @@ Declared in `pyproject.toml`:
 ### Running locally
 
 pytest is in the `dev` extra, so each command names it: a plain `uv run pytest` in a fresh clone
-fails with `Failed to spawn: pytest`.
+fails with `Failed to spawn: pytest`. The same command, from the top of the repo or from the part's own folder, runs a test
+in any part of it (`runner/`, `packages/`, `sdk/`), one part in each run: each has a `dev` extra (`tests/test_first_test_run.py`). A Python without the
+packages is told so, with the command.
 
 ```bash
 uv run --extra dev pytest -n 4 tests/test_agents.py           # the files you touched
@@ -247,6 +249,7 @@ cd frontend
 npx vitest run src/pages/AgentsPage.test.tsx      # the files you touched
 npx vitest related --run src/pages/AgentsPage.tsx # every test that imports a source file
 npm run test                                      # the whole suite (CI runs it in one job)
+npm run typecheck                                 # the type check CI runs, tests included
 # Never --maxWorkers=1: with one worker, mocks leak between files and the vault and API tests fail.
 VITEST_SLOW_MOCKS_MS=300 npx vitest run <files>   # the slow-runner model (below)
 ```
@@ -350,7 +353,8 @@ the merge queue, ejecting someone else's PR.
   buttons are disabled and a pending save may reset the form. Click through `enabled(...)`,
   type after the form is back (`findByRole`), and assert later effects (`onChange`, a reload's
   call count, a message) inside `waitFor` or with `findBy`.
-- **Open menus with `openMenu(trigger)`**, never a bare `fireEvent.click` on a menu trigger.
+- **Open menus with `openMenu(trigger)`**, never a bare `fireEvent.click` on a menu trigger: `frontend/vitest.setup.ts` fails
+  a test that does.
 - **Finish what a test starts.** A test that stops at "the save was called" leaves the save in
   flight, and it lands in the next test (a shared `onChange` called once too often). Wait for
   the save's visible end.

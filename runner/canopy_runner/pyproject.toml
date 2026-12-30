@@ -25,6 +25,8 @@ dependencies = [
 ]
 
 [project.optional-dependencies]
+# Its own tests, by the command every part of this repo takes: `uv run --extra dev pytest`.
+dev = ["pytest>=9.1,<10.0", "pytest-xdist>=3.6,<4.0", "psutil"]
 # The runner's core loop is stdlib-only over HTTP and never needs this. The
 # `realtime` extra turns on the WebSocket wake listener (wake.py): the runner
 # holds a live control channel to canopy-web and claims on push instead of only
