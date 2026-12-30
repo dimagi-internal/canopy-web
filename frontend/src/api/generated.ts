@@ -57880,6 +57880,16 @@ export interface components {
             /** Tree */
             readonly tree?: string | null;
         };
+        /**
+         * RunnerFleetAddedOut
+         * @description Machines removed because they were no longer needed.
+         */
+        readonly RunnerFleetAddedOut: {
+            /** Removed */
+            readonly removed: number;
+            /** Never Used */
+            readonly never_used: number;
+        };
         /** RunnerFleetChangeOut */
         readonly RunnerFleetChangeOut: {
             /**
@@ -57900,6 +57910,18 @@ export interface components {
             readonly desired: number;
         };
         /**
+         * RunnerFleetDiskOut
+         * @description How full the machines' disks got. `fullest` is 0 to 1; null when none was measured.
+         */
+        readonly RunnerFleetDiskOut: {
+            /** Fullest */
+            readonly fullest?: number | null;
+            /** Machines */
+            readonly machines: number;
+            /** Nearly Full */
+            readonly nearly_full: number;
+        };
+        /**
          * RunnerFleetHoldOut
          * @description Why the number of machines stayed as it was, and for what share of the minutes.
          */
@@ -57908,6 +57930,22 @@ export interface components {
             readonly why: string;
             /** Share */
             readonly share: number;
+        };
+        /**
+         * RunnerFleetLateStartsOut
+         * @description Runs that started over a minute after they were sent, by why.
+         */
+        readonly RunnerFleetLateStartsOut: {
+            /** Runs */
+            readonly runs: number;
+            /** Own Chat Busy */
+            readonly own_chat_busy: number;
+            /** No Machine */
+            readonly no_machine: number;
+            /** Other */
+            readonly other: number;
+            /** Longest No Machine S */
+            readonly longest_no_machine_s: number;
         };
         /**
          * RunnerFleetMachinesOut
@@ -57961,6 +57999,9 @@ export interface components {
             readonly wait_seconds: components["schemas"]["SpreadOut"];
             /** Oom Kills */
             readonly oom_kills: number;
+            readonly late_starts: components["schemas"]["RunnerFleetLateStartsOut"];
+            readonly added: components["schemas"]["RunnerFleetAddedOut"];
+            readonly disk: components["schemas"]["RunnerFleetDiskOut"];
             readonly turn_peak_mb: components["schemas"]["SpreadOut"];
             readonly turn_average_mb: components["schemas"]["SpreadOut"];
             readonly turn_cpu_seconds: components["schemas"]["SpreadOut"];

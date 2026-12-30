@@ -237,6 +237,31 @@ class RunnerFleetHoldOut(Schema):
     share: float
 
 
+class RunnerFleetLateStartsOut(Schema):
+    """Runs that started over a minute after they were sent, by why."""
+
+    runs: int
+    own_chat_busy: int  # its own chat was still working on an earlier message
+    no_machine: int  # no machine could take it: more or bigger ones would help
+    other: int
+    longest_no_machine_s: int
+
+
+class RunnerFleetAddedOut(Schema):
+    """Machines removed because they were no longer needed."""
+
+    removed: int
+    never_used: int  # of those, the ones that never ran anything
+
+
+class RunnerFleetDiskOut(Schema):
+    """How full the machines' disks got. `fullest` is 0 to 1; null when none was measured."""
+
+    fullest: float | None = None
+    machines: int
+    nearly_full: int  # reached 80%, where a machine starts to clear old files
+
+
 class RunnerFleetReportOut(Schema):
     """Whether a fleet has enough machines, too many, and of the right size. Shares are 0 to 1,
     of the minutes recorded; null when none were."""
@@ -253,6 +278,9 @@ class RunnerFleetReportOut(Schema):
     turns: int
     wait_seconds: SpreadOut  # from sent to started
     oom_kills: int
+    late_starts: RunnerFleetLateStartsOut
+    added: RunnerFleetAddedOut
+    disk: RunnerFleetDiskOut
     turn_peak_mb: SpreadOut
     turn_average_mb: SpreadOut
     turn_cpu_seconds: SpreadOut

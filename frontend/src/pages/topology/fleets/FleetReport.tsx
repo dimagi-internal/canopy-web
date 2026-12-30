@@ -14,11 +14,17 @@ export function FleetReport({ fleetId }: { fleetId: string }): JSX.Element | nul
   if (!data) {
     return error ? <p role="alert" className="text-[13px] text-destructive">Could not read how the fleet was used.</p> : null
   }
+  const { late_starts: late, added, disk } = data
   const facts = [
     ['No machine had room for a heavy run', pct(data.no_room)],
     ['Same, with the fleet at its maximum', pct(data.at_most_and_no_room)],
     ['One machine could have been done without', pct(data.spare)],
     ['Wait before a run starts', `${secs(data.wait_seconds.median)} usually, ${secs(data.wait_seconds.p99)} for the slowest 1 in 100`],
+    ['Runs that started over a minute late', late.runs === 0 ? 'none' :
+      `${late.runs}: ${late.own_chat_busy} behind an earlier message in the same chat, ${late.no_machine} with no machine free${late.no_machine ? ` (${secs(late.longest_no_machine_s)} at most)` : ''}, ${late.other} for another reason`],
+    ['Extra machines removed again', added.removed === 0 ? 'none' : `${added.removed}, of which ${added.never_used} never ran anything`],
+    ['Fullest disk', disk.fullest == null ? 'not recorded yet' :
+      `${Math.round(disk.fullest * 100)}%. ${disk.nearly_full} of ${disk.machines} machines went over 80%`],
     ['Runs ended for lack of memory', `${data.oom_kills} programs stopped`],
   ]
   const changes = [...(data.changes ?? [])].reverse().slice(0, 8)
