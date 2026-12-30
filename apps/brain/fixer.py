@@ -1,16 +1,20 @@
 """An agent sent to fix one finding opens that finding and marks it done, though it manages no learning there.
 
-Sent means canopy recorded it, one of two ways, never that the agent says so:
+Sent means canopy recorded it, one of three ways, never that the agent says so:
 
 * a dispatch that named it (`harness.sent_to_fix`), made by someone who may set its status. The link carries the person
-  who answers for it, so the turn may be one nobody else answers for; it holds for that turn alone.
+  who answers for it, so the turn may be one nobody else answers for; it holds for that turn, and for a later one canopy
+  itself starts in that conversation to go on with the work.
+* a schedule that checks its fix (`ScheduleIn.checks`), set up by someone who may set its status: each turn the clock
+  starts from it, with the person who answers for the setting up.
 * the conversation a person asked for its fix in (`fixes.start`, whose session is FOR the finding: `work_kind`). There
   the person this turn answers to must be one who may set its status.
 
 Either way whoever sent it must still be able to, and the agent must be a member of the finding's workspace and, for a
 finding about a project or a group of them, read that learning itself (`_reads_subject`). It may set
 `done` on an open or accepted finding, by the route and with the proof (`evidence`, `proof`) of any agent, and nothing
-else. A learning run's turn, a confined or sensitive one, a contact's, and every token but the turn's own login are
+else; a check says how a fix turned out (`Sent.refusal`): `done` with proof, on one already done too, or `open` with
+why. A learning run's turn, a confined or sensitive one, a contact's, and every token but the turn's own login are
 refused (`actor.in_its_turn`, `sent_to_fix.own_turn`).
 
 What it reads (`shown`) is what a brief carries (`fixes.brief`): the finding's own words. Its evidence quotes other
@@ -43,9 +47,21 @@ class Sent:
 
     out: BrainOutput
     actor: actor_mod.Actor
+    to_check: bool = False
 
     def record(self) -> dict:
-        return {**self.actor.record(), "sent_to_fix": True}
+        return {**self.actor.record(), "sent_to_check" if self.to_check else "sent_to_fix": True}
+
+    def refusal(self, status: str) -> str | None:
+        """Why it may not set `status` on the finding as it stands, or None."""
+        may = (findings.DONE, findings.OPEN) if self.to_check else (findings.DONE,)
+        when = (*findings.FOLDS_INTO, findings.DONE) if self.to_check else findings.FOLDS_INTO
+        if status in may and self.out.status in when:
+            return None
+        what = ("you were sent to check its fix: you may set it `done`, with proof, or `open`, with `why`, while it is "
+                "open, accepted or done" if self.to_check else
+                "you may set it `done`, with its proof, while it is open or accepted")
+        return f"{what}; it is {self.out.status}. For anything else, report back to whoever sent you"
 
 
 def _fixable(out: BrainOutput) -> bool:
@@ -94,20 +110,22 @@ def sent(request, output_id: int) -> Sent | None:
     actor, _why = actor_mod.resolve(request)
     if actor is not None and findings.actor_may_set(actor, out):
         return None
-    person = _dispatched_by(request, out) or _asked_by(turn, agent, out)
+    link = _link(request, out)
+    person = link.answers_for if link is not None else _asked_by(turn, agent, out)
     if person is None:
         return None
-    return Sent(out, actor_mod.Actor(user=request.user, person=person, agent=agent, turn=turn))
+    return Sent(out, actor_mod.Actor(user=request.user, person=person, agent=agent, turn=turn),
+                to_check=link is not None and link.to_check)
 
 
-def _dispatched_by(request, out: BrainOutput):
-    """The person who answers for the dispatch that sent this turn, while its sender may still set the status."""
+def _link(request, out: BrainOutput) -> SentToFix | None:
+    """The link that sent this turn to `out`, while its sender may still set the status and a person answers for it."""
     row = sent_to_fix.assigned(request, SentToFix.FINDING, out.pk, out.workspace_id)
     if row is None or not turn_asker.is_person(row.answers_for):
         return None
     sending = actor_mod.Actor(user=row.sent_by, person=row.answers_for,
                               agent=actor_mod.agent_of_login(row.sent_by))
-    return row.answers_for if findings.actor_may_set(sending, out) else None
+    return row if findings.actor_may_set(sending, out) else None
 
 
 def _asked_by(turn, agent, out: BrainOutput):

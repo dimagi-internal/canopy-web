@@ -14,6 +14,16 @@ from .. import clis as cli_vocab
 PAUSED_UNTIL = ("A repeating schedule fires nothing before this instant, then carries on with its own timing; "
                 "what it missed is not run. A date, or a time with no offset, is read in the schedule's timezone. "
                 "Null ends the pause.")
+CHECKS = ("The one finding whose fix this schedule checks. In each turn its clock starts (not Run now) the agent may "
+          "open it and record the result: `done` with proof, or `open` again with `why`. You must be able to set its "
+          "status yourself. Given only when the schedule is made; an edit by someone who may not set it drops it.")
+
+
+class ChecksIn(Schema):
+    """The one finding a schedule checks the fix of (apps/harness/sent_to_fix.py)."""
+
+    kind: Literal["finding"]
+    id: int = Field(ge=1)
 
 
 class ScheduleIn(Schema):
@@ -46,6 +56,7 @@ class ScheduleIn(Schema):
     # The agent CLI its turns run on (one the agent is set up for); "" = the
     # agent's default.
     cli: cli_vocab.CliOrDefault = ""
+    checks: ChecksIn | None = Field(None, description=CHECKS)
 
     @field_validator("cron")
     @classmethod
@@ -152,7 +163,9 @@ class ScheduleOut(Schema):
     missed_reason: str = ""
     created_by_email: str | None = None  # who set it up (null for pre-attribution rows)
     created_via_agent: str | None = None  # the agent that set it up for them, in their turn
-    # Only on the answer to creating one: what its maker should know now ("" = nothing).
+    # The one finding whose fix its turns check.
+    checks: ChecksIn | None = None
+    # Only on the answer to creating or changing one: what you should know now ("" = nothing).
     notice: str = ""
     created_at: dt.datetime
     updated_at: dt.datetime

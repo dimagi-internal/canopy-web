@@ -110,7 +110,7 @@ the project's lead's and admins' (`api_manage.may_manage_target`), and an agent'
 member agent of the project. A learning run's own turn (its conversation stamped `brain_run`, canopy's `brain-run`
 initiator, or a credential or `X-Canopy-Turn-Id` naming one) is refused every management route, person or agent, so a run
 never widens itself. An OAuth client, a delegated, act-as (`act_as.EXCLUDED_PATTERNS`) or caller token, an app member, a
-contact and a non-member are refused. One narrow exception: an agent sent to fix ONE finding opens it and marks it done
+contact and a non-member are refused. One narrow exception: an agent sent to fix ONE finding, or to check its fix, opens it and records how it stands
 (`fixer.py` → [brain-findings.md](brain-findings.md) § A finding's lifecycle). These routes are MCP tools, since agents reach canopy through MCP; a person's
 token over MCP is still refused. Every management write names who acted: a setting's `SettingChange.acting` (agent,
 turn, the person it answers to; `audit.note_acting`), shown on the page as "by <agent> for <person>", and an event for

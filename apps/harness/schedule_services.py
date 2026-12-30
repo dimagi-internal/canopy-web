@@ -15,18 +15,31 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import re
+from collections.abc import Callable
 from zoneinfo import ZoneInfo
 
 from canopy_cron import next_slots, slots_between, validate_timezone
 from django.db import IntegrityError, transaction
 from django.utils import timezone
+from ninja.errors import HttpError
 
 from apps.agents import mailbox
 from apps.agents.models import Agent
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
-from . import clis, job_access, job_repos, mailbox_trigger, schedule_hooks, schedule_turns, trigger_modes, triggers, turn_asker
+from . import (
+    clis,
+    job_access,
+    job_repos,
+    mailbox_trigger,
+    schedule_hooks,
+    schedule_turns,
+    sent_to_fix,
+    trigger_modes,
+    triggers,
+    turn_asker,
+)
 from .models import AgentSchedule, Turn
 from .schedule_turns import fire_after_of
 from .session_ownership import Declared, own
@@ -456,6 +469,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         next_runs = [schedule.run_once_at] if pending else []
     else:
         next_runs = schedule_turns.next_runs(schedule)
+    link = getattr(schedule, "finding_check", None)
     return {
         "id": schedule.id,
         "agent_slug": schedule.agent_slug,
@@ -484,6 +498,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
                           and latest.result_note == schedule_turns.JOB_NOT_TAKEN_NOTE else ""),
         "created_by_email": schedule.created_by.email if schedule.created_by_id else None,
         "created_via_agent": schedule.created_via_agent.slug if schedule.created_via_agent_id else None,
+        "checks": {"kind": link.kind, "id": link.record_id} if link is not None else None,
         "notice": getattr(schedule, "notice", ""),
         "created_at": schedule.created_at,
         "updated_at": schedule.updated_at,
@@ -518,7 +533,7 @@ def list_schedules(user, agent_slug: str, *, workspace_slug: str | None = None,
     /triggers/ routes pass `kind=None` for every kind."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
     qs = agent.schedules.select_related("agent", "agent__owner", "created_by", "updated_by",
-                                       "created_via_agent")
+                                       "created_via_agent", "finding_check")
     return list(qs.filter(kind=kind) if kind else qs.all())
 
 
@@ -543,20 +558,57 @@ NOBODY_ANSWERS = (
     "who set a trigger up never changes. To get such a turn, file an approval request (`file_approval`, kind "
     "`agent.run_turns`, `for_email` them) whose prompt says what you will set up; never ask them to send you a message.")
 
+#: Added to it for a schedule that names the finding it checks (`sent_to_fix`).
+ONLY_ITS_CHECK = " It may still record the result on the one finding it checks, and nothing else there."
+CHECK_DROPPED = ("This schedule no longer records its result on finding {id}: you changed it and may not set that "
+                 "finding's status. Someone who may can make the schedule again with `checks`.")
+#: What an edit may change with the schedule still doing what its sender sent it to do.
+_SAME_WORK = {"enabled", "paused_until", "notify"}
+
+#: `(kind, record id, agent)` to the `sent_to_fix.Assignment` the caller may make, or raises (`sent_to_fix.assign`).
+Sending = Callable[[str, int, Agent], sent_to_fix.Assignment]
+
+
+def _checked(sending: Sending | None, agent: Agent, fields: dict, checks: dict) -> sent_to_fix.Assignment:
+    if fields.get("job"):
+        raise InvalidSchedule("a job runs no agent, so it has no finding to check")
+    if sending is None:
+        raise InvalidSchedule("`checks` is given only through the schedule API")
+    return sending(checks["kind"], checks["id"], agent)
+
+
+def _recheck(schedule: AgentSchedule, changed: set[str], sending: Sending | None) -> None:
+    """After an edit: a schedule that checks a finding is now sent by whoever edited it, or, when they could not send
+    it, no longer sent at all: nobody borrows the link with a prompt of their own."""
+    link = getattr(schedule, "finding_check", None)
+    if link is None or not changed - _SAME_WORK:
+        return
+    checks = {"kind": link.kind, "id": link.record_id}
+    try:
+        _checked(sending, schedule.agent, {"job": schedule.job}, checks).keep_on(schedule)
+    except (HttpError, InvalidSchedule):
+        link.delete()
+        schedule.notice = CHECK_DROPPED.format(id=link.record_id)
+        schedule.refresh_from_db(fields=["finding_check"])
+
 
 def create_schedule(
-    user, agent_slug: str, fields: dict, *, workspace_slug: str | None = None
+    user, agent_slug: str, fields: dict, *, workspace_slug: str | None = None, sending: Sending | None = None,
 ) -> AgentSchedule:
     """Create a trigger (`fields["kind"]`, default cron). Gated by
     `triggers.may_set_up`; its creator, whose authority it fires with, is the person who
-    asked for it (`_creator`)."""
+    asked for it (`_creator`). `fields["checks"]`, the finding it checks, needs `sending`: the
+    rule of a dispatch, which refuses here and not at the firing."""
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
+    fields = dict(fields)
+    checks = fields.pop("checks", None)
     fields = _apply_kind(fields, agent)
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
     _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
     _check_cli(agent, fields)
     creator, asked = _creator(user, agent, fields)
+    checked = _checked(sending, agent, fields, checks) if checks else None
     try:
         # Own savepoint: an IntegrityError from uniq_agent_schedule_name must not
         # poison the request transaction (SESSION_SAVE_EVERY_REQUEST would then
@@ -567,12 +619,14 @@ def create_schedule(
                 updated_by=user if getattr(user, "is_authenticated", False) else None,
                 created_via_agent=asked.agent if asked is not None else None, **fields
             )
+            if checked is not None:
+                checked.keep_on(schedule)
     except IntegrityError:
         raise DuplicateScheduleName(fields["name"]) from None
     if asked is not None:
         turn_asker.note(asked, f"set up {agent.slug}'s trigger {schedule.name!r}, which fires for them")
     elif not turn_asker.is_person(creator):
-        schedule.notice = NOBODY_ANSWERS
+        schedule.notice = NOBODY_ANSWERS + (ONLY_ITS_CHECK if checked is not None else "")
     return schedule
 
 
@@ -596,11 +650,12 @@ def _creator(user, agent: Agent, fields: dict):
 
 def update_schedule(
     user, agent_slug: str, schedule_id: int, fields: dict, *, workspace_slug: str | None = None,
-    kind: str | None = AgentSchedule.CRON,
+    kind: str | None = AgentSchedule.CRON, sending: Sending | None = None,
 ) -> AgentSchedule:
     """Change a trigger. The caller must be able to set up the trigger as it is AND
     as it will be (an editor cannot touch an auto trigger, nor make one). Its
-    creator — whose authority it fires with — does not change."""
+    creator — whose authority it fires with — does not change. The finding it checks
+    stays only when the caller could send an agent to it themselves (`_recheck`)."""
     schedule = _resolve_schedule(
         user, agent_slug, schedule_id, workspace_slug=workspace_slug, kind=kind
     )
@@ -617,6 +672,7 @@ def update_schedule(
     new_times = any(key in fields and fields[key] != getattr(schedule, key) for key in ("cron", "timezone"))
     switched_on = bool(fields.get("enabled")) and not schedule.enabled
     was_paused_until = schedule.paused_until
+    changed = {key for key, value in fields.items() if value != getattr(schedule, key)}
     for key, value in fields.items():
         setattr(schedule, key, value)
     if schedule.kind == AgentSchedule.CRON and not schedule.run_once_at and (new_times or switched_on):
@@ -632,6 +688,7 @@ def update_schedule(
         try:
             with transaction.atomic():  # savepoint — see create_schedule
                 schedule.save()
+                _recheck(schedule, changed, sending)
         except IntegrityError:
             raise DuplicateScheduleName(schedule.name) from None
     return schedule
@@ -712,7 +769,7 @@ def week_schedules(workspace_ids: set, start: dt.datetime, *, created_by=None) -
     schedules = (
         AgentSchedule.objects.filter(enabled=True, kind=AgentSchedule.CRON)
         .filter(agent__workspace_id__in=workspace_ids)
-        .select_related("agent")
+        .select_related("agent", "finding_check")
     )
     if created_by is not None:
         schedules = schedules.filter(created_by=created_by)

@@ -258,6 +258,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     slot is consumed and that run returned (a run past `grace_minutes` is released
     as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
+    from .sent_to_fix import of_schedule  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services -> this
     from .services import enqueue_turn  # services.py imports this module
 
     if schedule.paused_until and slot < schedule.paused_until:
@@ -306,6 +307,8 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # for it (spec D3), recorded so a later phase can bound the turn.
             initiator=schedule_initiator(schedule),
             ownership=own(schedule.agent),
+            # The one finding it checks. Not on Run now: somebody pressed that.
+            fixes=of_schedule(schedule),
         )
         if created:
             turn = _skip_if_running(turn, running)

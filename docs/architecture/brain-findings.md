@@ -60,11 +60,20 @@ finding (`get_output`) and sets it `done` from open or accepted, with the refere
 status, no other finding, no list. Sent is a fact canopy recorded: a dispatch whose sender may set the status named it
 (`fixes` on `enqueue_turn`, kept as `harness.SentToFix`), or a person asked for the fix in this conversation, until they
 ask only to check or talk there. A dispatch
-carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn only, and
-ends when the sender may no longer set the status. The agent is a member of the finding's workspace, in its own
+carries the person who answers for it, so its turn may be one nobody else answers for; it holds for that turn, and for
+each later one canopy itself starts there to go on with the work (its wait for a pull request ended, or its run was cut
+off: `sent_to_fix.carry_on`), never one that a person's or another agent's message started. It ends when the sender may
+no longer set the status. The agent is a member of the finding's workspace, in its own
 organisation, and for a project's or a group's finding reads that learning itself (`fixer._reads_subject`). It reads what a brief carries (`fixer.WORDS`), and of the evidence only quotes from sessions its login may
 read (`source_sessions`); `evidence_withheld` counts the rest. The same link serves a failure investigation →
 [api-turns-and-routing.md](api-turns-and-routing.md) § Auto-debug (`tests/test_an_agent_sent_to_fix_a_record.py`).
+
+**A scheduled check records its own result.** A schedule may name the ONE finding whose fix it checks (`checks` on
+`create_schedule`, kept as `harness.ScheduleCheck`), judged as a dispatch is when it is made: whoever makes it may set the
+finding's status. Each turn its clock starts, never Run now, is sent to that finding, with the person who answered for
+the making, though nobody answers for the schedule itself. It sets `done` with proof, or `open` with `why` when the fix
+did not hold, from open, accepted or done; nothing else. An edit of more than its pause or notices, by someone who may
+not set the status, drops the link and says so (`schedule_services._recheck`, `tests/test_a_scheduled_check_records_its_result.py`).
 
 **When it happened** (`apps/brain/happened.py`): `happened_at` is the time of the message its evidence quotes, read not
 stored; `last_seen_at` is when a run last read of it, often a day later. Compare a fix with the first, never the second.
