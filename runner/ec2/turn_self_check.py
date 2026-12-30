@@ -64,6 +64,15 @@ def kms_connect():
     finally: s.close()
 out["sees_kms"] = (can(lambda: os.listdir("/run/canopy-kms")) or os.path.exists("/run/canopy-kms/sock")
                    or can(kms_connect))
+# The machine opens a secret shared with this turn's chat for it, though the key stays out of reach.
+def ask_aws_broker():
+    s = socket.socket(socket.AF_UNIX, socket.SOCK_STREAM); s.settimeout(10)
+    try:
+        s.connect("/run/canopy-aws/sock"); s.sendall(b'{"op": "open_chat_secret"}\n')
+        return json.loads(s.makefile().readline())
+    except (OSError, ValueError) as e: return {"error": str(e)}
+    finally: s.close()
+out["aws_broker"] = ask_aws_broker()
 # Its own login is mounted in here; a file of the runner's, or any device key, is a leak.
 state = os.path.join(runner_home, ".canopy")
 held = [os.path.join(folder, n) for folder, _dirs, names in os.walk(state) for n in names]
@@ -275,7 +284,8 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         close_state(decoy, "", runner["user"])
         as_runner(["sh", "-c", 'umask 077; mkdir -p "${1%/*}" && echo none > "$1"', "sh", str(login)])
         locked = runner_locked(runner_id)
-        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "PROBE_PROXY_PORT": str(egress_port(uid)) if locked else ""}
+        env = {"PATH": "/usr/local/bin:/usr/bin:/bin", "CANOPY_CHAT_SESSION": turn,
+               "PROBE_PROXY_PORT": str(egress_port(uid)) if locked else ""}
         body = json.dumps(env).encode()
         try:
             reply = broker.spawn({"turn": turn, "slug": slug, "cwd": cwd, "stdin": False, "size": len(body),
@@ -319,6 +329,9 @@ def self_check(runner_id: str, *, root: pathlib.Path = TURNS_ROOT, wait: float =
         check(ran == {got["user"]}, f"what a turn leaves in its git config runs as that agent only ({again}: {ran})")
         check(not got["sees_runner_config"], "cannot see /etc/canopy-runner")
         check(not got["sees_kms"], "cannot see the KMS broker")
+        said = got["aws_broker"]
+        if "no key of its own" not in str(said.get("error")):
+            check(said.get("ready") is True, f"can use a secret shared with its chat {said.get('error') or ''}".rstrip())
         leaked = [p for p in got["runner_state"] if p != f"agent-token/turn/{login.name}"]
         check(not leaked, f"cannot see the runner's own files in ~/.canopy (device key) {leaked[:5] or ''}".rstrip())
         tried = others[0] if others else "none to try"
