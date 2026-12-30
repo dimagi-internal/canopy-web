@@ -1974,6 +1974,9 @@ class HandbackOut(Schema):
     session_id: uuid.UUID
     handback: str
     handback_at: dt.datetime | None = None
+    #: False: nothing was marked, since the session has nobody to hand back to; `detail` says so. Not a fault.
+    recorded: bool = True
+    detail: str = ""
 
 
 class ReportBackOut(Schema):

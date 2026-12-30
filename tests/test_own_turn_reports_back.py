@@ -6,6 +6,7 @@ import pytest
 
 from apps.canopy_sessions.models import Session
 from apps.harness.models import Turn
+from apps.workspaces.models import WorkspaceMembership
 from tests.token_helpers import pat_client
 
 from .fixtures.session_ownership import (  # noqa: F401 — the fixture
@@ -118,14 +119,33 @@ def test_the_agent_says_how_work_set_to_close_when_finished_ended(w, kind):
     assert r.status_code == 200, r.content
     child.refresh_from_db()
     turn.refresh_from_db()
-    assert (child.handback, turn.handback) == (kind, kind)
+    assert (child.handback, turn.handback) == (kind, kind) and r.json()["recorded"] is True
 
 
 @pytest.mark.parametrize("setting", [None, False])
 def test_a_session_not_started_in_that_mode_is_not_the_agents_to_mark(w, setting):
     child, turn = _work(w)
     Session.objects.filter(pk=child.pk).update(close_when_finished=setting)
-    assert _post(w["hal"].user, "handback", turn_id=str(turn.pk)).status_code == 404
+    for named in ({}, {"session_id": str(child.pk)}):
+        r = _post(w["hal"].user, "handback", turn_id=str(turn.pk), **named)
+        assert r.status_code == 200, r.content
+        assert (r.json()["recorded"], r.json()["handback"]) == (False, "") and r.json()["detail"]
+    _untouched(w, child)
+
+
+def test_a_turn_naming_another_session_is_still_refused(w):
+    child, turn = _work(w)
+    other, _ = _work(w)
+    r = _post(w["hal"].user, "handback", turn_id=str(turn.pk), session_id=str(other.pk))
+    assert r.status_code == 404
+    _untouched(w, child, other)
+
+
+def test_a_turn_in_a_workspace_its_agent_left_is_still_refused(w):
+    child, turn = _work(w)
+    WorkspaceMembership.objects.filter(user=w["hal"].user).delete()
+    r = _post(w["hal"].user, "handback", turn_id=str(turn.pk))
+    assert r.status_code in (403, 404)
     _untouched(w, child)
 
 

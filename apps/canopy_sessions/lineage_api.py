@@ -70,6 +70,11 @@ from .session_row import session_out
 router = Router(auth=session_auth, tags=["chat"])
 logger = logging.getLogger(__name__)
 
+#: What `set_handback` answers an agent's own turn in a session that takes no handback.
+NO_HANDBACK_HERE = (
+    "Nothing was marked, and nothing is wrong: this session was not started from a chat or an email, and is not set to "
+    "close when finished, so it has no handback to give. Do not call this again in this turn. If another agent sent "
+    "this work, report_back_to_parent is how it hears the result or your question.")
 REPORT_VIA = "report_back"
 #: A managed child's close-out relayed to its parent because it did not report back itself.
 RELAY_VIA = "report_back_relay"
@@ -203,7 +208,8 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
-    shortly.
+    shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
+    `recorded: false`, which needs nothing from you.
     """
     session = None
     if payload.turn_id:
@@ -211,7 +217,15 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
             raise HttpError(409, NOT_LINKED_YET)
         session = access.own_handback_session(request.user, payload.turn_id)
     if session is None:
-        session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
+        try:
+            session = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
+        except HttpError as exc:
+            # Every turn's close-out makes this call, and a turn cannot tell which sessions take it.
+            own = access.own_unmarked_session(request.user, payload.turn_id) if exc.status_code in (403, 404) else None
+            if own is None or payload.session_id not in ("", str(own.pk)):
+                raise
+            return {"session_id": own.pk, "handback": "", "handback_at": None, "recorded": False,
+                    "detail": NO_HANDBACK_HERE}
     now = timezone.now() if payload.kind else None
     with transaction.atomic():
         Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
