@@ -365,7 +365,7 @@ function reduce(prev: SessionState, frame: WsEvent): SessionState {
       return {
         ...prev,
         messages: prev.messages.map((m) =>
-          m.id === frame.data.message_id ? { ...m, content: { ...m.content, sent_back: true } } : m,
+          m.id === frame.data.message_id ? { ...m, content: { ...m.content, sent_back: frame.data.check } } : m,
         ),
       };
 

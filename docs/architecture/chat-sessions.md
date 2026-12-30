@@ -473,9 +473,10 @@ turn in flight.
 ## A reply a check sent back
 
 A Stop hook can send a finished reply back, and the agent then writes the whole of it again. The hook's own
-record is harness output and is not stored, so ingest marks the reply before it (`content.sent_back`,
+record is harness output and is not stored, so ingest puts its place on the reply before it (`content.sent_back`,
 `transcript_ingest._mark_sent_back`; live, `chat.sent_back`). The chat folds a marked reply behind one line once
-a later finished reply of the same turn says it again (`frontend/packages/canopy-ui/src/chat/sentBack.ts`).
+a later finished reply of the same turn says nearly all of it again, sentence by sentence, and shows beside the
+line the one or two sentences only the earlier one has (`frontend/packages/canopy-ui/src/chat/sentBack.ts`).
 Nothing is removed. Replies stored before the mark existed have none. Slack, a turn's `result_note` and shared
 sessions do not read it.
 

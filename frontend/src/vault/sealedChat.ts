@@ -272,7 +272,7 @@ export function withWords<T extends { plaintext: string; content: Record<string,
   const { client_id: clientId, sent_back: sentBack } = row.content ?? {}
   return { ...row, plaintext: words.plaintext,
            content: { ...words.content, ...(clientId !== undefined ? { client_id: clientId } : {}),
-                      ...(sentBack === true ? { sent_back: true } : {}) } }
+                      ...(sentBack !== undefined ? { sent_back: sentBack } : {}) } }
 }
 
 /** A person a conversation key is wrapped to, as canopy-web names them

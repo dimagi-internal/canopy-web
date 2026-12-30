@@ -452,8 +452,8 @@ class Recorded:
     rows: list[StoredRow] = field(default_factory=list)
     #: Rows written, ordinal-less ones (an old runner) included.
     created: int = 0
-    #: Ids of the replies this batch showed a check had sent back (`_mark_sent_back`).
-    sent_back: list[str] = field(default_factory=list)
+    #: The replies this batch showed a check had sent back: id -> the check's place (`_mark_sent_back`).
+    sent_back: dict[str, int] = field(default_factory=dict)
 
 
 def refuses_ship(session, transcript_id: str = "") -> bool:
@@ -644,7 +644,10 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             index = row.get("index")
             index = -1 if index is None else int(index)
             if role == Message.USER and is_system_noise(text):
-                if index >= 0 and is_reply_sent_back(text):
+                # `isMeta` is what tells the hook's record from a person typing its first words.
+                record = (row.get("content") or {}).get("record")
+                if (index >= 0 and is_reply_sent_back(text)
+                        and isinstance(record, dict) and record.get("meta") is True):
                     checks.append(placed(index))
                 continue
             if index < 0:
@@ -775,26 +778,32 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
         return Recorded(session=locked, rows=stored, created=len(fresh), sent_back=sent_back)
 
 
-def _mark_sent_back(session, checks: list[int]) -> list[str]:
+def _mark_sent_back(session, checks: list[int]) -> dict[str, int]:
     """Mark the reply each check at `checks` (its place in the transcript) sent back, and
-    return the ids newly marked.
+    return the ones newly marked: id -> the check's place.
 
     The agent writes that reply again, so the same report stands twice; the check's own
     record, which says why, is harness output and is not stored. `content["sent_back"]` keeps
-    the fact on the reply, and the chat folds it once the corrected one follows
-    (canopy-ui `sentBack.ts`). Only a reply directly before the check: a check that follows
-    anything else sent no reply back."""
-    marked = []
+    the check's place on the reply, and the chat folds it once the corrected one follows
+    (canopy-ui `sentBack.ts`). Only a reply directly before the check. A check can arrive
+    before its reply does (the history is shipped later): the chat ignores a mark with a row
+    between, and the check's next ship moves it here."""
+    marked = {}
     for at in checks:
+        rows = Message.objects.filter(session=session, role=Message.ASSISTANT)
         row = Message.objects.filter(session=session, turn_index__lt=at).order_by("-turn_index").first()
+        for stale in rows.filter(content__sent_back=at).exclude(pk=row.pk if row else None):
+            stale.content = {k: v for k, v in stale.content.items() if k != "sent_back"}
+            stale.save(update_fields=["content"])
         if row is None or row.role != Message.ASSISTANT:
             continue
         content = row.content if isinstance(row.content, dict) else {}
-        if content.get("sent_back") or content.get("api_error"):
+        # Two hooks can send one reply back: the first one's place stands.
+        if content.get("sent_back", at + 1) <= at or content.get("api_error"):
             continue
-        row.content = {**content, "sent_back": True}
+        row.content = {**content, "sent_back": at}
         row.save(update_fields=["content"])
-        marked.append(str(row.pk))
+        marked[str(row.pk)] = at
     return marked
 
 

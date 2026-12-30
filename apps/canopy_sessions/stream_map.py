@@ -117,7 +117,8 @@ def turn_event_to_frames(evt: dict, resolve_message_id: Callable[[int], str]) ->
                           "turn_index": ordinal, "block": payload}}]
     if kind == "sent_back":
         # A check sent back a reply already on screen (`transcript_ingest._mark_sent_back`).
-        return [{"event": "chat.sent_back", "data": {"message_id": resolve_message_id(ordinal)}}]
+        return [{"event": "chat.sent_back", "data": {"message_id": resolve_message_id(ordinal),
+                                                    "check": payload.get("check")}}]
     if kind == "error":
         mid = resolve_message_id(ordinal)
         return [{"event": "chat.stream_error",

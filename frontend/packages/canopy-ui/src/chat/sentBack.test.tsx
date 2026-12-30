@@ -13,11 +13,16 @@ afterEach(cleanup);
 
 const REPORT =
   "The garden export is finished. It covers forty beds and every watering rota since March. " +
-  "The spreadsheet opens in the shared folder. Two beds still lack a soil reading, so their rows are marked empty.";
+  "The spreadsheet opens in the shared folder, with one sheet for each part of the garden. Two beds still lack a soil reading, so their rows are marked empty.";
 const CORRECTED = REPORT.replace("in the shared folder", "at https://example.com/garden") + " Priya can fill them in.";
+/** Where the check's record stands: directly after the reply it sent back. */
+const CHECK = 0.5;
 
 const ask = () => makeMessage({ role: "user", plaintext: "export the garden data" });
-const sentBack = (text = REPORT) => makeMessage({ plaintext: text, content: { sent_back: true } });
+const sentBack = (text = REPORT) => {
+  const m = makeMessage({ plaintext: text });
+  return { ...m, content: { sent_back: m.turn_index + CHECK } };
+};
 const say = (plaintext: string, over: Partial<Message> = {}) => makeMessage({ plaintext, ...over });
 
 function show(messages: Message[], live = false) {
@@ -62,6 +67,20 @@ describe("a reply a check sent back", () => {
       "Merged now, and deployed about five minutes ago. Nothing new appeared among reported errors, " +
       "so this change looks healthy. Tomorrow morning another check runs automatically and writes here if anything breaks.")]],
     ["a person wrote in between", () => [ask(), sentBack(), makeMessage({ role: "user", plaintext: "and the shed?" }), say(CORRECTED)]],
+    ["a row stored later stands between it and the check", () => {
+      const old = sentBack();
+      const between = say("Working on the soil readings.");
+      return [ask(), { ...old, content: { sent_back: between.turn_index + CHECK } }, between, say(CORRECTED)];
+    }],
+    ["it is short", () => [ask(), sentBack("I did not send it. Is that what you want?"), say("I did not send it. Is that what you want?")]],
+    ["the later reply is more than twice as long", () => [ask(), sentBack(), say(`${CORRECTED} ${"The shed needs a new roof soon. ".repeat(12)}`)]],
+    ["more than two of its sentences are gone", () => [ask(), sentBack(
+      `${REPORT} Please decide by Friday. Warning: twelve records were permanently deleted. The pump is broken.`), say(CORRECTED)]],
+    ["the conversation is locked, so neither reply can be read", () => {
+      const locked = (sent_back?: number) => say(REPORT, { content: { redacted: "sensitive", ...(sent_back ? { sent_back } : {}) } });
+      const first = locked();
+      return [ask(), { ...first, content: { ...first.content, sent_back: first.turn_index + CHECK } }, locked()];
+    }],
     ["no check sent it back", () => [ask(), say(REPORT), say(CORRECTED)]],
     ["what follows is the CLI's own error", () => [ask(), sentBack(), say(CORRECTED, { content: { api_error: "api_error" } })]],
   ])("is left as it is when %s", (_why, messages) => {
@@ -75,11 +94,41 @@ describe("a reply a check sent back", () => {
   });
 });
 
+describe("what only the earlier version says", () => {
+  const only = () => screen.queryByTestId("sent-back-only")?.textContent ?? "";
+  it.each([
+    ["Please decide by Friday: should the export be switched off?", ""],
+    ["Warning: twelve records were permanently deleted.", ""],
+    ["All the checks ran and 12 passed.", "All the checks ran and 11 passed."],
+    ["The old rotas were not deleted from the archive.", "The old rotas were deleted from the archive."],
+    ["The old rotas were deleted from the archive.", "The old rotas were not deleted from the archive."],
+    ["- Ask Priya for the shed key", ""],
+  ])("is in plain sight outside the fold: %s", (earlier, later) => {
+    show([ask(), sentBack(`${REPORT}\n\n${earlier}`), say(`${CORRECTED}\n\n${later}`)]);
+    expect(folds()).toHaveLength(1);
+    expect(only()).toContain(earlier.replace(/^- /, ""));
+    expect(folds()[0].contains(screen.getByTestId("sent-back-only"))).toBe(false);
+  });
+
+  it("is nothing when every sentence is said again", () => {
+    show([ask(), sentBack(), say(`${REPORT} Priya can fill them in.`)]);
+    expect(folds()).toHaveLength(1);
+    expect(only()).toBe("");
+  });
+
+  it("is measured against a reply in sight, never one that is folded too", () => {
+    const extra = "Please decide by Friday: should the export be switched off?";
+    show([ask(), sentBack(`${REPORT} ${extra}`), sentBack(`${CORRECTED} ${extra}`), say(CORRECTED)]);
+    expect(folds()).toHaveLength(2);
+    expect(screen.getAllByTestId("sent-back-only")).toHaveLength(2);
+  });
+});
+
 describe("the live frame", () => {
   it("marks the reply already on screen, and keeps what else it carries", () => {
     const reply = say(REPORT, { content: { usage: { context_tokens: 10, model: "m" } } });
-    const [frame] = fromAgui({ type: "CUSTOM", name: "canopy.chat.sent_back", value: { message_id: reply.id } });
+    const [frame] = fromAgui({ type: "CUSTOM", name: "canopy.chat.sent_back", value: { message_id: reply.id, check: 7 } });
     const next = sessionReducer(makeState({ messages: [ask(), reply] }), frame);
-    expect(next?.messages[1].content).toEqual({ usage: { context_tokens: 10, model: "m" }, sent_back: true });
+    expect(next?.messages[1].content).toEqual({ usage: { context_tokens: 10, model: "m" }, sent_back: 7 });
   });
 });

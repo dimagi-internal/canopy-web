@@ -112,7 +112,8 @@
     "canopy": {
       "event": "chat.sent_back",
       "data": {
-        "message_id": "m3"
+        "message_id": "m3",
+        "check": 192
       }
     },
     "agui": [
@@ -120,7 +121,8 @@
         "type": "CUSTOM",
         "name": "canopy.chat.sent_back",
         "value": {
-          "message_id": "m3"
+          "message_id": "m3",
+          "check": 192
         }
       }
     ]

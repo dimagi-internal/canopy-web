@@ -38,7 +38,7 @@ def _session():
 
 
 def _marked(session):
-    return [m.turn_index for m in Message.objects.filter(session=session) if m.content.get("sent_back")]
+    return [m.turn_index for m in Message.objects.filter(session=session) if "sent_back" in m.content]
 
 
 def test_the_reply_before_the_check_is_marked_and_nothing_is_lost():
@@ -48,6 +48,7 @@ def test_the_reply_before_the_check_is_marked_and_nothing_is_lost():
     kept = Message.objects.filter(session=s).order_by("turn_index")
     assert [m.plaintext for m in kept] == [SAID["text"], FIRST["text"], SECOND["text"]]
     assert kept[1].content["usage"] == {"context_tokens": 9}
+    assert kept[1].content["sent_back"] == CHECK["index"]
 
 
 def test_it_is_marked_when_the_check_arrives_in_a_later_batch_and_once_only():
@@ -56,8 +57,8 @@ def test_it_is_marked_when_the_check_arrives_in_a_later_batch_and_once_only():
     assert _marked(s) == []
     first = transcript_ingest.record_transcript(s, [CHECK])
     assert _marked(s) == [64]
-    assert first.sent_back == [str(Message.objects.get(session=s, turn_index=64).pk)]
-    assert transcript_ingest.record_transcript(s, [CHECK, SECOND]).sent_back == []
+    assert first.sent_back == {str(Message.objects.get(session=s, turn_index=64).pk): CHECK["index"]}
+    assert transcript_ingest.record_transcript(s, [CHECK, SECOND]).sent_back == {}
 
 
 @pytest.mark.parametrize("before", [
@@ -79,10 +80,27 @@ def test_other_harness_output_and_a_person_quoting_a_check_mark_nothing():
     assert _marked(s) == []
 
 
+@pytest.mark.parametrize("record", [None, {}, {"turn_origin": "human", "prompt_source": "sdk"}])
+def test_a_line_not_shown_to_be_the_harnesss_own_marks_nothing(record):
+    s = _session()
+    typed = {**CHECK, "content": {} if record is None else {"record": record}}
+    transcript_ingest.persist_transcript_rows(s, [SAID, FIRST, typed, SECOND])
+    assert _marked(s) == []
+
+
+def test_a_check_that_arrives_before_its_reply_ends_on_that_reply():
+    """Its reply is shipped later with the history: the older reply loses the mark."""
+    s = _session()
+    older = {"index": 32, "role": "assistant", "text": "Looking."}
+    transcript_ingest.persist_transcript_rows(s, [SAID, older, CHECK])
+    transcript_ingest.persist_transcript_rows(s, [SAID, older, FIRST, CHECK, SECOND])
+    assert _marked(s) == [64]
+
+
 def test_a_sensitive_conversation_keeps_the_mark_and_no_words(w):
     transcript_ingest.persist_transcript_rows(w["hot"], [SAID, FIRST, CHECK])
     row = Message.objects.get(session=w["hot"], turn_index=64)
-    assert row.content["sent_back"] is True
+    assert row.content["sent_back"] == CHECK["index"]
     assert row.plaintext == "" and "folder" not in str(row.content)
 
 
@@ -97,11 +115,11 @@ def test_someone_watching_is_told_after_the_reply_they_were_shown(monkeypatch):
     c.force_login(s.workspace.created_by)
     c.post(f"/api/harness/runners/{runner.id}/session-stream", content_type="application/json", data={
         "session_id": str(s.id),
-        "events": [{"kind": r["role"], "seq": r["index"], "index": r["index"], "payload": {"text": r["text"]}}
+        "events": [{"kind": r["role"], "seq": r["index"], "index": r["index"], "payload": {**r.get("content", {}), "text": r["text"]}}
                    for r in (FIRST, CHECK)]})
     from apps.canopy_sessions import stream_map
 
     assert [e["kind"] for e in published] == ["assistant", "sent_back"]
     assert published[1]["message_id"] == published[0]["message_id"]
     assert stream_map.turn_event_to_frames(published[1], lambda _o: published[1]["message_id"]) == [
-        {"event": "chat.sent_back", "data": {"message_id": published[0]["message_id"]}}]
+        {"event": "chat.sent_back", "data": {"message_id": published[0]["message_id"], "check": CHECK["index"]}}]
