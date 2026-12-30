@@ -5,6 +5,7 @@
                          [--signed] [--notarized] --out windows-x86_64.json
     manifest.py assemble --sha <sha> --committed-at <epoch> --built-at <iso> --records DIR --out manifest.json \
                          [--allow-partial]
+    manifest.py next-step --attempt 2 --before "windows-x86_64" --ready "macos-arm64 windows-x86_64"
 
 A record is what one build job knows: its files' sha256 + size and whether it was
 ACTUALLY signed / notarized (macos/build_app.sh writes the same shape itself).
@@ -14,6 +15,8 @@ job says --allow-partial because a platform's build or smoke test failed: then t
 manifest names only the platforms that passed (at least one), and canopy-web serves
 nothing for the others at that sha (`runner_releases.artifact` answers None). The schema is the
 contract of this module.
+
+`next-step` says whether a re-run of the release may replace what an earlier attempt published.
 """
 from __future__ import annotations
 
@@ -69,6 +72,19 @@ def assemble(args) -> int:
     return 0
 
 
+def next_step(attempt: int, before: set[str], ready: set[str]) -> str:
+    """What the publish job does with the platforms that are `ready` on this attempt, when an
+    earlier attempt of the same run published `before`:
+
+    - `publish`: upload, but never over a release that exists;
+    - `replace`: upload over the release this run published, because it now has every
+      platform, or one more than before and none less;
+    - `skip`: the release out there is as good or better."""
+    if attempt > 1 and (ready >= set(PLATFORMS) or (before and ready > before)):
+        return "replace"
+    return "skip" if before else "publish"
+
+
 def main() -> int:
     ap = argparse.ArgumentParser(description=__doc__.split("\n\n")[0])
     sub = ap.add_subparsers(dest="cmd", required=True)
@@ -88,7 +104,14 @@ def main() -> int:
     a.add_argument("--out", required=True)
     a.add_argument("--allow-partial", action="store_true",
                    help="publish the platforms that have a record (at least one) instead of refusing")
+    n = sub.add_parser("next-step")
+    n.add_argument("--attempt", type=int, required=True)
+    n.add_argument("--before", default="", help="platforms an earlier attempt of this run published")
+    n.add_argument("--ready", required=True, help="platforms that passed on this attempt")
     args = ap.parse_args()
+    if args.cmd == "next-step":
+        print(next_step(args.attempt, set(args.before.split()), set(args.ready.split())))
+        return 0
     return record(args) if args.cmd == "record" else assemble(args)
 
 

@@ -166,6 +166,8 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
   running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
   main did not pass. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
+- **`runner_release` tells the same agent that the deployed laptop version has no build for some platform**
+  (`apps/harness/alerts/runner_release.py`), once the release's own retries have had an hour and a half.
 - **`unclaimable_turns`'s diagnosis is fleet-wide** and `actions()` runs per viewer
   per read, so it is memoised per process (`MEMO_TTL_S` in `unclaimable.py`);
   `perform` re-checks on a fresh read.

@@ -82,6 +82,7 @@ SOURCES: list[str] = [
     "apps.harness.alerts.trigger",
     "apps.harness.alerts.mailbox_waiting",
     "apps.harness.alerts.nightly_red",
+    "apps.harness.alerts.runner_release",
     "apps.harness.alerts.reply_latency",
     "apps.canopy_sessions.alerts_handoff",
     "apps.agents.alerts_agent_token",
