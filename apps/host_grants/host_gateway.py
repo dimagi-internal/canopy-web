@@ -1028,8 +1028,14 @@ def _is_json_of(block: dict, value) -> bool:
     if block.get("type") != "text" or not isinstance(block.get("text"), str):
         return False
     try:
-        return json.loads(block["text"]) == value
-    except ValueError:
+        said = json.loads(block["text"])
+        # Connect Labs' copy is one level deeper: a text block holding the JSON of its own
+        # content list. Kept, it would give the agent every Labs answer twice.
+        if said != value and isinstance(said, list) and len(said) == 1 and isinstance(said[0], dict) \
+                and said[0].get("type") == "text":
+            said = json.loads(said[0].get("text") or "")
+        return said == value
+    except (TypeError, ValueError):
         return False
 
 
