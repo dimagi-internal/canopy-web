@@ -538,6 +538,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     about = needs.about(rows)
     also = concerns.shown(user, rows)
     twins = alike.offered(outputs.visible_to(user, as_person=as_person, acting=acting), rows)
+    took_in = alike.merged_in(outputs.visible_to(user, as_person=as_person, acting=acting), rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
@@ -583,6 +584,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "about": about[o.pk], "concerns": also[o.pk],
              "looks_like": [{"id": t.pk, "learner": t.capability.slug, "title": t.title,
                              "may_merge": may_set(o) and may_set(t)} for t in twins.get(o.pk, [])],
+             "took_in": [{"id": t.pk, "learner": t.capability.slug, "title": t.title, "by_itself": bool(t.merge_took.get("by_itself")),
+                          "may_split": may_set(o) and may_set(t)} for t in took_in.get(o.pk, [])],
              "may_set_status": may_set(o),
              "fixer": ({"slug": f.slug, "name": f.display_name} if (f := fixer[o.pk]) is not None else None),
              "fix_session": asked.get(o.pk, {}).get("url"), "fix_agent": asked.get(o.pk, {}).get("agent"),
@@ -823,11 +826,17 @@ def merge_outputs(request: HttpRequest, output_id: int, payload: BrainOutputMerg
              summary="Say two findings that look alike are different problems")
 @gate("brain.manage", "self", kind="action")  # both outputs' audience's actors (findings.actor_may_set, actor.of)
 def keep_outputs_apart(request: HttpRequest, output_id: int, payload: BrainOutputApartIn) -> dict:
-    """For a pair offered as one problem (`looks_like`): they are not, and the pair is not offered again. Yours when you
-    may set the status of both (`set_output_status`)."""
+    """For a pair offered as one problem (`looks_like`), or a finding merged into this one (`took_in`), which is taken
+    out again with the status it had: they are two problems, and are never merged or offered again. Yours when you may
+    set the status of both (`set_output_status`)."""
     actor = actor_mod.of(request)
     out, other = (_settable_or_refuse(request, actor, pk) for pk in (output_id, payload.other))
-    if not alike.apart(out, other, by=actor.user):
+    if other.merged_into_id == out.pk:
+        try:
+            out = findings.split(out, other, by=actor.user, acting=actor.record() if actor.is_agent else None)
+        except findings.MergeRefusedError as e:
+            raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    elif not alike.apart(out, other, by=actor.user):
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail="those two were not offered as one problem")
     return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
 

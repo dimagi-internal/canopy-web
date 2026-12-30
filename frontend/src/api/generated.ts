@@ -26526,8 +26526,9 @@ export interface paths {
         readonly put?: never;
         /**
          * Say two findings that look alike are different problems
-         * @description For a pair offered as one problem (`looks_like`): they are not, and the pair is not offered again. Yours when you
-         *     may set the status of both (`set_output_status`).
+         * @description For a pair offered as one problem (`looks_like`), or a finding merged into this one (`took_in`), which is taken
+         *     out again with the status it had: they are two problems, and are never merged or offered again. Yours when you may
+         *     set the status of both (`set_output_status`).
          */
         readonly post: operations["keep_outputs_apart"];
         readonly delete?: never;
@@ -56138,9 +56139,14 @@ export interface components {
             readonly concerns?: readonly components["schemas"]["BrainConcern"][];
             /**
              * Looks Like
-             * @description Open findings another learner made that look like the same problem. Merge one into this (`/merge`) or say they differ (`/apart`); nothing merges by itself.
+             * @description Open findings another learner made that look like the same problem. Merge one into this (`/merge`) or say they differ (`/apart`). Most repeats merge by themselves; these could not.
              */
             readonly looks_like?: readonly components["schemas"]["BrainLookAlike"][];
+            /**
+             * Took In
+             * @description Findings merged into this one as the same problem. Take one out again with `/apart`.
+             */
+            readonly took_in?: readonly components["schemas"]["BrainTookIn"][];
             /**
              * May Set Status
              * @description Whether you may change its status, or restate it.
@@ -56284,6 +56290,29 @@ export interface components {
             readonly held: number;
             /** Checked */
             readonly checked: number;
+        };
+        /** BrainTookIn */
+        readonly BrainTookIn: {
+            /** Id */
+            readonly id: number;
+            /**
+             * Learner
+             * @description The learner that found it.
+             */
+            readonly learner: string;
+            /** Title */
+            readonly title: string;
+            /**
+             * By Itself
+             * @description canopy merged it, not a person.
+             */
+            readonly by_itself: boolean;
+            /**
+             * May Split
+             * @description Whether you may take it out again.
+             * @default false
+             */
+            readonly may_split: boolean;
         };
         /** PulseOpportunitiesOut */
         readonly PulseOpportunitiesOut: {
@@ -74465,7 +74494,7 @@ export interface components {
         readonly BrainOutputApartIn: {
             /**
              * Other
-             * @description The id of the finding in `looks_like` that is a different problem.
+             * @description The id of the finding in `looks_like` or `took_in` that is a different problem.
              */
             readonly other: number;
         };

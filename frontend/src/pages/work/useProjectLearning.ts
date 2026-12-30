@@ -12,7 +12,7 @@ export interface ProjectLearningState {
   setup: ProjectLearning | null
   /** Every finding still open or taken up, best first. */
   live: BrainOutput[]
-  /** Those of them somebody has yet to take on or let go. */
+  /** Those of them somebody has yet to take on or let go, and learning is sure enough of to ask. */
   open: BrainOutput[]
   /** Whether the page has a Learning tab. */
   offered: boolean
@@ -23,6 +23,8 @@ export interface ProjectLearningState {
 
 /** Whether a finding is only words to read. */
 export const isReading = (o: BrainOutput) => o.needs === 'read'
+/** Whether learning is too unsure of it to ask anyone yet. */
+export const isUnsure = (o: BrainOutput) => o.needs === 'wait'
 const best = (a: BrainOutput, b: BrainOutput) => (b.rank ?? 0) - (a.rank ?? 0) || b.created_at.localeCompare(a.created_at)
 
 export function useProjectLearning(detail: ProjectDetail | null, workspace: string, handle: string): ProjectLearningState {
@@ -39,7 +41,7 @@ export function useProjectLearning(detail: ProjectDetail | null, workspace: stri
     return {
       setup: is,
       live,
-      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o)),
+      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o) && !isUnsure(o)),
       offered: lists && (live.length > 0 || Boolean(is && (is.can_manage || is.targets.length > 0))),
       loading: (setupLoading && !is) || (foundLoading && !rows),
       error: setupError?.message ?? foundError?.message ?? '',
