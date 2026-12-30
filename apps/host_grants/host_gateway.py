@@ -62,6 +62,7 @@ from __future__ import annotations
 
 import asyncio
 import fnmatch
+import logging
 import time
 from dataclasses import dataclass, field
 from datetime import timedelta
@@ -72,6 +73,8 @@ from canopy_sdk import resources as resource_links
 from django.core.cache import cache
 from django.db import transaction
 from django.utils import timezone
+
+logger = logging.getLogger(__name__)
 
 from apps.agents import sensitive_data
 
@@ -816,8 +819,19 @@ def _reads(body: bytes, uri: str) -> bool:
     return bool(rpc and rpc[0] == "resources/read" and str(rpc[1].get("uri") or "") == uri)
 
 
+#: How long canopy waits for a site on anything but an agent's tool call: the handshake, a
+#: listing, a read, a card's button. A site that is down is noticed this soon.
+READ_SECONDS = 60.0
+#: How long ONE tool call an agent makes may take at the site. A tool may work for minutes (Labs
+#: rebuilds a programme's stored data before it describes it), and hanging up does not stop it:
+#: the site finishes for nobody and the agent asks again. Under the load balancer's idle timeout.
+CALL_SECONDS = 240.0
+
+
 def _client(ctx: SiteContext, *, mode: str = "dpop", statuses: list | None = None,
-            view_uri: str = "", cap: _ByteCap | None = None, view_tool: ViewTool | None = None):
+            view_uri: str = "", cap: _ByteCap | None = None, view_tool: ViewTool | None = None,
+            call_seconds: float | None = None):
+    """`call_seconds`: how long a `tools/call` may go without an answer, when longer than `READ_SECONDS`."""
     import httpx2
     from fastmcp import Client
     from fastmcp.client.transports import StreamableHttpTransport
@@ -825,16 +839,22 @@ def _client(ctx: SiteContext, *, mode: str = "dpop", statuses: list | None = Non
     async def record(response):
         statuses.append(response.status_code)
 
+    async def patient(request):
+        rpc = contract.rpc_of_body(request.content) if request.method == "POST" else None
+        if rpc and rpc[0] == "tools/call":
+            request.extensions = {**request.extensions,
+                                  "timeout": {**request.extensions.get("timeout", {}), "read": call_seconds}}
+
     def factory(headers=None, timeout=None, auth=None, **_kw):
         kwargs = {
             "headers": headers, "auth": auth,
             # Never: a redirect would carry a bound token to a URL its proof
             # was not made for, and is the cheapest way around the host check.
             "follow_redirects": False,
-            "timeout": timeout or httpx2.Timeout(10.0, read=60.0),
+            "timeout": timeout or httpx2.Timeout(10.0, read=READ_SECONDS),
+            "event_hooks": {"request": [patient] if call_seconds is not None else [],
+                            "response": [record] if statuses is not None else []},
         }
-        if statuses is not None:
-            kwargs["event_hooks"] = {"response": [record]}
         inner = _transport_override if _transport_override is not None else \
             _pinned_transport(ctx, httpx2.AsyncHTTPTransport())
         kwargs["transport"] = _capped_transport(inner, cap or _ByteCap())
@@ -883,9 +903,7 @@ async def _listing(ctx: SiteContext, client) -> list:
             await sync_to_async(mcp_apps.record_tools, thread_sensitive=True)(
                 ctx.app_id, [(t.name, getattr(t, "meta", None) or {}) for t in tools])
         except Exception:  # noqa: BLE001 - a cache write must never fail the call
-            import logging
-
-            logging.getLogger(__name__).exception("mcp_apps index write failed")
+            logger.exception("mcp_apps index write failed")
     return tools
 
 
@@ -978,18 +996,29 @@ async def call_tool(ctx: SiteContext, tool: str, arguments: dict) -> dict:
     await _check_target(ctx)
     name = host_tool_name(tool)
     cap = _ByteCap()
+    asked = None
     try:
-        async with _client(ctx, cap=cap) as client:
+        # The session's own clock ends the call; the connection's is a little longer, so it never races it.
+        async with _client(ctx, cap=cap, call_seconds=CALL_SECONDS + 10) as client:
             if not await _model_may_call(ctx, name, client):
                 raise GatewayRefusal(
                     "not_allowed",
                     f"{tool} on {ctx.site} is only for the page's own view, not something I call")
-            result = await client.call_tool(name, arguments or {}, raise_on_error=False)
+            asked = time.monotonic()
+            result = await client.call_tool(name, arguments or {}, raise_on_error=False, timeout=CALL_SECONDS)
     except GatewayRefusal:
         raise
     except Exception as exc:  # noqa: BLE001 - the type only; never the token
         if cap.tripped:
             raise cap.refusal(ctx) from None
+        waited = time.monotonic() - asked if asked is not None else 0.0
+        logger.warning("site call failed: site=%s tool=%s error=%s waited=%.0fs turn=%s",
+                       ctx.site, name, type(exc).__name__, waited, ctx.turn_id)
+        if asked is not None and waited >= CALL_SECONDS:
+            raise GatewayRefusal(
+                "host_unreachable",
+                f"{ctx.site} was still working on {name} after {CALL_SECONDS:.0f} seconds, so I stopped waiting. "
+                "It may still finish there: if it changes anything, check before asking for it again") from None
         raise GatewayRefusal("host_unreachable",
                              f"{ctx.site} did not answer ({type(exc).__name__})") from None
     answer = agent_answer(ctx.site, name, result)
