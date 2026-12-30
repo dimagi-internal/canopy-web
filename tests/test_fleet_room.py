@@ -10,7 +10,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session, SessionHandoff
-from apps.harness import capacity, claim, fleet_minutes, fleets, routing_orders
+from apps.harness import capacity, claim, fleet_admins, fleet_minutes, fleets, ledger, routing_orders
 from apps.harness.models import (
     MachineSample,
     Runner,
@@ -21,6 +21,7 @@ from apps.harness.models import (
     Turn,
 )
 from apps.harness.models import RunnerFleetReplacement as Row
+from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.runner_fleets import CURRENT_SHA, STALE_SHA, approved_fleet, fake_aws
 from tests.fixtures.runner_fleets import member as _member
 from tests.fixtures.runner_fleets import turn as _turn
@@ -456,8 +457,36 @@ def test_the_report_says_why_runs_started_late(two):
     RunnerFleetMinute.objects.create(fleet=two["fleet"], at=now - dt.timedelta(minutes=19), starving=1)
     ran("no-machine", 20, 15, 10)
     ran("unexplained", 9, 6, 5)
-    assert _report(two)["late_starts"] == {
-        "runs": 5, "own_chat_busy": 2, "no_machine": 1, "other": 2, "longest_no_machine_s": 300}
+    late = _report(two)["late_starts"]
+    longest = late.pop("longest")
+    assert late == {"runs": 5, "own_chat_busy": 2, "no_machine": 1, "other": 2, "longest_no_machine_s": 300}
+    assert [(w["waited_s"], w["why"]) for w in longest] == [
+        (900, "own_chat_busy"), (600, "other"), (480, "own_chat_busy"), (300, "no_machine"), (180, "other")]
+
+
+def test_the_longest_waits_name_their_run_to_whoever_may_open_it(two, client):
+    """Or a long wait in the report can be explained by nobody."""
+    now = timezone.now()
+    chat = Session.objects.create(workspace=two["org"]["ws"], created_by=two["org"]["user"], agent=two["agent"])
+    waited = _turn(None, "waited", status=Turn.DONE, claimed_by=two["first"], chat_session=chat)
+    Turn.objects.filter(pk=waited.pk).update(created_at=now - dt.timedelta(minutes=97), claimed_at=now)
+    ledger.append_events(waited, [{"kind": "waiting", "payload": {"why": "It waits for the first thing."}},
+                                  {"kind": "waiting", "payload": {"why": "It waits for the move."}},
+                                  {"kind": "waiting", "payload": {"runner": "a", "skipped": "busy"}}])
+    admin = User.objects.create_user(username="keeper", email="keeper@example.org")
+    WorkspaceMembership.objects.create(workspace=two["org"]["ws"], user=admin, role=WorkspaceMembership.EDITOR)
+    fleet_admins.grant(two["fleet"], admin, by=two["org"]["user"])
+    url = f"/api/harness/runner-fleets/{two['fleet'].pk}/report"
+
+    def longest(user):
+        client.force_login(user)
+        return client.get(url).json()["late_starts"]["longest"]
+
+    (theirs,) = longest(two["org"]["user"])
+    assert theirs["turn_id"] == str(waited.pk) and theirs["waited_s"] == 97 * 60 and not theirs["withheld"]
+    assert theirs["said"] == "It waits for the move." and theirs["sent_at"]
+    (hidden,) = longest(admin)
+    assert hidden == {"turn_id": None, "sent_at": None, "waited_s": 97 * 60, "why": "other", "said": "", "withheld": True}
 
 
 def test_the_report_counts_machines_that_came_and_went_unused(two):
