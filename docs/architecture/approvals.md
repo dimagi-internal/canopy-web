@@ -76,7 +76,8 @@ its buttons). Page: `/w/:workspace/approvals/:id` (`frontend/src/pages/ApprovalP
   (`delivery.outside`); and the settings log, which tokens and admins read, keeps the ids of its rows and neither its
   text, the approver's comment nor why it failed (`kept_out.py`). So canopy does not hand its words to an agent before
   the yes. What an agent can read elsewhere is unchanged.
-- **A key names one kind's request.** Replaying an `idempotency_key` with another kind is a 409 (`services._filed_under`),
+- **A key names one request of its filer's.** Replaying an `idempotency_key` with another kind, another workspace or
+  another requester is a 409 (`services._filed_under`, `api.file_approval`),
   and `POST /api/approvals/` refuses keys that start with the name of a kind only its own route files
   (`kinds.key_reserved_for`), since those end in a row id anyone can guess.
 - **Connecting a site is filled in by an agent and signed by an owner.** `workspace.host_site.connect`

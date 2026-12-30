@@ -131,7 +131,7 @@ def list_approvals(request: HttpRequest, status: str = "pending", scope: str = "
 def file_approval(request: HttpRequest, payload: ApprovalFileIn):
     """File a request of one kind. 422 says what is wrong with the kind or params, or that nobody can
     approve it (nobody approves their own: for `agent.outbound`, leave `asked_by` out when the approver is
-    the one who asked). Replaying `idempotency_key` returns the original (200), and with another kind is a 409. The preview people read is
+    the one who asked). Replaying `idempotency_key` returns your original (200); one used for another kind or workspace, or by somebody else, is a 409. The preview people read is
     rendered from `params`; your `reason` and `evidence` are shown as yours.
 
     This is how work an agent handed you gets the person's yes: file `agent.outbound` for the one act, from your own
@@ -166,6 +166,8 @@ def file_approval(request: HttpRequest, payload: ApprovalFileIn):
             idempotency_key=payload.idempotency_key or None, asked_in=_asked_in(request) if agent else None)
     except services.ApprovalError as exc:
         _raise(exc)
+    if req.workspace_id != workspace:  # a replay of their own key, for a workspace they may since have left
+        raise HttpError(409, "that idempotency_key was already used for another request. Choose another")
     return (201 if created else 200), cards.build(req, viewer=request.user)
 
 
