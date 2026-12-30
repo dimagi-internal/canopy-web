@@ -98,7 +98,9 @@ def prompt(task: AgentTask, skill: str = "") -> str:
         "output_schema).\n"
         f"2. Do it{how}.\n"
         f"3. Finish ONLY by calling `submit_agent_task_result` with task_id {task.pk} and a `result` "
-        "that validates against output_schema. A refusal (422) lists each path that is wrong: fix "
+        "that validates against output_schema. Anything the caller must know that output_schema has no "
+        "field for (a figure you doubt, a source you could not read) goes in `notes`, beside the result: "
+        "the caller sees nothing else you write. A refusal (422) lists each path that is wrong: fix "
         "them and submit again. Ending your turn without a submitted result does not complete the "
         "task.\n\n"
         "This task is read-and-answer only: take no outbound action (send no mail or message, "
@@ -150,12 +152,12 @@ def create(*, agent, workspace, request, name: str, instructions: str, input, ou
     return task
 
 
-def _end(task: AgentTask, status: str, *, error: str = "", result=None) -> bool:
+def _end(task: AgentTask, status: str, *, error: str = "", result=None, notes: str = "") -> bool:
     """Move an OPEN task to a terminal status; False when something else ended it first."""
     now = timezone.now()
     fields = {"status": status, "finished_at": now, "updated_at": now, "error": error[:2000]}
     if status == AgentTask.DONE:
-        fields["result"] = result
+        fields |= {"result": result, "notes": notes}
     moved = AgentTask.objects.filter(pk=task.pk, status__in=AgentTask.OPEN).update(**fields)
     task.refresh_from_db()
     return bool(moved)
@@ -170,13 +172,13 @@ def _drop_queued_turn(task: AgentTask) -> None:
             logger.exception("agent task %s: could not cancel its queued turn", task.pk)
 
 
-def submit(task: AgentTask, result) -> list[dict]:
-    """Accept `result` if it validates: the task is DONE. Otherwise the errors, and the
+def submit(task: AgentTask, result, notes: str = "") -> list[dict]:
+    """Accept `result` if it validates: the task is DONE, and `notes` is kept beside it. Otherwise the errors, and the
     task is unchanged (still open, so the agent can fix them and submit again)."""
     errors = result_errors(task, result)
     if errors:
         return errors
-    if _end(task, AgentTask.DONE, result=result):
+    if _end(task, AgentTask.DONE, result=result, notes=notes):
         _tell_the_manager(task)
     return []
 

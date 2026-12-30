@@ -78,7 +78,7 @@ function statusOf(t: AgentTask): AgentTaskStatus {
   return {
     id: t.id, agent: t.agent, name: t.name, status: t.status, error: t.error ?? '',
     ...(t.status === 'done' ? { result: t.result ?? null } : {}),
-    turn_id: t.turn_id ?? null, deadline_at: t.deadline_at, created_at: t.created_at, finished_at: t.finished_at ?? null,
+    notes: t.notes, turn_id: t.turn_id ?? null, deadline_at: t.deadline_at, created_at: t.created_at, finished_at: t.finished_at ?? null,
   }
 }
 

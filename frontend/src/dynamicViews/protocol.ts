@@ -37,6 +37,8 @@ export interface AgentTaskStatus {
   status: 'queued' | 'running' | 'done' | 'failed' | 'cancelled'
   error: string
   result?: unknown
+  /** What the agent said beside its result, e.g. a figure it doubts; '' for nothing. */
+  notes?: string
   turn_id?: string | null
   deadline_at: string
   created_at: string

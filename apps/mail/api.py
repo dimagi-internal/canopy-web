@@ -120,6 +120,9 @@ def _domain_out(d: MailDomain, user, ws=None) -> dict:
     ws = ws or d.workspace
     owned = ws.pk == d.workspace_id
     share = None if owned else domains.share_for(d, ws)
+    rows = domains.records(d) if owned else []
+    if rows:
+        domains.say_where_mail_goes(d, rows)  # the rows may be newer than what the last refresh stored
     routes = d.routes.filter(workspace=ws).select_related("agent", "forward_to", "domain")
     out = {"id": d.pk, "name": d.name, "status": d.status, "receiving": d.receiving,
            "mx_provider": d.mx_provider, "suspended_reason": d.suspended_reason,
@@ -128,7 +131,7 @@ def _domain_out(d: MailDomain, user, ws=None) -> dict:
                                          if owned and d.verification_restarted_at else None),
            "restart_note": getattr(d, "restart_note", "") if owned else "",
            "daily_send_cap": d.daily_send_cap if owned else share.daily_send_cap,
-           "records": [asdict(r) for r in domains.records(d)] if owned else [],
+           "records": [asdict(r) for r in rows],
            "routes": [_route_out(r) for r in routes],
            "can_manage": perms.can(user, ws, perms.INTEGRATIONS),
            "owned": owned, "owner_workspace": d.workspace_id,
@@ -160,7 +163,7 @@ def _refuse_keeping(request, exc: domains.DomainError):
 @gate("member")
 def list_mail_domains(request: HttpRequest, workspace: str) -> dict:
     ws = workspace_for(request.user, workspace)
-    items = [_domain_out(domains.refresh(d) if d.workspace_id == ws.pk else d, request.user, ws)
+    items = [_domain_out(domains.refresh(d), request.user, ws)
              for d in domains.usable_domains(ws)]
     team = MailRoute.objects.filter(workspace=ws, kind=MailRoute.TEAM).select_related("domain").first()
     return {"enabled": settings.MAIL_ENABLED, "items": items,

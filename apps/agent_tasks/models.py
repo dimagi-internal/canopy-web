@@ -39,6 +39,9 @@ class AgentTask(models.Model):
     output_schema = models.JSONField(default=dict)
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=QUEUED)
     result = models.JSONField(null=True, blank=True)
+    #: What the agent wanted the caller to know that the caller's schema had no place for: a
+    #: doubt about a figure, a source that was missing. Never validated, never part of `result`.
+    notes = models.TextField(blank=True, default="", db_default="")
     error = models.TextField(blank=True, default="")
     #: Follow-up turns sent because a turn ended without a result (at most MAX_NUDGES).
     nudges = models.PositiveSmallIntegerField(default=0)

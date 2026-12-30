@@ -220,6 +220,11 @@ class ResolveInvestigationIn(Schema):
         default="", max_length=254,
         description="The email of the person `still_broken` is for: someone who handles investigations in its "
                     "workspace. Default: the investigating agent's owner.")
+    could_repeat: str | None = Field(
+        default=None, max_length=300, pattern=r"^[^\n]*$",
+        description="What could make it happen again, in one line: your own check run once more, the same input. \"\" "
+                    "when nothing can. An agent must give it for a product's error it names no `pr` or `fix_commit` for, "
+                    "and can resolve a product's error only when it is \"\" or, with a fix, left out.")
     also: list[int] = Field(default_factory=list, max_length=50,
                             description="Other investigations with the same cause: each is resolved with the same "
                                         "note and fix. If one cannot be, none is.")

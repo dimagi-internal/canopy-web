@@ -176,6 +176,13 @@ def records(domain: MailDomain) -> list:
     return got
 
 
+def say_where_mail_goes(domain: MailDomain, rows: list) -> None:
+    """Set `receiving` and `mx_provider` from the MX row, so an answer that carries both never disagrees with itself."""
+    mx = next(r for r in rows if r.purpose == "mx")
+    domain.mx_provider = dns.mx_provider(mx.found)
+    domain.receiving = bool(mx.ok)
+
+
 _RESTART_COOLDOWN = dt.timedelta(minutes=10)  # between verification restarts of one domain
 
 
@@ -185,13 +192,18 @@ def refresh(domain: MailDomain, *, force: bool = False, restart: bool = False) -
     records it looks for are published now; what it did is left on `domain.restart_note`."""
     now = timezone.now()
     domain.restart_note = ""  # not a field: the Re-check's answer
+    forced = f"mail:forced:{domain.pk}"
     if domain.checked_at:
         age = now - domain.checked_at
-        if age < dt.timedelta(seconds=_FORCE_COOLDOWN) or (
-                not force and age < dt.timedelta(seconds=_CHECK_TTL)):
+        if not force and age < dt.timedelta(seconds=_CHECK_TTL):
+            return domain
+        # Only from another FORCED check: somebody who changed a record and asks again is not given what a page load
+        # saw a moment before.
+        if force and age < dt.timedelta(seconds=_FORCE_COOLDOWN) and cache.get(forced):
             return domain
     if force:
-        cache.delete(_cache_key(domain))
+        cache.set(forced, 1, _FORCE_COOLDOWN)
+    cache.delete(_cache_key(domain))
     fields = ["mx_provider", "receiving", "checked_at"]
     if domain.status == MailDomain.PENDING or domain.verification_error or restart:
         try:
@@ -209,9 +221,7 @@ def refresh(domain: MailDomain, *, force: bool = False, restart: bool = False) -
                 fields += ["dkim_tokens", "verification_restarted_at"]
             domain.verification_error = verification_error(domain, status)
             fields.append("verification_error")
-    mx = dns._resolve(domain.name, "MX")
-    domain.mx_provider = dns.mx_provider(mx)
-    domain.receiving = any(settings.MAIL_INBOUND_MX in h.lower() for h in mx)
+    say_where_mail_goes(domain, records(domain))
     domain.checked_at = now
     domain.save(update_fields=fields)
     return domain

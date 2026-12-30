@@ -145,6 +145,22 @@ def test_a_valid_result_completes_the_task_once(world, task):
     assert _post(bot, f"/api/agent-tasks/{task.pk}/result", {"result": GOOD}).status_code == 409
 
 
+def test_what_the_agent_says_beside_its_result_reaches_who_asked(world, task):
+    """The result must fit the asker's schema, so a doubt that has no field there goes in `notes`."""
+    bot, owner = pat_client(world["bot"]), pat_client(world["owner"])
+    path, doubt = f"/api/agent-tasks/{task.pk}", "The zeros of the last week may not be real."
+    assert "`notes`" in task.turn.prompt and "`notes`" in services.nudge_prompt(task)
+    assert owner.get(path).json()["notes"] == ""
+    bad = {"result": {"nonsense": 1}, "notes": doubt}
+    assert _post(bot, f"{path}/result", bad).status_code == 422
+    assert owner.get(path).json()["notes"] == "", "a refused result leaves nothing behind"
+    assert _post(bot, f"{path}/result", {"result": GOOD, "notes": "x" * 8001}).status_code == 422
+    assert _post(bot, f"{path}/result", {"result": GOOD, "notes": f" {doubt} "}).status_code == 200
+    got = owner.get(path).json()
+    assert (got["result"], got["notes"]) == (GOOD, doubt)
+    assert pat_client(world["outsider"]).get(path).status_code == 404
+
+
 def test_a_turn_scoped_agent_login_may_submit(world, task):
     """The login canopy issues a runner for ONE turn is a PersonalToken of the agent."""
     raw, _ = PersonalToken.create_for_user(user=world["bot"], ttl=dt.timedelta(hours=1), label="turn-scoped")

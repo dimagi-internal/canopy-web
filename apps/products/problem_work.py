@@ -308,6 +308,15 @@ def resolved(inv: Inv, *, by=None) -> None:
         decide(row, ProductProblem.FIXED, by=by, note=inv.resolution_note)
 
 
+def quieting(inv: Inv) -> str:
+    """How an agent makes canopy only count this error. "" for a silence: starting to report again is what ends it."""
+    row = ProductProblem.objects.select_related("product").filter(investigation=inv).first()
+    if row is None or row.kind == ProductProblem.SILENCE or row.status != ProductProblem.OPEN:
+        return ""
+    return (f"mark it ignored (MCP `decide_product_problem`, slug `{row.product.slug}`, problem_id {row.pk}, status "
+            "`ignored`, with a `note` saying why): it is then only counted, until it happens far more than usual")
+
+
 def name(inv: Inv) -> str:
     row = ProductProblem.objects.select_related("product").filter(investigation=inv).first()
     return row.product.name if row is not None else "A product"

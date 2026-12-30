@@ -109,7 +109,8 @@ AGENT TASKS (the one thing a view may make happen; docs/architecture/agent-tasks
   the promise resolves with JSON of exactly that shape. `input` is any JSON (at most 1 MiB).
   `timeout_s` 30-3600 (default 900). `name` names the agent's skill (`gmail-triage.review`).
 - `onStatus(task)` is called as the task moves: {id, status: "queued"|"running"|"done"|"failed"|
-  "cancelled", error, ...}; keep task.id to show progress. Leaving the page cancels a running task.
+  "cancelled", error, notes, ...}; when it is done, `notes` is what the agent said beside the result
+  (a figure it doubts, a source it could not read; "" for nothing): show it with the result. Keep task.id to show progress. Leaving the page cancels a running task.
 - Example:
     const [rows, setRows] = useState(null), [status, setStatus] = useState("")
     async function review() {

@@ -41,6 +41,9 @@ Routes, bodies and size limits are `api.py` / `schemas.py` and the OpenAPI schem
 - **A refused result keeps the task open.** The result is validated against
   `output_schema` (`services.result_errors`); a failure is a 422 whose `errors` lists
   `{path, message}` so the agent fixes each path and submits again.
+- **What the schema has no field for goes in `notes`.** The agent may send up to 8000
+  characters beside the result; they are kept on the task and returned to whoever may
+  read the result, never validated or mixed into it. The prompt tells the agent so.
 - **The turn's prompt is fixed and short** (`services.prompt`), and the task itself is
   never pasted into it: the input can be a megabyte, and a prompt is a transcript row.
   It tells the agent the task is read-and-answer only, with no outbound action.

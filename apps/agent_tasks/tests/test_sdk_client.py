@@ -47,11 +47,14 @@ def test_run_returns_the_agents_validated_result(world, monkeypatch):
         task = AgentTask.objects.filter(status__in=AgentTask.OPEN).first()
         if task is not None:
             assert bot.get(f"/api/agent-tasks/{task.pk}").json()["input"] == INPUT
-            assert _post(bot, f"/api/agent-tasks/{task.pk}/result", {"result": GOOD}).status_code == 200
+            assert _post(bot, f"/api/agent-tasks/{task.pk}/result", {"result": GOOD, "notes": "One figure is a guess."}).status_code == 200
 
     client = sdk.AgentTasks("https://canopy.test", _token(world["owner"]),
                             transport=_transport(on_poll=the_agent_answers))
     assert client.run("bailey", "gmail-triage.review", INPUT, SCHEMA, timeout_s=60) == GOOD
+    said = []
+    assert client.run("bailey", "gmail-triage.review", INPUT, SCHEMA, timeout_s=60, on_notes=said.append) == GOOD
+    assert said == ["One figure is a guess."]
 
 
 def test_a_cancelled_task_raises(world, monkeypatch):

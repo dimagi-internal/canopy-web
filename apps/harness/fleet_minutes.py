@@ -16,7 +16,7 @@ from collections import Counter
 from django.db.models import Exists, F, Max, OuterRef, Q, Sum
 from django.utils import timezone
 
-from . import capacity
+from . import capacity, turn_access
 from .models import MachineSample, Runner, RunnerFleet, RunnerFleetMinute, RunnerFleetReplacement, Turn
 
 KEEP_DAYS = 180
@@ -163,11 +163,29 @@ def _replay(minutes: list[tuple[float, float]], cpus: int, mem_mb: int, base_mb:
 
 #: A run that started later than this after it was sent is a late start.
 LATE = dt.timedelta(seconds=60)
+#: How many of the longest waits are named.
+LONGEST = 5
 #: A machine whose disk is this full clears old files (`cloud_runner.DISK_WARN_PCT`).
 DISK_FULL = 0.8
 
 
-def _late_starts(ran, rows: list[RunnerFleetMinute]) -> dict:
+def _longest(late: list[tuple], reader) -> list[dict]:
+    """The longest waits of `late`, (seconds, why, turn id) each, naming the run and what canopy last said it waited
+    for. To a `reader` who may not read that run's log, only that there is one."""
+    top = sorted(late, key=lambda w: w[0], reverse=True)[:LONGEST]
+    turns = Turn.objects.select_related("agent", "chat_session", "claimed_by").in_bulk([pk for *_, pk in top])
+    out, memo = [], {}
+    for waited, why, pk in top:
+        turn = turns.get(pk)
+        may = reader is not None and turn is not None and turn_access.can_read_turn_log(reader, turn, memo)
+        last = (turn.events.filter(kind="waiting", payload__has_key="why").order_by("-seq")
+                .values_list("payload", flat=True).first()) if may else None
+        out.append({"turn_id": pk if may else None, "sent_at": turn.created_at if may else None, "waited_s": waited,
+                    "why": why, "said": str((last or {}).get("why") or ""), "withheld": not may})
+    return out
+
+
+def _late_starts(ran, rows: list[RunnerFleetMinute], reader=None) -> dict:
     """Why runs started late. Only `no_machine` is about the number of machines: more of them
     does nothing for a message sent while its own chat was still working on the one before."""
     # A run an agent was sent on, or a scheduled one, names its chat in `canopy_session`, not in
@@ -178,20 +196,21 @@ def _late_starts(ran, rows: list[RunnerFleetMinute]) -> dict:
     late = (ran.filter(claimed_at__gt=F("created_at") + LATE)
             .annotate(behind=Exists(before.filter(chat_session=OuterRef("chat_session")))
                       | Exists(before.filter(canopy_session=OuterRef("chat_session"))))
-            .values_list("created_at", "claimed_at", "behind"))
+            .values_list("pk", "created_at", "claimed_at", "behind"))
     short = [r.at for r in rows if r.starving or r.stuck]
     out = {"runs": 0, "own_chat_busy": 0, "no_machine": 0, "other": 0, "longest_no_machine_s": 0}
-    for made, claimed, behind in late:
-        out["runs"] += 1
+    waits = []
+    for pk, made, claimed, behind in late:
+        waited = int((claimed - made).total_seconds())
         i = bisect.bisect_left(short, made)
-        if behind:
-            out["own_chat_busy"] += 1
-        elif i < len(short) and short[i] <= claimed:
-            out["no_machine"] += 1
-            out["longest_no_machine_s"] = max(out["longest_no_machine_s"], int((claimed - made).total_seconds()))
-        else:
-            out["other"] += 1
-    return out
+        why = ("own_chat_busy" if behind else
+               "no_machine" if i < len(short) and short[i] <= claimed else "other")
+        out["runs"] += 1
+        out[why] += 1
+        if why == "no_machine":
+            out["longest_no_machine_s"] = max(out["longest_no_machine_s"], waited)
+        waits.append((waited, why, pk))
+    return out | {"longest": _longest(waits, reader)}
 
 
 def _added(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
@@ -218,8 +237,9 @@ def _disk(iid: dict, since: dt.datetime, until: dt.datetime) -> dict:
             "machines": len(most), "nearly_full": sum(v >= DISK_FULL for v in most.values())}
 
 
-def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
-    """Were there enough machines, too many, and are they the right size?"""
+def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime, reader=None) -> dict:
+    """Were there enough machines, too many, and are they the right size? Names a run only to a
+    `reader` who may read its log."""
     rows = list(fleet.minutes.filter(at__gte=since, at__lte=until).order_by("at"))
     n = len(rows)
     share = lambda k: round(k / n, 3) if n else None  # noqa: E731
@@ -265,7 +285,7 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
         "spare": share(sum(r.spare for r in rows)),
         "stuck": share(sum(r.stuck > 0 for r in rows)),
         "wait_seconds": _spread(waits), "turns": len(waits), "oom_kills": ooms,
-        "late_starts": _late_starts(ran, rows), "added": _added(fleet, since, until), "disk": _disk(iid, since, until),
+        "late_starts": _late_starts(ran, rows, reader), "added": _added(fleet, since, until), "disk": _disk(iid, since, until),
         "turn_peak_mb": _spread(facts["peak_mb"]), "turn_average_mb": _spread(facts["average_mb"]),
         "turn_cpu_seconds": _spread(facts["cpu_seconds"]), "turn_peak_cores_pct": _spread(facts["peak_cores_pct"]),
         "shapes": [{"shape": name, "processors": c, "memory_mb": mb, **_replay(minutes, c, mb, base)}

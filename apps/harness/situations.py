@@ -112,7 +112,8 @@ TOOLS: tuple[SituationalTool, ...] = (
         "missing credential secret api key token password vault ask"),
     SituationalTool(
         "submit_agent_task_result", (AGENT_TASK,),
-        "this turn holds an agent task: submit its structured result before you end the turn",
+        "this turn holds an agent task: submit its structured result before you end the turn, "
+        "with anything the caller must know that has no field in it as `notes`",
         "agent task result submit structured"),
     SituationalTool(
         "current_page", (ON_PAGE,),
