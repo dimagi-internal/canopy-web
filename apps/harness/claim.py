@@ -55,7 +55,6 @@ from .models import (
     WorkspaceRunnerOrder,
 )
 from .routing import (
-    MIDTURN_FAILED,
     agent_held_session_ids,
     agent_tenant_q,
     assignment_allows,
@@ -68,6 +67,7 @@ from .routing import (
     project_repo_refusal,
     kind_allows,
     load_assignment_rows,
+    may_ride,
     profile_q,
     project_session_allows,
     repo_order_allows,
@@ -626,23 +626,32 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         if admission.at_claim(turn, runner, mode.mode if mode else ""):
             continue
         rides = ridable.get(turn.chat_session_id) if turn.chat_session_id else None
-        if rides is not None and (turn.capability or (turn.origin_ref or {}).get(MIDTURN_FAILED)
-                                  or modes.held_to(turn) is not None):
-            # A confined turn never rides into the owner's session, nor one held to
-            # its own review into a turn that may run without it; one whose
-            # mid-turn delivery already failed waits for the turn to end.
-            continue
-        if rides is not None and cli != (Turn.objects.filter(pk=rides).values_list(
-                "cli", flat=True).first() or clis.CLAUDE_CODE):
-            # A rider is typed into the running session, so it runs on that session's
-            # CLI or not at all (a turn claimed before CLIs ran on Claude Code); it
-            # waits for the turn to end rather than switch the conversation's CLI.
-            continue
+        if rides is not None:
+            holder = (Turn.objects.select_related("agent", "claimed_by", "initiator_user", "canopy_session")
+                      .filter(pk=rides).first())
+            if holder is None or not may_ride(turn, holder) or modes.held_to(turn) is not None:
+                # The rule `blocking_turn` asks too, on what this turn is stamped now: a confined
+                # turn never rides into the owner's session, nor one whose sender would gain by a
+                # dispatched turn's authority; one whose mid-turn delivery already failed waits for
+                # the turn to end. Nor one held to its own review into a turn that may run without it.
+                continue
+            if cli != (holder.cli or clis.CLAUDE_CODE):
+                # A rider is typed into the running session, so it runs on that session's
+                # CLI or not at all (a turn claimed before CLIs ran on Claude Code); it
+                # waits for the turn to end rather than switch the conversation's CLI.
+                continue
         try:
             # Own atomic block per attempt: an IntegrityError from the
             # one_executing_turn_per_session index (concurrent claim for the
             # same conversation) must not poison an outer transaction.
             with transaction.atomic():
+                # The turn it rides is still running, and cannot end before this commits: its end
+                # then finds the rider (`turn_close.close_riders`). Joined to one already over,
+                # nothing would ever close or queue it again.
+                if rides is not None and Turn.objects.select_for_update().filter(
+                        pk=rides, claimed_by=runner, status__in=[Turn.CLAIMED, Turn.RUNNING],
+                ).values_list("pk", flat=True).first() is None:
+                    continue
                 # Guarded on the stamp it was resolved to, so a turn restamped in
                 # between is not run on this answer.
                 updated = Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED, capability=turn.capability).update(

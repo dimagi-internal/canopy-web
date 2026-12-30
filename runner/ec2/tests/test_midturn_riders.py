@@ -104,6 +104,23 @@ def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, 
     assert not [p for _m, p, _b in box.calls if p.endswith("/start")]
 
 
+def test_a_start_canopy_did_not_take_is_reported_again(box, monkeypatch):
+    """Never started, it would be queued again and answered twice."""
+    monkeypatch.setattr(box.time, "sleep", lambda _s: None)
+    box._acp_register(HOST, _Agent())
+    answers, starts = [(503, None), (200, {})], []
+
+    def api(method, path, body=None, **_kw):
+        if path.endswith("/start"):
+            starts.append(path)
+            return answers.pop(0)
+        return 200, {}
+
+    monkeypatch.setattr(box, "_api", api)
+    assert box.deliver_rider(_rider()) is True
+    assert len(starts) == 2
+
+
 def test_a_rider_with_attachments_waits_for_a_turn_of_its_own(box):
     agent = _Agent()
     box._acp_register(HOST, agent)

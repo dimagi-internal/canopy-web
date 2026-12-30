@@ -58,7 +58,7 @@ def test_a_rider_ends_with_its_turn_as_its_own_fact(ctx):
     holder = _turn(ctx, "h1", status=Turn.RUNNING, claimed_by=ctx["box"])
     # A project turn: one agent holds one executing turn at a time.
     rider = Turn.objects.create(project="canopy-web", workspace=ctx["agent"].workspace,
-                                origin=Turn.ORIGIN_API, idempotency_key="r1", status=Turn.CLAIMED,
+                                origin=Turn.ORIGIN_API, idempotency_key="r1", status=Turn.RUNNING,
                                 claimed_by=ctx["box"], rides_turn=holder)
 
     services.finish_turn(holder, status=Turn.DONE, result_note="ok")

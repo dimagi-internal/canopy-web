@@ -476,11 +476,15 @@ def midturn_of(turn: Turn, *, menu_pending: bool) -> tuple[bool, str | None]:
 
     `routing.may_ride`'s own conditions, holder-side: the queued turn does not
     exist yet, so the ones about IT (pinned elsewhere, an earlier delivery that
-    failed) cannot be asked, and a send almost never has them."""
+    failed) cannot be asked, and a send almost never has them. Into a dispatched turn it
+    depends on who sends (`rider_standing`), and this is one answer for every viewer, so
+    it promises nothing there."""
     from . import routing  # noqa: PLC0415 — routing imports canopy_sessions, which imports this module
 
     holder = turn.rides_turn if turn.rides_turn_id else turn
     if holder is None or holder.status not in (Turn.CLAIMED, Turn.RUNNING) or not turn.chat_session_id:
+        return False, None
+    if holder.chat_session_id is None:
         return False, None
     if holder.capability:
         return False, "confined"

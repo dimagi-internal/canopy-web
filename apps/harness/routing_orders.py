@@ -5,7 +5,7 @@ from __future__ import annotations
 import datetime as dt
 from dataclasses import dataclass, field
 
-from django.db.models import Q
+from django.db.models import Count, Q
 
 from apps.agents.holding import runner_may_hold_agent
 from apps.agents.models import Agent
@@ -842,8 +842,12 @@ def may_ride(turn: Turn, holder: Turn) -> bool:
     The one rule both `claim_next_turn` and `blocking_turn` ask, so "queued
     behind" and "not claimable" still cannot disagree. Only full-profile turns
     on both sides: a confined turn runs in its own `cx-` session, so it has no
-    business in the owner's, and the owner's has none in a caller's.
+    business in the owner's, and the owner's has none in a caller's. A dispatched
+    turn's authority came with its dispatch, so it also takes only a message whose
+    sender gains none by it (`rider_standing.may_join`).
     """
+    from . import rider_standing  # noqa: PLC0415 — cycle: rider_standing -> turn_asker -> routing -> this
+
     return (turn.chat_session_id is not None
             and not (turn.origin_ref or {}).get(MIDTURN_FAILED)
             and ridden_conversation(holder) == turn.chat_session_id
@@ -853,7 +857,8 @@ def may_ride(turn: Turn, holder: Turn) -> bool:
             and turn.pinned_runner_id in (None, holder.claimed_by_id)
             and holder.claimed_by_id is not None
             and delivers_midturn(holder.claimed_by)
-            and not _dialog_up(turn.chat_session_id))
+            and not _dialog_up(turn.chat_session_id)
+            and (holder.chat_session_id is not None or rider_standing.may_join(turn, holder)))
 
 
 def ridable_sessions(runner: Runner) -> dict:
@@ -865,11 +870,13 @@ def ridable_sessions(runner: Runner) -> dict:
                                   rides_turn__isnull=True, capability="")
     held = dict(running.filter(chat_session__isnull=False).values_list("chat_session_id", "pk"))
     if runner.kind == Runner.CLOUD:   # `ridden_conversation`
-        # A chat turn in the same conversation, on any box, is the one a follow-up rides or waits for.
-        for sid, pk in (running.filter(chat_session__isnull=True, canopy_session__isnull=False)
-                        .exclude(canopy_session_id__in=busy_session_ids())
-                        .values_list("canopy_session_id", "pk")):
-            held.setdefault(sid, pk)
+        # A chat turn in the same conversation, on any box, is the one a follow-up rides or waits for;
+        # with two dispatched turns in it there is no one turn to ride, and it waits for both.
+        mine = dict(running.filter(chat_session__isnull=True, canopy_session__isnull=False)
+                    .exclude(canopy_session_id__in=busy_session_ids()).values_list("canopy_session_id", "pk"))
+        shared = set(agent_held_session_ids().filter(canopy_session_id__in=list(mine)).order_by()
+                     .annotate(n=Count("pk")).filter(n__gt=1).values_list("canopy_session_id", flat=True))
+        held |= {sid: pk for sid, pk in mine.items() if sid not in shared}
     return {sid: pk for sid, pk in held.items() if not _dialog_up(sid)}
 
 
@@ -903,7 +910,7 @@ def blocking_turn(turn: Turn) -> Turn | None:
         held = list(executing.filter(canopy_session_id=turn.chat_session_id, chat_session__isnull=True,
                                      rides_turn__isnull=True))
         if held:
-            return None if any(may_ride(turn, h) for h in held) else held[0]
+            return None if len(held) == 1 and may_ride(turn, held[0]) else held[0]
     return None
 
 

@@ -67,9 +67,53 @@ def test_a_reply_is_delivered_into_the_agent_turn_a_cloud_box_runs():
     assert claimed == reply and claimed.rides_turn_id == first.pk
     assert not _started_beside(first, session).exists()
 
+    harness.mark_running(claimed)
     harness.finish_turn(first, status=Turn.DONE)
     reply.refresh_from_db()
     assert reply.status == Turn.DONE
+    assert claim.claim_next_turn(runner) is None, "answered in the turn it rode, never again"
+
+
+@pytest.mark.parametrize("ended", [Turn.DONE, Turn.FAILED])
+def test_a_reply_the_agent_never_got_runs_after_the_turn_that_ended(ended):
+    """The turn ends while its box is still putting the message in."""
+    agent, session, runner, first = _on_a_cloud_box()
+    Turn.objects.filter(pk=first.pk).update(session_key="s1")
+    reply = _send(session, "k2", "stop: the plan changed")
+    assert claim.claim_next_turn(runner).rides_turn_id == first.pk
+
+    harness.finish_turn(first, status=ended)
+    claimed = claim.claim_next_turn(runner)
+    assert claimed == reply and claimed.rides_turn_id is None
+
+
+def test_a_reply_never_joins_a_turn_that_ends_during_the_claim(monkeypatch):
+    """Joined to a turn already over, nothing would close it or queue it again."""
+    agent, session, runner, first = _on_a_cloud_box()
+    reply = _send(session, "k2", "stop: the plan changed")
+    real = claim.may_ride
+
+    def ends_after(turn, holder):
+        rides = real(turn, holder)
+        harness.finish_turn(first, status=Turn.DONE)
+        return rides
+
+    monkeypatch.setattr(claim, "may_ride", ends_after)
+    assert claim.claim_next_turn(runner) is None
+    monkeypatch.setattr(claim, "may_ride", real)
+    claimed = claim.claim_next_turn(runner)
+    assert claimed == reply and claimed.rides_turn_id is None
+
+
+def test_a_reply_waits_for_both_when_two_agent_turns_run_in_its_conversation():
+    agent, session, runner, first = _on_a_cloud_box()
+    second, _ = harness.enqueue_turn(initiator=BY_CANOPY, agent=agent, origin=Turn.ORIGIN_API,
+                                     idempotency_key="a2", prompt="carry on")
+    assert claim.claim_next_turn(runner) == second
+    Turn.objects.filter(pk=second.pk).update(canopy_session=session)
+    reply = _send(session, "k2", "stop: the plan changed")
+    assert routing.blocking_turn(reply) in (first, second)
+    assert claim.claim_next_turn(runner) is None
 
 
 def test_no_reply_ever_runs_beside_the_agent_turn():
@@ -144,7 +188,9 @@ def test_the_sender_is_told_once_when_the_turn_their_reply_rode_into_ends():
     agent, session, runner, first = _on_a_cloud_box()
     replies = [_send(session, k, "a note") for k in ("k2", "k3")]
     for _ in replies:
-        assert claim.claim_next_turn(runner).rides_turn_id == first.pk
+        rider = claim.claim_next_turn(runner)
+        assert rider.rides_turn_id == first.pk
+        harness.mark_running(rider)
     ended = []
 
     def heard(sender, turn, **_kw):

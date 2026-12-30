@@ -1388,6 +1388,7 @@ def test_a_follow_up_mid_turn_is_delivered_into_the_running_turn(
     with django_capture_on_commit_callbacks(execute=True):
         assert claim.claim_next_turn(runner) == follow_up
     assert "working on this on *jj-mbp*" in line()
+    harness_services.mark_running(follow_up)
     with django_capture_on_commit_callbacks(execute=True):
         harness_services.finish_turn(first, status=Turn.DONE)
     follow_up.refresh_from_db()
