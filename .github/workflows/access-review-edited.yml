@@ -6,11 +6,14 @@ name: Access review edited
 # no required check and has no `merge_group`: if it never ran, the required check would stay as it was,
 # and the queue reads the text once more.
 #
-# `pull_request_target`, not `pull_request`: re-running a job takes a token that writes, so both this
-# file and the script come from main, never from the PR. Nothing of the PR is checked out or run here;
-# the job that is run again has its own read-only token.
+# `pull_request`, not `pull_request_target`: GitHub starts no run of that one on a public repository
+# ("Startup failure"), unless an admin allows it for the repository. So this file is the PR's own, with a
+# token that writes for a branch of this repository: whoever can push one could add such a workflow
+# anyway. A fork's PR gets a token that only reads, so it is left out, and is run again by hand. The script
+# comes from main; nothing of the PR is checked out or run here; the job that is run again has its own
+# read-only token.
 on:
-  pull_request_target:
+  pull_request:
     types: [edited]
     branches: [main]
 
@@ -24,6 +27,7 @@ jobs:
     # The text had a review or has one now: one that is taken out counts too.
     if: >-
       github.event.pull_request.state == 'open' && github.event.changes.body &&
+      github.event.pull_request.head.repo.full_name == github.repository &&
       (contains(github.event.pull_request.body, 'Access rule review')
       || contains(github.event.changes.body.from, 'Access rule review'))
     runs-on: ubuntu-latest
