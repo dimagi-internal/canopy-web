@@ -37,6 +37,7 @@ from . import (
     caller_conversation,
     child_signals,
     close_policy,
+    held_reports,
     housekeeping,
     lineage,
     out_of_reach,
@@ -115,6 +116,11 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     made: say what and by whom) or `final` (the work is finished). Unsaid, `final: false`
     is `progress` and anything else `final`.
 
+    Say `nothing_new_for_person: true` on a `progress` update that only says the work goes on, with nothing the
+    person must know, do or answer. It then starts no turn there and nobody is written to: the answer's `status` is
+    `held`, and that conversation's agent reads it with its next turn. Do not repeat a request you already sent. Any
+    other kind is sent at once whatever this says, and so is an update that asks a question.
+
     A `blocked` report keeps the session open until somebody writes in it, and puts it on the list of
     the person behind the work. A closing summary or a `final` sent before that does not end the wait;
     when the question settled itself, report `decided`, then `final`.
@@ -158,16 +164,20 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     initiator = dataclasses.replace(initiator, written_by=writer)
     try:
         report = report_back(child, asker=asker, summary=payload.summary, final=payload.final, kind=payload.kind,
-                             initiator=initiator, agent=agent)
+                             initiator=initiator, agent=agent, nothing_new=payload.nothing_new_for_person)
     except ReportRefusedError as e:
         raise HttpError(e.status, str(e)) from None
+    if report is None:
+        return {"status": "held", "session_id": child.pk, "parent_session_id": child.parent_session_id, "turn_id": None,
+                "message": "Kept, and nobody was written to: the conversation this came from reads it with its next "
+                           "turn. Report again when something is new, when you are blocked, and when you finish."}
     waits = blocked.is_unanswered(child) and report_kind(payload.kind, final=payload.final) == FINAL
     return {"status": "sent", "message": (
                 "Sent, but this session still counts as blocked: nobody has answered your blocked report, so it stays "
                 "open. If the question is settled, report kind `decided` (what was decided, and by whom), then `final`."
                 if waits else "Reported back: the conversation this came from has the outcome."),
             "session_id": child.pk, "parent_session_id": child.parent_session_id,
-            "turn_id": report.pk if report is not None else None}
+            "turn_id": report.pk}
 
 
 def _record_unposted(child: Session, agent, payload: ReportBackIn) -> dict:
@@ -542,6 +552,9 @@ class ReportRefusedError(Exception):
         self.status = status
 
 
+_CONFINED = ("the conversation this came from is confined to what its caller may ask, so this report is not posted "
+             "into it")
+
 #: What a report is (`ReportBackIn.kind`). `final` ends the work (it stamps
 #: `Session.reported_back_at`); the others leave it running.
 PROGRESS, BLOCKED, DECIDED, FINAL = "progress", "blocked", "decided", "final"
@@ -570,18 +583,19 @@ _ASKS = ("Before you pass on anything the report asks for, check whether it need
 _WHOLE = ("Reply in this conversation with the report below, as its outcome: you may tighten the wording, but keep "
           "every result, decision and link.")
 #: An interim one is news, not the outcome: passed on whole, several bury what the person has to do.
-_INTERIM = ("Reply in this conversation with two or three lines, not the report: what changed since the last update, "
-            "what is needed from the person (say so when it is nothing), and a link to that session for the detail. "
-            "Leave out everything else: the final report carries every result.")
+_CHANGED = ("Reply in this conversation with two or three lines, not the report: only what changed since the last "
+            "update, anything newly needed from the person, and a link to that session for the detail. A request "
+            "they were already given here and that is still open is not said again: name it only when something about it "
+            "changed. ")
+_INTERIM = _CHANGED + "Leave out everything else: the final report carries every result."
 
 
-#: The same, while the question of an earlier blocked report has no answer (`blocked.py`): left to "what changed",
-#: the updates after it would drop the one thing the work waits for.
-_INTERIM_WAITING = ("Reply in this conversation with three or four lines, not the report: what changed since the last "
-                    "update; the question that session asked in its earlier BLOCKED report here, which is still "
-                    "waiting for an answer, said again in full with who it waits for (or, if it has been answered here, "
-                    "send the answer to that session and say you did); anything else needed from the person; and a "
-                    "link to that session for the detail. The final report carries every result.")
+#: The same, while the question of an earlier blocked report has no answer (`blocked.py`). That report always reached the
+#: parent, and the person finds the wait in their attention list: what an update adds is the check for an answer.
+_INTERIM_WAITING = _CHANGED + (
+    "The question that session asked in its earlier BLOCKED report here is still waiting for an answer: if it has been "
+    "answered here, send the answer to that session and say you did; if it is the person's to answer and they were "
+    "never asked, ask them now. The final report carries every result.")
 
 
 def report_kind(kind: str = "", *, final: bool = True) -> str:
@@ -620,7 +634,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
     head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
     if replaces:
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
-                  "what they said is in that session.")
+                  "what they said is in that session. If one asked the person for something, pass that on too.")
     how = _WHOLE if kind != PROGRESS or still_blocked else _INTERIM_WAITING if unanswered else _INTERIM
     return (
         f"{head}. {who_said} {state} {how} "
@@ -632,7 +646,7 @@ def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, age
 
 @transaction.atomic
 def report_back(child: Session, *, asker, summary: str, final: bool = True, kind: str = "", initiator=None,
-                agent=None, relayed: bool = False, client_id: str = ""):
+                agent=None, relayed: bool = False, client_id: str = "", nothing_new: bool = False):
     """Send `child`'s outcome to its parent as a turn there, asked by `asker` — the
     person whose work it is, who must be able to write in the parent. Returns the
     parent's new turn. `kind` is what the report is (`KINDS`; unsaid, `final` decides
@@ -644,10 +658,14 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     child waits for an answer to a blocked report (`blocked.py`) does not: it goes to the parent as
     still blocked, and the child stays open.
 
+    `nothing_new`: it says it has nothing new for the person. An interim update may then wait for the parent's next
+    turn (`held_reports.holds`): it starts none, and None is returned.
+
     One report of a child at a time: the row is held from reading what this one overtakes until it is
     recorded, so of two sent at the same moment the later sees the earlier."""
     now = Session.objects.select_for_update(of=("self",)).get(pk=child.pk)
     child.metadata, child.reported_back_at, child.blocked_at = now.metadata, now.reported_back_at, now.blocked_at
+    child.content_deleted_at = now.content_deleted_at
     kind = report_kind(kind, final=final)
     unanswered = kind in (FINAL, PROGRESS) and blocked.is_unanswered(child)
     still_blocked = kind == FINAL and unanswered
@@ -669,6 +687,14 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     # A person who reports it themselves may: that is their own message to the parent.
     if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
         raise ReportRefusedError(409, TAKEN_UP)
+    if nothing_new and held_reports.holds(child, kind=kind, summary=summary):
+        try:
+            held_reports.keep(child, parent, asker=asker, initiator=initiator, summary=summary)
+        except send_paths.NotInIt as e:
+            raise ReportRefusedError(403, str(e)) from None
+        except caller_conversation.CallerConversation:
+            raise ReportRefusedError(409, _CONFINED) from None
+        return None
     # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
     overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
     replaces = child_signals.updates_in(child, overtaken)
@@ -683,8 +709,7 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     except send_paths.NotInIt as e:
         raise ReportRefusedError(403, str(e)) from None
     except caller_conversation.CallerConversation:
-        raise ReportRefusedError(409, "the conversation this came from is confined to what its caller may ask, so "
-                                 "this report is not posted into it") from None
+        raise ReportRefusedError(409, _CONFINED) from None
     if any(r.get("turn") == str(turn.pk) for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []):
         return turn  # the same report sent again (`client_id`): it overtakes nothing, itself least of all
     lineage.record_report(child, kind=kind, final=final, by=asker, turn=turn, relayed=relayed,

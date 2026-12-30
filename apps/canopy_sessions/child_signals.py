@@ -31,7 +31,8 @@ An `asked` or `idle` message still queued in the parent when the child closes is
 replaces it, so a parent never has two unread about one session. In the same way a child's
 `final` or newer `progress` report withdraws its own `progress` reports the parent has not
 started on (`withdraw_updates`), and a parent that closes the child itself is given its unread
-`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`).
+`progress` and `final` reports in the close's answer when it asks for them, not as messages (`take_reports`). An update with nothing new for
+the person is no message at all (`held_reports.py`), and does not count as a report here.
 
 `child_failed.py` covers a turn that failed or was lost. Each message is canopy's own
 (`initiator.system`), accountable to the person behind the dispatching turn
@@ -59,7 +60,7 @@ from apps.harness.signals import session_menu_changed, sessions_closed, transcri
 from apps.harness.turn_close import close_turn
 from apps.workspaces import links
 
-from . import access, judging, lineage, out_of_reach, ownership, reaper, reopened, send_paths, serializers
+from . import access, held_reports, judging, lineage, out_of_reach, ownership, reaper, reopened, send_paths, serializers
 from . import session_state, staleness
 from .models import Message, Session
 
@@ -348,6 +349,9 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
         return None  # it told its parent where it stands this turn
     if not child.parent_session_id:
         return None  # nobody to tell: an agent may start one from no conversation (`ownership.for_create`)
+    held = held_reports.since(child, turn.created_at)
+    if held and session_state.prime_children_working([child])[0]._children_working:
+        return None  # it said it goes on, and a session it manages does: that one's end starts it, or the backstop tells
     if sensitivity.is_sensitive(child):
         # Its words cannot be read, so "idle" cannot be told from a laptop turn that has only just
         # started its session: it is left to the reaper, as before.
@@ -362,7 +366,9 @@ def tell_idle(child: Session, turn: Turn) -> Turn | str | None:
     others = _side_sends_since(child, turn.created_at)
     unread = list(_waiting_in_parent(child, _idle_messages(child)))
     told = _tell(child, via=VIA_IDLE, key=str(turn.pk), text=(
-        "its turn ended and nothing more is queued, but it sent this conversation no report. "
+        "its turn ended and nothing more is queued, "
+        + ("and it sent this conversation only an update with nothing new for the person (`held_reports` in "
+           "who_is_asking). " if held else "but it sent this conversation no report. ")
         + (f"Its last reply asks: “{_clip(asking, _QUESTION_MAX)}”. " if asking else "")
         + (f"It messaged {len(others)} other session(s) instead ({', '.join(others[:5])}). " if others else "")
         + (f"Its last reply: “{_clip(reply, _REPLY_MAX)}” " if reply else "")
@@ -488,12 +494,13 @@ def take_reports(child: Session, reader: Session | None) -> list[str]:
     if (reader is None or child.ownership != ownership.MANAGED or child.parent_session_id != reader.pk
             or sensitivity.is_sensitive(reader)):
         return []
+    held = held_reports.take(child, reader)
     given = _take_queued(child, reader)     # before the relay, which would withdraw the updates among them unread
     for turn in staleness.driving_turns_of(child).filter(reported_at__isnull=False).order_by("-created_at")[:1]:
         if relay_closeout(turn) is not None:
             child.refresh_from_db(fields=["metadata"])
             given = _take_queued(child, reader)
-    return given
+    return held + given
 
 
 def _take_queued(child: Session, reader: Session) -> list[str]:

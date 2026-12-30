@@ -1982,6 +1982,9 @@ class ReportBackIn(Schema):
     #: What this report is: `progress` (the work carries on), `blocked` (it cannot go on until
     #: someone decides), `decided` (a call was made) or `final` (finished). "" — from `final`.
     kind: Literal["progress", "blocked", "decided", "final", ""] = ""
+    #: This update has nothing the person must know, do or answer. A `progress` one is then kept for that
+    #: conversation's next turn instead of starting one. Any other kind, and one that asks a question, is sent.
+    nothing_new_for_person: bool = False
     #: An agent's own live turn in the child session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
@@ -2013,7 +2016,7 @@ class HandbackOut(Schema):
 
 
 class ReportBackOut(Schema):
-    #: "sent".
+    #: `sent`; `held`: kept for that conversation's next turn (`nothing_new_for_person`); `recorded`: nobody to post it for.
     status: str
     message: str
     session_id: uuid.UUID

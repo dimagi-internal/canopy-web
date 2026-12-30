@@ -97,6 +97,14 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   person in the parent), `decided` (a call was made, and by whom) or `final`. Only `final` stamps
   `reported_back_at`. Unsaid, `final: false` is `progress` and anything else `final`
   (`lineage_api.report_kind`).
+* **An update with nothing new for the person starts no turn in the parent** (`ReportBackIn.nothing_new_for_person`,
+  `apps/canopy_sessions/held_reports.py`, module docstring). It is kept (`HeldReport`) and given to the parent's agent
+  in its next turn's envelope (`held_reports`), or in the answer when it closes the child, also after the child ended.
+  Only a `progress` update waits: any other kind, one that asks a question, and any of a sensitive child go at once. It
+  does not count as a report the parent heard, so a child that then stops still wakes it, unless a session the child
+  manages is at work.
+* **An interim report's message asks for what changed, never for an open request again** (`lineage_api._INTERIM`): the
+  person already has it, and a `blocked` one is on their attention list.
 * **A `blocked` report stands until somebody answers it** (`apps/canopy_sessions/blocked.py`,
   `Session.blocked_at`). Somebody writing in the session answers it; so does the agent's own `decided`, for a
   question that settled itself. Canopy's own news and a move to another machine do not, and a closing summary or a
