@@ -71,6 +71,15 @@ def audiences() -> list[str]:
     return list(dict.fromkeys(wire.endpoint_url(b) for b in bases if b))
 
 
+def _storable(text: str) -> bool:
+    """Text the database can be asked about: a NUL or a lone surrogate makes the query itself fail."""
+    try:
+        text.encode()
+    except UnicodeEncodeError:
+        return False
+    return "\x00" not in text
+
+
 def site_for_request(token: str):
     """The site a request CLAIMS to be from — named, not yet trusted. Resolved as
     every site name is (`embed_apps.resolve_site`), with the workspace the
@@ -86,6 +95,8 @@ def site_for_request(token: str):
         workspace = contract.parse_workspace_claim(claims.get(contract.WORKSPACE_CLAIM))
     except ValueError as exc:
         raise SiteAgentsRefused("malformed", str(exc), 400) from exc
+    if not all(_storable(str(value or "")) for value in (name, agent, workspace)):
+        raise SiteAgentsRefused("malformed", "a name in this request is not readable text", 400)
     try:
         app = resolve_site(name, agent, workspace)
     except AmbiguousSite as exc:

@@ -122,19 +122,40 @@ def test_a_sites_signed_read_is_not_stopped_by_the_login_check(w, settings, path
     assert refused.status_code == 400, refused.content
 
 
-def test_every_site_route_without_a_login_is_let_past_the_login_check():
-    """A route under /api/sites/ that takes no login proves its caller itself; the login check must know it."""
-    from apps.api.api import api
-    from apps.common.middleware import _is_public
+def test_forged_reads_do_not_use_up_the_real_sites_budget(w, monkeypatch):
+    monkeypatch.setattr("apps.host_grants.site_usage_api._LIMIT", 3)
+    forger = ec.generate_private_key(ec.SECP256R1())
+    answers = {_signed(w, key=forger)[0].status_code for _ in range(5)}
+    assert answers == {401, 429}  # refused, then that address is told to wait
+    real = Client(REMOTE_ADDR="203.0.113.9")
+    from apps.host_grants import client_identity
 
-    stopped = []
-    for prefix, router in api._routers:
-        for route, view in router.path_operations.items():
-            path = "/api/" + "/".join(p.strip("/") for p in (prefix, route) if p.strip("/"))
-            if path.startswith("/api/sites/") and any(not op.auth_callbacks for op in view.operations):
-                if not _is_public(path):
-                    stopped.append(path)
-    assert stopped == []
+    token = wire.read_token("game-site", w["key"], client_identity.public_base() + wire.SUMMARY_PATH, {}, workspace="games")
+    assert real.post(wire.SUMMARY_PATH, data=token, content_type="application/jwt").status_code == 200
+
+
+@pytest.mark.parametrize("name, workspace", [("game\x00site", "games"), ("game\ud800site", "games"),
+                                             ("game-site", "ga\x00mes"), ("game-site", "ga\ud800mes")])
+def test_a_name_the_database_cannot_be_asked_about_is_malformed(w, name, workspace):
+    import base64
+    import json
+
+    claims = json.dumps({"iss": name, "canopy_workspace": workspace})
+    token = ".".join(base64.urlsafe_b64encode(part).rstrip(b"=").decode()
+                     for part in (b'{"alg":"ES256"}', claims.encode(), b"x"))
+    response, _ = _signed(w, token=token)
+    assert response.status_code == 400, response.content
+
+
+def test_made_up_key_ids_refetch_a_sites_keys_only_so_often(monkeypatch):
+    from apps.embedding import jwks
+
+    fetched = []
+    monkeypatch.setattr(jwks, "_fetch", lambda url: fetched.append(url) or [])
+    monkeypatch.setattr(jwks, "REFETCHES", 3)
+    for n in range(10):
+        assert jwks.keys_for("https://site.example/jwks.json", kid=f"made-up-{n}") == []
+    assert len(fetched) == 1 + 3
 
 
 # ---- whose it is --------------------------------------------------------------

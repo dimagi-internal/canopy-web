@@ -44,6 +44,8 @@ from urllib.parse import urlparse
 from canopy_sdk import fetch as sdk_fetch
 from django.core.cache import cache
 
+from apps.common.rate_limit import over
+
 from .site_fields import KEYS_URL
 
 #: How long a good fetch is reused. Short enough that a rotation is picked up
@@ -60,6 +62,8 @@ STALE_SECONDS = 24 * 60 * 60
 #: How long "we just fetched and still did not find that kid" is remembered, so
 #: an assertion naming a garbage kid cannot make canopy fetch per request.
 MISS_SECONDS = 60
+#: And one site's URL is refetched for unknown kids at most this often, whatever kids are named.
+REFETCHES, REFETCH_SECONDS = 30, 60
 
 TIMEOUT_SECONDS = 5
 MAX_BYTES = 64 * 1024
@@ -182,7 +186,8 @@ def keys_for(url: str, *, kid: str = "", force: bool = False) -> list:
             # Either a rotation we have not seen, or a made-up kid. One refetch,
             # then remember the miss so a made-up kid is not a fetch per call.
             miss_key = f"tokens:jwks-miss:{url}:{kid}"
-            if cache.get(miss_key) is None:
+            # And however many kids are made up, one URL is refetched only so often.
+            if cache.get(miss_key) is None and not over(f"tokens:jwks-refetch:{url}", REFETCHES, REFETCH_SECONDS):
                 cache.set(miss_key, 1, MISS_SECONDS)
                 return keys_for(url, kid=kid, force=True)
             return []

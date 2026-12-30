@@ -67,7 +67,6 @@ def _verified(request: HttpRequest, path: str):
     token = contact_records_api._token(request)
     try:
         app = site_agents.site_for_request(token)
-        _budget(f"site:{app.pk}")
         keys = assertions.keys_for_app(app, token)
     except site_agents.SiteAgentsRefused as exc:
         raise HttpError(exc.status, f"{exc.code}: {exc.message}") from exc
@@ -87,6 +86,9 @@ def _verified(request: HttpRequest, path: str):
         raise HttpError(400 if exc.code in ("malformed", "bad_alg", "bad_sub") else 401, f"{exc.code}: {exc.message}") from exc
     if claims.get("iss") != app.name:
         raise HttpError(401, f"unknown_issuer: no host site named {claims.get('iss')!r}")
+    # The site's own budget is charged once its signature holds: before that, anybody who knows
+    # its name could spend it and shut the real site out.
+    _budget(f"site:{app.pk}")
     query = claims["query"]
     try:
         for key in ("since", "until"):

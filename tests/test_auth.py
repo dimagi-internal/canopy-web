@@ -816,14 +816,17 @@ def test_site_signed_routes_are_public():
     """Every `/api/sites/*` route canopy-web serves with `auth=None` verifies the site's own
     signature itself, so the login middleware must let it through -- otherwise production
     (REQUIRE_AUTH) answers 401 before the route can check the signature, while tests (auth
-    off) pass. `resources-updated` was missing from the list."""
+    off) pass. `resources-updated` was missing from the list. Later `usage` was
+    too: it has a router of its own, so every router is read here."""
+    from apps.api.api import api
     from apps.common.middleware import _is_public
-    from apps.host_grants.api import sites_router
 
-    paths = {"/api/sites" + p for p in sites_router.path_operations}
-    assert "/api/sites/resources-updated" in paths
-    for path in sorted(paths):
-        for op in sites_router.path_operations[path[len("/api/sites") :]].operations:
-            if op.auth_callbacks:
-                continue
-            assert _is_public(path), f"{path} is auth=None but not in PUBLIC_PATH_PREFIXES"
+    paths = {
+        "/api/" + "/".join(part.strip("/") for part in (prefix, route) if part.strip("/"))
+        for prefix, router in api._routers
+        for route, view in router.path_operations.items()
+        if any(not op.auth_callbacks for op in view.operations)
+    }
+    paths = {p for p in paths if p.startswith("/api/sites/")}
+    assert {"/api/sites/resources-updated", "/api/sites/usage", "/api/sites/usage/records"} <= paths
+    assert [p for p in sorted(paths) if not _is_public(p)] == [], "auth=None but not in PUBLIC_PATH_PREFIXES"
