@@ -90,6 +90,13 @@ def _agent_chain(parsed, thread) -> bool:
     return False
 
 
+def _recipients_read(parsed) -> bool:
+    """Whether the lists hold everyone the To and Cc headers, as written, name."""
+    raw = [v for k, v in parsed.headers if k.strip().lower() in ("to", "cc") and v.strip()]
+    named = email_channel.addresses_in_full(raw)
+    return parsed.headers_whole and named is not None and {*parsed.to, *parsed.cc} == named
+
+
 def _wake(route, parsed, msg, thread, via=None) -> None:
     agent = route.agent
     harness.enqueue_turn(
@@ -104,6 +111,7 @@ def _wake(route, parsed, msg, thread, via=None) -> None:
                     # among them to its session (`email_channel.admit_thread_people`).
                     "to": list(parsed.to or []), "cc": list(parsed.cc or []),
                     "message_count": thread.message_count, "headers": _auth_results(parsed),
+                    email_channel.RECIPIENTS_READ: _recipients_read(parsed),
                     # The team address it came through (`team_mail`), when it did.
                     **({"via": via.address} if via is not None else {})},
         authserv_id=settings.MAIL_SES_AUTHSERV_ID,
