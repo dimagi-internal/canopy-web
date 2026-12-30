@@ -762,7 +762,8 @@ describe('feedback while the agent works', () => {
   it('has a way to send again what a dropped connection swallowed, under its own id', async () => {
     await startChatting()
     await socketOpts.resendOverHttp!('still there?', 'c-1')
-    const sent = calls.at(-1)!
+    // Found by its words, not as the last call: the start's own calls may still be coming in.
+    const sent = calls.find((c) => String(c.init?.body).includes('still there?'))!
     expect(sent.url).toContain('/api/canopy-sessions/sess-1/send')
     expect(JSON.parse(String(sent.init?.body))).toEqual({ text: 'still there?', client_id: 'c-1' })
   })
