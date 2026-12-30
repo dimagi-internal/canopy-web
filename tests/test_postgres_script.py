@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import re
 import shutil
 import subprocess
@@ -47,3 +48,32 @@ def test_it_takes_the_database_only_from_main_of_this_repository():
     answer = {"artifacts": [artifact(1, head=2), artifact(2, branch="work"), artifact(3, expired=True), artifact(4)]}
     chosen = subprocess.run(["jq", "-r", wanted], input=json.dumps(answer), capture_output=True, text=True, check=True)
     assert chosen.stdout.split("\n") == ["4 sha4", ""]
+
+
+@pytest.mark.skipif(not shutil.which("jq"), reason="needs jq, which CI has")
+@pytest.mark.parametrize("event, downloads", [("push", True), ("workflow_dispatch", False)])
+def test_a_checkout_of_a_fork_asks_this_repository_and_takes_only_a_push(tmp_path, event, downloads):
+    """Every checkout on a machine shares the database, so none may bring in another repository's."""
+    git = ["git", "-C", str(tmp_path), "-c", "user.name=t", "-c", "user.email=t@example.com"]
+    subprocess.run([*git, "init", "-q"], check=True)
+    subprocess.run([*git, "remote", "add", "origin", "https://github.com/outsider/canopy-web.git"], check=True)
+    subprocess.run([*git, "commit", "-q", "--allow-empty", "--no-verify", "-m", "x"], check=True)
+    head = subprocess.run([*git, "rev-parse", "HEAD"], capture_output=True, text=True, check=True).stdout.strip()
+    run = {"id": 7, "head_sha": head, "head_branch": "main", "repository_id": 1, "head_repository_id": 1}
+    (tmp_path / "artifacts").write_text(json.dumps({"artifacts": [{"expired": False, "workflow_run": run}]}))
+    (tmp_path / "gh").write_text(f"""#!/bin/bash
+echo "$*" >> {tmp_path}/asked
+case "$2" in
+  */artifacts*) jq -r "$4" {tmp_path}/artifacts ;;
+  */runs/7) echo {event} ;;
+  *) exit 1 ;;
+esac
+""")
+    (tmp_path / "gh").chmod(0o755)
+    script = (ROOT / "scripts/test_postgres.sh").read_text()
+    from_ci = re.search(r"^from_ci\(\).*?^\)$", script, re.S | re.M)[0]
+    subprocess.run(["bash", "-c", f"ROOT={tmp_path}\n{from_ci}\nfrom_ci"], cwd=tmp_path,
+                   env={**os.environ, "PATH": f"{tmp_path}:{os.environ['PATH']}"}, capture_output=True)
+    asked = (tmp_path / "asked").read_text()
+    assert "repos/dimagi-internal/canopy-web/" in asked and "outsider" not in asked
+    assert ("run download 7 --repo dimagi-internal/canopy-web " in asked) is downloads

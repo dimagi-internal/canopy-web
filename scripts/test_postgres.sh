@@ -124,16 +124,17 @@ closest() { # The newest migrated database whose every migration this checkout h
 from_ci() ( # Main's newest migrated database whose commit this checkout has, as one of ours. Without one, no harm done.
   command -v gh >/dev/null || exit
   made=$ROOT/from-ci
-  repo=$(git remote get-url origin | sed -nE 's#^.*github\.com[:/]([^/]+/[^/]+)$#\1#p' | sed 's/\.git$//')
-  [ -n "$repo" ] || exit
-  # Only what a push to main of this very repository made: a pull request, a fork's too, may upload one of this name.
+  repo=dimagi-internal/canopy-web   # whatever `origin` is: every checkout on this machine shares what comes from here
+  # Only what a push to main of that repository made: a pull request, a fork's too, may upload one of this name.
   runs=$(timeout 30 gh api "repos/$repo/actions/artifacts?name=pg-testdb&per_page=100" --jq '.artifacts[]
     | select((.expired | not) and .workflow_run.head_branch == "main"
       and .workflow_run.head_repository_id == .workflow_run.repository_id)
     | "\(.workflow_run.id) \(.workflow_run.head_sha)"') || exit
   found=
   while read -r run sha; do
-    if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then found=$run && break; fi
+    if git merge-base --is-ancestor "$sha" HEAD 2>/dev/null; then
+      [ "$(timeout 30 gh api "repos/$repo/actions/runs/$run" --jq .event </dev/null)" = push ] && found=$run && break
+    fi
   done <<<"$runs"
   [ -n "$found" ] || exit
   rm -rf "$made"
