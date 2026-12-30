@@ -1883,6 +1883,7 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
     events = _conforming_events(session, events)
     # transcript ordinal (e.index) -> the row the session holds for it.
     stored: dict[int, chat_transcript_ingest.StoredRow] = {}
+    sent_back: dict[str, int] = {}
     if chat_services.transcript_sourced(session):
         # Not "was this session discovered in emdash?" — where a conversation
         # started says nothing about where its record belongs. A phone-created chat
@@ -1908,6 +1909,7 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
         ], transcript_id=transcript_id, epoch=epoch)
         session = recorded.session
         stored = {r.index: r for r in recorded.rows}
+        sent_back = recorded.sent_back
         from apps.canopy_sessions.authorship import parse as parse_marker
 
         # A user row's text is the prompt AS DELIVERED — marker line included —
@@ -1987,4 +1989,9 @@ def _ingest(session, *, transcript_id, events, live, epoch=None, fan_out_held=Tr
             event["message_id"] = row.message_id
         groups.publish(sgroup, {"type": "chat.turn_event", "event": event, "turn_id": None})
         n += 1
+    # After the batch's rows: the reply it is about may be one of them.
+    for message_id, check in sent_back.items():
+        groups.publish(sgroup, {"type": "chat.turn_event", "turn_id": None,
+                                "event": {"kind": "sent_back", "seq": -1, "payload": {"check": check},
+                                          "message_id": message_id}})
     return n
