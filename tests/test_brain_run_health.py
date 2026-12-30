@@ -311,6 +311,26 @@ def test_a_report_of_a_fault_being_fixed_starts_no_debug_turn_and_counts_on_its_
     assert (inv.occurrences, FailureInvestigation.objects.count(), len(auto_debug.debug_turns())) == (3, 1, 1)
 
 
+@pytest.mark.parametrize("status", [FailureInvestigation.HELD, FailureInvestigation.PENDING_DEPLOY])
+def test_a_fault_being_fixed_starts_nothing_and_changes_nothing_on_its_investigation(w, monkeypatch, status):
+    _read_with_notes(w, NO_ANSWER)
+    FailureInvestigation.objects.update(status=status)
+    before = FailureInvestigation.objects.get()
+    _github(monkeypatch, body=f"Investigation {before.pk}")
+    _reports_known(w, "more")
+    now = FailureInvestigation.objects.get()
+    assert (now.status, now.sample_note, now.occurrences) == (status, before.sample_note, 2)
+    assert len(auto_debug.debug_turns()) == 1
+
+
+def test_a_fix_that_names_two_investigations_counts_on_neither(w, monkeypatch):
+    _read_with_notes(w, NO_ANSWER, NEVER_SERVED)
+    one, two = FailureInvestigation.objects.order_by("pk")
+    _github(monkeypatch, body=f"Not investigation {one.pk}. Fixes investigation {two.pk}")
+    assert "investigation" not in _reports_known(w, "more").problems[0]
+    assert {i.occurrences for i in FailureInvestigation.objects.all()} == {1}
+
+
 def test_a_fault_being_fixed_with_no_investigation_stays_on_the_run(w, monkeypatch):
     other = FailureInvestigation.objects.create(
         workspace=w["ws"], fingerprint="f", normalized_note="not a learning run's", first_seen=timezone.now(),

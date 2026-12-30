@@ -148,16 +148,17 @@ def investigate(run: BrainRun, turn) -> None:
     known = _under_investigation() if reported else []
     faults = [(f"{auto_debug.LEARNING_RUN}{kind}" if kind else _filed_as(held, known),
                _note(run, row if kind else {**row, "health": TROUBLED}, held)) for kind, held in groups]
-    for p in being_fixed:
-        if filed := _filed_by_fix(p["fix"], turn):
-            groups.append(("", [p]))
-            faults.append((filed, _note(run, {**row, "health": TROUBLED}, [p])))
-    if not faults:
-        return
-    for (_, held), inv in zip(groups, auto_debug.on_turn_troubles(turn, faults), strict=True):
+    for (_, held), inv in zip(groups, auto_debug.on_turn_troubles(turn, faults) if faults else [], strict=True):
         if inv is not None:
             for p in held:
                 p["investigation"] = inv.pk
+    counted = set()
+    for p in being_fixed:
+        if (inv_id := _came_from(p["fix"], turn)) is not None:
+            p["investigation"] = inv_id
+            if inv_id not in counted:
+                auto_debug.count_on(inv_id, turn)
+                counted.add(inv_id)
     BrainRun.objects.filter(pk=run.pk).update(problems=run.problems)
 
 
@@ -211,19 +212,23 @@ def _fix_under_way(url: str) -> dict:
 _INVESTIGATION = re.compile(r"\binvestigation #?(\d{1,9})\b", re.IGNORECASE)
 
 
-def _filed_by_fix(fix: dict, turn) -> str:
-    """What the investigation `fix` came from is filed as: one its text names, or that an earlier report of the same
-    pull request is on; of `turn`'s organisation, about learning runs, and not over. "" when there is none."""
+def _came_from(fix: dict, turn) -> int | None:
+    """The investigation `fix` came from: the one an earlier report of the same pull request is on, else the one its
+    text names; of `turn`'s organisation, about learning runs, and not over. None when there is none, or more than one:
+    a report never counts on a fault it may not be."""
     debugger = auto_debug.debugger_for(turn.tenant_slug)
     if debugger is None:
-        return ""
-    ids = set(fix["investigations"])
-    for got in (BrainRun.objects.filter(created_at__gte=timezone.now() - SAME_FAULT_WITHIN).exclude(problems=[])
-                .values_list("problems", flat=True)):
-        ids |= {p["investigation"] for p in got if p.get("investigation") and (p.get("fix") or {}).get("url") == fix["url"]}
-    return (FailureInvestigation.objects.filter(pk__in=ids, workspace_id=debugger.workspace_id,
-                                                normalized_note__startswith=auto_debug.LEARNING_RUN)
-            .exclude(status=FailureInvestigation.RESOLVED).order_by("pk").values_list("normalized_note", flat=True).first() or "")
+        return None
+    before = {p["investigation"] for got in BrainRun.objects.filter(created_at__gte=timezone.now() - SAME_FAULT_WITHIN)
+              .exclude(problems=[]).values_list("problems", flat=True)
+              for p in got if p.get("investigation") and (p.get("fix") or {}).get("url") == fix["url"]}
+    for ids in (before, fix["investigations"]):
+        live = list(FailureInvestigation.objects.filter(pk__in=ids, workspace_id=debugger.workspace_id,
+                                                        normalized_note__startswith=auto_debug.LEARNING_RUN)
+                    .exclude(status=FailureInvestigation.RESOLVED).values_list("pk", flat=True))
+        if live:
+            return live[0] if len(live) == 1 else None
+    return None
 
 
 def _filed_as(held: list[dict], known: list[tuple[dict, str]]) -> str:
