@@ -2027,10 +2027,11 @@ class HandbackOut(Schema):
 
 
 class ReportBackOut(Schema):
-    #: `sent`; `held`: kept for that conversation's next turn (`nothing_new_for_person`); `recorded`: nobody to post it for.
+    #: `sent`; `held`: kept for that conversation's next turn (`nothing_new_for_person`); `recorded`: kept on this
+    #: session, with nobody to post it for or no open conversation that may be told. `message` says where it went.
     status: str
     message: str
     session_id: uuid.UUID
-    #: The conversation it reported to, and the turn there that carries the report.
+    #: The conversation it came from, and the turn that carries the report (there, or above it when it is closed).
     parent_session_id: uuid.UUID
     turn_id: uuid.UUID | None = None

@@ -21401,7 +21401,8 @@ export interface paths {
          * @description Everything waiting on the caller in scope — tasks asking you to decide or
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
          *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
-         *     that are blocked until somebody answers (`session_blocked`), work saved from a closed session
+         *     that are blocked until somebody answers (`session_blocked`), those that finished after the
+         *     conversation that sent them was closed (`session_finished`, until you open or close it), work saved from a closed session
          *     whose computer was replaced (`saved_work`), a scheduled run's result
          *     in a chat you have not opened since (`schedule_result`), work you asked for by email
          *     whose session was closed while it waited (`wait_stopped`), a task that waits for
@@ -22572,8 +22573,15 @@ export interface paths {
          *     and its outcome is read on its own page, so say it in full in your closing message. `blocked` is
          *     a 409 there, since nobody would hear it.
          *
-         *     409 for a session that was not started from another conversation, or whose
-         *     parent is closed, for a session that was closed and that somebody else than its parent then
+         *     When the conversation a managed child came from is closed, it stays closed, and your report still reaches somebody. It
+         *     goes to the nearest open conversation above that one, if the same person may write there and nobody can read it who
+         *     could not read the closed one: `sent`, and `message` says so. Otherwise it is kept on your session: `recorded`. The
+         *     person behind the work then finds a `final` in their list of what waits for them until they open or close the session,
+         *     and a `blocked` until somebody answers; of any other kind nobody is told. Say it in full in your closing message:
+         *     that is what they open.
+         *
+         *     409 for a session that was not started from another conversation, for one whose parent is closed when a person
+         *     reports it themselves, when no agent manages it, or when its person cannot open it, for a session that was closed and that somebody else than its parent then
          *     wrote in (answer them there; its parent is told again once it writes in it), or for your
          *     own turn while canopy does not know its session yet (try again shortly); 403 for someone who may not write in the parent.
          *     Naming no session (`turn_id` or `session_id`) is a 422.

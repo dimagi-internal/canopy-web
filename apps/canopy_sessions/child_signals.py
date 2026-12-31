@@ -329,12 +329,12 @@ def _reply_landed(child: Session, turn: Turn, reply: str, now=None) -> bool:
         plaintext="").exists()
 
 
-def heard(child: Session, turn_id):
+def heard(child: Session, turn_id, where: Session | None = None):
     """The parent's turn `turn_id` told it of `child`, when the parent read it and nobody has written in the child since:
-    whoever wrote waits to hear what came of it. Else None."""
+    whoever wrote waits to hear what came of it. Else None. `where`: the conversation told instead of a closed parent."""
     if not turn_id:
         return None
-    told = Turn.objects.filter(pk=turn_id, chat_session_id=child.parent_session_id,
+    told = Turn.objects.filter(pk=turn_id, chat_session_id=where.pk if where else child.parent_session_id,
                                status__in=[Turn.DONE, *EXECUTING]).first()
     if told is None or staleness.driving_turns_of(child).filter(
             created_at__gt=told.created_at, initiator_kind__in=[who.USER, who.CONTACT, who.AGENT]).exists():
@@ -342,11 +342,11 @@ def heard(child: Session, turn_id):
     return told
 
 
-def repeats_last_report(child: Session, words: list[str] | None) -> bool:
+def repeats_last_report(child: Session, words: list[str] | None, where: Session | None = None) -> bool:
     """Whether a report saying `words` (`lineage.said`) says just what the last one its parent was given said,
     the numbers of its steps aside: held for that, it is still given to the parent when the child stops."""
     last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
-    return lineage.same_words(last.get("said"), words, any_step=True) and heard(child, last.get("turn")) is not None
+    return lineage.same_words(last.get("said"), words, any_step=True) and heard(child, last.get("turn"), where) is not None
 
 
 def _told_already(child: Session, reply: list[str], held: list[list[str]]) -> bool:
@@ -500,21 +500,21 @@ def _idle_messages(child: Session) -> Q:
     return Q(idempotency_key__in=[f"{_parent_prefix(child)}{VIA_IDLE}-{pk}" for pk in turns])
 
 
-def _waiting_in_parent(child: Session, which: Q):
-    """Of canopy's messages about `child`, the ones its parent has not started on (a busy parent's wait behind its
-    running turn)."""
-    return Turn.objects.filter(which, chat_session_id=child.parent_session_id, status=Turn.QUEUED)
+def _waiting_in_parent(child: Session, which: Q, where: Session | None = None):
+    """Of canopy's messages about `child`, the ones its parent (or `where`) has not started on (a busy parent's wait
+    behind its running turn)."""
+    return Turn.objects.filter(which, chat_session_id=where.pk if where else child.parent_session_id, status=Turn.QUEUED)
 
 
 def _withdraw(turns, why: str) -> int:
     return sum(bool(close_turn(turn, Turn.CANCELLED, why, from_states=[Turn.QUEUED])) for turn in turns)
 
 
-def unread_updates(child: Session):
-    """The interim updates `child` reported that its parent has not started on."""
+def unread_updates(child: Session, where: Session | None = None):
+    """The interim updates `child` reported that its parent (or `where`) has not started on."""
     sent = [r["turn"] for r in (child.metadata or {}).get(lineage.REPORTS_KEY) or []
             if r.get("kind") == "progress" and r.get("turn")]
-    return _waiting_in_parent(child, Q(pk__in=sent))
+    return _waiting_in_parent(child, Q(pk__in=sent), where)
 
 
 def updates_in(child: Session, turns) -> int:

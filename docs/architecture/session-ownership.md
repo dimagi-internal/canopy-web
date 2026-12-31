@@ -92,6 +92,13 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   conversation) as a final report, once per turn (`lineage_api.relay_closeout`).
   One that says just what the last one relayed said (all of it, but for case and spacing), once the parent has read that
   and with nothing after it, is only recorded: the session counts as reported and the parent is not told again.
+* **A managed child whose parent is closed still reports to somebody** (`apps/canopy_sessions/closed_parent.py`, module
+  docstring). The parent is not opened again. The report, or the relayed close-out, goes to the nearest open conversation above it,
+  up managed links for the same person only, when that person may write there, nobody can read it who could not read the
+  closed one, and it is an ordinary chat of theirs alone (never Slack, email or a private one). Else it is kept on the
+  child (`recorded`): a `final` is on that person's attention list (`attention_finished.py`, `session_finished`) until they open it in
+  their own browser or close it, also once canopy closed the child; a `blocked` waits there as always. A person's own
+  report, and one whose person cannot open the child, is a 409.
 * **A live turn with no session linked yet is told so**: its own agent gets a 409 saying to try again
   (`access.own_turn_awaits_session`); anyone else gets the plain 404.
 * **A report says what it is** (`ReportBackIn.kind`, `lineage_api.KINDS`): `progress`, `blocked` (it

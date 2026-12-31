@@ -39,7 +39,7 @@ from . import (
     transcript_read,
     transfer_requests,
 )
-from . import join_requests, seen
+from . import closed_parent, join_requests, seen
 from .schemas import (
     AskedSessionPageOut,
     SlashCommandOut,
@@ -391,6 +391,7 @@ def _session_detail(request: HttpRequest, session_id: uuid.UUID, *, full: bool, 
     # Opening it is seeing it: the list's `attention.unseen` reads this (`feed.unseen`).
     if not brain_only:
         seen.mark(session, request.user)
+        closed_parent.opened(session, request)
     data = session_out(session, viewer=request.user)
     if data["you_are_in_it"] is False:
         asked = join_requests.latest_of(session, request.user)

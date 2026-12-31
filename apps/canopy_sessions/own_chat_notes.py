@@ -22,7 +22,7 @@ Nothing below rests on what the agent says:
   confined, a learning run, a session review, a contact's, a host site's, in Slack or email, a personal project's,
   somebody else's too, or with its words deleted. An archived one takes no note and is never reopened.
 * **Nobody new reads the words**: everyone who may read the recipient chat, or the log of a turn in it, must already be
-  able to read the one the note comes from (`_reached_by`). So a private chat leaves nothing in one an admin may read.
+  able to read the one the note comes from (`reached_by`). So a private chat leaves nothing in one an admin may read.
 * **It is never a person's word**: their yes means "pass these words on" and approves nothing the words ask for. It is a row of its own (`models.OwnChatNote`), not a `Message` and not a `Turn`. So
   nothing that asks whether a person wrote, asked, was present or approved can count it
   (`tests/test_own_chat_notes.py::test_nothing_else_reads_the_notes`).
@@ -201,7 +201,7 @@ def _turns_unfit(session: Session, person, *, emailed: bool = False) -> str:
     return "" if answers else "nothing says whom it answers to"
 
 
-def _reached_by(session: Session) -> set[int]:
+def reached_by(session: Session) -> set[int]:
     """Everyone who may read `session`'s words: the session's readers (`audience.readers`), a coach asked to review it,
     the agent managing it, and, for a turn that is no chat's own, whoever may read that turn's log
     (`turn_access.can_read_turn_log`). The agent's own login counts, since it may read a session in anybody's turn."""
@@ -213,9 +213,9 @@ def _reached_by(session: Session) -> set[int]:
         out.add(session.owner_agent.user_id)
     logs = [t for t in _turns(session) if t.chat_session_id != session.pk]
     if logs:
-        agent = session.agent
-        out |= {agent.owner_id, agent.user_id} | perms.user_ids_with(agent.workspace_id, perms.OWN)
-        out |= set(AgentAdmin.objects.filter(agent=agent).values_list("user_id", flat=True))
+        if (agent := session.agent) is not None:
+            out |= {agent.owner_id, agent.user_id} | perms.user_ids_with(agent.workspace_id, perms.OWN)
+            out |= set(AgentAdmin.objects.filter(agent=agent).values_list("user_id", flat=True))
         for slug in {t.tenant_slug for t in logs if t.tenant_slug}:
             out |= perms.user_ids_with(slug, perms.LOGS_READ)
         for t in logs:
@@ -234,9 +234,15 @@ def _pair_refusal(source: Session, target: Session, person) -> str:
         return "another workspace's"
     if target.status != Session.ACTIVE:
         return "archived"
+    return somebody_new(source, target, person)
+
+
+def somebody_new(source: Session, target: Session, person) -> str:
+    """Why words the readers of `source` may see could reach somebody else in `target`, or "": `target` is not an ordinary
+    chat of its agent with `person` alone, or somebody can read it who cannot read `source`."""
     if why := _unfit(target, person):
         return why
-    if _reached_by(target) - _reached_by(source):
+    if reached_by(target) - reached_by(source):
         return "somebody can read it who cannot read this one"
     return ""
 

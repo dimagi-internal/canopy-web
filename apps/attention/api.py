@@ -32,7 +32,8 @@ def list_attention(request: HttpRequest) -> AttentionOut:
     """Everything waiting on the caller in scope — tasks asking you to decide or
     parked on you, requests to join a workspace you manage, sign-offs, sessions
     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
-    that are blocked until somebody answers (`session_blocked`), work saved from a closed session
+    that are blocked until somebody answers (`session_blocked`), those that finished after the
+    conversation that sent them was closed (`session_finished`, until you open or close it), work saved from a closed session
     whose computer was replaced (`saved_work`), a scheduled run's result
     in a chat you have not opened since (`schedule_result`), work you asked for by email
     whose session was closed while it waited (`wait_stopped`), a task that waits for
