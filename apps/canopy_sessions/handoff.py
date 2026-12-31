@@ -392,8 +392,9 @@ REPLY_RULE = (
 #: That line is the last thing the person reads, so it stands in for the reply before the move.
 WHERE_IT_STANDS = (
     ", and it says what this conversation is waiting for: what your last reply before the move asked the person "
-    "for, or, when it asked for nothing, what was done. For example: \"Still waiting for your yes to send the "
-    "summary.\" or \"The report is finished; nothing is waiting for you.\" Never only that you moved or that "
+    "for, or else what it waits for (a build, a review, another agent), or, when it waits for nothing, what was done. "
+    "For example: \"Still waiting for your yes to send the summary.\" or \"Waiting for the tests of the pull request to "
+    "finish.\" or \"The report is finished; nothing is waiting for you.\" Never only that you moved or that "
     "nothing changed. If what came with you does not show what it waits for, say so.")
 #: The answer to the waiting message follows it and says where things stand.
 PICKED_UP = ", for example: \"Picked up on the new machine; nothing changed.\""
