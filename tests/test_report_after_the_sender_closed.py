@@ -120,6 +120,16 @@ def test_a_relayed_close_out_goes_there_once(w, django_capture_on_commit_callbac
     assert child.reported_back_at is not None
 
 
+def test_a_closed_sender_with_no_agent_is_no_error(w):
+    """A project's session, whose dispatched turns name no agent either."""
+    sender, _child, turn = _chain(w)
+    Turn.objects.create(canopy_session=sender, project="acme", origin=Turn.ORIGIN_API, prompt="x", status=Turn.DONE,
+                        idempotency_key=uuid.uuid4().hex, initiator_kind="user", initiator_user=w["jj"],
+                        initiator_assurance="session")
+    Session.objects.filter(pk=sender.pk).update(agent=None)
+    assert _say(w, turn).json()["status"] == "sent" and _reports_in_parent(w).count() == 1
+
+
 def test_closed_conversations_on_the_way_are_passed_over(w):
     sender = _managed_child(w)
     middle, _ = _below(w, sender)
@@ -236,6 +246,10 @@ def _closed_before_it_sent_this(w, sender, child):
     SessionOwnershipEvent.objects.filter(pk=event.pk).update(at=child.created_at - dt.timedelta(minutes=5))
 
 
+def _an_agent_with_no_login_above(w, sender, child):
+    Agent.objects.filter(pk=w["ada"].pk).update(user=None)
+
+
 def _a_loop(w, sender, child):
     Session.objects.filter(pk=sender.pk).update(parent_session=child)
 
@@ -243,7 +257,8 @@ def _a_loop(w, sender, child):
 @pytest.mark.parametrize("shape", [
     _mate_joins, _slack, _email, _private_above, _private_child, _private_sender, _words_deleted_above,
     _senders_words_deleted, _confined_above, _another_workspace, _somebody_elses_turn_above, _only_a_viewer_above,
-    _handed_off, _sent_for_somebody_else, _closed_before_it_sent_this, _a_loop])
+    _handed_off, _sent_for_somebody_else, _closed_before_it_sent_this, _a_loop,
+    _an_agent_with_no_login_above])
 def test_it_stays_on_the_child_when_the_one_above_is_not_the_same_peoples(w, shape):
     sender, child, turn = _chain(w)
     shape(w, sender, child)
@@ -330,6 +345,10 @@ def test_opening_it_clears_it_and_nobody_elses_look_does(w):
     assert len(_finished(w["jj"])) == 1
     assert logged_in(w["jj"]).get(url).status_code == 200
     assert not _finished(w["jj"])
+    _say(w, turn)
+    assert not _finished(w["jj"]), "the same words again are not news"
+    _say(w, turn, summary="Something else.")
+    assert len(_finished(w["jj"])) == 1
 
 
 def test_closing_it_clears_it(w):
@@ -372,6 +391,12 @@ def test_nobody_is_let_in_a_person_who_cannot_open_the_child_is_not_said_to_be_t
     assert r.status_code == 409 and "create_agent_task" in r.json()["detail"]
     child.refresh_from_db()
     assert not (child.metadata or {}).get(lineage.REPORTS_KEY) and child.reported_back_at is None
+
+
+def test_a_child_whose_words_were_deleted_is_not_said_to_be_listed(w):
+    child, turn = _alone(w)
+    Session.objects.filter(pk=child.pk).update(content_deleted_at=timezone.now())
+    assert _say(w, turn).status_code == 409 and not _finished(w["jj"])
 
 
 # -- what stays as it was --------------------------------------------------------------------

@@ -27,7 +27,7 @@ from . import access, caller_conversation, lineage, own_chat_notes, reopened
 from .models import Session
 from .ownership import MANAGED
 
-#: Session metadata on a child: its finished work was kept here, and its person has not opened it yet. {at, said}
+#: Session metadata on a child whose finished work was kept here: {said, at}, with no `at` once its person opened it.
 KEPT_KEY = "report_kept"
 #: How many conversations `above` looks up through.
 _CHAIN_MAX = 10
@@ -65,7 +65,7 @@ def _may_be_told(sender: Session, target: Session, person) -> bool:
     if own_chat_notes.somebody_new(sender, target, person):
         return False
     login = target.agent.user_id
-    return login is None or login in own_chat_notes.reached_by(sender)
+    return login is not None and login in own_chat_notes.reached_by(sender)
 
 
 @transaction.atomic
@@ -99,5 +99,8 @@ def opened(session: Session, request) -> None:
 
     from .lineage_api import work_person  # noqa: PLC0415 — lineage_api imports this module
 
-    if KEPT_KEY in (session.metadata or {}) and stepup.is_browser(request) and work_person(session) == request.user:
-        forget(session)
+    if "at" in ((session.metadata or {}).get(KEPT_KEY) or {}) and stepup.is_browser(request) and work_person(session) == request.user:
+        with transaction.atomic():
+            locked = Session.objects.select_for_update(of=("self",)).get(pk=session.pk)
+            if (kept := (locked.metadata or {}).get(KEPT_KEY)) and "at" in kept:
+                _set(session, locked, {"said": kept.get("said")})

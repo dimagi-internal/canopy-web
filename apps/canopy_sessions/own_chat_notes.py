@@ -213,9 +213,9 @@ def reached_by(session: Session) -> set[int]:
         out.add(session.owner_agent.user_id)
     logs = [t for t in _turns(session) if t.chat_session_id != session.pk]
     if logs:
-        agent = session.agent
-        out |= {agent.owner_id, agent.user_id} | perms.user_ids_with(agent.workspace_id, perms.OWN)
-        out |= set(AgentAdmin.objects.filter(agent=agent).values_list("user_id", flat=True))
+        if (agent := session.agent) is not None:
+            out |= {agent.owner_id, agent.user_id} | perms.user_ids_with(agent.workspace_id, perms.OWN)
+            out |= set(AgentAdmin.objects.filter(agent=agent).values_list("user_id", flat=True))
         for slug in {t.tenant_slug for t in logs if t.tenant_slug}:
             out |= perms.user_ids_with(slug, perms.LOGS_READ)
         for t in logs:

@@ -193,7 +193,7 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         f"Reported back.{went}" if went else "Reported back: the conversation this came from has the outcome.")}
 
 
-_ABOVE = "the nearest open conversation above the one this came from, which is closed"
+_ABOVE = "the nearest open conversation above the closed one this came from"
 _KEPT_HERE = ("Recorded on this session, not posted: the conversation this came from is closed, and no open one above it "
               "may be told.")
 _AS_CLOSING = "Say {} in full in your closing message here: that is what they open."
@@ -799,9 +799,9 @@ def _post(child: Session, parent: Session, *, asker, summary: str, kind: str, fi
 def _keep_on_child(child: Session, *, asker, agent, kind: str, relayed: bool, still_blocked: bool,
                    words: list[str] | None):
     """Nobody can be told of `child`'s report where it came from: record it, for its person's list (`closed_parent.py`)."""
-    if not access.can_read(asker, child):
-        raise ReportRefusedError(409, "the conversation this came from is closed, and the person this work is for cannot open "
-                                 "this session, so nobody would hear it. Put it on your board (create_agent_task)")
+    if not access.can_read(asker, child) or access.is_content_deleted(child):
+        raise ReportRefusedError(409, "the conversation this came from is closed, and the person this work is for cannot read "
+                                 "it in this session, so nobody would hear it. Put it on your board (create_agent_task)")
     lineage.record_report(child, kind=kind, final=kind == FINAL, by=asker, relayed=relayed, still_blocked=still_blocked,
                           agent_slug=agent.slug if agent is not None else "", words=words)
     if kind == FINAL:

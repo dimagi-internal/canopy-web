@@ -21,7 +21,8 @@ LIMIT = 200
 
 def items(request, *, slugs: set[str]) -> list[AttentionRow]:
     user = request.user
-    kept = Q(metadata__has_key=closed_parent.KEPT_KEY, ownership=ownership.MANAGED, content_deleted_at__isnull=True)
+    kept = Q(ownership=ownership.MANAGED, content_deleted_at__isnull=True,
+             **{f"metadata__{closed_parent.KEPT_KEY}__at__isnull": False})
     rows = list(access.readable_sessions(user, workspace_slugs=slugs, among=kept).exclude(blocked.unanswered_q())
                 .select_related("agent__owner", "created_by", "owner_agent", "parent_turn__initiator_user")
                 .order_by("-reported_back_at")[:LIMIT])
