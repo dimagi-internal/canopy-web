@@ -9,7 +9,7 @@ import time
 
 import pytest
 
-from scripts import pre_push
+from scripts import guards, pre_push
 
 
 @pytest.fixture
@@ -217,7 +217,7 @@ def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeyp
     """The pull request's own check was the first to say so, after the push and everything else had passed."""
     monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
     monkeypatch.setattr(pre_push, "checks", lambda *args: {})
-    monkeypatch.setattr(pre_push, "run", lambda commands: ([], []))
+    monkeypatch.setattr(pre_push, "run", lambda *args: ([], []))
     monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
     monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {"apps/agents/access.py may_read": "x"})
     assert pre_push.main() == 0  # the text is not written yet: said, never refused
@@ -230,3 +230,131 @@ def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeyp
         raise SystemExit("git merge-base: no such commit")
     monkeypatch.setattr(pre_push.access_review, "compare", cannot)
     assert pre_push.main() == 0
+
+
+CLEAN, WRONG, HANGS = "", "print('F401 unused'); raise SystemExit(1)", "import time; time.sleep(60)"
+
+
+@pytest.fixture
+def push(tmp_path, monkeypatch, capfd):
+    """`main` for a branch with one changed file and stand-ins for the lint and the guards.
+
+    push(lint) gives (what it ended with, what it said, whether the guards ran); push.calls has what it ran, when and for
+    how long at most."""
+    lock, ran, calls = tmp_path / "lock", tmp_path / "ran", []
+    git = {"merge-base": "base", "diff": "apps/agents/access.py", "rev-parse": str(tmp_path)}
+    guard = [sys.executable, "-c", f"open({str(ran)!r}, 'w')"]
+    monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: git[args[0]])
+    monkeypatch.setattr(pre_push, "checks", lambda *args: {"The quick guards": guard})
+    monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
+    monkeypatch.setattr(pre_push, "allowed", lambda: 20)
+    monkeypatch.setattr(pre_push.signal, "signal", lambda *args: None)
+    monkeypatch.setattr(guards, "machine_lock", lambda: lock)
+    real = pre_push.run
+
+    def run(commands, limit=None):
+        calls.append((list(commands), time.monotonic(), limit))
+        return real(commands, limit)
+
+    def go(lint):
+        monkeypatch.setattr(pre_push, "LINT", {"Lint": [sys.executable, "-c", lint]}, raising=False)
+        code = pre_push.main()
+        return code, capfd.readouterr().err, ran.exists()
+
+    monkeypatch.setattr(pre_push, "run", run)
+    go.calls, go.lock, go.git = calls, lock, git
+    return go
+
+
+@pytest.fixture
+def held(push):
+    """Another run has the machine for as long as the test lasts."""
+    fcntl = pytest.importorskip("fcntl")
+    with open(push.lock, "a+") as other:
+        fcntl.flock(other, fcntl.LOCK_EX)
+        yield
+
+
+def test_a_lint_error_stops_the_push_without_waiting_for_another_run(push, held):
+    """It was said only after the wait for another session's tests, and the push stopped only after the guards."""
+    code, said, guards_ran = push(WRONG)
+    assert code == pre_push.REFUSED and "F401 unused" in said and "Not pushed" in said
+    assert "WAITING" not in said and not guards_ran
+
+
+def test_a_lint_error_on_a_free_machine_stops_the_push_before_the_guards(push):
+    code, said, guards_ran = push(WRONG)
+    assert code == pre_push.REFUSED and "F401 unused" in said and not guards_ran
+
+
+def test_with_the_lint_clean_the_guards_still_wait_their_turn(push, held, monkeypatch):
+    monkeypatch.setattr(pre_push, "TURN", 3)
+    code, said, guards_ran = push(CLEAN)
+    assert code == 0 and guards_ran and "WAITING" in said and "starts beside it" in said
+    (lint, began, _), (long, then, _) = push.calls
+    assert lint == ["Lint"] and long == ["The quick guards"] and then - began >= 2.9
+
+
+def test_a_lint_that_hangs_uses_up_the_wait_and_no_more(push, held, monkeypatch):
+    """Cut off, it gets the guards' time too, as on a machine too busy for it; the push takes no longer than before."""
+    monkeypatch.setattr(pre_push, "TURN", 2)
+    monkeypatch.setattr(pre_push, "allowed", lambda: 3)
+    code, said, guards_ran = push(HANGS)
+    assert code == 0 and guards_ran and "Not finished" in said and "Lint" in said
+    (_, began, first), (long, then, rest) = push.calls
+    assert first == 2 and set(long) == {"Lint", "The quick guards"}
+    assert rest <= 3 and then - began + rest <= 2 + 3 + 0.1
+
+
+def test_a_push_with_no_changed_file_runs_nothing_and_waits_for_nobody(push, held):
+    push.git["diff"] = ""
+    assert push(WRONG) == (0, "", False) and not push.calls
+
+
+def test_without_file_locks_the_quick_part_and_the_guards_run_all_the_same(push, monkeypatch):
+    monkeypatch.setitem(sys.modules, "fcntl", None)  # as on Windows
+    code, said, guards_ran = push(CLEAN)
+    assert code == 0 and guards_ran and "WAITING" not in said
+    assert push(WRONG)[0] == pre_push.REFUSED
+
+
+def test_a_changed_access_rule_is_named_before_the_wait_and_a_missing_version_stops_the_push_there(push, held, monkeypatch):
+    monkeypatch.setattr(pre_push, "TURN", 1)
+    monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {"apps/agents/access.py may_read": "x"})
+    code, said, guards_ran = push(CLEAN)
+    assert code == 0 and guards_ran and 0 < said.index("may_read") < said.index("WAITING")
+    monkeypatch.setattr(pre_push, "unbumped", lambda *args: ["still 0.1.0"])
+    code, said, _ = push(WRONG)  # both are said at once
+    assert code == pre_push.REFUSED and "still 0.1.0" in said and "F401" in said and "WAITING" not in said
+
+
+def test_a_push_stopped_during_the_quick_part_leaves_no_lint_running(clone):
+    work, git, _ = clone
+    git("update-ref", "refs/remotes/origin/main", "HEAD")
+    (work / "a.py").write_text("")
+    git("add", "-A")
+    git("commit", "-qm", "a change")
+    code = ("import sys; sys.path.insert(0, %r); from pathlib import Path; from scripts import pre_push as p; "
+            "git, run = p._git, p.run; p._git = lambda *a, cwd=None: git(*a, cwd=Path('.')); "
+            "p.run = lambda commands, limit=None: run(commands, limit, Path('.')); "
+            "p.LINT = {'Lint': ['sh', '-c', 'echo $$ > pid; exec sleep 60']}; p.main()")
+    stopped = subprocess.Popen([sys.executable, "-c", code % str(pre_push.ROOT)], cwd=work)
+    pid = work / "pid"
+    for _ in range(300):
+        if pid.exists() and pid.read_text().strip():
+            break
+        time.sleep(0.1)
+    stopped.terminate()
+    stopped.wait(20)
+    with pytest.raises(ProcessLookupError):
+        for _ in range(50):   # its new parent may take a moment to clear it
+            os.kill(int(pid.read_text()), 0)
+            time.sleep(0.1)
+
+
+def test_the_lint_finds_what_ci_would_refuse(clone):
+    (clone[0] / "a.py").write_text("import json\n")
+    assert pre_push.run(pre_push.LINT, 30, clone[0]) == (["Lint"], [])
+    (clone[0] / "a.py").write_text("")
+    assert pre_push.run(pre_push.LINT, 30, clone[0]) == ([], [])
