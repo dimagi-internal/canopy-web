@@ -5,6 +5,8 @@ worktree, inside it. Those hold work that is nowhere else until it is pushed. A 
 the session's when either
 
 * it sits inside the session's own folder, or in the Claude CLI's scratch folder for it; or
+* `canopy-repo-worktree` handed it out (`_handed_out`): no command in the transcript makes it, and
+  its folder is named after the session; or
 * a command in the session's transcript (or a subagent's) made it, `git clone` /
   `gh repo clone` / `git worktree add` naming its path, AND it was made after the session
   began. Only named, or older, it is someone else's: a box runs many sessions, and
@@ -34,16 +36,35 @@ _ASSIGN = re.compile(r"(?:^|[\s;&|(])([A-Za-z_]\w*)=(\"[^\"]*\"|'[^']*'|[^\s;&|(
 _TOKEN = re.compile(r"[^\s;|&()<>'\"`]+")
 
 
-def find(folder: Path, transcript: Path | None = None) -> list[Path]:
-    """Every clone (or added worktree) the session of `folder` made, sorted; never `folder` itself."""
+def find(folder: Path, transcript: Path | None = None, session_id: str = "") -> list[Path]:
+    """Every clone (or added worktree) the session of `folder` made, sorted; never `folder` itself.
+    `session_id`: its conversation's, in canopy."""
+    found = _handed_out(Path(folder), session_id)
     folder = Path(os.path.realpath(folder))
-    found: set[Path] = set()
     for root in (folder, *_scratch(folder)):
         found |= _inside(root)
     if transcript is not None:
         found |= _made(Path(transcript))
     found.discard(folder)
     return sorted(found)
+
+
+def _handed_out(folder: Path, session_id: str) -> set[Path]:
+    """The checkouts `canopy-repo-worktree` gave the session: `<work>/repos/<owner>.<name>/<key>` beside
+    its own `<work>/sessions/<key>` or `<work>/agents/<agent>/<key>` (`cloud_runner.repo_worktree`). The
+    key is its conversation's id, or the turn's its folder is named after, so none is another's."""
+    out = set()
+    for repos in {p / "repos" for f in (folder, Path(os.path.realpath(folder))) for p in list(f.parents)[1:3]}:
+        if (repos / ".clones").is_dir():
+            out |= {Path(os.path.realpath(p)) for key in {folder.name, session_id} - {""}
+                    for p in repos.glob(f"*/{key}") if is_checkout(p)}
+    return out
+
+
+def name_of(clone: str) -> str:
+    """What to call it where it lands: its folder's name, or its repo's for one named after a session."""
+    p = Path(clone)
+    return p.parent.name if p.parent.parent.name == "repos" else p.name
 
 
 def held(transcript: Path | None, home: Path | None = None) -> tuple[list[Path], list[Path]]:
