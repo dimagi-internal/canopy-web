@@ -102,19 +102,27 @@ def also_open(turn: Turn, user) -> list[dict]:
     return _open_on(turn, _subject(turn.acting_agent, [(turn.prompt, turn.task_ext_ids)]), [user], own={turn.parent_session_id})
 
 
+def is_closed(turn: Turn) -> bool:
+    """`turn` is told of no other work: a confined one, an outside contact's or a sensitive one."""
+    return bool(turn.capability or turn.initiator_contact_id or sensitivity.is_sensitive(turn))
+
+
+def readers_of(turn: Turn, reader=None) -> list:
+    """Whoever must be able to read what the envelope of `turn` tells its agent: the person it answers to (the agent's
+    own login when nobody asked), and `reader` when someone else reads the envelope. [] when there is nobody."""
+    asker = turn.initiator_user or (turn.acting_agent.user if turn.acting_agent is not None else None)
+    if asker is None:
+        return []
+    return [asker] + ([reader] if reader is not None and not turn_access.is_own_running_turn(reader, turn) else [])
+
+
 def line_for(turn: Turn, reader=None) -> str:
     """The other open sessions on what `turn`'s session is about, as one line for its agent ("" for none). Only ones
     the person it answers to may read (the agent's own login when nobody asked), and `reader` when someone else reads
     the envelope. Not the conversation it came from, nor those it started: it hears of these as their parent."""
     session = turn.home_session
-    if turn.capability or turn.initiator_contact_id or sensitivity.is_sensitive(turn):
+    if is_closed(turn) or not (readers := readers_of(turn, reader)):
         return ""
-    asker = turn.initiator_user or (turn.acting_agent.user if turn.acting_agent is not None else None)
-    if asker is None:
-        return ""
-    readers = [asker]
-    if reader is not None and not turn_access.is_own_running_turn(reader, turn):
-        readers.append(reader)
     held, own = [(turn.prompt, turn.task_ext_ids)], {turn.parent_session_id}
     if session is not None:
         own |= {session.pk, session.parent_session_id}

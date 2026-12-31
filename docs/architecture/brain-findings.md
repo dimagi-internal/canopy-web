@@ -154,6 +154,12 @@ again; this asks whether it is still true. It closes nothing: who looks closes i
 holds (its own status again, or a restatement), which starts the month again. The steps are canopy's
 `brain-recheck` skill; an agent that manages learning runs them.
 
+**A new session is pointed to the finding before it checks again** (`apps/brain/recent_notes.py`). When a turn names a
+finding, was sent to fix one, or names a pull request that a finding's references, proof or reason name, and a note was
+written on it in the last day, the turn's envelope names the finding and when. It never says what the note says or that
+anything was checked. Only the turn's own agent is told, and only what it and everyone it works for may read
+(`outputs.visible_to`); never a learning run's turn, nor of a finding about a person.
+
 ## One problem, several learners and several things (`apps/brain/alike.py`, `apps/brain/concerns.py`)
 
 There is one Brain. A specialty, a project and an agent are things a finding is about, not separate learners each with

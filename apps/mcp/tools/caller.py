@@ -36,8 +36,9 @@ def _tenant_of(turn) -> str | None:
     return turn.workspace_id
 
 
-def _envelope_for_caller_token(turn_id: str) -> dict:
-    """The middleware has already pinned `turn_id` to the token's conversation."""
+def _envelope_for_caller_token(turn_id: str, own_turn_id: str = "") -> dict:
+    """The middleware has already pinned `turn_id` to the token's conversation, which others may have asked in:
+    `own_turn_id` is the one turn the token was made for."""
     from apps.harness import drills
     from apps.harness.caller_context import build
     from apps.harness.models import Turn
@@ -47,7 +48,7 @@ def _envelope_for_caller_token(turn_id: str) -> dict:
     if turn is None:
         raise TurnNotFound("turn not found")
     # The turn's own box, re-reading what its claim handed it.
-    env = build(turn)
+    env = build(turn, own_turn=str(turn.pk) == own_turn_id)
     if drills.is_sample(turn):
         # Served HERE and nowhere else: a right answer means the agent came through this door.
         env["readiness_check"] = drills.sample(turn)
@@ -107,8 +108,9 @@ async def who_is_asking(turn_id: str) -> dict:
 
     user_id = current_user_id()
     try:
-        if _turn_claims() is not None:
-            env = await sync_to_async(_envelope_for_caller_token, thread_sensitive=True)(turn_id)
+        if (claims := _turn_claims()) is not None:
+            env = await sync_to_async(_envelope_for_caller_token, thread_sensitive=True)(
+                turn_id, str(claims.get("turn_id") or ""))
         else:
             env = await sync_to_async(_envelope_sync, thread_sensitive=True)(user_id, turn_id, _credential())
     except Exception as exc:  # noqa: BLE001

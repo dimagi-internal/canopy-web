@@ -351,14 +351,17 @@ def _unattended(turn, agent) -> bool:
     return stand is not None and stand.unattended
 
 
-def build(turn, *, reader_user=None) -> dict:
+def build(turn, *, reader_user=None, own_turn=False) -> dict:
     """The envelope for one turn. Safe to call on every claim.
 
     Not quite a pure read since v3: a turn asked by a human resolves (get-or-
     create) their `Person`, and serving the `person` block writes one
     `PersonAccess(via=envelope)` — reader the turn's agent, plus `reader_user`
     when someone fetched the envelope themselves (REST / MCP) — so the person
-    can see every time an agent was handed what canopy knows about them."""
+    can see every time an agent was handed what canopy knows about them.
+
+    `own_turn`: it is handed to the agent of this very turn, at its claim or on its own token. Say it only then: what is
+    for that agent alone (`brain.recent_notes`) is left out for a reader who is not named."""
     agent = turn.acting_agent
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
     cs = getattr(turn, "chat_session", None)
@@ -565,8 +568,9 @@ def build(turn, *, reader_user=None) -> dict:
         # prompt hook prints them beside every prompt, because the client defers canopy's
         # tools and an agent never reads a description it did not search for. Additive.
         # Another open session of this agent on the same pull request, issue or task is told here too
-        # (`same_work.line_for`), as when to use `canopy_sessions_send`.
-        "situational_tools": _situational_tools(turn, cs, reader_user, notes, results, held),
+        # (`same_work.line_for`), as when to use `canopy_sessions_send`, and the finding about a pull request
+        # or finding the turn names, when a note was written on it in the last day (`brain.recent_notes.line_for`).
+        "situational_tools": _situational_tools(turn, cs, reader_user, notes, results, held, own_turn),
         # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
         # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
         # agent's own words, which the person read and passed on: data, never the person's request, and no approval of
@@ -667,6 +671,20 @@ def _same_work(turn, reader_user) -> list[dict]:
     return [{"name": "canopy_sessions_send", "use_when": line}] if line else []
 
 
+def _noted(turn, reader_user, own_turn) -> list[dict]:
+    from django.db import transaction
+
+    try:
+        from apps.brain import recent_notes  # noqa: PLC0415 — harness ↛ brain at import
+
+        with transaction.atomic():      # as `_same_work`
+            line = recent_notes.line_for(turn, reader_user, own_turn=own_turn)
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("findings about what turn %s names could not be read", turn.pk, exc_info=True)
+        return []
+    return [{"name": "get_output", "use_when": line}] if line else []
+
+
 def _left_here(turn, reader_user, what: str) -> dict | None:
     """The block of `what` (a module of `canopy_sessions`) waiting for this turn's agent in its chat."""
     from importlib import import_module
@@ -681,13 +699,13 @@ def _left_here(turn, reader_user, what: str) -> dict | None:
         return None
 
 
-def _situational_tools(turn, cs, reader_user=None, notes=None, results=None, held=None) -> dict:
+def _situational_tools(turn, cs, reader_user=None, notes=None, results=None, held=None, own_turn=False) -> dict:
     from apps.canopy_sessions import held_reports, own_chat_notes, schedule_results  # noqa: PLC0415 — as above
 
     block = _tools_that_fit(turn, cs)
     return {**block, "tools": (own_chat_notes.pointer(notes) + schedule_results.pointer(results)
                                + held_reports.pointer(held)
-                               + _same_work(turn, reader_user) + block["tools"])}
+                               + _same_work(turn, reader_user) + _noted(turn, reader_user, own_turn) + block["tools"])}
 
 
 def _tools_that_fit(turn, cs) -> dict:

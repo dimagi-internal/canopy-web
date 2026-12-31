@@ -29,7 +29,7 @@ from apps.api.never_act_as import refuses_act_as
 from apps.canopy_sessions import access
 from apps.events import audit
 from apps.events import services as events
-from apps.harness import turn_asker
+from apps.harness import turn_agent_tokens, turn_asker
 from apps.harness.models import Turn
 from apps.tokens import kinds
 from apps.workspaces import permissions as perms
@@ -142,6 +142,20 @@ def resolve(request) -> tuple[Actor | None, str]:
     if accountable is None:
         return None, "no_accountable_person"
     return Actor(user=request.user, person=accountable, agent=agent, turn=turn), ""
+
+
+def for_turn(turn) -> tuple[Actor | None, str]:
+    """What `resolve` answers the agent `turn` runs, on its own login inside that turn: for what canopy hands it at the
+    claim, when it has made no request yet."""
+    if _names_a_run(turn):
+        return None, "brain_run"
+    if turn_agent_tokens.refusal(turn):      # it gets no login of its own: a person's direct turn, a confined one
+        return None, "not_in_its_turn"
+    accountable = turn_asker.accountable_person(turn)
+    if accountable is None:
+        return None, "no_accountable_person"
+    agent = turn_agent_tokens.turn_agent(turn)
+    return Actor(user=agent.user, person=accountable, agent=agent, turn=turn), ""
 
 
 def in_its_turn(request) -> tuple[Any, Any, str]:

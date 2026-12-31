@@ -608,7 +608,7 @@ class ClaimedTurnOut(TurnOut):
     def resolve_caller_context(obj) -> dict:
         from ..caller_context import build
 
-        return build(obj)
+        return build(obj, own_turn=True)
 
 
 class TurnEventIn(Schema):
