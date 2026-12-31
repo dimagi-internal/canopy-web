@@ -100,6 +100,10 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
         what = (f"is running {why.cap} of {why.cap} turns" if why.cap
                 else f"is short of {'disk space' if why.by == capacity.DISK else why.by}")
         return f"{runner.name} is online ({seen}) but full: it {what}. It takes this turn when there is room."
+    if (turn.pinned_runner_id is None and now - turn.created_at < timedelta(seconds=STARVED_HOLD_SECONDS)
+            and capacity.room_of(runner).low_disk):
+        return (f"{runner.name} is online ({seen}) but has a nearly full disk: it leaves new work to a machine that "
+                f"can take it for up to {STARVED_HOLD_SECONDS // 60} minutes, then takes it itself.")
     if (runner.fleet_id is not None and turn.pinned_runner_id is None
             and now - turn.created_at < timedelta(seconds=STARVED_HOLD_SECONDS)
             and capacity.room_of(runner).starved):

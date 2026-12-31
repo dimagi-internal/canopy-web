@@ -137,6 +137,7 @@ class MachineOut(Schema):
     now: MachinePointOut | None = None
     cpus: int | None = None
     not_claiming: list[str] = []
+    low_disk: str = ""  # a fleet's machine: `RunnerFleetMachineOut.low_disk`
     points: list[MachinePointOut] = []
     turns: int = 0  # that ran in the range
     oom_kills: int = 0

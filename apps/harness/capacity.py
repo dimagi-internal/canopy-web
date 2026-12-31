@@ -17,6 +17,7 @@ import datetime as dt
 import math
 from dataclasses import dataclass
 
+from django.db.models import F, Q
 from django.utils import timezone
 
 from .models import MachineSample, Runner, Turn
@@ -94,6 +95,14 @@ STARVED_CPU_WAIT_PCT = 80.0
 #: What a turn claimed since the box's last sample is taken to hold, as that sample cannot
 #: show it (the 95th percentile of a turn's average). So a burst inside one minute spreads.
 NEW_TURN_MB = 1024
+#: A fleet machine with less of its disk free than this takes no new work while another machine can ...
+LOW_DISK = 0.10
+#: ... until this much is free again. Between the two it is as it last was, so it does not go back and forth.
+DISK_BACK = 0.15
+#: How far back "as it last was" looks: a fleet machine lives about a day.
+DISK_LOOK_BACK = dt.timedelta(days=1)
+#: What a page says of such a machine: others take its new work, or none can and it still does.
+HELD, ONLY = "held", "only"
 #: Processors assumed for a box that has not said.
 CPUS = 4
 
@@ -105,6 +114,10 @@ class Room:
 
     known: bool = False
     full: bool = False
+    #: It says it is asking for work.
+    claiming: bool = False
+    #: A fleet machine whose disk is nearly full (`LOW_DISK`). It still takes work no other can.
+    low_disk: bool = False
     free_mb: int | None = None
     #: Of what `free_mb` leaves out, what no sample has shown: `NEW_TURN_MB` for each turn
     #: claimed since the last one.
@@ -133,6 +146,12 @@ class Room:
         return self.has_memory and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
 
     @property
+    def can_take(self) -> bool:
+        """It says it takes work now, and its disk is not nearly full: a machine on that short of
+        disk leaves its new work to this one."""
+        return self.known and self.claiming and not self.full and not self.low_disk
+
+    @property
     def starved(self) -> bool:
         """Its own numbers say work there waits badly for a processor. Never a guess: a machine
         that said nothing lately is not."""
@@ -140,8 +159,10 @@ class Room:
 
     def short_of(self, other: Room) -> str:
         """What it would lack for a heavy turn with everything `other` runs now on it too
-        (MEMORY or PROCESSOR), "" when nothing. Never a number of turns: most of a turn is
+        (DISK, MEMORY or PROCESSOR), "" when nothing. Never a number of turns: most of a turn is
         waiting (for a model, a build, a deploy), and what it does hold is measured."""
+        if self.low_disk:
+            return DISK
         if not self.has_memory or (self.free_mb is not None and self.free_mb - other.turns_mb < ROOM_MB):
             return MEMORY
         busy = (self.cpu_wait_pct or 0) + (other.cpu_wait_pct or 0)
@@ -152,10 +173,11 @@ class Room:
         return not self.short_of(other)
 
     def order(self, name: str) -> tuple:
-        """Sorts machines, the one to take the next work first: not full, then with room, then
+        """Sorts machines, the one to take the next work first: not full, then not nearly out of
+        disk, then with room, then
         one turn per processor before any gets a second, then by name. By name rather than the
         emptiest, so light work gathers on one machine and the others can be removed."""
-        return (self.full, self.known and not self.has, math.floor(self.turns / max(1, self.cpus)), name)
+        return (self.full, self.low_disk, self.known and not self.has, math.floor(self.turns / max(1, self.cpus)), name)
 
     def said(self) -> dict:
         """As a record (a claim's event, the fleet's minutes) keeps it."""
@@ -167,8 +189,46 @@ def _machine(r: Runner):
     return r.instance_id or r.pk
 
 
+def _low_disks(shares: dict, machine_of: dict, now: dt.datetime) -> set:
+    """Which machines' disks are nearly full. `shares`: {machine: the free share it last said}."""
+    low = {m for m, share in shares.items() if share < LOW_DISK}
+    for m, share in shares.items():
+        if LOW_DISK <= share < DISK_BACK:
+            # As its last sample outside the two levels said.
+            last = (MachineSample.objects.filter(runner__in=[pk for pk, of in machine_of.items() if of == m],
+                                                 at__gte=now - DISK_LOOK_BACK, disk_total_mb__gt=0)
+                    .annotate(share=F("disk_free_mb") * 1.0 / F("disk_total_mb"))
+                    .filter(Q(share__lt=LOW_DISK) | Q(share__gte=DISK_BACK))
+                    .order_by("-at").values_list("share", flat=True).first())
+            if last is not None and last < LOW_DISK:
+                low.add(m)
+    return low
+
+
+def unless_low(runners: list, room: dict) -> list:
+    """`runners` without those nearly out of disk, while one of the others is not full; else all."""
+    others = [r for r in runners if not room[r.pk].low_disk]
+    return others if any(not room[r.pk].full for r in others) else runners
+
+
+def low_disk_said(runners, room: dict) -> str:
+    """What to say of one machine (`runners`: its own) whose disk is nearly full: HELD when a
+    machine of its fleet can take the new work of each of its runners, else ONLY; "" when it is not."""
+    from .routing_orders import _comes_first, _peers  # noqa: PLC0415 — as EXECUTING: it reads this module
+
+    low = [r for r in runners if room[r.pk].low_disk and r.status != Runner.RETIRED]
+    if not low:
+        return ""
+    fleet = list(Runner.objects.filter(fleet_id__in={r.fleet_id for r in low}).exclude(status=Runner.RETIRED)
+                 .select_related("fleet", "leave"))
+    found = rooms(fleet)
+    return HELD if all(any(_peers(o, r) and _comes_first(o) and found[o.pk].can_take for o in fleet)
+                       for r in low) else ONLY
+
+
 def rooms(runners, now: dt.datetime | None = None) -> dict:
-    """{runner pk: Room} in three queries, however many. The runners of one machine get the
+    """{runner pk: Room} in three queries, however many (one more for a machine
+    whose disk is between the two levels). The runners of one machine get the
     same machine's numbers; whether each is FULL is its own."""
     now = now or timezone.now()
     cloud = [r for r in runners if r.kind == Runner.CLOUD]
@@ -182,9 +242,15 @@ def rooms(runners, now: dt.datetime | None = None) -> dict:
         machine_of |= {pk: iid for pk, iid in Runner.objects.filter(instance_id__in=ids)
                        .exclude(status=Runner.RETIRED).values_list("pk", "instance_id")}
     newest: dict = {}
+    disk: dict = {}
     for s in (MachineSample.objects.filter(runner__in=machine_of, at__gte=now - FRESH).order_by("at").values(
-            "runner_id", "at", "mem_available_mb", "cpu_wait_pct", "cpus", "turn_cap", "not_claiming", "turns_mb")):
+            "runner_id", "at", "mem_available_mb", "cpu_wait_pct", "cpus", "turn_cap", "not_claiming", "turns_mb",
+            "disk_free_mb", "disk_total_mb")):
         newest[s["runner_id"]] = s
+        if s["disk_total_mb"] and s["disk_free_mb"] is not None:
+            disk[machine_of[s["runner_id"]]] = s["disk_free_mb"] / s["disk_total_mb"]
+    members = {machine_of[r.pk] for r in cloud if r.fleet_id is not None}
+    low = _low_disks({m: disk[m] for m in members if m in disk}, machine_of, now)
     running: dict = {}
     for by, at in Turn.objects.filter(claimed_by__in=machine_of, status__in=EXECUTING,
                                       rides_turn__isnull=True).values_list("claimed_by_id", "claimed_at"):
@@ -194,13 +260,13 @@ def rooms(runners, now: dt.datetime | None = None) -> dict:
         same = [pk for pk, m in machine_of.items() if m == machine_of[r.pk]]
         turns = [at for pk in same for at in running.get(pk, ())]
         if mine is None:
-            out[r.pk] = Room(turns=len(turns))
+            out[r.pk] = Room(turns=len(turns), low_disk=machine_of[r.pk] in low)
             continue
         since = sum(at is not None and at > mine["at"] for at in turns)
         free = mine["mem_available_mb"]
         cap = mine["turn_cap"]
         out[r.pk] = Room(
-            known=True,
+            known=True, claiming=mine["not_claiming"] == "", low_disk=machine_of[r.pk] in low,
             full=mine["not_claiming"] in (MEMORY, DISK) or bool(cap and len(running.get(r.pk, ())) >= cap),
             free_mb=None if free is None else max(0, free - since * NEW_TURN_MB),
             expected_mb=0 if free is None else min(free, since * NEW_TURN_MB),

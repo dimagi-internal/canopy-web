@@ -240,9 +240,10 @@ def _resolve_placement(session: Session, placement: str | None, user=None):
         chosen = _placeable_runner(session, rid) if rid else None
         if meta.get("requested_fleet_id"):
             # Started "on the fleet": the machine picked at creation, unless it has
-            # left service since (replaced, emptied, gone quiet); then the fleet
-            # picks again, by the same rule, for the person who started the chat.
-            if chosen is None or not fleets.in_service([chosen]):
+            # left service since (replaced, emptied, gone quiet) or its disk is nearly
+            # full; then the fleet picks again, by the same rule, for the person who
+            # started the chat.
+            if chosen is None or not fleets.in_service([chosen]) or capacity.room_of(chosen).low_disk:
                 chosen = fleet_member_for(session, meta["requested_fleet_id"],
                                           user=session.created_by) or chosen
         return chosen

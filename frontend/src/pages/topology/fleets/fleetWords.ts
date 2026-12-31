@@ -86,6 +86,12 @@ export function resultWords(r: RunnerFleetReplacementOut): string {
 
 export type Said = { label: string; tone: StatusTone; detail: string }
 
+/** Under 10% of its disk is free, and 15% has not been since (`capacity.LOW_DISK`, `DISK_BACK`). */
+const LOW_DISK: Record<string, string> = {
+  held: 'New chats go to other machines until 15% of its disk is free. The chats on it go on',
+  only: 'It still takes new chats, because no other machine can take them now',
+}
+
 export function machineSaid(m: RunnerFleetMachineOut, r: RunnerFleetReplacementOut | undefined): Said {
   const removing = r?.reason === 'idle' || r?.reason === 'unjoined'
   if (r && m.state === 'draining') {
@@ -97,8 +103,9 @@ export function machineSaid(m: RunnerFleetMachineOut, r: RunnerFleetReplacementO
   const detail = r
     ? r.status === 'waiting' ? `To be replaced: ${r.note || 'after the machine before it'}` : `To be replaced: ${r.note}`
     : m.taking_over_from ? `Takes over from ${machineName(m.taking_over_from)}` : ''
-  return m.state === 'silent'
-    ? { label: 'Not answering', tone: 'destructive', detail }
+  if (m.state === 'silent') return { label: 'Not answering', tone: 'destructive', detail }
+  return m.low_disk
+    ? { label: 'Disk nearly full', tone: 'warning', detail: [LOW_DISK[m.low_disk] ?? LOW_DISK.held, detail].filter(Boolean).join('. ') }
     : { label: 'Running', tone: 'success', detail }
 }
 

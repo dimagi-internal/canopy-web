@@ -75,9 +75,9 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
+from apps.harness import capacity, sensitivity
 from apps.harness import initiator as who
 from apps.harness import runners as harness_runners
-from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerAssignment, RunnerLeave, Turn
 from apps.harness.routing import EXECUTING
@@ -750,8 +750,10 @@ def candidates(source: Runner, user, session: Session, *, to_fleet=None,
                                 .values_list("runner_id", "rank")):
             ranks[runner_id] = min(rank, ranks.get(runner_id, rank))
 
+    room = capacity.rooms([r for r in rows if r.fleet_id is not None])
+
     def key(r: Runner):
-        return (not (source.fleet_id and r.fleet_id == source.fleet_id),
+        return (not (source.fleet_id and r.fleet_id == source.fleet_id), r.pk in room and room[r.pk].low_disk,
                 ranks.get(r.pk, 1 << 16), same_kind_first and r.kind != source.kind, r.name)
 
     return sorted(rows, key=key)

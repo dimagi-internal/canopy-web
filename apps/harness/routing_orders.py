@@ -459,7 +459,7 @@ CASCADE_GRACE_SECONDS = 60
 #: does. How long the one that should take a turn has to do it before any of them may.
 PEER_GRACE_SECONDS = 10
 #: The longest a new turn is held off a machine badly short of processors (`capacity.Room.starved`)
-#: for a peer that has room or is starting. Past it this machine takes it, however busy.
+#: or nearly out of disk (`capacity.Room.low_disk`) for one that can take it. Past it this machine takes it, however busy.
 STARVED_HOLD_SECONDS = 180
 
 
@@ -488,7 +488,7 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
         if not _comes_first(r) or _yields_to(r, runner):
             continue
         room = capacity.room_of(r)
-        if room.full:
+        if room.full or (room.low_disk and capacity.room_of(rows[mine]).can_take):
             continue
         if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
             return r
@@ -496,21 +496,25 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
 
 
 def spared_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
-    """The peer a new turn is held for because `runner`'s machine is badly short of processors, or
-    None: no peer has room or is starting, or the turn has waited STARVED_HOLD_SECONDS. So a turn
-    no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
+    """The runner a new turn is held for because `runner`'s machine is nearly out of disk
+    (`capacity.Room.low_disk`: any in `rows` that says it takes work) or badly short of processors
+    (a peer that has room or is starting), or None: there is no such runner, or the turn has waited
+    STARVED_HOLD_SECONDS. So a turn no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
     and a thread held here never ask."""
     from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
 
     if runner.fleet_id is None or (now - turn.created_at).total_seconds() >= STARVED_HOLD_SECONDS:
         return None
+    mine = capacity.room_of(next(r for r in rows if r.pk == runner.pk))
+    if mine.low_disk:
+        return next((r for r in rows if r.pk != runner.pk and _comes_first(r) and capacity.room_of(r).can_take), None)
     peers = [r for r in rows if _peers(r, runner)]
-    if not peers or not capacity.room_of(next(r for r in rows if r.pk == runner.pk)).starved:
+    if not peers or not mine.starved:
         return None
     for r in peers:
         if _comes_first(r) and not _yields_to(r, runner):
             room = capacity.room_of(r)
-            if room.known and room.has:
+            if room.known and room.has and not room.low_disk:
                 return r
     return next((r for r in peers if r.power == Runner.POWER_WAKING and r.wakeable), None)
 
