@@ -1191,6 +1191,22 @@ def record_close(h: SessionHandoff, *, ok: bool, error: str) -> SessionHandoff:
 
 # ---- the target's side ----------------------------------------------------
 
+def _missing_said(report: dict) -> str:
+    """What a restore says is not exact, as words: people read it in alerts and on the fleet's page.
+    `restore_report` keeps every detail."""
+    if report.get("error"):
+        return str(report["error"])
+    rows = report.get("mismatch") or []
+    if not isinstance(rows, list):
+        return str(rows)
+    said = []
+    for m in rows:
+        why = (m.get("why") or m.get("paths") or m.get("files") or "") if isinstance(m, dict) else ""
+        why = ", ".join(str(x) for x in why if isinstance(x, str)) if isinstance(why, list) else str(why)
+        said.append(f"{m.get('what')}: {why}" if why else str(m.get("what") if isinstance(m, dict) else m))
+    return "; ".join(said) or "it did not say what"
+
+
 def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
     """The target's report. A verified restore lets the source close its task; any
     other outcome keeps it open, because it still holds the work. A verified restore
@@ -1215,8 +1231,7 @@ def record_restore(h: SessionHandoff, report: dict) -> SessionHandoff:
     if not ok and h.close_status == SessionHandoff.PENDING and not h.close_forced:
         h.close_status = SessionHandoff.KEPT
         h.close_error = (f"left open: {h.target_runner.name if h.target_runner else 'the target'} "
-                         f"could not restore its work exactly "
-                         f"({report.get('error') or report.get('mismatch')})")[:500]
+                         f"could not restore its work exactly ({_missing_said(report)})")[:500]
         fields += ["close_status", "close_error"]
     elif ok and h.close_status == SessionHandoff.KEPT and not sensitivity.is_sensitive(h.session):
         # The work is in the target now: the source's copy is no longer the only one.

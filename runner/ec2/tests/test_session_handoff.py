@@ -364,7 +364,11 @@ def own_user(cloud_runner, box, monkeypatch):
             return {"ok": True}
         attempt = turns / "default" / "turns" / f["turn"] / "attempt-1"
         attempt.mkdir(parents=True)
-        done = subprocess.run([sys.executable, *f["argv"][1:]], cwd=f["cwd"], capture_output=True, text=True,
+        # In that process too, `box.origin` (a folder) stands for GitHub: the agent can reach it anywhere.
+        flag, boot, *rest = f["argv"][1:]
+        boot = boot.replace("getattr(pkg.handoff,", "pkg.handoff._only_here = lambda url: not url\ngetattr(pkg.handoff,")
+        assert "_only_here" in boot, boot
+        done = subprocess.run([sys.executable, flag, boot, *rest], cwd=f["cwd"], capture_output=True, text=True,
                               env={**os.environ, **json.loads(body), "TMPDIR": str(private)})
         own_user.said = done.stderr
         if own_user.tamper:

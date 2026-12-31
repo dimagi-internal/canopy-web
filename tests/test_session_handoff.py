@@ -1320,3 +1320,14 @@ def test_the_line_about_late_code_is_not_the_persons_words():
     assert authorship.as_shown(f"hello\n\n{note}\n\n{files}") == f"hello\n\n{files}"
     assert authorship.as_shown(f"what is this? {note} please") == f"what is this? {note} please"
     assert authorship.as_sent("hello\n\n[canopy] is a word") == "hello\n\n[canopy] is a word"
+
+
+@pytest.mark.parametrize("report, said", [
+    ({"error": "could not download the snapshot"}, "could not download the snapshot"),
+    ({"mismatch": [{"what": "the clone /x", "why": "no repo"}, {"what": "diff"}]}, "the clone /x: no repo; diff"),
+    ({"mismatch": [{"what": "scratch files", "files": ["a", "b"]}]}, "scratch files: a, b"),
+    ({"mismatch": [{"what": "the clone /x", "why": [{"what": "HEAD"}]}]}, "the clone /x"),
+    ({"mismatch": "git status differs"}, "git status differs"),
+    ({}, "it did not say what")])
+def test_why_a_copy_was_kept_is_said_in_words(report, said):
+    assert handoff._missing_said(report) == said

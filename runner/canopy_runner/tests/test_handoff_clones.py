@@ -433,7 +433,7 @@ def test_a_test_repo_whose_origin_is_a_folder_here_travels_whole(session, origin
 
     archive, m = handoff.capture(wt, session_log=log)
     [row] = m["clones"]
-    assert (row["repo"], row["local_commits"], row["branches"]) == ("", 1, ["side"])
+    assert (row["repo"], row["local_commits"], row["branches"]) == ("", 2, ["main", "side"])
     target = target_worktree(origin, tmp_path)
     report = handoff.restore(target, archive)          # nothing it could fetch from is offered
     assert report["ok"] is True, report
@@ -481,3 +481,94 @@ def test_another_try_for_late_clones_gets_only_the_time_that_is_left(tmp_path, m
     asked.clear()
     one()
     assert asked == [120, 600], "nothing after it is cut short"
+
+
+@pytest.fixture
+def github(origin, monkeypatch):  # noqa: F811
+    """`origin` alone stands for GitHub; every other folder is just a folder."""
+    monkeypatch.setattr(handoff, "_only_here", lambda url: str(origin) not in url and REAL_RULE(url))
+
+
+def copied(origin, tmp_path, log, wt, name="copy"):  # noqa: F811
+    """A clone of a local checkout of GitHub's repo that has a branch nobody pushed."""
+    src = clone(origin, tmp_path / "elsewhere")
+    git(src, "checkout", "-q", "-b", "work")
+    (src / "app.py").write_text("print('work')\n")
+    git(src, "commit", "-q", "-am", "never pushed")
+    return src, beside(src, tmp_path, log, wt, name=name)
+
+
+@pytest.mark.parametrize("repointed", [True, False])
+@pytest.mark.parametrize("gone", [True, False])
+def test_a_clone_of_a_local_checkout_never_takes_its_branches_for_pushed(
+        session, origin, tmp_path, github, repointed, gone):  # noqa: F811
+    """Its `origin/work` is only the folder's branch: the commit was left out, unsaid."""
+    wt, log = session
+    src, c = copied(origin, tmp_path, log, wt)
+    if repointed:
+        git(c, "remote", "set-url", "origin", str(origin))
+    if gone:
+        src.rename(tmp_path / "renamed")
+    _, m, target, report = move(wt, log, origin, tmp_path)
+    assert str(c) in [r["path"] for r in m["clones"]] and report["ok"] is True, report
+    back = target / handoff.CLONES_DIR / "copy"
+    assert git(back, "rev-parse", "HEAD") == git(c, "rev-parse", "HEAD")
+
+
+@pytest.mark.parametrize("moved_on", [True, False])
+def test_a_copy_of_a_local_checkout_carries_only_what_github_lacks(
+        session, origin, tmp_path, github, monkeypatch, moved_on):  # noqa: F811
+    """Whole, a big project went over the cap and kept the old machine waiting for a person."""
+    wt, log = session
+    monkeypatch.setattr(handoff, "MAX_WHOLE_BYTES", 1)
+    src, c = copied(origin, tmp_path, log, wt)
+    if moved_on:     # the folder fetched a newer main, which the copy does not have
+        other = clone(origin, tmp_path / "other")
+        (other / "later.py").write_text("later\n")
+        git(other, "add", ".")
+        git(other, "commit", "-q", "-m", "later")
+        git(other, "push", "-q", "origin", "HEAD:main")
+        git(src, "fetch", "-q", "origin")
+    _, m, target, report = move(wt, log, origin, tmp_path)
+    row = next(r for r in m["clones"] if r["path"] == str(c))
+    assert row["local_commits"] == 1 and row["repo"] == handoff.normalize_remote(str(origin))
+    assert report["ok"] is True, report
+
+
+def test_a_clean_copy_of_a_local_checkout_has_nothing_to_carry(session, origin, tmp_path, github):  # noqa: F811
+    wt, log = session
+    c = beside(clone(origin, tmp_path / "elsewhere"), tmp_path, log, wt)
+    _, m = handoff.capture(wt, session_log=log)
+    assert not m["clones"] and not m["clones_left"] and str(c) in [r["path"] for r in m["clones_clean"]]
+
+
+def test_work_pushed_only_to_a_folder_here_is_not_saved(session, origin, tmp_path, just_a_folder):  # noqa: F811
+    wt, log = session
+    bare = tmp_path / "hub.git"
+    git(tmp_path, "clone", "-q", "--bare", str(origin), str(bare))
+    c = beside(bare, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "done")
+    (c / "app.py").write_text("print('done')\n")
+    git(c, "commit", "-q", "-am", "pushed to the folder")
+    git(c, "push", "-q", "origin", "done")
+    git(c, "checkout", "-q", "main")
+    assert not handoff._nothing_of_its_own(c)
+    archive, m = handoff.capture(wt, session_log=log)
+    assert m["clones"][0]["branches"] == ["done"]
+    target = target_worktree(origin, tmp_path)
+    assert handoff.restore(target, archive)["ok"] is True
+    assert git(target / handoff.CLONES_DIR / "canopy", "rev-parse", "done") == git(c, "rev-parse", "done")
+
+
+def test_a_repointed_clone_whose_folder_is_gone_counts_what_it_fetched_since(session, origin, tmp_path, github):  # noqa: F811
+    wt, log = session
+    src, c = copied(origin, tmp_path, log, wt)
+    git(c, "remote", "set-url", "origin", str(origin))
+    git(c, "remote", "prune", "origin")
+    git(c, "fetch", "-q", "origin")
+    git(c, "commit", "-q", "--allow-empty", "-m", "more")
+    git(c, "push", "-q", "origin", "HEAD:refs/heads/work")
+    src.rename(tmp_path / "renamed")
+    url, pushed, _ = handoff._pushed(c)
+    assert url == str(origin) and git(c, "rev-parse", "HEAD") in pushed
+    assert handoff._nothing_of_its_own(c)
