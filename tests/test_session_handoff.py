@@ -15,6 +15,7 @@ import base64
 import datetime as dt
 import hashlib
 import re
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -1223,7 +1224,9 @@ def test_a_chat_is_sent_one_message_about_late_code_and_all_tries_ride_on_it(ctx
     s, h = _leaving_with_a_clone(ctx)
     handoff.fetch_late_clones()
     turn = _fetching(s).get()
-    assert "is coming across" not in turn.prompt, "sent when it has arrived, or could not"
+    line, _, told = turn.prompt.removeprefix(f"{handoff.MOVE_MARK}\n").partition("\n\n")
+    assert PurePosixPath(MISSED).name in line and "coming across" not in line, "no outcome it can't know"
+    assert MISSED in told
     for left in range(handoff.LATE_CLONE_TRIES, 0, -1):
         assert _offered(s, idempotency_key=turn.idempotency_key) == [
             {"handoff": h.pk, "paths": [MISSED], "tries": left}]

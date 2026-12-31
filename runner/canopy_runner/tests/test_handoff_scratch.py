@@ -127,7 +127,7 @@ def test_past_the_count_the_newest_current_files_are_taken(session, monkeypatch)
 
 def test_past_the_size_of_a_move_the_newest_current_files_are_packed(session):
     wt, pad = session
-    _aged(pad / "a-old", 900, os.urandom(60_000))
+    _aged(pad / "a-old", 900, os.urandom(80_000))
     _aged(pad / "z-now", 0, os.urandom(100_000))
     _, m = handoff.capture(wt, max_bytes=205_000)
     assert list(m["scratch"]["files"]) == [f"{SID}/z-now"]
@@ -161,34 +161,43 @@ def test_a_current_file_an_earlier_move_also_brought_stays_a_current_one(session
     assert set(found) == {f"{SID}/now.bin", f"{SID}/both"} and found[f"{SID}/both"].read_bytes() == b"written last"
 
 
-def test_large_new_files_do_not_push_out_small_notes_nor_many_notes_a_large_new_one(session, monkeypatch):
+@pytest.mark.parametrize("notes, size", [(300, 20 * 1024), (300, 64 * 1024), (1900, 10 * 1024)])
+def test_a_few_large_new_files_never_push_out_the_notes(session, notes, size):
     wt, pad = session
-    big, limit = b"x" * (handoff.SMALL_SCRATCH_BYTES + 1), 5 * handoff.SMALL_SCRATCH_BYTES
+    for n in range(notes):
+        _aged(pad / f"note{n}.md", 1000 + n, os.urandom(size))
     for n in range(6):
-        _aged(pad / f"new{n}.bin", n, big)
-        _aged(pad / f"note{n}.md", 1000 + n)
-    with monkeypatch.context() as m:
-        m.setattr(handoff, "MAX_SCRATCH_BYTES", limit)
-        assert set(handoff.scratch_files(wt)[0]) == {
-            f"{SID}/{x}" for x in (*(f"note{n}.md" for n in range(6)), *(f"new{n}.bin" for n in range(4)))}
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 4)
-    assert set(handoff.scratch_files(wt)[0]) == {f"{SID}/{x}" for x in ("note0.md", "note1.md", "new0.bin", "new1.bin")}
+        _aged(pad / f"new{n}.log", n, os.urandom(7 * 1024 * 1024))
+    _, m = handoff.capture(wt)
+    assert {f"{SID}/note{n}.md" for n in range(notes)} <= set(m["scratch"]["files"])
+    assert notes * size > 7 * 1024 * 1024 or f"{SID}/new0.log" in m["scratch"]["files"]
 
 
-def test_only_what_pip_put_in_a_virtual_environment_stays_and_the_sessions_own_files_travel(session):
-    """An agent works inside one, patches a package it unpacked, and keeps its own `tests/` beside an installed one."""
+def test_notes_leave_room_for_the_newest_large_files(session, monkeypatch):
     wt, pad = session
-    _aged(pad / "work" / "pyvenv.cfg", 0)
-    _aged(pad / "work" / "lib" / "python3.13" / "site-packages" / "pkg" / "mod.py", 0)
-    mine = ("work/analysis.py", "work/out/result.json", "work/lib/helpers.py", "work/bin/run-mine",
-            "wheel/pkg/mod.py", "wheel/pkg-1.0.dist-info/RECORD", "wheel/tests/test_mine.py",
-            "npm/package/package.json", "npm/package/index.js", "lib/python/mine.py")
-    for name in mine:
-        _aged(pad / name, 0, b"pkg/mod.py,,\ntests/test_x.py,,\n")
-    os.utime(pad / "npm" / "package" / "package.json", (499162500, 499162500))      # npm's own date
+    small = handoff.SMALL_SCRATCH_BYTES
+    for n in range(20):
+        _aged(pad / f"note{n:02}.md", 1000 + n, b"x" * small)
+    _aged(pad / "new.bin", 0, b"x" * (small + 1))
+    with monkeypatch.context() as m:
+        m.setattr(handoff, "MAX_SCRATCH_FILES", 10)
+        assert list(handoff.scratch_files(wt)[0]) == [*(f"{SID}/note{n:02}.md" for n in range(9)), f"{SID}/new.bin"]
+    monkeypatch.setattr(handoff, "MAX_SCRATCH_BYTES", 10 * small)
+    assert list(handoff.scratch_files(wt)[0]) == [
+        *(f"{SID}/note{n:02}.md" for n in range(5)), f"{SID}/new.bin", *(f"{SID}/note{n:02}.md" for n in range(5, 8))]
+
+
+def test_the_sessions_own_files_in_a_virtual_environment_or_a_package_travel(session):
+    """An agent works inside one, or patches a package it unpacked: only the folders skipped by name stay."""
+    wt, pad = session
+    mine = ("work/pyvenv.cfg", "work/analysis.py", "work/lib/helpers.py", "work/lib/python3.13/mine.py",
+            "work/lib/python3.13/site-packages/pkg/mod.py", "wheel/pkg-1.0.dist-info/RECORD",
+            "wheel/tests/test_mine.py", "npm/package/index.js")
+    for name in (*mine, ".venv/lib/x.py"):
+        _aged(pad / name, 0)
     found, left = handoff.scratch_files(wt)
-    assert set(found) == {f"{SID}/{n}" for n in (*mine, "work/pyvenv.cfg")}
-    assert [x["path"] for x in left] == [f"{SID}/work/lib/python3.13/"]
+    assert set(found) == {f"{SID}/{n}" for n in mine}
+    assert [x["path"] for x in left] == [f"{SID}/.venv/"]
 
 
 def test_a_clone_with_no_commit_yet_travels_as_loose_files(session, origin, tmp_path):  # noqa: F811

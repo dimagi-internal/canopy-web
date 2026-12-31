@@ -56,6 +56,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path, PurePosixPath
@@ -119,8 +120,9 @@ HELD = "held"
 MAX_SCRATCH_FILES = 2000
 MAX_SCRATCH_BYTES = 64 * 1024 * 1024
 SCRATCH_SECONDS = 20.0
-#: Notes this small go before larger files, up to half the count, so a few large new files never push them out.
-SMALL_SCRATCH_BYTES = 16 * 1024
+#: Notes this small go before larger files, so a few large new ones never push them out: up to half the bytes
+#: and nine tenths of the count, which leaves the newest large files room.
+SMALL_SCRATCH_BYTES = 64 * 1024
 #: Scratch files named one by one as left behind; the rest are counted.
 MAX_LEFT_NAMED = 40
 
@@ -147,6 +149,8 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
          check: bool = True, text: bool = True, input=None):
     # Never take the index's lock only to refresh it: the session's own git may want it (`check`).
     env = {**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"}
+    if until := getattr(_LIMIT, "until", None):
+        timeout = min(timeout, max(0.1, until - time.monotonic()))
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
                           timeout=timeout, env=env, input=input, **no_window())
     if check and proc.returncode != 0:
@@ -355,14 +359,12 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
         for at, dirs, names in os.walk(root, onerror=unread):
             here = Path(at)
             rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
-            # What pip put in a virtual environment, whatever that one is called: never the files beside it.
-            in_venv = here.name == "lib" and (here.parent / "pyvenv.cfg").is_file()
             keep = []
             for d in sorted(dirs):
                 p = here / d
                 if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
                     continue
-                if d in FOLDER_SKIP_DIRS or (in_venv and d.startswith("python")):
+                if d in FOLDER_SKIP_DIRS:
                     left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
                 else:
                     keep.append(d)
@@ -390,7 +392,12 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     order: list[str] = []
     for brought in (False, True):
         newest = sorted((rel for rel in seen if seen[rel][0] is brought), key=lambda rel: (-seen[rel][1], rel))
-        order += [rel for rel in newest if seen[rel][2] <= SMALL_SCRATCH_BYTES][:MAX_SCRATCH_FILES // 2] + newest
+        small, room = [rel for rel in newest if seen[rel][2] <= SMALL_SCRATCH_BYTES], MAX_SCRATCH_BYTES // 2
+        for rel in small[:MAX_SCRATCH_FILES * 9 // 10]:
+            if (room := room - seen[rel][2]) < 0:
+                break
+            order.append(rel)
+        order += newest
     found: dict[str, Path] = {}
     total = 0
     for rel in dict.fromkeys(order):
@@ -926,18 +933,26 @@ def restore_into(out: str, folder: str, packed: str) -> None:
     (Path(out) / "restored.json").write_text(json.dumps(report))
 
 
-#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim).
-LATE_CLONES_PAUSE = 30
+#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim). A cloud
+#: runner that does not find it here makes one try: this copy's `restore_late_clones` takes no `seconds`.
+LATE_CLONES_PAUSE = 5
+#: `until`: when every git command of this thread must have ended (`restore_late_clones`).
+_LIMIT = threading.local()
 
 
 def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,
-                        clone_url=None) -> dict:
+                        clone_url=None, seconds: float | None = None) -> dict:
     """Put in only the clones `paths` (where they were on the old machine) that an earlier restore
     could not, while the session carries on in `worktree`: its own folder, scratch files and restore
     report are never touched, and nothing already under CLONES_DIR is written over. A clone that
-    fails again is taken out, so the next try starts clean. -> {late_clones, clones, mismatch}."""
+    fails again is taken out, so the next try starts clean. `seconds`: how long its git commands may
+    take together. -> {late_clones, clones, mismatch}."""
     report: dict = {"late_clones": True, "ok": True, "clones": [], "notes": [], "mismatch": []}
-    _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for, only=set(paths))
+    _LIMIT.until = None if seconds is None else time.monotonic() + seconds
+    try:
+        _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for, only=set(paths))
+    finally:
+        _LIMIT.until = None
     found = {c.get("path") for c in report["clones"]}
     report["mismatch"] += [{"what": f"the clone {p}", "why": "the snapshot does not hold it"}
                            for p in paths if p not in found]

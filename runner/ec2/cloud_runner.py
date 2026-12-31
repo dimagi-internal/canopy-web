@@ -17528,9 +17528,10 @@ def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | 
 
 
 def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: bytes | None, env: dict | None,
-                          do: str = "restore_into", args: tuple = ()) -> dict:
+                          do: str = "restore_into", args: tuple = (),
+                          seconds: float = HANDOFF_RESTORE_SECONDS) -> dict:
     """`handoff.restore` (or `do`, given `args` too) as the agent's own user, whose git and files they
-    are; the snapshot goes in as a file sent with a turn does. -> the report. Raises TurnUserError."""
+    are, in `seconds`; the snapshot goes in as a file sent with a turn does. -> the report. Raises TurnUserError."""
     sent = ATTACHMENT_DIR / hid
     packed = sent / "pack.tar.gz"
     try:
@@ -17540,7 +17541,7 @@ def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: b
             packed.write_bytes(archive)
             _ask_turn_broker("adopt", slug=slug, kind="attachments", name=hid)
         with _handoff_as_agent(hc, hid, slug, cwd, do, [str(packed) if archive is not None else "", *args],
-                               env or {}, HANDOFF_RESTORE_SECONDS) as (out, uid):
+                               env or {}, seconds) as (out, uid):
             report = json.loads(_read_own(out / "restored.json", uid))
         if not isinstance(report, dict):
             raise ValueError("no report")
@@ -17729,36 +17730,50 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
     """The git clones an earlier move could not put into this chat's folder (`turn["late_clones"]`), put
     in now, before its agent starts, and reported: canopy-web closes the old copy only when all are in.
     Returns the line that tells the agent, or "". Never stops the turn: what fails is tried again, here
-    or at a later one, and canopy-web asks a person when it keeps failing."""
+    (`tries`, on one download) or at a later one, and canopy-web asks a person when it keeps failing. The
+    chat waits meanwhile, so all of it takes no longer than one try may."""
     hc = _handoff_core()
+    pause = getattr(hc, "LATE_CLONES_PAUSE", None)      # None: an older canopy_runner, which makes one try
+    until = time.monotonic() + HANDOFF_RESTORE_SECONDS
     put: list[dict] = []
     for item in turn.get("late_clones") or []:
         hid, paths = str(item.get("handoff") or ""), [str(p) for p in item.get("paths") or []]
-        for n in range(int(item.get("tries") or 1)):
-            if hc is None or not hid or not paths:
-                break
-            time.sleep(hc.LATE_CLONES_PAUSE if n else 0)
-            try:
-                archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
-                if archive is None:
-                    _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again later")
-                    continue
+        if hc is None or not hid or not paths:
+            continue
+        try:
+            archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
+            if archive is None:
+                _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again next turn")
+                continue
+            limit: dict = {}        # the first try has its own time, another only what is left
+            for more in reversed(range(int(item.get("tries") or 1) if pause is not None else 1)):
+                began = time.monotonic()
                 try:
                     if getattr(_TURN_ENV, "own_user", False):
                         report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env,
-                                                       "restore_late_clones_into", (paths,))
+                                                       "restore_late_clones_into", (paths,), **limit)
                     else:
-                        report = hc.restore_late_clones(cwd, archive, paths, env=env)
+                        report = hc.restore_late_clones(cwd, archive, paths, env=env, **limit)
                 except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
                     report = {"late_clones": True, "ok": False, "clones": [],
                               "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
-                _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
+                took = time.monotonic() - began
+                status, _ = _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
                 good = [c for c in report.get("clones") or [] if c.get("ok")]
                 put += good
                 _log(f"handoff {hid[:8]}: {len(good)} of {len(paths)} clone(s) from an earlier move put in late")
                 paths = [p for p in paths if p not in {c.get("path") for c in good}]
-            except Exception as exc:  # noqa: BLE001
-                _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
+                # A try that could not have the time the last one took is left for a later turn, and so is
+                # one after a report canopy-web did not take: it would cost the chat another message.
+                if (not more or not paths or status != 200 or stop_requested(str(turn.get("id") or ""))
+                        or until - time.monotonic() - pause < took):
+                    break
+                time.sleep(pause)
+                if stop_requested(str(turn.get("id") or "")):
+                    break
+                limit = {"seconds": until - time.monotonic()}
+        except Exception as exc:  # noqa: BLE001
+            _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
     if not put:
         return ""
     # `authorship.without_late_clones_note` and the chat's reducer drop this from the person's message.

@@ -93,7 +93,7 @@ FETCH_WITHIN = dt.timedelta(hours=1)
 #: they are in, or once every try has failed, and `{missing}` lets it tell which.
 LATE_CLONES_PROMPT = (
     "<!-- canopy:moved -->\n"     # MOVE_MARK
-    "Canopy tried again to bring over code this chat had been working on before it moved.\n\n"
+    "Canopy tried again to bring over code this chat had been working on before it moved: {names}.\n\n"
     "canopy sent this message only to say how that went: nothing is asked of you. Do no work, and change, push "
     "or delete nothing. Still missing before this try: {missing}. What a line below says has arrived is here now. "
     "What no line below names, and is not under `.canopy-clones/` in your folder, has not arrived: its old "
@@ -286,6 +286,12 @@ def suppressed_tasks(runner) -> set[tuple[str, str]]:
 def _names(paths, limit: int = 12) -> str:
     paths = list(paths or [])
     shown = ", ".join(f"`{p}`" for p in paths[:limit])
+    return shown + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
+
+
+def _clone_names(paths: list[str], limit: int = 3) -> str:
+    """The clones by their folder's name, on the one line a person reads: a name can hold a line break."""
+    shown = ", ".join(" ".join(PurePosixPath(p).name.split()) for p in paths[:limit])
     return shown + (f" and {len(paths) - limit} more" if len(paths) > limit else "")
 
 
@@ -1310,8 +1316,8 @@ def fetch_late_clones() -> int:
             with transaction.atomic():
                 opened = control.unarchive_session(session, reason="its code is coming from a leaving machine")
                 turn, _ = harness_services.enqueue_turn(
-                    session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT.format(missing=_names(missing)),
-                    idempotency_key=key,
+                    session=session, origin=_origin(session), idempotency_key=key,
+                    prompt=LATE_CLONES_PROMPT.format(names=_clone_names(missing), missing=_names(missing)),
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
                     enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),

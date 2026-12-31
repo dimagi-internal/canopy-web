@@ -4,8 +4,10 @@ Real git: the session's worktree, and clones made where sessions make them (a sc
 folder, a path only a shell variable names, inside the worktree itself)."""
 from __future__ import annotations
 
+import contextlib
 import json
 import os
+import subprocess
 import time
 
 import pytest
@@ -457,3 +459,25 @@ def test_a_big_project_copied_from_a_folder_here_never_costs_the_conversation(
     ("host:o/r.git", False)])
 def test_which_origins_only_this_machine_can_reach(url, here):
     assert REAL_RULE(url) is here
+
+
+@pytest.mark.parametrize("seconds, longest", [(None, 600), (40, 40), (0, 1)])
+def test_another_try_for_late_clones_gets_only_the_time_that_is_left(tmp_path, monkeypatch, seconds, longest):
+    asked = []
+
+    def one(*a, **k):
+        for timeout in (120, 600):
+            with contextlib.suppress(subprocess.TimeoutExpired):
+                handoff._git(tmp_path, "status", timeout=timeout)
+
+    def run(argv, **k):
+        asked.append(k["timeout"])
+        raise subprocess.TimeoutExpired(argv, k["timeout"])
+
+    monkeypatch.setattr(handoff, "_restore_clones", one)
+    monkeypatch.setattr(handoff.subprocess, "run", run)
+    handoff.restore_late_clones(tmp_path, b"", ["/a"], **({} if seconds is None else {"seconds": seconds}))
+    assert max(asked) <= longest and max(asked) > longest - 5
+    asked.clear()
+    one()
+    assert asked == [120, 600], "nothing after it is cut short"
