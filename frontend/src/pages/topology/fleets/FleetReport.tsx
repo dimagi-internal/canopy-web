@@ -8,6 +8,12 @@ import { relativeAge } from '@/lib/relativeAge'
 const pct = (v: number | null | undefined) => (v == null ? 'not recorded yet' : `${Math.round(v * 100)}% of the time`)
 const secs = (v: number | null | undefined) => (v == null ? 'not recorded yet' : v < 120 ? `${v} s` : `${Math.round(v / 60)} min`)
 
+/** The report asks for a week; a fleet recorded for less says so. */
+function recorded(since: string, first: string | null | undefined): string {
+  const late = first ? new Date(first).getTime() - new Date(since).getTime() : 0
+  return late > 3_600_000 ? `Since ${new Date(first as string).toLocaleDateString()}, when this began to be recorded` : 'The last 7 days'
+}
+
 const WAITED = {
   own_chat_busy: 'behind an earlier message in the same chat', no_machine: 'no machine was free', other: 'another reason',
 }
@@ -29,14 +35,15 @@ export function FleetReport({ fleetId }: { fleetId: string }): JSX.Element | nul
     ['Extra machines removed again', added.removed === 0 ? 'none' : `${added.removed}, of which ${added.never_used} never ran anything`],
     ['Fullest disk', disk.fullest == null ? 'not recorded yet' :
       `${Math.round(disk.fullest * 100)}%. ${disk.nearly_full} of ${disk.machines} machines went over 80%`],
-    ['Runs ended for lack of memory', `${data.oom_kills} programs stopped`],
+    ['Runs ended for lack of memory', data.oom_kills === 0 ? 'none' :
+      `${data.oom_kills} programs stopped${data.last_oom_at ? `, the last ${relativeAge(data.last_oom_at)}` : ''}`],
   ]
   const changes = [...(data.changes ?? [])].reverse().slice(0, 8)
   return (
     <section data-testid="fleet-report">
       <h3 className="text-[15px] font-semibold text-foreground">Number and size of machines</h3>
       <p className="mb-2 mt-0.5 text-[12px] text-muted-foreground">
-        The last 7 days, measured each minute. A machine has room when it has memory for one heavy run and work is not waiting for its processor.
+        {recorded(data.since, data.recorded_since)}, measured each minute. A machine has room when it has memory for one heavy run and work is not waiting for its processor.
       </p>
       <dl className="grid max-w-2xl grid-cols-[auto_1fr] gap-x-6 gap-y-1 text-[13px]">
         {facts.map(([k, v]) => [<dt key={k} className="text-muted-foreground">{k}</dt>, <dd key={`${k}-v`}>{v}</dd>])}

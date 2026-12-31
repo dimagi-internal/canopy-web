@@ -245,6 +245,15 @@ def test_runtime_files_already_in_the_target_are_left_alone(origin, dirty_source
     assert (wt / ".claude" / "settings.local.json").read_text() == "{}"
 
 
+def test_a_session_back_where_its_work_never_left_is_restored(dirty_source):
+    """On 30 Dec 2026 a machine was kept after its chats had moved: each one's work counted as lost on its return."""
+    archive, m = handoff.capture(dirty_source)
+    before = handoff.status_entries(dirty_source)
+    report = handoff.restore(dirty_source, archive)
+    assert report["ok"] and report["restored"] and not report["mismatch"]
+    assert report["counts"]["unstaged"] == len(m["unstaged_files"]) and handoff.status_entries(dirty_source) == before
+
+
 def test_restore_never_overwrites_an_untracked_file(origin, dirty_source, tmp_path):
     archive, _ = handoff.capture(dirty_source)
     wt = target_worktree(origin, tmp_path)

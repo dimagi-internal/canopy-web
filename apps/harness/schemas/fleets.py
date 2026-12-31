@@ -282,6 +282,7 @@ class RunnerFleetReportOut(Schema):
     since: dt.datetime
     until: dt.datetime
     minutes: int  # the scaler recorded
+    recorded_since: dt.datetime | None = None  # the first of them: later than `since` when the record is shorter
     work_minutes: int  # the machines recorded, which `shapes` replays
     machines: RunnerFleetMachinesOut
     no_room: float | None = None  # no machine could have taken a heavy turn
@@ -291,6 +292,7 @@ class RunnerFleetReportOut(Schema):
     turns: int
     wait_seconds: SpreadOut  # from sent to started
     oom_kills: int
+    last_oom_at: dt.datetime | None = None
     late_starts: RunnerFleetLateStartsOut
     added: RunnerFleetAddedOut
     disk: RunnerFleetDiskOut
@@ -301,6 +303,7 @@ class RunnerFleetReportOut(Schema):
     shapes: list[RunnerFleetShapeOut] = []
     holds: list[RunnerFleetHoldOut] = []  # the commonest reasons for no change
     changes: list[RunnerFleetChangeOut] = []  # the last 200
+    changes_total: int = 0  # `changes` holds the newest 200 of them
 
 
 class ClosedLookedAtOut(Schema):

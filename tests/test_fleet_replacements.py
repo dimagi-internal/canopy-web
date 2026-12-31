@@ -523,6 +523,17 @@ def test_age_counts_from_going_into_service_and_the_oldest_goes_first_one_at_a_t
     assert aws.calls == [("desired", 3)]
 
 
+@pytest.mark.parametrize(("ago", "stuck", "due"), [(3, True, True), (1, True, False), (1, False, True)])
+def test_an_idle_removal_the_scaler_gave_up_does_not_put_off_the_machines_age(w, aws, ago, stuck, due):
+    """On 30 Dec 2026 one did, for a day. One that could not be emptied is left for two hours."""
+    w.put(rotate_after_hours=24)
+    Row.objects.create(fleet=w.fleet, instance_id=OLD, reason=Row.IDLE, status=Row.CANCELLED,
+                       problems=[{"at": "x", "problem": "1 session cannot move"}] if stuck else [],
+                       ended_at=timezone.now() - dt.timedelta(hours=ago))
+    w.tick()
+    assert Row.objects.filter(instance_id=OLD, reason=Row.AGE).exists() is due
+
+
 def test_a_full_fleet_waits_for_room(w, aws):
     RunnerFleet.objects.update(max_members=1)
     w.ask()

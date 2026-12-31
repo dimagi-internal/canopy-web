@@ -269,8 +269,8 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime, reader=No
     for made, claimed, use in ran.values_list("created_at", "claimed_at", "memory_use").iterator():
         waits.append(max(0, int((claimed - made).total_seconds())))
         uses.append(use or {})
-    ooms = (MachineSample.objects.filter(runner__in=iid, at__gte=since, at__lte=until)
-            .values("runner__instance_id", "at").annotate(k=Max("oom_kills")).aggregate(n=Sum("k"))["n"] or 0)
+    killed = MachineSample.objects.filter(runner__in=iid, at__gte=since, at__lte=until, oom_kills__gt=0)
+    ooms = killed.values("runner__instance_id", "at").annotate(k=Max("oom_kills")).aggregate(n=Sum("k"))["n"] or 0
     facts = {k: [u[k] for u in uses if u.get(k) is not None]
              for k in ("peak_mb", "average_mb", "cpu_seconds", "peak_cores_pct")}
     whys = Counter(r.why for r in rows if r.decision == RunnerFleetMinute.HOLD)
@@ -278,6 +278,7 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime, reader=No
                for r in rows if r.did]
     return {
         "since": since, "until": until, "minutes": n, "work_minutes": len(minutes),
+        "recorded_since": rows[0].at if rows else None,
         "machines": {"most_allowed": fleet.max_members, "fewest_allowed": fleet.min_members,
                      **_spread([r.in_service for r in rows])},
         "no_room": share(sum(r.in_service > 0 and r.with_room == 0 for r in rows)),
@@ -285,11 +286,12 @@ def report(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime, reader=No
         "spare": share(sum(r.spare for r in rows)),
         "stuck": share(sum(r.stuck > 0 for r in rows)),
         "wait_seconds": _spread(waits), "turns": len(waits), "oom_kills": ooms,
+        "last_oom_at": killed.aggregate(at=Max("at"))["at"],
         "late_starts": _late_starts(ran, rows, reader), "added": _added(fleet, since, until), "disk": _disk(iid, since, until),
         "turn_peak_mb": _spread(facts["peak_mb"]), "turn_average_mb": _spread(facts["average_mb"]),
         "turn_cpu_seconds": _spread(facts["cpu_seconds"]), "turn_peak_cores_pct": _spread(facts["peak_cores_pct"]),
         "shapes": [{"shape": name, "processors": c, "memory_mb": mb, **_replay(minutes, c, mb, base)}
                    for name, c, mb in SHAPES] if minutes else [],
         "holds": [{"why": why, "share": round(k / n, 3)} for why, k in whys.most_common(8)],
-        "changes": changes[-200:],
+        "changes": changes[-200:], "changes_total": len(changes),
     }

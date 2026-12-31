@@ -21,6 +21,7 @@ from __future__ import annotations
 import logging
 from datetime import datetime, timedelta
 
+from django.db.models import Q
 from django.utils import timezone
 
 from . import capacity, claim
@@ -61,6 +62,13 @@ def _claim_held(runner) -> str:
                 and check.get("status") in ("warn", "fail") and check.get("detail"):
             return str(check["detail"])
     return ""
+
+
+def _held_until_after(turn: Turn, polled: datetime) -> bool:
+    """Was `turn` still behind another turn of its conversation when a runner last asked for work?"""
+    return bool(turn.chat_session_id) and Turn.objects.filter(
+        Q(chat_session_id=turn.chat_session_id) | Q(canopy_session_id=turn.chat_session_id),
+        claimed_at__isnull=False, finished_at__gte=polled).exclude(pk=turn.pk).exists()
 
 
 def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
@@ -111,6 +119,9 @@ def _runner_phrase(runner, turn: Turn, now: datetime) -> str:
     mine = [m for m in mine if m]
     if mine:
         return f"{runner.name} is asking for work and is passing this turn over: {mine[0]}."
+    if _held_until_after(turn, polled):
+        return (f"The turn ahead of it in the same conversation has just ended, and {runner.name} has not asked "
+                f"for work since. It takes this turn when it next does.")
     return (f"{runner.name} asked for work {_ago(quiet)} ago and did not take this turn, and no rule recorded "
             f"why — that would be a bug in the claim, not a setting.")
 

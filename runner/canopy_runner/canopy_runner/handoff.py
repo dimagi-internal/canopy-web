@@ -979,16 +979,18 @@ def _free(path: Path, taken: set[str]) -> Path:
 
 def _holds(checkout: Path, archive: bytes) -> bool:
     """Whether `checkout` already holds exactly the clone packed in `archive`: the same commit,
-    branches, changes and untracked files. Only reads; anything it cannot tell is False."""
+    branches, changes and untracked files (one the snapshot names as left behind may be there).
+    Only reads; anything it cannot tell is False."""
     try:
         members = _members(archive)
         m = json.loads(members["manifest.json"])
+        left = {f"?? {s['path']}" for s in m.get("skipped") or []}
         if m.get("kind") == "folder" or not (checkout / ".git").exists():
             return False
         if (normalize_remote(_out(checkout, "remote", "get-url", "origin", check=False)) != (m.get("repo") or "")
                 or _out(checkout, "rev-parse", "HEAD") != m["head"]
                 or _out(checkout, "branch", "--show-current") != (m.get("branch") or "")
-                or status_entries(checkout) != sorted(m.get("status") or [])
+                or [e for e in status_entries(checkout) if e not in left] != sorted(m.get("status") or [])
                 or _diff_sha(checkout) != m.get("diff_sha256")):
             return False
         for name, data in members.items():
@@ -1012,7 +1014,8 @@ def _holds(checkout: Path, archive: bytes) -> bool:
 
 def _restore_scratch(worktree: Path, archive: bytes, report: dict) -> None:
     """The session's scratch files, under SCRATCH_DIR, each checked. Nothing already there is
-    written over. What did not travel is said, and does not make the restore less than `ok`."""
+    written over: a file that differs from the one here goes beside it, under a numbered name. What
+    did not travel is said, and does not make the restore less than `ok`."""
     members = _members(archive)
     scratch = json.loads(members["manifest.json"]).get("scratch")
     if not scratch:
@@ -1022,7 +1025,7 @@ def _restore_scratch(worktree: Path, archive: bytes, report: dict) -> None:
                                 "left": scratch.get("left") or [], "left_count": scratch.get("left_count") or 0}
     if not files:
         return
-    bad = []
+    bad, beside, at = [], [], {}
     try:
         _exclude(worktree, SCRATCH_DIR)
         with tarfile.open(fileobj=io.BytesIO(members["scratch.tar.gz"]), mode="r:gz") as tar:
@@ -1032,21 +1035,38 @@ def _restore_scratch(worktree: Path, archive: bytes, report: dict) -> None:
                 if want is None or not info.isfile() or not _safe_rel(info.name):
                     continue
                 dest.parent.mkdir(parents=True, exist_ok=True)
-                if not (dest.exists() or dest.is_symlink()):
+                if dest.exists() or dest.is_symlink():
+                    # Here from an earlier move: the same file, or an older one that is left alone.
+                    here = next((p for p in _numbered(dest) if _is_file(p, want)), None)
+                    if here is None:
+                        here = _free(dest, {Path(rel).name for rel in files})
+                    if here != dest:
+                        beside.append(here.relative_to(worktree / SCRATCH_DIR).as_posix())
+                    dest = here
+                at[info.name] = dest
+                if not dest.exists():
                     dest.write_bytes(tar.extractfile(info).read())
                     os.chmod(dest, info.mode & 0o777 | 0o600)
                     os.utime(dest, (info.mtime, info.mtime))
         for rel, want in files.items():
-            p = worktree / SCRATCH_DIR / rel
-            if _safe_rel(rel) and p.is_file() and not p.is_symlink() and _sha256_file(p) == want.get("sha256"):
+            if rel in at and _is_file(at[rel], want):
                 said["files"] += 1
             else:
                 bad.append(rel)
     except (SnapshotError, OSError, KeyError, tarfile.TarError) as exc:
         bad = bad or [redact(str(exc))[:200]]
+    if beside:
+        said["beside"] = beside[:20]
+        report["notes"].append(f"{len(beside)} scratch file(s) differ from the ones an earlier move left here; the "
+                               f"newer ones are beside them: {', '.join(beside[:5])}")
     if bad:
         report["mismatch"].append({"what": "scratch files", "files": bad[:20]})
         report["ok"] = False
+
+
+def _is_file(p: Path, want: dict) -> bool:
+    """Is the plain file `want` (its manifest entry) at `p`?"""
+    return p.is_file() and not p.is_symlink() and _sha256_file(p) == want.get("sha256")
 
 
 def _exclude(worktree: Path, folder: str) -> None:
@@ -1086,6 +1106,13 @@ def _restore_one(worktree: Path, archive: bytes, *, env: dict | None = None,
         if not (worktree / ".git").exists():
             _adopt(worktree, manifest, report, env, origin_url)
             adopted = True
+        elif status_entries(worktree) and _holds(worktree, archive):
+            # The session came back to the machine it was packed on, and its work never left.
+            report.update(restored=True, ok=True, counts={
+                "local_commits": manifest.get("local_commits", 0),
+                **{k: len(manifest.get(f"{k}_files") or []) for k in ("staged", "unstaged", "untracked")}})
+            report["notes"].append("this work was already here, unchanged")
+            return report
         _restore(worktree, manifest, members, report, env)
     except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
         report["error"] = redact(str(exc))[:500]
