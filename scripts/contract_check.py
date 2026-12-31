@@ -9,12 +9,13 @@ A route's published schema can admit what the route refuses, and no test of ours
 sending each route what its schema admits; here the same suite does it for the changed routes, so that the pull request
 that made the mismatch is the one that hears of it.
 
-Which routes: the API document and the code of each view are read on both sides. A route is changed when what it takes
-or answers differs (every schema it refers to included, words left out), or the code of its view does. NOT seen: a
-rule changed in a function the view calls, with neither the view nor its schema touched. The weekly run has all routes.
+Which routes: the API document, the code of each view and of the validators of what it takes are read on both sides. A
+route is changed when any of these differ (every schema it refers to included, words left out). NOT seen: a rule
+changed in a function the view or a validator calls, in a service file say, with none of these touched. The weekly
+run has all routes.
 
 The same routes get the same requests every time: a fixed seed, `EXAMPLES` requests, pinned tools. At most
-`MOST_ROUTES` routes, those whose request changed first; the others are named and left to the weekly run.
+`MOST_ROUTES` routes, those whose own code or request changed first; the others are named and left to the weekly run.
 """
 from __future__ import annotations
 
@@ -34,15 +35,21 @@ import sys
 import tempfile
 import textwrap
 import time
+import typing
 import urllib.request
 import xml.etree.ElementTree as ET
-from collections.abc import Iterable, Iterator
+from collections import Counter
+from collections.abc import Iterator
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 from typing import NamedTuple
 from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[1]
+sys.path.insert(0, str(ROOT))
+
+from scripts.ci_scope import may_change_a_route  # noqa: E402 — the path above finds it
+
 MOST_ROUTES = 30
 EXAMPLES = 25
 SEED = 1
@@ -65,20 +72,15 @@ print("READY", raw, ensure_default_workspace().slug)
 
 
 class Route(NamedTuple):
-    request: str
-    answer: str
-    code: str
+    """Each part in pieces, a hash by name: "" is the route's own, any other a schema or class it may share."""
+    request: dict[str, str]
+    answer: dict[str, str]
+    code: dict[str, str]
 
 
 def changed_files(base: str) -> list[str]:
     return subprocess.run(["git", "diff", "--name-only", "--no-renames", f"{base}...HEAD"], cwd=ROOT,
                           capture_output=True, text=True, check=True).stdout.splitlines()
-
-
-def may_change_a_route(files: Iterable[str]) -> bool:
-    """Whether to read the routes at all, which takes some 15 seconds."""
-    return any(f == "uv.lock" or (re.match(r"(apps|config|packages|sdk/python/src)/.*\.py$", f)
-                                  and not re.search(r"(^|/)(tests|migrations)/", f)) for f in files)
 
 
 # ── What a route is ─────────────────────────────────────────────────────
@@ -91,51 +93,114 @@ def _without_words(node: object) -> object:
     return [_without_words(v) for v in node] if isinstance(node, list) else node
 
 
-def _with_what_it_refers_to(node: object, components: dict) -> str:
-    text, found = json.dumps(node, sort_keys=True, default=str), {}
-    waiting = [text]
+def _hash(text: str) -> str:
+    return hashlib.sha256(text.encode()).hexdigest()
+
+
+def _with_what_it_refers_to(node: object, components: dict) -> dict[str, str]:
+    text = json.dumps(node, sort_keys=True, default=str)
+    found, waiting = {"": _hash(text)}, [text]
     while waiting:
         for name in re.findall(r'"#/components/schemas/([^"]+)"', waiting.pop()):
             if name not in found:
-                found[name] = json.dumps(_without_words(components.get(name)), sort_keys=True, default=str)
-                waiting.append(found[name])
-    return hashlib.sha256(json.dumps([text, found], sort_keys=True).encode()).hexdigest()
+                text = json.dumps(_without_words(components.get(name)), sort_keys=True, default=str)
+                found[name] = _hash(text)
+                waiting.append(text)
+    return found
 
 
-def routes_of(doc: dict, code: dict[str, str]) -> dict[str, Route]:
+def routes_of(doc: dict, code: dict[str, dict[str, str]]) -> dict[str, Route]:
     components = doc.get("components", {}).get("schemas", {})
     found = {}
     for path, methods in doc["paths"].items():
         for method in _METHODS:
             if op := methods.get(method):
-                name = f"{method.upper()} {path}"
-                found[name] = Route(
+                found[f"{method.upper()} {path}"] = Route(
                     *(_with_what_it_refers_to(_without_words(part), components)
                       for part in ([op.get("parameters"), op.get("requestBody")], op.get("responses"))),
-                    code.get(op.get("operationId", ""), ""))
+                    code.get(op.get("operationId", ""), {}))
     return found
 
 
 def changed(before: dict[str, Route], after: dict[str, Route]) -> list[str]:
-    """The routes that are new or differ: what a caller sends first, then the view's code, then the answer alone."""
-    def rank(name: str) -> int:
-        was, now = before.get(name), after[name]
-        return 0 if was is None or was.request != now.request else 1 if was.code != now.code else 2
-    return sorted((name for name in after if before.get(name) != after[name]), key=lambda name: (rank(name), name))
+    """The routes that are new or differ. First those whose own request, validator or view did; then, the fewer routes
+    a changed piece is shared by the sooner; last, those that only answer otherwise."""
+    pieces: dict[str, set[tuple[str, ...]]] = {}
+    for name, now in after.items():
+        if (was := before.get(name)) != now:
+            # A route's own piece carries its name, so nothing else shares it.
+            pieces[name] = {(part, piece or f" {name}") for part in ("request", "code") for piece in
+                            {k for k, _ in (getattr(was, part).items() if was else set()) ^ getattr(now, part).items()}}
+            if was is None:
+                pieces[name].add(("new", name))
+    shared = Counter(piece for of_one in pieces.values() for piece in of_one)
+    return sorted(pieces, key=lambda name: (min((shared[p] for p in pieces[name]), default=len(after) + 1), name))
 
 
 def reads_of(source: str) -> str:
     """A function's code, without its docstring, comments and place in the file."""
-    tree = ast.parse(textwrap.dedent(source))
+    try:
+        tree = ast.parse(textwrap.dedent(source))
+    except SyntaxError:  # a lambda's source is the lines it stands on, which may be part of a statement
+        return _hash(" ".join(source.split()))
     for node in ast.walk(tree):
         if isinstance(node, ast.FunctionDef | ast.AsyncFunctionDef) and ast.get_docstring(node) is not None:
             node.body = node.body[1:]
-    return hashlib.sha256(ast.dump(tree).encode()).hexdigest()
+    return _hash(ast.dump(tree))
 
 
-def code_of(api) -> dict[str, str]:
-    """operationId -> the code of its view."""
-    return {op.operation_id or api.get_openapi_operation_id(op): reads_of(inspect.getsource(inspect.unwrap(op.view_func)))
+def _ours(thing: object) -> bool:
+    file = getattr(sys.modules.get(getattr(thing, "__module__", None) or ""), "__file__", None) or ""
+    return bool(file) and "/site-packages/" not in file and not file.startswith(sys.base_prefix)
+
+
+def _source(function: object) -> str:
+    return reads_of(inspect.getsource(inspect.unwrap(getattr(function, "__func__", function))))
+
+
+def _validators(root: type) -> dict[str, str]:
+    """The code that judges a request, by the class or function it is: that of the classes `root` takes, at any depth
+    and with what they inherit, and of the functions their annotations name. Not what these call in turn."""
+    found: dict[str, str] = {}
+    seen, waiting = set(), [root]
+    while waiting:
+        thing = waiting.pop()
+        if id(thing) in seen:
+            continue
+        seen.add(id(thing))
+        waiting += typing.get_args(thing)
+        waiting += getattr(thing, "__metadata__", ())  # Annotated's
+        if isinstance(thing, typing.TypeAliasType):
+            waiting.append(thing.__value__)
+        if inspect.isfunction(func := getattr(thing, "func", None)) and _ours(func):  # AfterValidator and its like
+            found[f"{func.__module__}.{func.__qualname__}"] = _source(func)
+        if not isinstance(thing, type):
+            continue
+        for field in getattr(thing, "model_fields", {}).values():
+            waiting += [field.annotation, *field.metadata]
+        judges = [d.func for kind in ("validators", "field_validators", "root_validators", "model_validators")
+                  for d in getattr(getattr(thing, "__pydantic_decorators__", None), kind, {}).values()]
+        for cls in filter(_ours, thing.__mro__):
+            own = [getattr(f, "__func__", f) for f in list(vars(cls).values())]
+            functions = [f for f in own if inspect.isfunction(f) and f.__module__ == cls.__module__]
+            if cls is thing:
+                functions += [f for f in (getattr(j, "__func__", j) for j in judges) if _ours(f)]
+            if functions:
+                found[f"{cls.__module__}.{cls.__qualname__}"] = _hash(" ".join(sorted({_source(f) for f in functions})))
+    return found
+
+
+def code_of(api) -> dict[str, dict[str, str]]:
+    """operationId -> the code of its view ("") and of the validators of what it takes."""
+    known: dict[type, dict[str, str]] = {}
+
+    def of(model: type) -> dict[str, str]:
+        if model not in known:
+            known[model] = _validators(model)
+        return known[model]
+
+    return {op.operation_id or api.get_openapi_operation_id(op):
+            {"": _source(op.view_func), **{k: v for model in op.models for k, v in of(model).items()}}
             for router in api._get_bound_routers() for view in router.path_operations.values() for op in view.operations}
 
 

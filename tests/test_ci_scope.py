@@ -111,7 +111,7 @@ def test_a_prs_changes_answer_with_their_readers_and_brokers(monkeypatch, tmp_pa
     assert said["others"] == "runner/ec2 tests/test_plain_jobs.py"
     assert _answers(monkeypatch, tmp_path, "frontend/src/App.tsx") == {
         "turn_broker": "false", "job_broker": "false", "windows": "false", "windows_installer": "false",
-        "backend": "", "others": "", "suites": "", "about": ""}
+        "server": "false", "backend": "", "others": "", "suites": "", "about": ""}
     said = _answers(monkeypatch, tmp_path, "docs/a.md", "runner/ec2/turn_self_check.py")
     assert (said["turn_broker"], said["job_broker"], said["windows"]) == ("true", "false", "false")
 
@@ -197,7 +197,8 @@ def test_a_pr_runs_what_was_picked_for_its_changes():
     assert set(job["outputs"]) == set(ci_scope.REAL_MACHINES)
     database = [s["if"] for s in job["steps"] if s.get("name") in ("Start PostgreSQL for the changed test files",
                                                                    "Build the test database")]
-    assert database == ["steps.changed.outputs.files != '' || steps.changes.outputs.about != ''"] * 2
+    assert database == ["steps.changed.outputs.files != '' || steps.changes.outputs.about != '' || "
+                        "steps.changes.outputs.server == 'true'"] * 2
 
 
 @pytest.mark.parametrize("job", ["pr-fast-checks", "test-migrations-and-packages"])

@@ -663,14 +663,14 @@ jobs:
       # The PR's own test files, on PostgreSQL as in the queue: SQLite would pass what the queue
       # then refuses.
       - name: Start PostgreSQL for the changed test files
-        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != '' || steps.changes.outputs.server == 'true'
         run: >-
           docker run -d -e POSTGRES_PASSWORD=postgres -p 5432:5432 -v /tmp/pgsock:/var/run/postgresql
           --shm-size 1g pgvector/pgvector:pg18
           && timeout 60 bash -c 'until pg_isready -q -h localhost -U postgres; do sleep 1; done'
 
       - name: Build the test database
-        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != '' || steps.changes.outputs.server == 'true'
         uses: ./.github/actions/postgres-test-db
         with:
           workers: "4"
@@ -703,10 +703,10 @@ jobs:
             $ABOUT || [ $? -eq 5 ]
 
       # The weekly contract run's check on just the routes this PR changed, so that a schema that admits what
-      # its route refuses fails here and not a week later. Ends in seconds when no server code changed. Last: it
+      # its route refuses fails here and not a week later. Whenever server code changed. Last: it
       # writes in the migrated database itself, whose copies the tests above have used.
       - name: The published schema of each route this PR changed
-        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
+        if: steps.changes.outputs.server == 'true'
         env:
           DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
           PG_TEST_SOCKET: /tmp/pgsock

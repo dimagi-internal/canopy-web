@@ -2,13 +2,16 @@
 from __future__ import annotations
 
 import copy
+import importlib
 import subprocess
+import uuid
 
 import pytest
 import yaml
+from ninja import NinjaAPI
 
 from apps.api.api import api
-from scripts import contract_check
+from scripts import ci_scope, contract_check
 from scripts.contract_check import Route, changed, reads_of, routes_of
 from tests._source import ROOT
 
@@ -56,12 +59,74 @@ def test_other_words_are_no_change_but_a_field_called_description_is():
         == ["GET /api/other", WAKE]
 
 
-def test_what_a_caller_sends_comes_before_the_code_and_the_code_before_the_answer():
-    same = {"request": "r", "answer": "a", "code": "c"}
-    before = {name: Route(**same) for name in ("GET /answer", "GET /code", "GET /same", "PUT /request")}
-    after = {**before, "GET /answer": Route(**{**same, "answer": "b"}), "GET /code": Route(**{**same, "code": "d"}),
-             "PUT /request": Route(**{**same, "request": "s"}), "POST /new": Route(**same)}
-    assert changed(before, after) == ["POST /new", "PUT /request", "GET /code", "GET /answer"]
+def test_a_routes_own_change_comes_before_a_shared_one_and_the_answer_alone_comes_last():
+    def route(own="", shared="", view="", validator="", answer=""):
+        return Route({"": own, "Shared": shared}, {"Out": answer}, {"": view, "Shared": validator})
+    names = ["GET /a", "GET /b", "GET /c", "GET /d", "GET /e", "GET /same"]
+    before = dict.fromkeys(names, route())
+    after = {**before, "GET /a": route(answer="x"), "GET /b": route(shared="x"), "GET /c": route(validator="x", shared="x"),
+             "GET /d": route(view="x"), "GET /e": route(own="x", shared="x"), "POST /new": route()}
+    assert changed(before, after) == ["GET /d", "GET /e", "POST /new", "GET /c", "GET /b", "GET /a"]
+
+
+#: Two versions of a body's module: published alike, and the second refuses more.
+METHOD = """
+class Inner(Schema):
+    minutes: int
+    @field_validator("minutes")
+    @classmethod
+    def _least(cls, value):
+        {rule}
+        return value
+"""
+FUNCTION = """
+def least(value):
+    {rule}
+    return value
+class Inner(Schema):
+    minutes: int
+    _least = field_validator("minutes")(least)
+"""
+ANNOTATED = """
+def least(value):
+    {rule}
+    return value
+class Inner(Schema):
+    minutes: list[Annotated[int, AfterValidator(least)]] | None = None
+"""
+INHERITED = """
+class Base(Schema):
+    @model_validator(mode="after")
+    def _least(self):
+        {rule}
+        return self
+class Inner(Base):
+    minutes: int
+"""
+
+
+@pytest.mark.parametrize("body", [METHOD, FUNCTION, ANNOTATED, INHERITED])
+def test_a_refusal_added_in_a_validator_of_a_nested_class_changes_the_route(body, tmp_path, monkeypatch):
+    monkeypatch.syspath_prepend(tmp_path)
+
+    def code(rule):
+        name = f"contract_check_{uuid.uuid4().hex}"
+        (tmp_path / f"{name}.py").write_text(
+            "from typing import Annotated\nfrom ninja import Schema\n"
+            "from pydantic import AfterValidator, field_validator, model_validator\n"
+            + body.format(rule=rule) + "class Outer(Schema):\n    inner: list[Inner] | None = None\n"
+            "def view(request, payload: Outer):\n    return 1\n")
+        module = importlib.import_module(name)
+        own = NinjaAPI(urls_namespace=name)
+        own.post("/x", operation_id="wake")(module.view)
+        # The module's name differs only because this test needs two.
+        return {"wake": {k.replace(name, "m"): v for k, v in contract_check.code_of(own)["wake"].items()}}
+
+    before, same, after = code("pass"), code("pass  # a word"), code("raise ValueError")
+    assert before == same
+    doc = copy.deepcopy(DOC)
+    doc["paths"]["/api/canopy-sessions/wake-up"]["post"]["operationId"] = "wake"
+    assert changed(routes_of(doc, before), routes_of(doc, after)) == [WAKE]
 
 
 def test_a_view_is_read_by_its_code_not_its_docstring_or_place():
@@ -75,6 +140,7 @@ def test_the_code_of_every_route_is_found():
     """Read through ninja's insides: a release that moves them would leave a changed view unseen."""
     routes = routes_of(api.get_openapi_schema(), contract_check.code_of(api))
     assert routes and [name for name, route in routes.items() if not route.code] == []
+    assert any(piece.endswith("schemas.WakeUpIn") for piece in routes[WAKE].code)
 
 
 @pytest.mark.parametrize("files, may", [
@@ -84,7 +150,7 @@ def test_the_code_of_every_route_is_found():
     (["apps/harness/tests/test_a.py", "tests/test_b.py", "apps/harness/migrations/0001_a.py"], False),
 ])
 def test_only_a_change_to_the_servers_code_is_worth_reading_the_routes_for(files, may):
-    assert contract_check.may_change_a_route(files) is may
+    assert ci_scope.may_change_a_route(files) is may
 
 
 def test_a_change_that_cannot_reach_a_route_starts_nothing(monkeypatch, capsys):
@@ -95,7 +161,7 @@ def test_a_change_that_cannot_reach_a_route_starts_nothing(monkeypatch, capsys):
 
 def test_more_routes_than_the_limit_are_named_and_the_first_ones_checked(monkeypatch, capsys):
     names = [f"GET /api/{i:02}" for i in range(contract_check.MOST_ROUTES + 2)]
-    route = Route("r", "a", "c")
+    route = Route({}, {}, {})
     monkeypatch.setattr(contract_check, "changed_files", lambda base: ["apps/a/api.py"])
     monkeypatch.setattr(contract_check, "both_sides", lambda base: ({}, dict.fromkeys(names, route)))
     ran = []
@@ -135,9 +201,15 @@ def test_the_server_gets_none_of_this_machines_logins(monkeypatch, tmp_path):
 
 
 @pytest.mark.guard
-def test_the_prs_fast_job_runs_it_once_its_database_is_there():
+def test_the_prs_fast_job_runs_it_whenever_server_code_changed(monkeypatch, tmp_path):
+    """Also when no test is about the change: nothing names apps/meetings/schemas.py."""
     steps = yaml.safe_load((ROOT / ".github/workflows/ci.yml").read_text())["jobs"]["pr-fast-checks"]["steps"]
     names = [s.get("name") for s in steps]
     step = next(s for s in steps if "contract_check.py" in s.get("run", ""))
-    database = steps[names.index("Build the test database")]
-    assert steps.index(step) > steps.index(database) and step["if"] == database["if"]
+    database = [steps[names.index(n)] for n in ("Start PostgreSQL for the changed test files", "Build the test database")]
+    assert step["if"] == "steps.changes.outputs.server == 'true'" and all(step["if"] in s["if"] for s in database)
+    assert steps.index(step) > steps.index(database[1])
+    out = tmp_path / "out"
+    monkeypatch.setenv("GITHUB_OUTPUT", str(out))
+    ci_scope.pr_main(["apps/meetings/schemas.py"])
+    assert "server=true\n" in out.read_text()

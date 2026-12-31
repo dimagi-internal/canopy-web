@@ -120,6 +120,12 @@ def files_in(comparison: dict) -> list[str]:
     return [name for f in files for name in (f["filename"], f.get("previous_filename")) if name]
 
 
+def may_change_a_route(files: Iterable[str]) -> bool:
+    """Whether the server's code changed, so that scripts/contract_check.py reads the routes (some 15 seconds)."""
+    return any(f == "uv.lock" or (re.match(r"(apps|config|packages|sdk/python/src)/.*\.py$", f)
+                                  and not re.search(r"(^|/)(tests|migrations)/", f)) for f in files)
+
+
 def is_doc(path: str) -> bool:
     return path.endswith(".md") or path.startswith("docs/")
 
@@ -268,6 +274,7 @@ def pr_main(files: list[str]) -> int:
     _answer([
         *(f"{name}={str(any(fnmatch(f, p) for f in files if not is_doc(f) for p in paths)).lower()}"
           for name, paths in REAL_MACHINES.items()),
+        f"server={str(may_change_a_route(files)).lower()}",
         f"backend={' '.join(backend)}",
         # One "<folder> <file> <file>…" per suite, for a shell loop.
         f"others={';'.join(' '.join([suite, *tests]) for suite, tests in sorted(readers.items()) if suite not in suites)}",
