@@ -5,6 +5,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProductProblemOut, ProductProblemsOut } from '@/api/products'
 import { ProductPage } from './ProductPage'
+import type * as WorkApi from '@/api/work'
 import type * as ProductsApi from '@/api/products'
 import type * as AgentsApi from '@/api/agents'
 import { partial } from '@/testing/partial'
@@ -12,9 +13,12 @@ import { partial } from '@/testing/partial'
 const api = vi.hoisted(() => ({
   getProductProblems: vi.fn<typeof ProductsApi.getProductProblems>(),
   decideProblem: vi.fn<typeof ProductsApi.decideProblem>(), setProductAgent: vi.fn<typeof ProductsApi.setProductAgent>(),
+  setProductProject: vi.fn<typeof ProductsApi.setProductProject>(),
 }))
 vi.mock(import('@/api/products'), () => api)
 vi.mock(import('@/api/agents'), () => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [{ slug: 'keeper', name: 'Keeper' }] })) }))
+vi.mock(import('@/api/work'), () => ({ listProjects: vi.fn<typeof WorkApi.listProjects>(async () => [
+  partial({ workspace: 'acme', handle: 'upkeep', name: 'Upkeep', visibility: 'workspace' }), partial({ workspace: 'acme', handle: 'mine', name: 'Mine', visibility: 'personal' })]) }))
 vi.mock('@/pages/pulse/ProductConnection', () => ({ ProductConnection: () => null }))
 
 const PROBLEM: ProductProblemOut = {
@@ -279,5 +283,18 @@ describe('ProductPage', () => {
       expect(api.setProductAgent).not.toHaveBeenCalled()
       expect(document.activeElement).toBe(button('Change'))
     })
+  })
+
+  it('says which project looks after it, chosen from the workspace’s own', async () => {
+    api.setProductProject.mockResolvedValue(undefined)
+    api.getProductProblems.mockResolvedValueOnce(PAGE).mockResolvedValue({ ...PAGE, project: { handle: 'upkeep', name: 'Upkeep' } })
+    open()
+    fireEvent.click(await screen.findByRole('button', { name: 'Change the project' }))
+    const pick = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Project' })
+    expect([...pick.options].map((o) => o.text)).toEqual(['No project', 'Upkeep'])
+    fireEvent.change(pick, { target: { value: 'upkeep' } })
+    fireEvent.click(button('Save'))
+    expect((await screen.findByRole('link', { name: 'Upkeep' })).getAttribute('href')).toBe('/w/acme/projects/upkeep')
+    expect(api.setProductProject).toHaveBeenCalledWith('shop', 'upkeep')
   })
 })

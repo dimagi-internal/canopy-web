@@ -12,7 +12,7 @@ export interface ProjectLearningState {
   setup: ProjectLearning | null
   /** Every finding still open or taken up, best first. */
   live: BrainOutput[]
-  /** Those of them somebody has yet to take on or let go, and learning is sure enough of to ask. */
+  /** Those of them this project's people have yet to take on or let go, and learning is sure enough of to ask. */
   open: BrainOutput[]
   /** Whether the page has a Learning tab. */
   offered: boolean
@@ -25,6 +25,13 @@ export interface ProjectLearningState {
 export const isReading = (o: BrainOutput) => o.needs === 'read'
 /** Whether learning is too unsure of it to ask anyone yet. */
 export const isUnsure = (o: BrainOutput) => o.needs === 'wait'
+/** The other project that looks after a finding of this one, because its fix belongs there; null when it is this one's to
+ * decide. Once it is closed it is nobody's to handle. */
+export function handledIn(o: BrainOutput, workspace: string, handle: string) {
+  const list = o.fix_in?.list
+  if (!list || !['open', 'accepted'].includes(o.status || 'open')) return null
+  return list.workspace === workspace && list.handle === handle ? null : list
+}
 const best = (a: BrainOutput, b: BrainOutput) => (b.rank ?? 0) - (a.rank ?? 0) || b.created_at.localeCompare(a.created_at)
 
 export function useProjectLearning(detail: ProjectDetail | null, workspace: string, handle: string): ProjectLearningState {
@@ -41,7 +48,7 @@ export function useProjectLearning(detail: ProjectDetail | null, workspace: stri
     return {
       setup: is,
       live,
-      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o) && !isUnsure(o)),
+      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o) && !isUnsure(o) && !handledIn(o, workspace, handle)),
       offered: lists && (live.length > 0 || Boolean(is && (is.can_manage || is.targets.length > 0))),
       loading: (setupLoading && !is) || (foundLoading && !rows),
       error: setupError?.message ?? foundError?.message ?? '',
@@ -50,5 +57,5 @@ export function useProjectLearning(detail: ProjectDetail | null, workspace: stri
         reloadFound()
       },
     }
-  }, [lists, is, rows, setupError, foundError, setupLoading, foundLoading, reloadSetup, reloadFound])
+  }, [lists, workspace, handle, is, rows, setupError, foundError, setupLoading, foundLoading, reloadSetup, reloadFound])
 }

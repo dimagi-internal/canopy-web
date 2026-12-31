@@ -259,6 +259,38 @@ class BrainRecord(StrictModel):
     checked: int
 
 
+class BrainOutputList(StrictModel):
+    workspace: str
+    handle: str
+    name: str
+    url: str
+
+
+class BrainOutputPlace(StrictModel):
+    type: str = Field(description="area | repo | project | agent | skill")
+    object: str
+    name: str
+    url: str = ""
+    list: BrainOutputList | None = Field(None, description="The project on whose list the finding is, because its fix "
+                                         "belongs there. Null: nobody's, so it stays with whoever it is about.")
+    said: bool = Field(False, description="Somebody said so (`set_output_home`), rather than the run.")
+
+
+class BrainOutputHomeIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    fix_in: str = Field("", max_length=300, description="What has to change: `area:<product>/<area>`, `repo:<name>`, "
+                        "`project:<id>`, `agent:<slug>` or `skill:<specialty id>/<skill>`; \"\" when whoever it is about "
+                        "fixes it themselves.")
+    why: str = Field("", max_length=500)
+
+
+class BrainOutputElsewhere(StrictModel):
+    id: int
+    title: str
+    about: str
+
+
 class BrainOutputOut(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that produced it.")
@@ -311,6 +343,11 @@ class BrainOutputOut(StrictModel):
     rank: float = Field(0, description="Its impact, times how sure to be of it today (`sure_now`); higher is first.")
     about: str = Field("", description="The name of the project, learning group or agent it is about; empty for canopy "
                        "as a whole.")
+    fix_in: BrainOutputPlace | None = Field(None, description="The one thing that has to change to fix it, when that is "
+                                            "not what it is about. Null when it is, or nobody has said.")
+    also_found: list[BrainOutputElsewhere] = Field(default_factory=list, description="Open findings about something else "
+                                                   "that look like the same problem with the same fix, of those you read. "
+                                                   "They are not merged: other people read them.")
     concerns: list[BrainConcern] = Field(default_factory=list, description="What else it is about, of what you read: "
                                          "projects, agents, repos, product areas, a specialty's skills.")
     looks_like: list[BrainLookAlike] = Field(default_factory=list, description="Open findings another learner made that "
@@ -572,8 +609,31 @@ class BrainEmitIn(StrictModel):
                      "Reuse the key of an open finding in your run context when it is the same problem.")
     same_as: int | None = Field(None, description="The id of an open finding in your run context this one is the same "
                                 "problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.")
+    fix_in: str = Field("", max_length=300, description="The one thing that has to change to fix this, when that is not "
+                        "the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the "
+                        "list of whoever looks after that, and the run's subject is told it is being handled there. Leave it "
+                        "out when none is right or you cannot tell.")
     judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
                                              "the next step and a prediction a later run marks.")
+
+
+class BrainPlacesIn(StrictModel):
+    model_config = ConfigDict(extra="forbid")
+
+    about: str = Field(max_length=1000, description="What has to change, in your own words: the part of the product, the "
+                       "page, the tool, the instruction.")
+    within: str = Field("", max_length=64, description="A product's slug, to list all its parts.")
+
+
+class BrainPlace(StrictModel):
+    object: str = Field(description="What to put in `fix_in`.")
+    type: str = Field(description="area | repo (a whole product) | project | agent | skill")
+    name: str
+    about: str = ""
+
+
+class BrainPlacesOut(StrictModel):
+    places: list[BrainPlace] = Field(description="Most likely first; empty when nothing canopy knows of is like it.")
 
 
 class BrainReportIn(StrictModel):

@@ -13,6 +13,8 @@ can show which areas are busy. Code: `apps/products/`. Routes: `apps/products/ap
   `apps/products/migrations/0002_seed_products.py` seeds `canopy` (repos canopy and canopy-web, workspace `strategy`),
   `connect-labs` and `ace-web` (workspace `connect`), where those workspaces exist. One product may be `built_in`:
   canopy itself, whose usage and errors canopy counts in the process (`Product.own`).
+  Its `project` is the open workspace project it is looked after from: what Brain finds has to change in the product
+  goes on that project's list ([brain-findings.md](brain-findings.md), `apps/brain/places.py`).
 * `ProductArea`: a kebab-case key (stable; a retired key is never reused), a name and description, a `kind`
   (a `feature` people choose to use, or a `foundation` the features stand on, such as sign-in or agent access), a status
   (`confirmed`, which is live, or `retired`), matchers (`code`, `docs`, `routes`, `mcp_tools`, `events`, `agents`), where it

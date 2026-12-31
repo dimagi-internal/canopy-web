@@ -1,15 +1,17 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { useParams, useSearchParams } from 'react-router-dom'
+import { Link, useParams, useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Loading } from 'canopy-ui/ui'
 
 import { BackLink } from '@/components/BackLink'
 import { listAgents } from '@/api/agents'
 import {
-  getProductProblems, setProductAgent, type ProblemStatus, type ProductProblemOut, type ProductProblemsOut,
+  getProductProblems, setProductAgent, setProductProject, type ProblemStatus, type ProductProblemOut, type ProductProblemsOut,
 } from '@/api/products'
-import { AgentPicker } from '@/components/agents/AgentPicker'
+import { listProjects } from '@/api/work'
+import { AgentPicker, AGENT_PICKER_CLASS } from '@/components/agents/AgentPicker'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
+import { projectPath } from '@/pages/work/projectContext'
 import { useLoad } from '@/hooks/useLoad'
 import { usePolled } from '@/hooks/usePolled'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -93,6 +95,7 @@ function Product({ slug, workspace }: { slug: string; workspace: string }): JSX.
              title={page.last_report_at ? `Last report ${new Date(page.last_report_at).toLocaleString()}` : undefined}>
             {heard.sentence}</p>
           <ResponsibleAgent page={page} onChanged={loaded.changed} />
+          <RunFrom page={page} onChanged={loaded.changed} />
           <Problems page={page} loaded={loaded} status={status} onShow={show} />
           {mayConnect(page) && <ConnectSteps page={page} />}
         </>
@@ -221,6 +224,61 @@ function ChooseAgent({ page, onCancel, onSaved }: {
       )}
       {!data && !error && <Loading inline />}
       <Button size="xs" disabled={!data || saving || agent === chosen} onClick={() => void save()}>Save</Button>
+      <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
+      {(err || error) && <span role="alert" className="text-destructive">{err || error?.message}</span>}
+    </div>
+  )
+}
+
+/** The project the product is looked after from: what Canopy Brain finds to fix in the product is on its list. */
+function RunFrom({ page, onChanged }: { page: ProductProblemsOut; onChanged: () => void }): JSX.Element | null {
+  const [editing, setEditing] = useState(false)
+  const change = useRef<HTMLButtonElement>(null)
+  const close = () => { setEditing(false); change.current?.focus() }
+  if (!page.project && !page.may_manage) return null
+  return (
+    <div className="space-y-2 text-[13px]" data-testid="product-project">
+      <div className="flex flex-wrap items-center gap-2">
+        <span className="text-muted-foreground">Looked after in</span>
+        {page.project
+          ? <Link className="text-foreground underline" to={projectPath(page.workspace, page.project.handle)}>{page.project.name}</Link>
+          : <span className="text-foreground">No project: what Canopy Brain finds to fix here stays with whoever it affects</span>}
+        {page.may_manage && (
+          <Button ref={change} size="xs" variant="ghost" aria-expanded={editing} aria-label="Change the project"
+                  onClick={() => setEditing(!editing)}>Change</Button>
+        )}
+      </div>
+      {editing && <ChooseProject page={page} onCancel={close} onSaved={() => { close(); onChanged() }} />}
+    </div>
+  )
+}
+
+function ChooseProject({ page, onCancel, onSaved }: {
+  page: ProductProblemsOut; onCancel: () => void; onSaved: () => void
+}): JSX.Element {
+  const [chosen] = useState(page.project?.handle ?? '')
+  const [project, setProject] = useState(chosen)
+  const [saving, setSaving] = useState(false)
+  const [err, setErr] = useState('')
+  const { data, error } = useLoad(() => listProjects('open', page.workspace), [page.workspace])
+  const choices = (data ?? []).filter((p) => p.workspace === page.workspace && p.visibility === 'workspace')
+  const save = async () => {
+    setSaving(true); setErr('')
+    try { await setProductProject(page.product, project); onSaved() }
+    catch (e) { setErr((e as Error).message); setSaving(false) }
+  }
+  return (
+    <div className="flex flex-wrap items-center gap-2">
+      {data && (
+        <select aria-label="Project" className={AGENT_PICKER_CLASS} value={project} disabled={saving}
+                onChange={(e) => setProject(e.target.value)}>
+          <option value="">No project</option>
+          {page.project && !choices.some((p) => p.handle === chosen) && <option value={chosen}>{page.project.name}</option>}
+          {choices.map((p) => <option key={p.handle} value={p.handle}>{p.name}</option>)}
+        </select>
+      )}
+      {!data && !error && <Loading inline />}
+      <Button size="xs" disabled={!data || saving || project === chosen} onClick={() => void save()}>Save</Button>
       <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
       {(err || error) && <span role="alert" className="text-destructive">{err || error?.message}</span>}
     </div>

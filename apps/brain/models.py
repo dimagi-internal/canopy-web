@@ -350,6 +350,12 @@ class BrainOutput(models.Model):
     #: How that stops the problem and what was tried to show it (`proof`): {how, checked}. {} when a person marked it done
     #: and said neither.
     fix_proof = models.JSONField(default=dict, blank=True, db_default={})
+    #: The one thing that has to change to fix it, `type:key` as the graph names it (`places`): whoever looks after that
+    #: has it on their list. "" when its own subject fixes it, or nobody knows.
+    fix_in = models.CharField(max_length=300, blank=True, default="", db_default="", db_index=True)
+    #: Who set or cleared `fix_in`; null while only runs have. A run never changes what one of them said.
+    fix_in_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                  related_name="+")
     #: The task of its project it became (`to_task.file`, the only writer).
     task = models.ForeignKey("agents.AgentTask", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)

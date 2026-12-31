@@ -59,6 +59,10 @@ class Product(models.Model):
     #: The agent that looks at its problems (`problem_work.responder`); null = the fleet's debugger agent, where that is
     #: in the product's organisation.
     responder = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    #: The project it is run from: what Brain finds must be fixed in this product is on that project's list
+    #: (`brain.places`). Of the product's own workspace; null = its findings stay with whoever they are about.
+    project = models.ForeignKey("agents.AgentProject", null=True, blank=True, on_delete=models.SET_NULL,
+                                related_name="products")
     created_at = models.DateTimeField(auto_now_add=True)
     updated_at = models.DateTimeField(auto_now=True)
 

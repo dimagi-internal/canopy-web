@@ -276,13 +276,15 @@ def breadth_label(out: BrainOutput, sessions: int) -> str:
     return PATTERN if sessions >= 2 else SINGLE_SESSION
 
 
-def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judged: dict | None = None) -> BrainOutput:
+def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judged: dict | None = None,
+         fix_in: str = "") -> BrainOutput:
     """Take a repeat into `out`: one more sighting, the newer words, and lineage to what this run read. Its status is
     left as it is (a dismissed one stays dismissed), and so is a prediction still waiting to be marked. The run that
     saw it last sending a new `link` only adds the link: no sighting, and the words stay. A `done` one keeps its words
     and judgment whoever sends the repeat, and takes only the link and, from another run, the sighting; so does one about another subject (the
     workspace's, which took in this run's agent's) and one of another learner's (`alike`): a run rewrites only its own.
-    What it says it concerns only grows."""
+    What it says it concerns only grows. Where its fix belongs is the newest run's word, until a person or an agent
+    acting for its audience says it (`places.put`)."""
     from . import reviewing  # noqa: PLC0415 — cycle: reviewing -> findings
     from .emit import write_lineage  # noqa: PLC0415 — cycle: emit -> findings
 
@@ -318,7 +320,9 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             locked.judgment = {**(locked.judgment or {}), "link": link}
         elif judged and not finished:
             locked.judgment = judgment.folded(judged, locked.judgment)
-        locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "updated_at"])
+        if fix_in and locked.fix_in_by_id is None and (not finished or not locked.fix_in) and locked.status != DONE:
+            locked.fix_in = fix_in
+        locked.save(update_fields=["judgment", "seen", "last_seen_at", "sightings", "title", "body", "fix_in", "updated_at"])
         write_lineage(run, locked, cited=cited)
     return locked
 
@@ -575,6 +579,12 @@ def record_restated(out: BrainOutput, was: dict, *, by, acting: dict | None, fie
             kind="output.restated", summary=f"{out.capability.slug} output {out.pk} restated")
 
 
+def record_moved(out: BrainOutput, was: str, *, by, acting: dict | None, why: str) -> None:
+    """The log line of saying where its fix belongs (`places.put`)."""
+    _record(out, out.status, by, {**(acting or {}), "fix_in_from": was, "fix_in_to": out.fix_in, "why": why},
+            kind="output.moved", summary=f"{out.capability.slug} output {out.pk}: its fix belongs in {out.fix_in or 'nowhere else'}")
+
+
 class MergeRefusedError(ValueError):
     """These two outputs cannot be merged (a 422 at the route), with why."""
 
@@ -668,7 +678,9 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
         both = [s for o in (a, b) for s in _sightings(o)]
         a.seen, a.last_seen_at, a.body = a.seen + b.seen, seen_at, body
         a.sightings = sorted(both, key=lambda x: x["at"])[-SIGHTINGS_KEPT:]
-        a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "updated_at"])
+        if b.fix_in and not a.fix_in and a.fix_in_by_id is None:
+            a.fix_in = took["fix_in"] = b.fix_in
+        a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "fix_in", "updated_at"])
         was = b.status
         BrainOutput.objects.filter(pk=b.pk).update(status=DUPLICATE, merged_into=a, status_at=timezone.now(),
                                                    status_by=by, merge_took=took)
@@ -745,7 +757,9 @@ def split(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
         a.seen = max(1, len(rows), a.seen - (took.get("seen") or 0) + len(gone) - len(removed))
         a.sightings, a.body = rows, body
         a.last_seen_at = parse_datetime(rows[-1]["at"]) if rows else a.created_at
-        a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "updated_at"])
+        if took.get("fix_in") and a.fix_in == took["fix_in"] and a.fix_in_by_id is None and not rewritten:
+            a.fix_in = ""
+        a.save(update_fields=["seen", "last_seen_at", "sightings", "body", "fix_in", "updated_at"])
         BrainOutput.objects.filter(pk=b.pk).update(status=took.get("status") or OPEN, merged_into=None, merge_took={},
                                                    status_at=timezone.now(), status_by=by)
         b.refresh_from_db()

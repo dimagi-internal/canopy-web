@@ -18,6 +18,9 @@ DERIVED = frozenset({PROBLEM, PRACTICE, PATTERN, RISK})
 ACTORS = frozenset({PERSON, AGENT})
 ENTITY_TYPES = frozenset({PERSON, AGENT, PROJECT, GROUP, WORKSPACE, REPO, CHANGE, AREA, SKILL}) | DERIVED
 
+#: What can be changed to fix something: where a fix may belong (`apps/brain/places.py`).
+CHANGEABLE = frozenset({AREA, REPO, PROJECT, AGENT, SKILL})
+
 #: The output kinds the graph holds, and the type each becomes. Proposals (a task, a draft, an idea) are work, not
 #: knowledge: they stay on the board.
 OUTPUT_TYPES = {"finding": PROBLEM, "practice": PRACTICE, "pattern": PATTERN, "risk": RISK}
@@ -27,7 +30,8 @@ PREDICATES: dict[str, tuple[frozenset, frozenset | None]] = {
     "observed_in": (DERIVED, frozenset({WORKSPACE})),
     "about": (DERIVED, frozenset({PERSON, AGENT, PROJECT, GROUP, AREA, SKILL})),
     "affects": (DERIVED, frozenset({AGENT})),
-    "belongs_to": (DERIVED, frozenset({REPO})),
+    # Where its fix belongs. Never a skill: its name is for those who read the specialty, which the graph does not ask.
+    "belongs_to": (DERIVED, CHANGEABLE - {SKILL}),
     "recurs_of": (DERIVED, frozenset({PROBLEM})),
     "fixed_by": (DERIVED, frozenset({CHANGE})),
     "status": (DERIVED, None),

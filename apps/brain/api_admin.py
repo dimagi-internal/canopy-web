@@ -46,6 +46,7 @@ from . import (
     outputs,
     pace,
     person,
+    places,
     progress,
     proof,
     recheck,
@@ -59,6 +60,7 @@ from . import (
 )
 from .models import (
     AGGREGATE,
+    PROJECT,
     SUBJECT_TYPES,
     BrainAudit,
     BrainCapability,
@@ -78,6 +80,7 @@ from .schemas import (
     BrainOutputFixIn,
     BrainOutputFixOut,
     BrainOutputFixPlanOut,
+    BrainOutputHomeIn,
     BrainOutputMergeIn,
     BrainOutputOut,
     BrainOutputRefsIn,
@@ -311,7 +314,7 @@ def _about_project(request: HttpRequest, address: str) -> Q:
                            detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
     in_groups = LearningGroupMember.objects.filter(
         project=found, left_at__isnull=True).values_list("group_id", flat=True)
-    return (concerns.naming(found) | Q(subject_type="project", subject=str(found.pk))
+    return (concerns.naming(found) | places.on_list_of(found) | Q(subject_type="project", subject=str(found.pk))
             | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
 
 
@@ -539,7 +542,11 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     happened_at = happened.times(rows)
     about = needs.about(rows)
     also = concerns.shown(user, rows)
+    at_home = places.homes(rows)
+    fixed_in = places.shown(user, rows, at_home)
+    again = alike.elsewhere(outputs.visible_to(user, as_person=as_person, acting=acting), rows, at_home)
     twins = alike.offered(outputs.visible_to(user, as_person=as_person, acting=acting), rows)
+    again_about = needs.about(list({t.pk: t for ts in again.values() for t in ts}.values()))
     took_in = alike.merged_in(outputs.visible_to(user, as_person=as_person, acting=acting), rows)
     now = timezone.now()
     faded = {o.pk: findings.faded(o, findings.fade_days_of(o, fades)) for o in rows}
@@ -584,6 +591,8 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk], after=after.get(o.pk, "")), "impact": review.impact(o),
              "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),
              "about": about[o.pk], "concerns": also[o.pk],
+             "fix_in": fixed_in.get(o.pk),
+             "also_found": [{"id": t.pk, "title": t.title, "about": again_about.get(t.pk, "")} for t in again.get(o.pk, [])],
              "looks_like": [{"id": t.pk, "learner": t.capability.slug, "title": t.title,
                              "may_merge": may_set(o) and may_set(t)} for t in twins.get(o.pk, [])],
              "took_in": [{"id": t.pk, "learner": t.capability.slug, "title": t.title, "by_itself": bool(t.merge_took.get("by_itself")),
@@ -736,6 +745,28 @@ def add_output_task(request: HttpRequest, output_id: int) -> dict:
     out.refresh_from_db()
     row = outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
     return {"task": row["task"] or to_task.shown(task), "output": row}
+
+
+@router.post("/brain/outputs/{output_id}/home", response={200: BrainOutputOut, **refusals(403, 404, 422)},
+             summary="Say where a finding is to be fixed")
+@gate("brain.manage", "self", kind="action")  # its audience's actors, as for its status (findings.actor_may_set)
+def set_output_home(request: HttpRequest, output_id: int, payload: BrainOutputHomeIn) -> dict:
+    """The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
+    repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
+    it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+    changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
+    recorded in its workspace's log."""
+    actor = actor_mod.of(request)
+    out = _settable_or_refuse(request, actor, output_id)
+    if out.capability.purpose_class != PROJECT:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
+                           detail="only a finding about a project or a learning group is on a project's list")
+    try:
+        out = places.put(out, payload.fix_in, by=actor.user, acting=actor.record() if actor.is_agent else None,
+                         why=" ".join(payload.why.split()))
+    except ValueError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
+    return outputs_out(actor.user, [out], as_person=not actor.is_agent, acting=actor if actor.is_agent else None)[0]
 
 
 def _fixable_or_404(request: HttpRequest, output_id: int) -> BrainOutput:
