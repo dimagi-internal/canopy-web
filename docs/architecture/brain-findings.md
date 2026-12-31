@@ -219,6 +219,18 @@ The run that saw it last adds the `link` of its own fix by emitting it again: no
 A new finding whose `link` is a pull request one of its cited sessions opened and merged is refused (`emit._shipped_there`):
 that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
+**A question goes with the words it was asked with** (`judgment.older`). Only a `finding` must bring a judgment, so a
+repeat of another kind may change the words and bring none. The first one that does writes a hash of each thing the finding
+said (`judgment.words`: its title and body fields, without case, spacing, empty fields, labels, evidence and the fixer's
+note) beside the question, and the question is out of date while the finding says something not among them. It is then put
+to nobody (Home, `answer`, a fix's yes) and shown as out of date (`question_out_of_date`) until a repeat with a judgment or
+a restatement says it again, or the words are back. A status never changes that. A merge puts a twin's current question in
+the place of one that is out of date (`judgment.take_question`), and a split gives it back. A run is told the question of
+each open finding that asks one, and whether it is out of date. Migration 0061 marked the ones held
+before this that nobody had checked, restated or set a status on, where only one judgment ever came; in doubt it left them.
+A run that saw a finding before it was restated does not undo that by sending again the judgment that was replaced: only
+its link is taken, and the restated words and question stay (`judgment.restated_over`). What it newly asks is asked.
+
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
 miss was (a weak fix, a wrong cause, no fix yet, a claim that tested something else, ...) or what a success rests on (seen
@@ -239,7 +251,7 @@ decide are not lost among the ones an agent can take:
 - `start`: open, still at least `needs.SURE` sure (`sure_now`, below), nothing to choose: an agent can take it on.
 - `working`: accepted.
 - `watch`: a fix went out and it is too soon to say the problem stopped (`after` is `watching`).
-- `wait`: open but unsure (by now), unrated, held (`route: hold`) or faded.
+- `wait`: open but unsure (by now), unrated, held (`route: hold`), faded, or asking a question older than its words.
 - `read`: an update or a contributor page, which is read and not fixed.
 - `closed`: stopped, dismissed or a duplicate.
 

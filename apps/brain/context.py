@@ -194,7 +194,17 @@ def _open_lines(b: dict) -> list[str]:
     head = (f"Open findings already held for this subject ({b['open_findings_total']}, most recently seen first"
             + (f"; the {more} oldest are not listed" if more > 0 else "") + "); reuse a key when it is the same problem:")
     return [head, *(f"- #{f['id']} key `{f['key'] or '(none)'}`: {f['title']} (seen {f['seen']}, last "
-                     f"{f['last_seen_at'][:10]}){_said(f)}" for f in known)]
+                     f"{f['last_seen_at'][:10]}){_asks(f)}{_said(f)}" for f in known)]
+
+
+def _asks(f: dict) -> str:
+    """The question it puts to people, quoted as data."""
+    asks = f.get("asks") or ""
+    if not asks:
+        return ""
+    old = ", which is OUT OF DATE (older than its words) and asked of nobody" if f.get("question_out_of_date") else ""
+    return (f" It asks people {json.dumps(asks[:WHY_SHOWN], ensure_ascii=False)}{old}: send its `judgment` with a repeat, "
+            "the question as it stands now.")
 
 
 def _others_lines(b: dict) -> list[str]:

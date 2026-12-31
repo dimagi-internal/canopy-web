@@ -3,7 +3,8 @@
 - `answer`: the fix turns on a choice only a person makes (`judgment.route` is `owner`), put to them as its question.
 - `start`: nothing is left to choose and learning is still at least `SURE` sure (`judgment.sure_now`, which falls with age); an agent can do it once it is asked.
 - `working`: someone took it up (`accepted`).
-- `wait`: too little to act on yet: held by its run, under `SURE` by now, never rated, or not seen again lately (faded).
+- `wait`: too little to act on yet: held by its run, under `SURE` by now, never rated, or not seen again lately (faded);
+  or its question is older than its words (`judgment.out_of_date`), and waits to be said again.
 - `read`: words to read, not a problem to fix (`READING`).
 - `watch`: a fix went out and it is too soon to say the problem stopped (`opinions.after`).
 - `closed`: stopped, dismissed or merged away, or done and since come back as a finding of its own.
@@ -36,14 +37,18 @@ def of(out: BrainOutput, *, faded: bool, sure: float | None, after: str = "") ->
     if faded or j.get("route") == judgment.HOLD:
         return WAIT
     if j.get("route") == judgment.OWNER:
-        return ANSWER
+        return WAIT if judgment.out_of_date(out) else ANSWER
     return START if (sure or 0) >= SURE else WAIT
 
 
 def question(out: BrainOutput) -> str:
-    """The one yes-or-no question `out` puts to a person, or "" when it asks none."""
-    j = out.judgment or {}
-    return str(j.get("question") or "").strip() if j.get("route") == judgment.OWNER else ""
+    """The one yes-or-no question `out` puts to a person, or "" when it asks none or only one older than its words."""
+    return "" if judgment.out_of_date(out) else judgment.asked(out.judgment)
+
+
+def outdated_question(out: BrainOutput) -> str:
+    """The question an open `out` asked before its words last changed, or ""."""
+    return judgment.asked(out.judgment) if out.status in findings.FOLDS_INTO and judgment.out_of_date(out) else ""
 
 
 def about(rows) -> dict[int, str]:

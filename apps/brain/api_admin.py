@@ -592,7 +592,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "sessions_seen": reach[o.pk]["sessions"], "people_seen": reach[o.pk]["people"],
              "breadth": findings.breadth_label(o, reach[o.pk]["sessions"]),
              "sightings": findings.sighting_times(o),
-             "judgment": o.judgment or {},
+             "judgment": judgment.shown(o.judgment), "question_out_of_date": bool(needs.outdated_question(o)),
              "sure_now": round(sure[o.pk], 3) if sure[o.pk] is not None and o.status in findings.FOLDS_INTO else None,
              "needs": needs.of(o, faded=faded[o.pk], sure=sure[o.pk], after=after.get(o.pk, "")), "impact": review.impact(o),
              "rank": round(review.score(o, reach[o.pk], happened_at.get(o.pk), now), 3),

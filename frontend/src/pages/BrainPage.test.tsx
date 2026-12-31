@@ -529,6 +529,18 @@ describe('BrainPage', () => {
     expect(within(card).getByText(/80% sure when learning saw it, 40% now/)).toBeTruthy()
   })
 
+  it('shows a question older than its finding as out of date, and puts it to nobody', async () => {
+    serve([finding(42, { title: 'The lists are ready', needs: 'wait', question_out_of_date: true,
+      judgment: { route: 'owner', question: 'Hold the lists back?', confidence: 0.8 } })])
+    setup(true, '/w/dimagi/brain?tab=findings&group=wait')
+    const card = await screen.findByRole('listitem', { name: 'The lists are ready' })
+    expect(within(card).getByRole('heading', { level: 3 }).textContent).toBe('The lists are ready')
+    expect(within(card).getByText('Question out of date')).toBeTruthy()
+    expect(within(card).queryByText('Needs your answer')).toBeNull()
+    fireEvent.click(within(card).getByRole('button', { name: /The lists are ready/ }))
+    expect(within(card).getByText(/Out of date: it was asked before/)).toBeTruthy()
+  })
+
   it('says how a fix has held and how right learning has been', async () => {
     serve([finding(9, { title: 'It idles', needs: 'closed', status: 'done', after: 'watching',
       judgment: { confidence: 0.9 }, record: { held: 5, checked: 9 } })])

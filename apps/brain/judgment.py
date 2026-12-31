@@ -14,10 +14,15 @@ or only not met). It explains the record and never changes it: the learner's own
 What may is when it was seen: a miss seen only in sessions that began before the fix was in (`_from_before`, the server's own
 dates) says nothing of the fix, so it is not counted and the claim is asked again `AGAIN_DAYS` later. A pending prediction outlives a repeat (`folded`):
 a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
-an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given."""
+an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given.
+
+A question is about the words it was asked with. A repeat that changes them and brings no judgment (only a `finding` must
+bring one) writes down which words those were (`repeated`), and the question is out of date for as long as the finding says
+something else (`out_of_date`): it is put to nobody until a judgment comes with the words again."""
 from __future__ import annotations
 
 import datetime as dt
+import hashlib
 import json
 
 from django.db import transaction
@@ -53,6 +58,14 @@ BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
 HALF_LIFE_DAYS = 10
 #: Body fields a restatement may not touch: what was read, and what was merged in.
 KEPT_IN_BODY = ("evidence", "examples", "merged_from", "uncounted")
+#: Body fields that are not what a finding says: what was read, labels, how it was checked, the fixer's note.
+NOT_WORDS = (*KEPT_IN_BODY, "facts", "severity", "type", "signal", "fix_belongs", "proof", "not_checked", "worth_knowing",
+             outcomes.FIELD)
+#: In a judgment, the words its question was asked of (`words`), once a repeat brought none: without it they are the ones
+#: the finding has. And what a question taken from a merged twin stands in for (`take_question`).
+ASKED_OF, INSTEAD_OF = "asked_of", "instead_of"
+#: In a restated judgment, the runs that had seen it and what the judgment it replaced said (`restated_over`).
+REPLACED = "replaced"
 
 
 class JudgmentError(ValueError):
@@ -87,6 +100,85 @@ def sure_now(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime
     at = (happened_at if out.capability.purpose_class != AGGREGATE else None) or out.last_seen_at or out.created_at
     days = max((now - max(at, out.checked_at or at)).days, 0)      # whole days: a fresh one is as sure as it was stated
     return c * 0.5 ** (days / HALF_LIFE_DAYS)
+
+
+def asked(j: dict | None) -> str:
+    """The question a judgment puts to a person, out of date or not; "" when it puts none."""
+    j = j or {}
+    return str(j.get("question") or "").strip() if j.get("route") == OWNER else ""
+
+
+def _plain(v) -> str:
+    """The words in `v`, whatever holds them, without their case and spacing."""
+    if isinstance(v, dict):
+        v = " ".join(f"{k} {_plain(v[k])}" for k in sorted(v) if _plain(v[k]))
+    elif isinstance(v, list):
+        v = " ".join(map(_plain, v))
+    return " ".join(str("" if v is None else v).casefold().split())
+
+
+def words(title: str, body: dict | None) -> dict[str, str]:
+    """A hash of each thing a finding says, by field; one that says nothing is left out."""
+    said = {"title": title, **{k: v for k, v in (body if isinstance(body, dict) else {}).items() if k not in NOT_WORDS}}
+    return {k: hashlib.sha256(text.encode()).hexdigest()[:16] for k, v in said.items() if (text := _plain(v))}
+
+
+def older(j: dict | None, title: str, body: dict | None) -> bool:
+    """Whether the question in `j` is older than these words: they say something it was not asked of. Saying less is not
+    that."""
+    return bool(asked(j)) and ASKED_OF in j and not words(title, body).items() <= j[ASKED_OF].items()
+
+
+def out_of_date(out: BrainOutput) -> bool:
+    return older(out.judgment, out.title, out.body)
+
+
+def repeated(j: dict | None, was: dict[str, str]) -> dict:
+    """`j` after a repeat that brought no judgment, over a finding that said `was`."""
+    return {ASKED_OF: was, **j} if asked(j) else j or {}
+
+
+def take_question(keep: BrainOutput, dup: BrainOutput) -> None:
+    """On a merge, `keep`, whose own question is out of date or which was never judged, asks the current one of `dup`."""
+    j = keep.judgment or {}
+    if asked(dup.judgment) and not out_of_date(dup) and (not j or out_of_date(keep)):
+        mine = {k: j[k] for k in ("route", "question", ASKED_OF, INSTEAD_OF) if k in j}
+        keep.judgment = {**{k: v for k, v in j.items() if k not in mine}, "route": OWNER, "question": asked(dup.judgment),
+                         INSTEAD_OF: {"id": dup.pk, "had": mine}}
+
+
+def give_question_back(keep: BrainOutput, dup: BrainOutput) -> None:
+    """Undo `take_question` when `dup` is taken out again, unless `keep` was judged since."""
+    j = keep.judgment or {}
+    if (j.get(INSTEAD_OF) or {}).get("id") == dup.pk:
+        rest = {k: v for k, v in j.items() if k not in ("route", "question", ASKED_OF, INSTEAD_OF)}
+        keep.judgment = {**rest, **j[INSTEAD_OF]["had"]}
+
+
+def _said(j: dict) -> str:
+    """What a judgment says: its question when it asks one, else how sure, why and what next."""
+    return _plain(asked(j) or {k: j.get(k) for k in ("confidence", "basis", "stakes", "route", "stricter")})
+
+
+def _replacing(o: BrainOutput) -> dict:
+    """What a restatement of `o` replaces: the last judgment a run gave, with the runs that had seen it by then."""
+    was = o.judgment or {}
+    if REPLACED in was or not was:
+        return {REPLACED: was[REPLACED]} if was else {}
+    seen = o.sightings if isinstance(o.sightings, list) else []
+    runs = {s.get("run") for s in seen if isinstance(s, dict)} | {o.run_id}
+    return {REPLACED: {"runs": sorted(r for r in runs if isinstance(r, int)), "said": _said(was)}}
+
+
+def restated_over(j: dict | None, judged: dict | None, run: BrainRun) -> bool:
+    """Whether `judged` is only the judgment `j`, a restatement, replaced, sent again by a `run` that saw it before."""
+    was = (j or {}).get(REPLACED)
+    return bool(was and judged) and run.pk in was["runs"] and was["said"] == _said(judged)
+
+
+def shown(j: dict | None) -> dict:
+    """A judgment without what is kept only to tell whether its question still stands."""
+    return {k: v for k, v in (j or {}).items() if k not in (ASKED_OF, INSTEAD_OF, REPLACED)}
 
 
 def over(new: dict, was: dict | None) -> dict:
@@ -135,7 +227,8 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         o.title = _scrub(title.strip())[:300] or o.title
         new = over(stated(data), o.judgment)
         # No new claim: the one waiting stays as it was made, or its confidence would be scored as something it wasn't.
-        o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction")}
+        o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction"),
+                      **_replacing(o)}
         o.checked_at = timezone.now()
         o.save(update_fields=["title", "body", "judgment", "checked_at", "updated_at"])
     knowledge.after_commit(output_ids=[o.pk])
