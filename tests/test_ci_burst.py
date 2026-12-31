@@ -317,6 +317,23 @@ def test_an_oversized_burst_is_refused():
     big = World(machines=500)
     big.go(20)
     assert big.b["status"] == "failed" and not big.n
+    most = World(machines=c.MAX_MACHINES, hours=c.MAX_HOURS)
+    most.go(60)
+    assert most.b["status"] == "running" and len(most.up) == c.MAX_MACHINES
+
+
+def test_one_job_watches_the_whole_burst_and_hands_over_without_a_gap():
+    """A look that says there is nothing left to do ends the job, and canopy would start it again."""
+    w = World(hours=4)
+    first = w.controller
+    w.go(c.RUN_S)
+    assert w.controller is first
+    before = set(w.up)
+    w.restart()   # canopy's fresh start after the hand-over
+    w.go(1800)
+    assert set(w.up) == before and w.routed and w.log.count("mark_running") == 1
+    w.go(4 * 3600)
+    assert w.b["status"] == "done" and w.gone()
 
 
 def test_each_repo_needs_its_own_token():
@@ -377,6 +394,25 @@ def test_one_repos_dead_token_does_not_stop_the_others_machines():
     assert c.GitHub("org", {"a": {"token": "dead"}, "b": {"token": "ok"}}, call=call).release() == ("2.3.4", "a" * 64)
     with pytest.raises(c.HttpFailed):
         c.GitHub("org", {"a": {"token": "dead"}}, call=call).release()
+
+
+def test_a_runner_program_without_a_checksum_is_never_used():
+    for digest in (None, "", "sha256:abc", "md5:" + "a" * 64):
+        rel = {"tag_name": "v2.3.4", "assets": [{"name": "actions-runner-linux-x64-2.3.4.tar.gz", "digest": digest}]}
+        with pytest.raises(RuntimeError, match="no checksum"):
+            c.GitHub("org", {"a": {"token": "t"}}, call=lambda *a, rel=rel: rel).release()
+
+
+def test_only_jobs_waiting_for_our_machines_are_counted_once_each():
+    jobs = {1: [("queued", "ci-burst"), ("queued", "ubuntu-latest"), ("in_progress", "ci-burst")],
+            2: [("queued", "ci-burst"), ("completed", "ci-burst")]}
+
+    def call(method, url, token, body=None):
+        if "/runs?" in url:   # run 1 moves from queued to in progress between the two reads
+            return {"workflow_runs": [{"id": 1}] if "status=queued" in url else [{"id": 1}, {"id": 2}]}
+        run = int(re.search(r"/runs/(\d+)/jobs", url)[1])
+        return {"jobs": [{"status": s, "labels": [label]} for s, label in jobs[run]]}
+    assert c.GitHub("org", {"a": {"token": "t"}}, call=call).waiting() == {"a": 2}
 
 
 def test_the_machines_are_isolated():
@@ -513,3 +549,10 @@ def test_the_app_offers_no_more_than_the_program_allows():
     page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
     offered = page.split('label="Machines"')[1].split("/>")[0]
     assert max(int(n) for n in re.findall(r"value: '(\d+)'", offered)) == c.MAX_MACHINES
+
+
+def test_only_the_strictest_github_setting_counts_as_closed_to_strangers():
+    said = {"a": {"approval_policy": "all_external_contributors"}, "b": {"approval_policy": "first_time_contributors"},
+            "d": {"approval_policy": "first_time_contributors_new_to_github"}, "e": {}}
+    gh = c.GitHub("org", {r: {"token": "t"} for r in said}, call=lambda m, url, *a: said[url.split("/")[5]])
+    assert gh.open_to_strangers() == ["b", "d", "e"]
