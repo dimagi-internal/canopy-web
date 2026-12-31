@@ -82,6 +82,32 @@ def test_the_next_move_takes_them_on_and_the_newer_of_two_wins(session, origin, 
     assert report["ok"] and [(back / n).read_text() for n in ("kept", "changed")] == ["first", "second"]
 
 
+def _old_and_current(wt, tmp_root, old: bytes, new: bytes):
+    """What an earlier move brought, and what the session works on now."""
+    before = wt / handoff.SCRATCH_DIR / "0-earlier"
+    before.mkdir(parents=True)
+    handoff._exclude(wt, handoff.SCRATCH_DIR)
+    for n in range(3):
+        (before / f"old{n}.bin").write_bytes(old)
+    (tmp_root / clones.scratch_name(wt) / SID / "scratchpad" / "now.bin").write_bytes(new)
+
+
+def test_the_current_files_are_taken_before_what_an_earlier_move_brought(session, tmp_root, monkeypatch):
+    wt, _ = session
+    _old_and_current(wt, tmp_root, b"old", b"now")
+    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 2)
+    found, left = handoff.scratch_files(wt)
+    assert set(found) == {f"{SID}/now.bin", "0-earlier/old0.bin"}
+    assert {x["path"] for x in left} == {"0-earlier/old1.bin", "0-earlier/old2.bin"}
+
+
+def test_under_the_cap_a_current_file_goes_before_smaller_old_ones(session, tmp_root):
+    wt, _ = session
+    _old_and_current(wt, tmp_root, os.urandom(60_000), os.urandom(100_000))
+    _, m = handoff.capture(wt, max_bytes=240_000)
+    assert f"{SID}/now.bin" in m["scratch"]["files"] and m["scratch"]["left_count"] >= 1
+
+
 def test_a_clone_with_no_commit_yet_travels_as_loose_files(session, origin, tmp_path):  # noqa: F811
     wt, pad = session
     git(tmp_path, "init", "-q", str(pad / "base"))
