@@ -5,7 +5,7 @@ import json
 
 import pytest
 
-from apps.brain import emit, findings, reading, sources, targets
+from apps.brain import emit, findings, needs, reading, reviewing, sources, targets
 from apps.brain.models import BrainOutput, OutputLineage
 from apps.canopy_sessions.models import Message, Session
 from tests.fixtures.brain_findings import LINES, finding_world, start_run
@@ -144,3 +144,27 @@ def test_opening_what_was_merged_into_it_is_opening_it(w, first):
     src = _session(w, [(f"{TOOL}get_output", {"output_id": 777}, "{}"), SAID])
     with pytest.raises(emit.EmitRefusedError):
         _emit(_run(w), (src.pk, 2, "permission denied on the ECS role"))
+
+
+@pytest.mark.parametrize("kind", needs.READING)
+@pytest.mark.parametrize("looked", [_opened, _listed])
+def test_a_session_that_opened_words_to_read_may_bring_them_up_to_date(w, first, kind, looked):
+    BrainOutput.objects.filter(pk=first.pk).update(kind=kind)
+    w["sys"].output_kinds = ["finding", kind]
+    w["sys"].save()
+    src = _session(w, ["go through the project", looked(first), f"Finding {first.pk} is out of date: the role is fixed"])
+    out = emit.emit(_run(w), kind=kind, title="Deploys work again", key=KEY, source_ids=[src.pk], body={
+        "summary": "The role is fixed.", "evidence": [{"source": src.pk, "index": 3, "quote": "the role is fixed"}]})
+    assert out.folded and out.pk == first.pk
+    assert (out.title, out.body["summary"]) == ("Deploys work again", "The role is fixed.")
+
+
+def test_a_session_taken_out_of_words_to_read_stays_out(w, first):
+    src = _session(w, [SAID])
+    note = {"source": src.pk, "why": "not this project's", "through": 0}
+    BrainOutput.objects.filter(pk=first.pk).update(kind="update_draft", body={**first.body, reviewing.UNCOUNTED: [note]})
+    w["sys"].output_kinds = ["update_draft"]
+    w["sys"].save()
+    with pytest.raises(emit.EmitRefusedError):
+        emit.emit(_run(w), kind="update_draft", title="t", key=KEY, source_ids=[src.pk], body={
+            "evidence": [{"source": src.pk, "index": 0, "quote": "permission denied on the ECS role"}]})
