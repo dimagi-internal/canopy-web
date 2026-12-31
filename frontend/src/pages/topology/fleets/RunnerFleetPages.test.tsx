@@ -287,10 +287,23 @@ describe('a fleet its owner shares', () => {
     expect(within(row).getByRole('button', { name: 'Replace now' })).toBeTruthy()
     expect(await screen.findByTestId('fleet-report')).toBeTruthy()
     expect((await screen.findByTestId('fleet-admin-9')).textContent).toContain('ada@dimagi-ai.com')
-    for (const name of ['Edit', 'Rename', 'Add', 'Remove']) expect(screen.queryByRole('button', { name })).toBeNull()
+    for (const name of ['Rename', 'Add', 'Remove']) expect(screen.queryByRole('button', { name })).toBeNull()
     expect(screen.queryByText('One list for every machine')).toBeNull()
     expect(api.listFleetAgents).not.toHaveBeenCalled()
     expect(listMembers).not.toHaveBeenCalled()
+  })
+
+  it('lets an admin set when machines are replaced, not how many run', async () => {
+    const mine = fleet({ can_manage: false, account_list_id: null })
+    api.getRunnerFleet.mockResolvedValue(mine)
+    api.setFleetRotation.mockResolvedValue({ ...mine, rotate_after_hours: 4 })
+    show()
+    fireEvent.click(await screen.findByRole('button', { name: 'Edit' }))
+    expect(screen.queryByLabelText('Most machines')).toBeNull()
+    fireEvent.change(screen.getByLabelText('Replace after, in hours'), { target: { value: '4' } })
+    fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+    await waitFor(() => expect(api.setFleetRotation).toHaveBeenCalledWith('f1', { rotate_after_hours: 4, drain_minutes: 30 }))
+    expect(api.setFleetSize).not.toHaveBeenCalled()
   })
 
   it('tells an admin what keeps a machine without opening the session', async () => {

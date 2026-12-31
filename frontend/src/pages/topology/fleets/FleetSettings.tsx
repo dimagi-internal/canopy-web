@@ -34,7 +34,8 @@ function wrong(d: Draft): string {
   return ''
 }
 
-/** How many machines, and when one is replaced: read as sentences, edited together. */
+/** How many machines, and when one is replaced: read as sentences, edited together. How many is
+ *  its owner's alone; whoever else reads this page is an admin of the fleet, who sets the rest. */
 export function FleetSettings({ fleet, onSaved }: { fleet: RunnerFleetOut; onSaved: (f: RunnerFleetOut) => void }): JSX.Element {
   const [draft, setDraft] = useState<Draft | null>(null)
   const [busy, setBusy] = useState(false)
@@ -75,11 +76,11 @@ export function FleetSettings({ fleet, onSaved }: { fleet: RunnerFleetOut; onSav
       <div className="mb-1 flex items-center justify-between gap-3">
         <h3 className="text-[15px] font-semibold text-foreground">Size and replacement</h3>
         {!draft && fleet.status === 'active' && (
-          fleet.can_manage && <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setDraft(draftOf(fleet)) }}>Edit</Button>
+          <Button type="button" size="sm" variant="outline" onClick={() => { setError(''); setDraft(draftOf(fleet)) }}>Edit</Button>
         )}
       </div>
       <Row label="Machines running" hint="Canopy starts one when work waits, and removes one when it is not needed.">
-        {draft
+        {draft && fleet.can_manage
           ? <span className="flex items-center gap-2">{field('min', 'Fewest machines')} to {field('max', 'Most machines')}</span>
           : `${fleet.min_members} to ${fleet.max_members}`}
       </Row>

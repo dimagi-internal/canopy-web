@@ -63,8 +63,8 @@ class RunnerFleetOut(Schema):
     rsa_waiting: bool = False
     approved_at: dt.datetime | None = None
     owner_email: str = ""
-    #: You own it: its size, rotation, keys, names and admins are yours to change. An admin
-    #: (`GET …/admins`) reads it and replaces machines.
+    #: You own it: its size, keys, names and admins are yours to change. An admin
+    #: (`GET …/admins`) reads it, replaces machines and sets its rotation.
     can_manage: bool = False
     #: Its members' runners for the fleet's own tree.
     members: list[RunnerFleetMemberOut] = []
