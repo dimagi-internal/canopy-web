@@ -11,11 +11,11 @@ from django.core.cache import cache
 from django.test import Client
 from django.utils import timezone
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentProject
 from apps.attention import alerts
 from apps.attention.models import Alert
 from apps.brain import alerts_run_health, health, reading, runs, sources, targets
-from apps.brain.models import BrainRun, BrainTarget, LearningConsent
+from apps.brain.models import BrainRun, BrainSource, BrainTarget, LearningConsent, SourceLink
 from apps.canopy_sessions.models import Message, Session
 from apps.common import github_public
 from apps.harness import auto_debug, schedule_turns
@@ -142,6 +142,16 @@ def test_a_fix_no_run_has_tried_yet_is_not_a_person_s(w):
     auto_debug.resolve(FailureInvestigation.objects.get(), note="fixed", by=w["op"].user)
     _debugger_ends()
     assert _handler() is None
+
+
+def test_a_fix_with_nothing_left_to_read_ends_the_alert(w):
+    _blind(w)
+    LearningConsent.objects.update(revoked_at=timezone.now())           # nothing is due, so no next run will come
+    assert _raised(), "nobody has fixed it"
+    auto_debug.resolve(FailureInvestigation.objects.get(), note="fixed", by=w["op"].user)
+    assert _raised() == []
+    LearningConsent.objects.update(revoked_at=None)
+    assert _raised(), "a next run is coming, and it is what shows whether the fix holds"
 
 
 def test_a_fix_that_did_not_hold_is_a_person_s_even_while_the_agent_looks_again(w):
@@ -487,6 +497,21 @@ def test_a_target_with_nothing_to_read_is_shown_and_owes_no_work(w):
     _aimed_ago(w, days=16)
     (a,) = _raised()
     assert "there is nothing it may read" in a.details and a.work_started_at is not None
+
+
+def test_a_link_judge_is_told_of_only_while_it_has_ties_to_sort(w):
+    project = AgentProject.objects.create(workspace=w["ws"], name="Garden", handle="garden",
+                                          status=AgentProject.ACTIVE)
+    judge = w["sys"]
+    judge.purposes, judge.purpose_class, judge.subject_type = [reading.JUDGE], "project", "project"
+    judge.save()
+    BrainTarget.objects.filter(pk=w["target"].pk).update(project=project)
+    _aimed_ago(w, days=16)
+    assert _raised() == [], "with every tie settled, it has done its work"
+    source = BrainSource.objects.filter(session__workspace=w["ws"]).first()
+    SourceLink.objects.create(source=source, subject=str(project.pk), how=SourceLink.SIGNALS, tier=SourceLink.CANDIDATE)
+    (a,) = _raised()                                         # nobody agreed to project learning, so it may not read it
+    assert "there is nothing it may read" in a.details
 
 
 def test_a_target_switched_off_is_left_alone(w):

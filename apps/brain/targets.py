@@ -276,6 +276,12 @@ def has_new(target: BrainTarget) -> bool:
     return reading.candidates(_probe(target)).exists()
 
 
+def has_nothing_to_judge(target: BrainTarget) -> bool:
+    """Does the target only sort a project's weakly tied sessions, with none left to sort (`reading.all_ties_settled`)?
+    That is the judge done, not kept from reading."""
+    return reading.all_ties_settled(_probe(target))
+
+
 def _probe(target: BrainTarget) -> BrainRun:
     """The run `target` would start now, unsaved: what `reading.candidates` needs to say what is due."""
     cap = target.capability

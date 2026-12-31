@@ -151,3 +151,15 @@ def test_wrong_branch_has_no_grace(box, monkeypatch):
     monkeypatch.setattr(src, "STARTED_AT", timezone.now())
     _set(box["runner"], code_branch="feature/x")
     assert len(src.reconcile(timezone.now())) == 1
+
+
+def test_a_machine_just_switched_on_gets_the_grace_too(box):
+    """It was off when the code shipped, and starts its update only now."""
+    now = timezone.now()
+    _set(box["runner"], power=Runner.POWER_STOPPED, power_changed_at=now - timedelta(days=1))
+    assert src.reconcile(now) == [], "its first beat came before the fleet recorded that it is on"
+    _set(box["runner"], power=Runner.POWER_HELD)
+    assert len(src.reconcile(now)) == 1, "a held machine is up, and updates itself like any other"
+    _set(box["runner"], power=Runner.POWER_ON, power_changed_at=now)
+    assert src.reconcile(now) == []
+    assert len(src.reconcile(now + src.OUTDATED_GRACE + timedelta(minutes=1))) == 1

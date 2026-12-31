@@ -267,7 +267,7 @@ failure investigation for each separate fault and one debug turn for all of them
 has, going by what the run said of it and the sessions it named, counts there whatever kind it was filed under. One
 the run says an open pull request fixes (`fixed_by`, read from GitHub when it is reported) sends nobody to look: it counts on the investigation
 that pull request came from, else stays on the run. While a target's latest finished run could not read (`health.could_not_read`) it has a
-`learning_run_health` alert, which the next run that reads ends: the operator agent's and silent after one such run, the
+`learning_run_health` alert, which the next run that reads ends, or the fix of its fault when nothing is left to read (`alerts_run_health._over`): the operator agent's and silent after one such run, the
 accountable person's after two in a row that no agent has in hand (`alerts_run_health._in_hand`). A run that read what it was served and left notes raises no alert.
 
 ## What learning may fix by itself (`apps/brain/autonomy.py`, `GET /api/brain/autonomy`)
