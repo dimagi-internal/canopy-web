@@ -116,6 +116,8 @@ refused.
 was opened about one, says the problem's words without having the problem. An emit that repeats a finding (or brings back
 a done one) and cites such a session is refused, naming it: the words quoted come after the session first opened that
 finding, or their own line names it. What the session went through before it opened the finding still counts.
+A project's update or a contributor's page (`needs.READING`) is words to read, not a problem that can recur, so a session
+that opened or named one may still bring it up to date.
 
 **Taking a session back out of the count** (`apps/brain/uncount.py`,
 `POST /api/w/<ws>/brain/outputs/{id}/uncount` with `session_id` and `why`, the `uncount_output` tool). One counted before

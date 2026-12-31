@@ -6,6 +6,9 @@ a finding (`about`) when the session was opened about it (`fixes.start`), when i
 (`_opened_at`: a canopy tool that names it, or a list that showed it), or when its own line names it by number.
 What the session went through before it opened the finding is still a sighting. Stored rows only.
 
+Words to read (`needs.READING`: a project's update, a contributor's page) claim no problem, so nothing can be mistaken for
+it happening again: a session that opened or named one may still bring it up to date.
+
 One counted before anyone noticed is taken out by the people the finding is for (`uncount`, the `uncount_output` tool);
 what it held by then is about the finding from then on (`taken_out`)."""
 from __future__ import annotations
@@ -16,7 +19,7 @@ from django.db.models import Max
 
 from apps.canopy_sessions.models import Message
 
-from . import findings
+from . import findings, needs
 from .models import BrainOutput
 
 #: canopy-web's tools about one finding (`output_id`, or `duplicate` of a merge), and those that show many.
@@ -30,7 +33,7 @@ UNCOUNTED = "uncounted"
 def about(out: BrainOutput, sources, evidence) -> list[int]:
     """Of `sources` (the `BrainSource`s an emit cites), the ids of those whose part in it is about `out`: every quote
     from the source is, or nothing is quoted from it and the session opened the finding. One taken out of its count is,
-    but for words said since."""
+    but for words said since; for words to read, only that."""
     ids, taken = _ids(out), taken_out(out)
     quoted: dict[int, list[int]] = {}
     for e in evidence if isinstance(evidence, list) else []:
@@ -42,6 +45,8 @@ def about(out: BrainOutput, sources, evidence) -> list[int]:
         rows = quoted.get(s.pk, [])
         if s.pk in taken and all(i <= taken[s.pk] for i in rows):
             found.append(s.pk)
+            continue
+        if out.kind in needs.READING:
             continue
         at = _opened_at(s.session, ids)
         if rows:

@@ -12,7 +12,7 @@ emit is refused. A repeat of one dismissed within its
 target's cooldown folds in too and stays dismissed; a repeat of a `done` one is a new output naming it (`recurs_of`),
 unless every message it quotes is from before it was done: that is a sighting of the finished one (`findings.fold`).
 A session going through findings is not the problem happening again: citing one for the finding it looks at is refused
-(`reviewing`).
+(`reviewing`); an update or a contributor's page is no problem, and takes the newer words from any session.
 A new output spends the run's budget (`budget.run_left`); at the cap it is refused. The words
 are scrubbed like every learning read, keys as well as values. Emitting the same thing twice is one output.
 
