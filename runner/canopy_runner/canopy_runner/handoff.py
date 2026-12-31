@@ -56,6 +56,7 @@ import shutil
 import subprocess
 import tarfile
 import tempfile
+import threading
 import time
 import zlib
 from pathlib import Path, PurePosixPath
@@ -145,6 +146,8 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
          check: bool = True, text: bool = True, input=None):
     # Never take the index's lock only to refresh it: the session's own git may want it (`check`).
     env = {**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"}
+    if until := getattr(_LIMIT, "until", None):
+        timeout = min(timeout, max(0.1, until - time.monotonic()))
     proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
                           timeout=timeout, env=env, input=input, **no_window())
     if check and proc.returncode != 0:
@@ -958,14 +961,42 @@ def restore_into(out: str, folder: str, packed: str) -> None:
     (Path(out) / "restored.json").write_text(json.dumps(report))
 
 
+#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim).
+LATE_CLONES_PAUSE = 5
+#: `until`: when every git command of this thread must have ended (`restore_late_clones`).
+_LIMIT = threading.local()
+
+
+def late_tries(tries: int, until: float, stopped):
+    """For each try a turn makes at its late clones, what to give `restore_late_clones` with it: the first
+    has its own time, another only what is left before `until`, for the chat waits meanwhile. One that
+    could not have the time the last took is left for a later turn, and none starts once `stopped()`."""
+    limit: dict = {}
+    for more in reversed(range(int(tries))):
+        began = time.monotonic()
+        yield limit
+        took = time.monotonic() - began
+        if not more or stopped() or until - time.monotonic() - LATE_CLONES_PAUSE < took:
+            return
+        time.sleep(LATE_CLONES_PAUSE)
+        if stopped():
+            return
+        limit = {"seconds": until - time.monotonic()}
+
+
 def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,
-                        clone_url=None) -> dict:
+                        clone_url=None, seconds: float | None = None) -> dict:
     """Put in only the clones `paths` (where they were on the old machine) that an earlier restore
     could not, while the session carries on in `worktree`: its own folder, scratch files and restore
     report are never touched, and nothing already under CLONES_DIR is written over. A clone that
-    fails again is taken out, so the next try starts clean. -> {late_clones, clones, mismatch}."""
+    fails again is taken out, so the next try starts clean. `seconds`: how long its git commands may
+    take together. -> {late_clones, clones, mismatch}."""
     report: dict = {"late_clones": True, "ok": True, "clones": [], "notes": [], "mismatch": []}
-    _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for, only=set(paths))
+    _LIMIT.until = None if seconds is None else time.monotonic() + seconds
+    try:
+        _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for, only=set(paths))
+    finally:
+        _LIMIT.until = None
     found = {c.get("path") for c in report["clones"]}
     report["mismatch"] += [{"what": f"the clone {p}", "why": "the snapshot does not hold it"}
                            for p in paths if p not in found]

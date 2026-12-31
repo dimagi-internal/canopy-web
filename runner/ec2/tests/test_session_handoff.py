@@ -517,6 +517,7 @@ def _late(cloud_runner, box, monkeypatch, own_user=False):
     [row] = manifest["clones"]
     monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: archive)
     monkeypatch.setattr(handoff, "origin_url_for", lambda repo: str(box.origin))
+    monkeypatch.setattr(handoff, "LATE_CLONES_PAUSE", 0)
     turn = {"late_clones": [{"handoff": HID, "paths": [row["path"]]}]}
     return row["path"], turn
 
@@ -558,6 +559,136 @@ def test_late_clones_that_fail_are_reported_and_never_stop_the_turn(cloud_runner
     monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: None)     # canopy-web away: not a try
     assert cloud_runner._restore_late_clones("r1", turn, target, None) == ""
     assert box.calls == []
+
+
+@pytest.mark.parametrize("fails, tries, reports, arrives", [
+    (2, 3, 3, True), (3, 3, 3, False), (0, 3, 1, True), (1, 1, 1, False), (1, None, 1, False)])
+def test_every_try_canopy_allows_is_made_before_the_agent_is_told(
+        cloud_runner, box, monkeypatch, fails, tries, reports, arrives):
+    path, turn = _late(cloud_runner, box, monkeypatch)
+    if tries is not None:      # an older canopy-web names none
+        turn["late_clones"][0]["tries"] = tries
+    target = _worktree(box, cloud_runner._session_workdir("chat-late3"))
+    real, calls = handoff.restore_late_clones, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) <= fails:
+            raise OSError("network")
+        return real(*a, **k)
+
+    monkeypatch.setattr(handoff, "restore_late_clones", flaky)
+    note = cloud_runner._restore_late_clones("r1", turn, target, None)
+    assert (f"{path} is now at" in note) is arrives
+    assert len([c for c in box.calls if c[1].endswith("/restored")]) == reports
+
+
+def test_a_try_brings_only_the_clones_still_missing(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    turn["late_clones"][0].update(paths=["/a", "/b"], tries=3)
+    asked = []
+
+    def one_each(cwd, archive, paths, env=None, **_):
+        asked.append(paths)
+        return {"late_clones": True, "ok": len(paths) == 1, "clones": [{"path": paths[0], "to": "x", "ok": True}]}
+
+    monkeypatch.setattr(handoff, "restore_late_clones", one_each)
+    note = cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert asked == [["/a", "/b"], ["/b"]] and "/a is now at x; /b is now at x" in note
+
+
+def _tries(cloud_runner, monkeypatch, turn, takes=0.0, tries=3):
+    """Every try fails after `takes` seconds of a clock that only pauses and tries move. -> (what is given to each, slept)"""
+    now, given, slept = [1000.0], [], []
+    turn["late_clones"][0]["tries"] = tries
+    monkeypatch.setattr(handoff, "LATE_CLONES_PAUSE", 5)
+    monkeypatch.setattr(cloud_runner.time, "monotonic", lambda: now[0])
+
+    def sleep(s):
+        slept.append(s)
+        now[0] += s
+
+    def fails(*a, seconds=None, **k):
+        given.append(seconds)
+        now[0] += takes
+        raise OSError("network")
+
+    monkeypatch.setattr(cloud_runner.time, "sleep", sleep)
+    monkeypatch.setattr(handoff, "restore_late_clones", fails)
+    return given, slept
+
+
+def _reports(box) -> int:
+    return len([c for c in box.calls if c[1].endswith("/restored")])
+
+
+def test_all_tries_share_one_download_and_short_pauses(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    archive, downloads = cloud_runner._api_bytes(""), []
+    monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: downloads.append(path) or archive)
+    given, slept = _tries(cloud_runner, monkeypatch, turn)
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert len(given) == _reports(box) == 3 and len(downloads) == 1 and slept == [5, 5]
+
+
+@pytest.mark.parametrize("takes, made", [(100, 3), (400, 2), (500, 1), (2000, 1)])
+def test_the_tries_together_take_no_longer_than_one_may(cloud_runner, box, monkeypatch, takes, made):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    given, slept = _tries(cloud_runner, monkeypatch, turn, takes)
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert len(given) == _reports(box) == made and given[0] is None
+    assert all(takes <= s <= cloud_runner.HANDOFF_RESTORE_SECONDS - takes for s in given[1:])
+
+
+def test_a_stopped_turn_tries_no_more(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    given, slept = _tries(cloud_runner, monkeypatch, turn)
+    turn["id"] = "t-stopped"
+    monkeypatch.setitem(cloud_runner._STOP_REQUESTED, "t-stopped", 0.0)
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert len(given) == 1 and slept == []
+
+
+def test_a_stop_during_the_pause_is_heard(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    given, slept = _tries(cloud_runner, monkeypatch, turn)
+    turn["id"] = "t-stopped"
+    monkeypatch.setattr(cloud_runner, "stop_requested", lambda t: t == "t-stopped" and bool(slept))
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert len(given) == 1 and slept == [5]
+
+
+def test_a_canopy_runner_that_knows_no_more_tries_makes_one(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    given, _ = _tries(cloud_runner, monkeypatch, turn)
+    monkeypatch.delattr(handoff, "LATE_CLONES_PAUSE")
+    monkeypatch.delattr(handoff, "late_tries")
+    assert cloud_runner._restore_late_clones("r1", turn, box.tmp, None) == ""
+    assert given == [None] and _reports(box) == 1
+
+
+def test_a_report_canopy_web_did_not_take_ends_the_tries(cloud_runner, box, monkeypatch):
+    """Nothing was counted, so no second message is sent: as with one try."""
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    given, _ = _tries(cloud_runner, monkeypatch, turn)
+    monkeypatch.setattr(cloud_runner, "_api", lambda *a, **k: (0, None))
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert len(given) == 1
+
+
+def test_the_agents_own_user_gets_only_the_time_that_is_left(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    _tries(cloud_runner, monkeypatch, turn)
+    given = []
+
+    def own(*a, seconds=cloud_runner.HANDOFF_RESTORE_SECONDS, **k):
+        given.append(seconds)
+        raise cloud_runner.TurnUserError("no")
+
+    monkeypatch.setattr(cloud_runner, "_restore_as_turn_user", own)
+    monkeypatch.setattr(cloud_runner._TURN_ENV, "own_user", True, raising=False)
+    cloud_runner._restore_late_clones("r1", turn, box.tmp, None, "echo")
+    assert given == [900, 895, 890]
 
 
 def _closed_check(cloud_runner, box, sid="chat-own", **item) -> dict:

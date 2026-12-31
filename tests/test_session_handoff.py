@@ -15,6 +15,7 @@ import base64
 import datetime as dt
 import hashlib
 import re
+from pathlib import PurePosixPath
 from types import SimpleNamespace
 
 import pytest
@@ -1110,7 +1111,7 @@ def _late_report(ctx, h, *rows, runner=None):
 
 
 def _offered(s, **turn):
-    return handoff.late_clones_for(SimpleNamespace(**{"chat_session_id": s.pk, "capability": "", **turn}))
+    return handoff.late_clones_for(SimpleNamespace(**{"chat_session_id": s.pk, "capability": "", "idempotency_key": "", **turn}))
 
 
 def _alerts(later=dt.timedelta()):
@@ -1126,7 +1127,7 @@ def test_a_missing_clone_rides_the_chats_next_turn_and_nobody_is_asked(ctx):
     Turn.objects.create(chat_session=s, workspace=ctx.ws, prompt="hi", idempotency_key="next", pinned_runner=ctx.cloud)
     r = ctx.c.post(f"/api/harness/runners/{ctx.cloud.id}/claim")
     assert r.status_code == 200, r.content
-    assert r.json()["late_clones"] == [{"handoff": str(h.id), "paths": [MISSED]}]
+    assert r.json()["late_clones"] == [{"handoff": str(h.id), "paths": [MISSED], "tries": 1}]
 
     h = _late_report(ctx, h, {"path": MISSED, "ok": True, "to": "/w/.canopy-clones/secret-plan-2"})
     assert (h.restore_status, h.close_status) == (SessionHandoff.RESTORED, SessionHandoff.PENDING)
@@ -1152,7 +1153,7 @@ def test_the_old_copy_never_closes_while_a_clone_is_unaccounted_for(ctx, rows):
 def test_only_what_is_still_missing_is_tried_again(ctx):
     s, h = _missing_a_clone(ctx, clones=(MISSED, "/home/x/b"))
     h = _late_report(ctx, h, {"path": MISSED, "ok": True})
-    assert _offered(s) == [{"handoff": h.pk, "paths": ["/home/x/b"]}]
+    assert _offered(s) == [{"handoff": h.pk, "paths": ["/home/x/b"], "tries": 1}]
     h = _late_report(ctx, h, {"path": "/home/x/b", "ok": True})
     assert h.close_status == SessionHandoff.PENDING
 
@@ -1209,7 +1210,7 @@ def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_close
     assert _alerts() == [], "nobody is asked while it is being fetched"
     turn = _fetching(s).get()
     s.refresh_from_db()
-    assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED]}]
+    assert s.status == Session.ACTIVE and _offered(s) == [{"handoff": h.pk, "paths": [MISSED], "tries": 1}]
 
     h = _late_report(ctx, h, {"path": MISSED, "ok": True})
     assert h.close_status == SessionHandoff.PENDING, "the machine is free to go"
@@ -1219,18 +1220,45 @@ def test_a_leaving_machine_fetches_a_finished_chats_clones_and_the_chat_is_close
     assert s.status == Session.ARCHIVED and handoff.OPENED_FOR_CLONES_KEY not in s.metadata
 
 
-def test_fetching_clones_gives_up_after_its_tries_and_never_repeats_an_unanswered_one(ctx):
+def test_a_chat_is_sent_one_message_about_late_code_and_all_tries_ride_on_it(ctx):
     s, h = _leaving_with_a_clone(ctx)
-    for n in range(1, handoff.LATE_CLONE_TRIES + 1):
-        handoff.fetch_late_clones()
-        assert _fetching(s).count() == n
-        assert _alerts() == []
-        _fetching(s).update(status=Turn.DONE)
-        handoff.fetch_late_clones()
-        assert _fetching(s).count() == n and len(_alerts()) == 1, "it said nothing: a person is asked, not the chat again"
-        h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
     handoff.fetch_late_clones()
-    assert _fetching(s).count() == handoff.LATE_CLONE_TRIES and len(_alerts()) == 1
+    turn = _fetching(s).get()
+    line, _, told = turn.prompt.removeprefix(f"{handoff.MOVE_MARK}\n").partition("\n\n")
+    assert PurePosixPath(MISSED).name in line and "coming across" not in line, "no outcome it can't know"
+    assert MISSED in told
+    for left in range(handoff.LATE_CLONE_TRIES, 0, -1):
+        assert _offered(s, idempotency_key=turn.idempotency_key) == [
+            {"handoff": h.pk, "paths": [MISSED], "tries": left}]
+        handoff.fetch_late_clones()
+        assert _alerts() == []
+        h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
+    _fetching(s).update(status=Turn.DONE)
+    handoff.fetch_late_clones()
+    assert _fetching(s).count() == 1 and len(_alerts()) == 1
+
+
+def test_a_fetch_that_never_reported_asks_a_person_and_not_the_chat_again(ctx):
+    s, h = _leaving_with_a_clone(ctx)
+    handoff.fetch_late_clones()
+    _fetching(s).update(status=Turn.LOST)
+    handoff.fetch_late_clones()
+    assert _fetching(s).count() == 1 and len(_alerts()) == 1
+    assert _offered(s), "the next message in the chat still brings it"
+
+
+@pytest.mark.parametrize("ended", [Turn.DONE, Turn.LOST])
+def test_a_fetch_that_ended_with_tries_left_never_costs_the_code(ctx, ended):
+    """A runner on older code tries once a turn, and one can stop half way: the tries left still bring it."""
+    s, h = _leaving_with_a_clone(ctx)
+    handoff.fetch_late_clones()
+    h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
+    _fetching(s).update(status=ended)
+    assert handoff.fetch_late_clones() == 1 and _alerts() == []
+    second = _fetching(s).order_by("-created_at").first()
+    assert _offered(s, idempotency_key=second.idempotency_key)[0]["tries"] == handoff.LATE_CLONE_TRIES - 1
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True})
+    assert h.close_status == SessionHandoff.PENDING
 
 
 def test_a_chat_someone_wrote_in_since_stays_open(ctx):

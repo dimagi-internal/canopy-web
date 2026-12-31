@@ -201,7 +201,8 @@ and ignored files never travel.
   (`handoff.record_late_clones`), and only then lets the source close. The alert is raised when
   `LATE_CLONE_TRIES` run out, when nobody writes in the chat for `alerts_handoff.LATE_QUIET`, or at once
   when the source machine is leaving. A leaving machine does not wait for someone to write: canopy sends the
-  chat one turn per try (`handoff.fetch_late_clones`), and closes again a chat that was closed.
+  chat one turn for the move (`handoff.fetch_late_clones`), the runner makes every try left before its agent starts
+  (`tries`, on one download, within the time one may take, and none once the turn is stopped), so the chat is told once whether the code came, and again only if a reported try ended with some left; a chat that was closed is closed again.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came, with up to three clones or temporary files that stayed named and the rest counted); the chat draws that line and folds the rest under "What the agent was told"

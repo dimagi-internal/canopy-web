@@ -470,6 +470,8 @@ class LateClonesOut(Schema):
     handoff: uuid.UUID
     #: Where each was on the machine the chat left, as the snapshot names it.
     paths: list[str]
+    #: How often the runner may try before it starts the agent.
+    tries: int = 1
 
 
 class ChatFileOut(Schema):
