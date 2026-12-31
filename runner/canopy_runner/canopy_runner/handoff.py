@@ -941,8 +941,8 @@ _LIMIT = threading.local()
 
 def late_tries(tries: int, until: float, stopped):
     """For each try a turn makes at its late clones, what to give `restore_late_clones` with it: the first
-    has its own time, another only what is left before `until`, for the chat waits meanwhile. One that could not have the time the last
-    took is left for a later turn, and none starts once `stopped()`."""
+    has its own time, another only what is left before `until`, for the chat waits meanwhile. One that
+    could not have the time the last took is left for a later turn, and none starts once `stopped()`."""
     limit: dict = {}
     for more in reversed(range(int(tries))):
         began = time.monotonic()
