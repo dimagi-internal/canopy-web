@@ -76,8 +76,8 @@ jobs:
   test-backend:
     name: Backend pytest (${{ matrix.shard }}/4)
     if: github.event_name != 'pull_request' && github.event_name != 'push'
-    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
-    # Never for a fork's pull request.
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours
+    # (deploy/ci-burst/README.md). Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     # Four shards. GitHub's machines differ by up to half in speed, and the slowest shard sets the
     # pace: over 39 queue runs at three, the slowest had a median of 7m24s where an even split was
@@ -170,8 +170,8 @@ jobs:
   test-migrations-and-packages:
     name: Migrations and packages
     if: github.event_name != 'pull_request'
-    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
-    # Never for a fork's pull request.
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours
+    # (deploy/ci-burst/README.md). Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     # Its cost is the walk-back migration tests (`-m needs_migrations`): each re-renders the project state for
     # every operation it replays, about a minute apiece and growing with every model. So each is deleted once its
@@ -1003,8 +1003,8 @@ jobs:
   test-e2e:
     name: Browser specs (${{ matrix.suite }})
     if: github.event_name != 'pull_request' && github.event_name != 'push'
-    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours.
-    # Never for a fork's pull request.
+    # GitHub's runner unless CI_HEAVY_RUNNER is set: single-use machines of our own for a busy few hours
+    # (deploy/ci-burst/README.md). Never for a fork's pull request.
     runs-on: ${{ (!github.event.pull_request.head.repo.fork && vars.CI_HEAVY_RUNNER) || 'ubuntu-latest' }}
     timeout-minutes: 25
     permissions:

@@ -1,7 +1,7 @@
 {
   "key": "github-ci",
   "name": "GitHub CI",
-  "version": "2.1.2",
+  "version": "2.1.3",
   "description": "Add our own GitHub Actions machines for a few busy hours, then wind them down. Admins, and people named as operators, can ask for a burst and stop one; a workspace owner approves each with a passkey. Everyone in the workspace can see it.",
   "roles": {
     "operator": {"capability": "integrations", "description": "Asks for a burst, which spends AWS money once an owner approves it, and winds one down. Workspace admins hold it; give it to others by name."},

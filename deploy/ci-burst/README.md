@@ -16,17 +16,29 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
 
 - Heavy jobs read their runner from the repo variable `CI_HEAVY_RUNNER` and use `ubuntu-latest` without it:
   connect-labs `pytest-shard`; canopy-web `test-backend`, `test-migrations-and-packages`, `test-e2e`. Deploys never do.
-- `burst.py` sets the variable once every repo has a machine online, and removes it before ending anything.
-- Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement.
+- `burst.py` sets the variable once every repo has a machine online, usually within 2 minutes of the approval, and
+  removes it before ending anything.
+- Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement. One that is not
+  online 8 minutes after it started is ended and replaced.
+- The number of machines is fixed for the burst, not moved with demand: an idle one costs as much as a busy one, about
+  $0.28 an hour. A machine serves one repo, so jobs of one repo can wait while another's machines are idle.
 - Jobs stop coming up to 15 minutes before the approved time, while one still waiting can get a machine. Those
   running finish (at most 45 minutes), then all is ended.
 - canopy runs `burst.py` as a plain job (`.canopy/jobs.yaml`) and starts it again if it stops, so it keeps no state and
   hands over by itself every 110 minutes. It holds one canopy machine's only job slot while a burst is on.
+- A repo that cannot get machines (no capacity at AWS, a refused token) does not stop the others; the page says why.
 - Between bursts: no machines and no cost. The empty network, the launch template and the two roles stay.
 
-It ends by itself at its time limit, when a repo has no machine online in 15 minutes, and when GitHub gives our idle
-machines no jobs. Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines
-still go, but jobs sent to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
+It ends by itself:
+
+- at its time limit;
+- when some repo still has no machine online 15 minutes after the approval;
+- when a repo's jobs wait and none of its machines takes one: after about 4 minutes if a machine is online, 10 if none is;
+- when a repo's token is no longer in the vault. That repo's jobs keep coming to machines that are gone until someone
+  deletes its `CI_HEAVY_RUNNER`; the page says so.
+
+Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines still go, but jobs sent
+to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 
 ## Isolation
 
@@ -55,7 +67,8 @@ To take a repo out, remove it from the setting and delete its token. Do neither 
 1. AWS: deploy `stack.cfn.yaml` as `ci-burst` in us-east-1 (`--capabilities CAPABILITY_NAMED_IAM`). It takes rights to create IAM roles.
 2. canopy, in dimagi: the agent `github-ci`; the project `github-ci` with it as a member; a vault marked **locked**, attached to
    that project; the app, from `app/` (below).
-3. Each repo's admin saves a token. Then try 4 machines for 30 minutes.
+3. In each repo, an admin saves a token and sets Settings, Actions, General, "Require approval for all external
+   contributors". Then try 4 machines for 30 minutes.
 
 The image is the Ubuntu release behind `ubuntu-latest`, with GitHub's paths, because the repos' caches are shared. Move `ImageId`
 in `stack.cfn.yaml` and `ImageOS` in `boot.sh` when GitHub moves.
@@ -70,5 +83,7 @@ The made-up burst that is on has dates in 2099, so that Practice never says it h
 
 ## Emergency
 
-**Wind down** in the app. Without canopy: delete the `CI_HEAVY_RUNNER` variable in each repo's Actions settings, then terminate the
-instances tagged `ci-burst=runner`. Never switch the app off during a burst: that locks the job out of its own clean-up.
+**Wind down** in the app. Only if canopy is down: delete the `CI_HEAVY_RUNNER` variable in each repo's Actions settings,
+then terminate the instances tagged `ci-burst=runner`. While canopy is up this does not stop a burst: `burst.py` starts
+new machines, and sets the variable again when it next hands over. Never switch the app off during a burst: that locks
+the job out of its own clean-up.

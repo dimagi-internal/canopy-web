@@ -1,6 +1,6 @@
 // Ask for a burst, watch it, wind it down. Asking makes a request a workspace owner approves with a passkey;
 // then canopy runs the job (canopy-web: deploy/ci-burst/burst.py), which does the work and reports the numbers back.
-const RATE = '0.25' // dollars per machine-hour: a 4-core machine, its disk and address
+const RATE = '0.28' // dollars per machine-hour in us-east-1: an m7a.xlarge (0.23), its fast disk (0.04) and address (0.005)
 const LIVE = ['asked', 'requested', 'running', 'winding_down']
 const LABEL = { asked: 'Waiting for approval', requested: 'Starting', running: 'On', winding_down: 'Winding down', done: 'Finished', failed: "Didn't work", cancelled: 'Cancelled' }
 const TONE = { asked: 'warning', requested: 'warning', running: 'success', winding_down: 'warning', done: 'default', failed: 'destructive', cancelled: 'default' }
@@ -80,7 +80,7 @@ function Tokens({ repos, vault, canopy }) {
 function Now({ b, act, busy, may }) {
   const quietFor = (Date.now() - new Date(b.seen_at || b.requested_at).getTime()) / 60000
   const line = {
-    requested: 'Machines are starting. Jobs move over once every repo has one ready, usually in about 3 minutes.',
+    requested: 'Machines are starting. Jobs move over once every repo has one ready, usually within 2 minutes.',
     running: `Heavy test jobs are going to our machines until ${clock(b.ends_at)}.`,
     winding_down: "New jobs are back on GitHub's machines. Ours shut down as their last jobs finish.",
   }[b.status]
