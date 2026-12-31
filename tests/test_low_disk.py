@@ -299,18 +299,35 @@ def test_a_chat_is_never_pinned_to_a_machine_that_may_not_take_it(two, what, set
     assert placement.fleet_member_for(_chat(two), two["fleet"].pk) == two["low"]
 
 
-def test_a_burst_of_chats_on_the_fleet_never_passes_the_others_cap(two):
-    """One turn from its cap, the other gets one chat more; the rest go where they went before."""
-    MachineSample.objects.filter(runner=two["other"]).update(turn_cap=5, cpus=1)
-    for i in range(4):
+def _busy(two, n):
+    MachineSample.objects.filter(runner=two["other"]).update(turn_cap=5, cpus=4)
+    for i in range(n):
         _turn(two["agent"], f"busy{i}", status=Turn.RUNNING, claimed_by=two["other"], claimed_at=timezone.now()
               - dt.timedelta(minutes=5))
+
+
+def test_a_burst_of_chats_on_the_fleet_never_passes_the_others_cap(two):
+    """The other gets one chat while a message waits for it; the rest go where they went before."""
+    _busy(two, 3)
     got = []
     for i in range(20):
         chat = _chat(two)
         got.append(placement.fleet_member_for(chat, two["fleet"].pk))
         _turn(None, f"c{i}", chat_session=chat, pinned_runner=got[-1])
     assert got == [two["other"]] + [two["low"]] * 19
+
+
+def test_chats_made_before_their_first_message_are_not_sent_to_a_machine_near_its_cap(two):
+    """Nothing counts them yet, so each would take the same last place."""
+    _busy(two, 4)
+    assert {placement.fleet_member_for(_chat(two), two["fleet"].pk) for _ in range(5)} == {two["low"]}
+
+
+def test_nor_to_one_a_chat_living_there_already_waits_for(two):
+    chat = _chat(two)
+    RunnerBinding.objects.create(session=chat, runner=two["other"], session_key="k", host="h")
+    _turn(None, "c", chat_session=chat)
+    assert placement.fleet_member_for(_chat(two), two["fleet"].pk) == two["low"]
 
 
 # Many chats moved in one pass: spread as they were before, by the pass's own count.

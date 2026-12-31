@@ -14,6 +14,7 @@ import logging
 import re
 
 from django.core.cache import cache
+from django.db.models import Q
 from django.utils import timezone
 
 from . import capacity, clis, isolation, mail_reading
@@ -145,10 +146,12 @@ def first_for(ranked: list[Runner], session) -> Runner:
     wants = [session.cli] if session.cli else clis.offered(agent)
 
     def able(other: Runner) -> bool:
-        has = clis.reported(other)
-        return (_peers(other, first) and _ready(other, first, agent)
+        has, room = clis.reported(other), capacity.room_of(other)
+        # A chat stays where it is put, and one whose first message is not sent yet is in no count. So only a
+        # machine with a processor to spare and nothing waiting for it: near its cap, a burst would pass it.
+        return (room.turns < room.cpus and _peers(other, first) and _ready(other, first, agent)
                 and any(c in has and has[c].signed_in for c in wants)
-                # Chats sent there and not begun are in no count of its turns: a burst would pass its cap.
-                and not Turn.objects.filter(status=Turn.QUEUED, pinned_runner=other).exists())
+                and not Turn.objects.filter(Q(pinned_runner=other) | Q(chat_session__runner_binding__runner=other),
+                                            status=Turn.QUEUED).exists())
 
     return next((r for r in ranked[1:] if able(r)), first)
