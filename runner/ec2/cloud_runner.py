@@ -17728,34 +17728,37 @@ def _restore_handoff(runner_id: str, ref: dict, cwd: pathlib.Path, env: dict | N
 def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dict | None, slug: str = "") -> str:
     """The git clones an earlier move could not put into this chat's folder (`turn["late_clones"]`), put
     in now, before its agent starts, and reported: canopy-web closes the old copy only when all are in.
-    Returns the line that tells the agent, or "". Never stops the turn: what fails is tried again at a
-    later one, and canopy-web asks a person when it keeps failing."""
+    Returns the line that tells the agent, or "". Never stops the turn: what fails is tried again, here
+    or at a later one, and canopy-web asks a person when it keeps failing."""
     hc = _handoff_core()
     put: list[dict] = []
     for item in turn.get("late_clones") or []:
         hid, paths = str(item.get("handoff") or ""), [str(p) for p in item.get("paths") or []]
-        if hc is None or not hid or not paths:
-            continue
-        try:
-            archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
-            if archive is None:
-                _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again next turn")
-                continue
+        for n in range(int(item.get("tries") or 1)):
+            if hc is None or not hid or not paths:
+                break
+            time.sleep(hc.LATE_CLONES_PAUSE if n else 0)
             try:
-                if getattr(_TURN_ENV, "own_user", False):
-                    report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env,
-                                                   "restore_late_clones_into", (paths,))
-                else:
-                    report = hc.restore_late_clones(cwd, archive, paths, env=env)
-            except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
-                report = {"late_clones": True, "ok": False, "clones": [],
-                          "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
-            _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
-            good = [c for c in report.get("clones") or [] if c.get("ok")]
-            put += good
-            _log(f"handoff {hid[:8]}: {len(good)} of {len(paths)} clone(s) from an earlier move put in late")
-        except Exception as exc:  # noqa: BLE001
-            _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
+                archive = _api_bytes(f"/runners/{runner_id}/handoffs/{hid}/archive")
+                if archive is None:
+                    _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again later")
+                    continue
+                try:
+                    if getattr(_TURN_ENV, "own_user", False):
+                        report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env,
+                                                       "restore_late_clones_into", (paths,))
+                    else:
+                        report = hc.restore_late_clones(cwd, archive, paths, env=env)
+                except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
+                    report = {"late_clones": True, "ok": False, "clones": [],
+                              "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
+                _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
+                good = [c for c in report.get("clones") or [] if c.get("ok")]
+                put += good
+                _log(f"handoff {hid[:8]}: {len(good)} of {len(paths)} clone(s) from an earlier move put in late")
+                paths = [p for p in paths if p not in {c.get("path") for c in good}]
+            except Exception as exc:  # noqa: BLE001
+                _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
     if not put:
         return ""
     # `authorship.without_late_clones_note` and the chat's reducer drop this from the person's message.

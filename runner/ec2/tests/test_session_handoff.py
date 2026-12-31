@@ -513,6 +513,7 @@ def _late(cloud_runner, box, monkeypatch, own_user=False):
     [row] = manifest["clones"]
     monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: archive)
     monkeypatch.setattr(handoff, "origin_url_for", lambda repo: str(box.origin))
+    monkeypatch.setattr(handoff, "LATE_CLONES_PAUSE", 0)
     turn = {"late_clones": [{"handoff": HID, "paths": [row["path"]]}]}
     return row["path"], turn
 
@@ -554,6 +555,42 @@ def test_late_clones_that_fail_are_reported_and_never_stop_the_turn(cloud_runner
     monkeypatch.setattr(cloud_runner, "_api_bytes", lambda path: None)     # canopy-web away: not a try
     assert cloud_runner._restore_late_clones("r1", turn, target, None) == ""
     assert box.calls == []
+
+
+@pytest.mark.parametrize("fails, tries, reports, arrives", [
+    (2, 3, 3, True), (3, 3, 3, False), (0, 3, 1, True), (1, 1, 1, False), (1, None, 1, False)])
+def test_every_try_canopy_allows_is_made_before_the_agent_is_told(
+        cloud_runner, box, monkeypatch, fails, tries, reports, arrives):
+    path, turn = _late(cloud_runner, box, monkeypatch)
+    if tries is not None:      # an older canopy-web names none
+        turn["late_clones"][0]["tries"] = tries
+    target = _worktree(box, cloud_runner._session_workdir("chat-late3"))
+    real, calls = handoff.restore_late_clones, []
+
+    def flaky(*a, **k):
+        calls.append(1)
+        if len(calls) <= fails:
+            raise OSError("network")
+        return real(*a, **k)
+
+    monkeypatch.setattr(handoff, "restore_late_clones", flaky)
+    note = cloud_runner._restore_late_clones("r1", turn, target, None)
+    assert (f"{path} is now at" in note) is arrives
+    assert len([c for c in box.calls if c[1].endswith("/restored")]) == reports
+
+
+def test_a_try_brings_only_the_clones_still_missing(cloud_runner, box, monkeypatch):
+    _, turn = _late(cloud_runner, box, monkeypatch)
+    turn["late_clones"][0].update(paths=["/a", "/b"], tries=3)
+    asked = []
+
+    def one_each(cwd, archive, paths, env=None):
+        asked.append(paths)
+        return {"late_clones": True, "ok": len(paths) == 1, "clones": [{"path": paths[0], "to": "x", "ok": True}]}
+
+    monkeypatch.setattr(handoff, "restore_late_clones", one_each)
+    note = cloud_runner._restore_late_clones("r1", turn, box.tmp, None)
+    assert asked == [["/a", "/b"], ["/b"]] and "/a is now at x; /b is now at x" in note
 
 
 def _closed_check(cloud_runner, box, sid="chat-own", **item) -> dict:

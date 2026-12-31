@@ -63416,6 +63416,11 @@ export interface components {
             readonly handoff: string;
             /** Paths */
             readonly paths: readonly string[];
+            /**
+             * Tries
+             * @default 1
+             */
+            readonly tries: number;
         };
         /** ModelCallOut */
         readonly ModelCallOut: {

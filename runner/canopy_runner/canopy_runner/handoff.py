@@ -96,6 +96,10 @@ FOLDER_SKIP_DIRS = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache",
     ".pytest_cache", ".ruff_cache", ".tox", ".cache", "dist", "build", ".next",
 })
+#: Why one was left; canopy-web never counts these as a person's files (its `handoff._REMADE`).
+REMADE = "dependencies, caches or build output"
+#: The time npm gives every file of a package it publishes (26 October 1985).
+NPM_PACKED_AT = 499162500
 
 #: Where a move puts the session's clones, in its folder; kept out of `git status`
 #: (`info/exclude`), and found there again by the next move.
@@ -319,31 +323,36 @@ def why_not_whole(manifest: dict) -> str:
 
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
-    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
-    what stays with why. A clone in there travels as a clone, but one with no commit yet has
-    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on, after
-    the current ones, since there may be more than one move takes; of a file in both places, the one
-    written last."""
+    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, those to
+    take first first, and what stays with why. A clone in there travels as a clone, but one with no commit
+    yet has nothing to pack it against: its files are loose ones. The files written on this machine come
+    before what an earlier move brought, and the newest before older ones, since there may be more than one
+    move takes; of a file in both places, the one written last."""
     folder = Path(folder)
-    found: dict[str, Path] = {}
+    seen: dict[str, tuple[bool, int, int, Path]] = {}   # brought by a move, minus when written, size, file
     left: list[dict] = []
+    too_many = "there was more than one move takes"
     until = time.monotonic() + SCRATCH_SECONDS
     roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
-    size = 0
-    for sid, root in (*clones.scratchpads(folder), *roots):
+    current = clones.scratchpads(folder)
+    for n, (sid, root) in enumerate((*current, *roots)):
         def unread(exc, sid=sid) -> None:
             left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
 
         for at, dirs, names in os.walk(root, onerror=unread):
             here = Path(at)
             rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
+            installed, packages = _installed(here, dirs)
+            if packages:
+                left.append({"path": f"{rel_dir}/ ({packages} installed package(s))", "why": REMADE})
             keep = []
             for d in sorted(dirs):
                 p = here / d
-                if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
+                if (p.is_symlink() or d == ".git" or d in installed
+                        or (clones.is_checkout(p) and _has_a_commit(p))):
                     continue
-                if d in FOLDER_SKIP_DIRS:
-                    left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
+                if d in FOLDER_SKIP_DIRS or _unpacked(p):
+                    left.append({"path": f"{rel_dir / d}/", "why": REMADE})
                 else:
                     keep.append(d)
             dirs[:] = keep
@@ -359,18 +368,44 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                     why = "its name says it holds a secret"
                 elif st.st_size > MAX_FILE_BYTES:
                     why = f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"
-                elif rel in found:
-                    if st.st_mtime > found[rel].stat().st_mtime:
-                        found[rel] = p
-                    continue
-                elif (len(found) >= MAX_SCRATCH_FILES or size + st.st_size > MAX_SCRATCH_BYTES
-                      or time.monotonic() > until):
-                    why = "there was more than one move takes"
+                elif rel not in seen and time.monotonic() > until:
+                    why = too_many
                 else:
-                    found[rel], size = p, size + st.st_size
+                    if rel not in seen or -st.st_mtime_ns < seen[rel][1]:
+                        # A restore gives a file back the time it was written, long before it was put here.
+                        brought = n >= len(current) and st.st_ctime - st.st_mtime > 2
+                        seen[rel] = (brought, -st.st_mtime_ns, st.st_size, p)
                     continue
                 left.append({"path": rel, "why": why})
+    found: dict[str, Path] = {}
+    total = 0
+    for rel, (_, _, size, p) in sorted(seen.items(), key=lambda x: (*x[1][:2], x[0])):
+        if len(found) >= MAX_SCRATCH_FILES or total + size > MAX_SCRATCH_BYTES:
+            left.append({"path": rel, "why": too_many})
+        else:
+            found[rel], total = p, total + size
     return found, left
+
+
+def _installed(here: Path, dirs: list[str]) -> tuple[set[str], int]:
+    """The folders in `here` that Python packages installed or unpacked there say are theirs, and how many
+    packages those are. What else is in `here` may be the session's own work."""
+    theirs, packages = set(), 0
+    for d in dirs:
+        if d.endswith(".dist-info"):
+            with contextlib.suppress(OSError):
+                lines = (here / d / "RECORD").read_text(errors="replace").splitlines()
+                packages += 1
+                theirs |= {d, *(line.split("/", 1)[0].strip('"') for line in lines if "/" in line)}
+    return theirs, packages
+
+
+def _unpacked(folder: Path) -> bool:
+    """Is `folder` a virtual environment, whatever its name, or a package npm published?"""
+    with contextlib.suppress(OSError):
+        return ((folder / "pyvenv.cfg").is_file()
+                or int((folder / "package.json").stat().st_mtime) == NPM_PACKED_AT)
+    return False
 
 
 def _has_a_commit(checkout: Path) -> bool:
@@ -379,9 +414,9 @@ def _has_a_commit(checkout: Path) -> bool:
 
 def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: list[dict],
                   max_bytes: int, held=(), held_left=()) -> tuple[bytes, dict]:
-    """`archive` with the scratch files that still fit in it: the session's current ones before what
-    an earlier move brought, the smallest first. Those in `held` go before them all, and one that does
-    not travel is work left behind, not a working file."""
+    """`archive` with the scratch files that still fit in it, in the order of `found` (`scratch_files`).
+    Those in `held` go before them all, the smallest first, and one that does not travel is work left
+    behind, not a working file."""
     def leave_held(rows) -> None:
         if rows:
             manifest["clones_left"] = [*(manifest.get("clones_left") or []), *rows]
@@ -393,11 +428,11 @@ def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: 
     buf = io.BytesIO()
     room = max_bytes - len(archive) - 64 * 1024     # what is left for them, and their names
     sized = []
-    for rel, p in found.items():
+    for n, (rel, p) in enumerate(found.items()):
         with contextlib.suppress(OSError):          # gone since: it was a working file
-            sized.append((SCRATCH_DIR in p.parts, p.stat().st_size, rel, p))
+            sized.append((rel not in held, p.stat().st_size if rel in held else n, rel, p))
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for *_, rel, p in sorted(sized, key=lambda x: (x[2] not in held, x)):
+        for *_, rel, p in sorted(sized):
             try:
                 data, st = p.read_bytes(), p.stat()
             except OSError:
@@ -889,6 +924,10 @@ def restore_into(out: str, folder: str, packed: str) -> None:
     report = restore(Path(folder), Path(packed).read_bytes(), env=dict(os.environ)) if packed else dict(NOT_DOWNLOADED)
     write_marker(Path(folder), report)
     (Path(out) / "restored.json").write_text(json.dumps(report))
+
+
+#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim).
+LATE_CLONES_PAUSE = 15
 
 
 def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,
