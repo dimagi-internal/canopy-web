@@ -37,6 +37,7 @@ from . import (
     caller_conversation,
     child_signals,
     close_policy,
+    closed_parent,
     held_reports,
     housekeeping,
     lineage,
@@ -130,8 +131,15 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
     and its outcome is read on its own page, so say it in full in your closing message. `blocked` is
     a 409 there, since nobody would hear it.
 
-    409 for a session that was not started from another conversation, or whose
-    parent is closed, for a session that was closed and that somebody else than its parent then
+    When the conversation a managed child came from is closed, it stays closed, and your report still reaches somebody. It
+    goes to the nearest open conversation above that one, if the same person may write there and nobody can read it who
+    could not read the closed one: `sent`, and `message` says so. Otherwise it is kept on your session: `recorded`. The
+    person behind the work then finds a `final` in their list of what waits for them until they open or close the session,
+    and a `blocked` until somebody answers; of any other kind nobody is told. Say it in full in your closing message:
+    that is what they open.
+
+    409 for a session that was not started from another conversation, for one whose parent is closed when a person
+    reports it themselves, when no agent manages it, or when its person cannot open it, for a session that was closed and that somebody else than its parent then
     wrote in (answer them there; its parent is told again once it writes in it), or for your
     own turn while canopy does not know its session yet (try again shortly); 403 for someone who may not write in the parent.
     Naming no session (`turn_id` or `session_id`) is a 422.
@@ -167,17 +175,37 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
                              initiator=initiator, agent=agent, nothing_new=payload.nothing_new_for_person)
     except ReportRefusedError as e:
         raise HttpError(e.status, str(e)) from None
+    out = {"session_id": child.pk, "parent_session_id": child.parent_session_id, "turn_id": None}
     if report is None:
-        return {"status": "held", "session_id": child.pk, "parent_session_id": child.parent_session_id, "turn_id": None,
-                "message": "Kept, and nobody was written to: the conversation this came from reads it with its next "
+        reader = _ABOVE if closed_parent.is_closed(child) else "the conversation this came from"
+        return {**out, "status": "held",
+                "message": f"Kept, and nobody was written to: {reader} reads it with its next "
                            "turn. Report again when something is new, when you are blocked, and when you finish."}
     waits = blocked.is_unanswered(child) and report_kind(payload.kind, final=payload.final) == FINAL
-    return {"status": "sent", "message": (
-                "Sent, but this session still counts as blocked: nobody has answered your blocked report, so it stays "
-                "open. If the question is settled, report kind `decided` (what was decided, and by whom), then `final`."
-                if waits else "Reported back: the conversation this came from has the outcome."),
-            "session_id": child.pk, "parent_session_id": child.parent_session_id,
-            "turn_id": report.pk}
+    still = ("this session still counts as blocked: nobody has answered your blocked report, so it stays "
+             "open. If the question is settled, report kind `decided` (what was decided, and by whom), then `final`.")
+    if report is KEPT:
+        return {**out, "status": "recorded", "message": f"{_KEPT_HERE} " + (
+            f"But {still}" if waits else _KEPT_SAYS[report_kind(payload.kind, final=payload.final)])}
+    went = "" if report.chat_session_id == child.parent_session_id else f" It went to {_ABOVE}."
+    return {**out, "status": "sent", "turn_id": report.pk, "message": (
+        f"Sent, but {still}{went}" if waits else
+        f"Reported back.{went}" if went else "Reported back: the conversation this came from has the outcome.")}
+
+
+_ABOVE = "the nearest open conversation above the one this came from, which is closed"
+_KEPT_HERE = ("Recorded on this session, not posted: the conversation this came from is closed, and no open one above it "
+              "may be told.")
+_AS_CLOSING = "Say {} in full in your closing message here: that is what they open."
+#: What the reporter of a report kept on its own session is told, by its kind.
+_KEPT_SAYS = {
+    "final": ("The person behind this work finds it, as finished, in their list of what waits for them, until they open or "
+              f"close it. {_AS_CLOSING.format('the outcome')}"),
+    "blocked": ("The person behind this work finds it, as blocked, in their list of what waits for them, and it stays open "
+                f"until somebody answers here. {_AS_CLOSING.format('the question and the options')}"),
+    "progress": "It is an update, so nobody is told: report `blocked` if you need a decision, and `final` when it is finished.",
+    "decided": "The work goes on, so nobody is told: say the decision again in your `final` report and closing message.",
+}
 
 
 def _record_unposted(child: Session, agent, payload: ReportBackIn) -> dict:
@@ -544,6 +572,10 @@ def person_behind(turn):
 
 # ---- the report --------------------------------------------------------------
 
+#: `report_back` kept the report on the child: its parent is closed and none above may be told (`closed_parent.py`).
+KEPT = object()
+
+
 class ReportRefusedError(Exception):
     """A report that cannot go: `status` is the HTTP status that says why."""
 
@@ -611,25 +643,33 @@ _STILL_BLOCKED = ("The work there is NOT finished: the session told you earlier 
 
 def report_prompt(child: Session, asker, summary: str, *, kind: str = FINAL, agent=None,
                   relayed: bool = False, still_blocked: bool = False, unanswered: bool = False,
-                  replaces: int = 0, written_by: dict | None = None) -> str:
+                  replaces: int = 0, written_by: dict | None = None, sender: Session | None = None) -> str:
     name = (getattr(asker, "get_full_name", lambda: "")() or getattr(asker, "email", "") or "Someone").strip()
     url = links.scoped_url_or_none(child.workspace_id, f"/sessions/{child.pk}") or ""
     where = f" ({url})" if url else ""
+    whose, instead = "from this conversation", ""
+    if sender is not None:
+        whose = "from another conversation"
+        closed = links.scoped_url_or_none(sender.workspace_id, f"/sessions/{sender.pk}") or str(sender.pk)
+        instead = (f" That conversation ({closed}) is closed, and it was itself work sent from here, so its report comes "
+                   "to you. If you cannot open or answer that session yourself, what it needs is the person's to give "
+                   "there: say so here, with its link.")
     state = _STILL_BLOCKED if still_blocked else _STATE[report_kind(kind)]
     if relayed:
-        who_said = (f"A session {agent.name if agent is not None else 'an agent'} was managing for this "
-                    f"conversation{where} closed out its turn "
+        who_said = (f"A session {agent.name if agent is not None else 'an agent'} was managing for "
+                    f"{'this' if sender is None else 'another'} conversation{where} closed out its turn "
                     "without reporting back, so canopy relays its close-out here.")
     elif agent is not None:
-        who_said = (f"{agent.name} is managing a session dispatched from this conversation{where} "
+        who_said = (f"{agent.name} is managing a session dispatched {whose}{where} "
                     "and is reporting its outcome here.")
     elif written_by is not None:
         by = f"its agent, {written_by['name']}," if written_by.get("agent") else "it"
-        who_said = (f"{name} took part of this conversation into a separate session{where}, and {by} "
+        who_said = (f"{name} took part of {'this' if sender is None else 'another'} conversation into a separate session{where}, and {by} "
                     f"is reporting the outcome here automatically: {name} did not write this.")
     else:
         who_said = (f"{name} took part of this conversation into a separate session{where} "
                     "and is reporting its outcome here.")
+    who_said += instead
     head = "REPORT BACK" if kind in (FINAL, PROGRESS) else f"REPORT BACK ({kind.upper()})"
     if replaces:
         state += (f" It replaces {replaces} earlier interim update(s) from that session which had not been read here: "
@@ -663,6 +703,9 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     last one the parent was given said, wait for the parent's next
     turn (`held_reports.holds`): it starts none, and None is returned.
 
+    A managed child's report that an agent wrote or canopy relays still arrives when the parent is closed
+    (`closed_parent.py`): in the open conversation above it, or on the child itself, and then `KEPT` is returned.
+
     One report of a child at a time: the row is held from reading what this one overtakes until it is
     recorded, so of two sent at the same moment the later sees the earlier."""
     now = Session.objects.select_for_update(of=("self",)).get(pk=child.pk)
@@ -680,17 +723,45 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
     if parent is None:
         raise ReportRefusedError(409, "this session was not started from another conversation, so there "
                                  "is nothing to report back to")
-    if parent.status == Session.ARCHIVED:
+    initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
+    automatic = agent is not None or relayed or initiator.written_by is not None
+    closed = parent.status == Session.ARCHIVED
+    if closed and not (automatic and asker is not None and child.ownership == ownership.MANAGED
+                       and asker == report_person(child)):
         raise ReportRefusedError(409, "the conversation this came from is closed")
-    if asker is None or not access.can_write(asker, parent):
+    if not closed and (asker is None or not access.can_write(asker, parent)):
         raise ReportRefusedError(403, "only someone who can write in the conversation this came from can "
                                  "report back to it")
-    initiator = initiator or who.for_user(asker, via=REPORT_VIA, assurance=who.INTERNAL)
     # A person who reports it themselves may: that is their own message to the parent.
-    if (agent is not None or initiator.written_by is not None) and reopened.by_others(child):
+    if automatic and reopened.by_others(child):
         raise ReportRefusedError(409, TAKEN_UP)
     words = lineage.said(summary) if not sensitivity.is_sensitive(child) else None
-    if ((nothing_new or child_signals.repeats_last_report(child, words))
+    if closed:
+        def keep_here():
+            return _keep_on_child(child, asker=asker, agent=agent, kind=kind, relayed=relayed,
+                                  still_blocked=still_blocked, words=words)
+
+        if (above := closed_parent.above(child, asker)) is None:
+            return keep_here()
+        try:
+            with transaction.atomic():      # refused there after all (its agent's CLI, say): nothing of it stays
+                return _post(child, above, closed=parent, asker=asker, summary=summary, kind=kind, final=final,
+                             initiator=initiator, agent=agent, relayed=relayed, client_id=client_id, nothing_new=nothing_new,
+                             unanswered=unanswered, still_blocked=still_blocked, words=words)
+        except (ReportRefusedError, HttpError):
+            return keep_here()
+    return _post(child, parent, asker=asker, summary=summary, kind=kind, final=final, initiator=initiator, agent=agent,
+                 relayed=relayed, client_id=client_id, nothing_new=nothing_new, unanswered=unanswered,
+                 still_blocked=still_blocked, words=words)
+
+
+def _post(child: Session, parent: Session, *, asker, summary: str, kind: str, final: bool, initiator, agent, relayed: bool,
+          client_id: str, nothing_new: bool, unanswered: bool, still_blocked: bool, words: list[str] | None,
+          closed: Session | None = None):
+    """`report_back`, once it may go: `child`'s report as a turn in `parent`, or held for its next one (None).
+    `closed`: the conversation it came from, when `parent` is told instead of it."""
+    where = parent if closed is not None else None
+    if ((nothing_new or child_signals.repeats_last_report(child, words, where))
             and held_reports.holds(child, parent, kind=kind, asker=asker, initiator=initiator)):
         try:
             held_reports.keep(child, parent, asker=asker, initiator=initiator, summary=summary)
@@ -700,14 +771,14 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
             raise ReportRefusedError(409, _CONFINED) from None
         return None
     # What the child says now overtakes its unread updates; a decision or a new block is about one thing only.
-    overtaken = list(child_signals.unread_updates(child)) if kind in (FINAL, PROGRESS) or still_blocked else []
+    overtaken = list(child_signals.unread_updates(child, where)) if kind in (FINAL, PROGRESS) or still_blocked else []
     replaces = child_signals.updates_in(child, overtaken)
     try:
         _message, turn = send_paths.send_from(
             "rest", session=parent,
             text=report_prompt(child, asker, summary, kind=kind, agent=agent, relayed=relayed,
                                still_blocked=still_blocked, unanswered=unanswered, replaces=replaces,
-                               written_by=initiator.written_by),
+                               written_by=initiator.written_by, sender=closed),
             user=asker, client_id=client_id or f"{REPORT_VIA}-{uuid.uuid4().hex}",
             runner_requirements=(), chat_surface=False, initiator=initiator)
     except send_paths.NotInIt as e:
@@ -720,7 +791,24 @@ def report_back(child: Session, *, asker, summary: str, final: bool = True, kind
                           still_blocked=still_blocked, agent_slug=agent.slug if agent is not None else "",
                           replaces=replaces, words=words)
     child_signals.withdraw_updates(overtaken)
+    if final or kind == BLOCKED:
+        closed_parent.forget(child)
     return turn
+
+
+def _keep_on_child(child: Session, *, asker, agent, kind: str, relayed: bool, still_blocked: bool,
+                   words: list[str] | None):
+    """Nobody can be told of `child`'s report where it came from: record it, for its person's list (`closed_parent.py`)."""
+    if not access.can_read(asker, child):
+        raise ReportRefusedError(409, "the conversation this came from is closed, and the person this work is for cannot open "
+                                 "this session, so nobody would hear it. Put it on your board (create_agent_task)")
+    lineage.record_report(child, kind=kind, final=kind == FINAL, by=asker, relayed=relayed, still_blocked=still_blocked,
+                          agent_slug=agent.slug if agent is not None else "", words=words)
+    if kind == FINAL:
+        closed_parent.note(child, words)
+    elif kind == BLOCKED:
+        closed_parent.forget(child)
+    return KEPT
 
 
 def relay_closeout(turn) -> Turn | None:
@@ -738,7 +826,7 @@ def relay_closeout(turn) -> Turn | None:
         return None
 
 
-def _relayed_already(child: Session, words: str) -> dict | None:
+def _relayed_already(child: Session, words: str, where: Session | None = None) -> dict | None:
     """The close-out relayed last, when the parent read just these `words` there and nothing came after it: no other
     report, nobody writing in the child, no held update saying more. Else None. Compared as a stop's reply is."""
     last = ((child.metadata or {}).get(lineage.REPORTS_KEY) or [{}])[-1]
@@ -749,7 +837,7 @@ def _relayed_already(child: Session, words: str) -> dict | None:
     after = held_reports.since(child, dt.datetime.fromtimestamp(last.get("at") or 0, tz=dt.UTC))
     if not all(lineage.same_words(said, lineage.said(row.text)) for row in after):
         return None
-    return last if child_signals.heard(child, last.get("turn")) is not None else None
+    return last if child_signals.heard(child, last.get("turn"), where) is not None else None
 
 
 def _relay_closeout(turn) -> Turn | None:
@@ -760,15 +848,19 @@ def _relay_closeout(turn) -> Turn | None:
         return None  # it reported back itself during this turn
     parent = child.parent_session
     person = report_person(child)
-    if parent.status == Session.ARCHIVED or person is None or not access.can_write(person, parent):
+    if person is None:
         return None
+    closed = parent.status == Session.ARCHIVED      # then `report_back` finds who hears it
+    if not closed and not access.can_write(person, parent):
+        return None
+    where = closed_parent.above(child, person) if closed else None
     words = "" if sensitivity.is_sensitive(child) else "\n\n".join(
         part.strip() for part in (turn.report_title or "", turn.report_summary or "") if part.strip())
     # Blocked during this turn and answered since: the answer's own turn is still to come. Blocked and
     # not answered: `report_back` keeps it open.
     answered = (child.blocked_at is not None and child.blocked_at >= turn.created_at
                 and not blocked.is_unanswered(child))
-    if words and not answered and not reopened.by_others(child) and (last := _relayed_already(child, words)):
+    if words and not answered and not reopened.by_others(child) and (last := _relayed_already(child, words, where)):
         # It counts as reported, so the child is closed or left waiting as after any close-out; the parent is not told again.
         if (last.get("at") or 0) < turn.created_at.timestamp():
             agent = turn.acting_agent
@@ -779,9 +871,10 @@ def _relay_closeout(turn) -> Turn | None:
         return None
     summary = words or "(Its close-out carries no words to relay: read the outcome in the session.)"
     try:
-        return report_back(child, asker=person, summary=summary, final=not answered, relayed=True,
+        sent = report_back(child, asker=person, summary=summary, final=not answered, relayed=True,
                            agent=turn.acting_agent, client_id=f"{RELAY_VIA}-{turn.pk}",
                            initiator=dataclasses.replace(who.system(via=RELAY_VIA, accountable=person),
                                                          written_by=who.by_agent(turn.acting_agent)))
+        return None if sent is KEPT else sent
     except ReportRefusedError:
         return None

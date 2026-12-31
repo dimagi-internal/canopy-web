@@ -239,6 +239,20 @@ describe('HomePage', () => {
     expect(screen.getByText(/Nothing is waiting on you/)).toBeTruthy()
   })
 
+  it('lists work that finished after its sender was closed in Sessions', async () => {
+    loadAttention.mockResolvedValue({
+      ...empty,
+      now: [item({ key: 'session_finished:s8', kind: 'session_finished', state: 'your_move', reason: 'Finished: its sender was closed',
+                   title: 'Build the report', url: '/w/connect/sessions/s8', actions: ['open'], target: { session: 's8' } })],
+    })
+    listSessions.mockResolvedValue([])
+    show()
+    const listed = await screen.findByTestId('handed-to-you')
+    expect(listed.textContent).toContain('Build the report')
+    expect(listed.textContent).toContain('Finished: its sender was closed')
+    expect(screen.getByText(/Nothing is waiting on you/)).toBeTruthy()
+  })
+
   it('under All workspaces, links the count to a list that spans them all', async () => {
     memberships = [
       { slug: 'connect', display_name: 'Connect', parent: null },

@@ -115,3 +115,8 @@ def close_stands(session) -> bool:
 def closed_since(session, at) -> bool:
     """Whether `session` was closed after `at`: what a turn from before then came to is over with."""
     return _last_close(session).filter(at__gt=at).exists()
+
+
+def closed_before(session, at) -> bool:
+    """Whether `session` was ever closed before `at`: what it did then may be work its parent has no part in."""
+    return SessionOwnershipEvent.objects.filter(session=session, kind__in=_CLOSES, at__lt=at).exists()

@@ -241,7 +241,7 @@ def test_what_is_refused_to_a_report_is_refused_to_it(w, monkeypatch):
         m.setattr(caller_conversation, "is_confined", lambda s: True)
         assert _say(w, child).status_code == 409
     Session.objects.filter(pk=w["parent"].pk).update(status=Session.ARCHIVED)
-    assert _say(w, child).status_code == 409
+    assert _say(w, child).json()["status"] == "recorded"        # kept on the child (`closed_parent.py`), not held
     Session.objects.filter(pk=w["parent"].pk).update(status=Session.ACTIVE)
     assert _held_in(_parent_turn(w)) == [], "a refused one is not kept"
 
