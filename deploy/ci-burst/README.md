@@ -20,12 +20,11 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
   removes it before ending anything.
 - Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement. One that is not
   online 8 minutes after it started is ended and replaced.
-- The number of machines is fixed for the burst, not moved with demand: an idle one costs as much as a busy one, about
-  $0.28 an hour. A machine serves one repo, so jobs of one repo can wait while another's machines are idle.
-- Jobs stop coming up to 15 minutes before the approved time, while one still waiting can get a machine. Those
-  running finish (at most 45 minutes), then all is ended.
-- canopy runs `burst.py` as a plain job (`.canopy/jobs.yaml`) and starts it again if it stops, so it keeps no state and
-  hands over by itself every 110 minutes. It holds one canopy machine's only job slot while a burst is on.
+- **Machines follow the jobs.** Once a minute `burst.py` gives each repo a machine for every job it has running or
+  waiting, and one spare; the number asked for is the most at once. One idle for 3 minutes beyond that is ended, after
+  GitHub agrees to let it go. When they do not all fit, the repo furthest short gets the next, and each keeps one.
+- One machine takes one job at a time. The test jobs use all four cores and the same database port, and AWS charges by
+  the core, so fewer, larger machines would cost the same and mix jobs that must not meet.
 - A repo that cannot get machines (no capacity at AWS, a refused token) does not stop the others; the page says why.
 - Between bursts: no machines and no cost. The empty network, the launch template and the two roles stay.
 
@@ -45,7 +44,7 @@ to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 - **Machines:** own network, no inbound rule, web-only outbound, no SSH key, **no IAM role**, one job each.
 - **AWS:** two roles, given only to an approved run of this job (canopy-web's `CANOPY_APP_JOB_AWS_ROLES`, and each role's own
   trust). `ci-burst` starts four sizes of machine in that network, for the approved time only. `ci-burst-destroy` ends those
-  machines and nothing else, and stays open until everything is down. AWS cannot cap how many are started; `burst.py` never has more than 28 up.
+  machines and nothing else, and stays open until everything is down. AWS cannot cap how many are started; `burst.py` never has more than 16 up.
 - **GitHub, repo by repo.** Nothing org-wide is changed. A repo is in only because one of its admins saved a token for it,
   and a machine serves only the repo it was started for.
 - **What that token could do.** GitHub manages a repo's runners only under its "Administration" permission, which also covers
@@ -59,7 +58,7 @@ to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 1. In its `ci.yml`, give the heavy jobs the same `runs-on` line as connect-labs' `pytest-shard`.
 2. Add it to the app's "Repos that opted in" setting, and do what the app's "GitHub tokens" card says.
 
-`SHARES` in `burst.py` divides the machines; a repo not named there counts 10. A token lasts 90 days: save a new one over it.
+A token lasts 90 days: save a new one over it.
 To take a repo out, remove it from the setting and delete its token. Do neither while a burst is on.
 
 ## Setting it up, once
@@ -87,3 +86,16 @@ The made-up burst that is on has dates in 2099, so that Practice never says it h
 then terminate the instances tagged `ci-burst=runner`. While canopy is up this does not stop a burst: `burst.py` starts
 new machines, and sets the variable again when it next hands over. Never switch the app off during a burst: that locks
 the job out of its own clean-up.
+
+## Why 16
+
+Replaying the busiest three hours of 23, 24 and 27 December 2026 (a 5-minute test job, up to 35 wanted at once):
+
+| | 9 in 10 jobs start within | Cost of 3 hours |
+|---|---|---|
+| GitHub's machines, as it was | 9 minutes | - |
+| up to 12, following the jobs | 10 minutes | $9 |
+| **up to 16, following the jobs** | **3 minutes** | **$10** |
+| 28 always on, split 16 to 12 | 8 minutes | $24 |
+
+A fixed split fails because the mix moves: canopy-web had half the work on one of those days and nine tenths on another.
