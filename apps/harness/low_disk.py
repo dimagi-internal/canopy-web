@@ -10,7 +10,6 @@ itself stops claiming (`cloud_runner.claim_gate`), which is `capacity.full`'s ma
 """
 from __future__ import annotations
 
-import datetime as dt
 import logging
 import re
 
