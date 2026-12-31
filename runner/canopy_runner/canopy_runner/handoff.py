@@ -221,6 +221,55 @@ def _only_here(url: str) -> bool:
     return bool(re.match(r"[A-Za-z]:[\\/]", u)) or not re.match(r"[^/\\]+:", u)
 
 
+def _folder_origin(clone: Path, url: str) -> Path | None:
+    """The folder on this machine `clone` was cloned from, None when it came from a real remote. Its
+    origin may have been pointed at one since: git still notes where the clone came from."""
+    if url and _only_here(url):
+        said = url
+    else:
+        log = Path(os.path.join(clone, _out(clone, "rev-parse", "--git-path", "logs/refs/remotes/origin/HEAD", check=False)))
+        try:
+            first = log.read_text(errors="replace").split("\n", 1)[0] if log.is_file() else ""
+        except OSError:
+            first = ""
+        said = first.partition("\tclone: from ")[2]
+        if not said or not _only_here(said):
+            return None
+    return Path(os.path.join(clone, re.sub(r"^file://", "", said.strip(), flags=re.I)))
+
+
+def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
+    """(origin as another machine can reach it, what of `clone` is on it, its default branch), the last
+    two as `git rev-list` names them. In a clone of a folder here, `origin/x` is that folder's own
+    branch, pushed or not: what counts there is what the folder itself got from the real remote."""
+    url = _out(clone, "remote", "get-url", "origin", check=False)
+    folder = _folder_origin(clone, url)
+    if folder is None:
+        return url, ["--remotes"], _default_branch_ref(clone)
+    real = "" if _only_here(url) else url
+    known: set[str] = set()
+    if real:   # fetched or pushed since it was pointed there: only those refs have a log of their own
+        for ref in _out(clone, "for-each-ref", "--format=%(refname)", "refs/remotes/origin").splitlines():
+            if ref != "refs/remotes/origin/HEAD" and os.path.isfile(
+                    os.path.join(clone, _out(clone, "rev-parse", "--git-path", f"logs/{ref}"))):
+                known.add(_out(clone, "rev-parse", ref))
+    base = ""
+    if depth and folder.is_dir():
+        there, _, main = _pushed(folder, depth - 1)
+        if there and not _only_here(there) and (not real or normalize_remote(real) == normalize_remote(there)):
+            real = real or there
+            # The folder's main may be newer than this clone: where the two meet is in both.
+            for rev in ("refs/remotes/origin/HEAD", "HEAD") if main else ():
+                sha = _out(clone, "rev-parse", "-q", "--verify", rev, check=False)
+                met = sha and _out(folder, "merge-base", sha, main, check=False)
+                if met and _has_commit(clone, met):
+                    known.add(met)
+                    base = met
+    if not base and (main := _default_branch_ref(clone)) and _out(clone, "rev-parse", main) in known:
+        base = main
+    return real, sorted(known), base
+
+
 def _default_branch_ref(worktree: Path) -> str:
     """origin's default branch as this clone knows it (`origin/HEAD`, else main or
     master), "" when it has none. The one remote ref a merge never deletes."""
@@ -506,14 +555,14 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             left.append({**row, "why": "there were too many clones to pack in the time a move has"})
             continue
         try:
-            url = _out(path, "remote", "get-url", "origin", check=False)
-            row["repo"] = "" if _only_here(url) else normalize_remote(url)
+            url, pushed, _ = _pushed(path)
+            row["repo"] = normalize_remote(url)
             if not _has_a_commit(path):
                 if status_entries(path) and not any(path.is_relative_to(r) for r in scratch):
                     left.append({**row, "why": "it has no commit yet, so there is nothing to pack it against"})
                 continue
             archive, m = _capture_one(path, clone=True,
-                                      max_bytes=min(max_bytes, MAX_WHOLE_BYTES) if _only_here(url) else max_bytes)
+                                      max_bytes=max_bytes if url and pushed else min(max_bytes, MAX_WHOLE_BYTES))
             row.update({k: m[k] for k in ("repo", "branch", "head", "local_commits", "staged_files",
                                           "unstaged_files", "untracked_files", "skipped", "branches")})
             stashes = len(_out(path, "stash", "list", check=False).splitlines())
@@ -537,7 +586,7 @@ def _nothing_of_its_own(clone: Path) -> bool:
     no untracked file, no stash. Cheap; anything it cannot tell is False."""
     try:
         return not (_out(clone, "status", "--porcelain", timeout=5)
-                    or int(_out(clone, "rev-list", "--count", "HEAD", "--branches", "--not", "--remotes", timeout=5))
+                    or int(_out(clone, "rev-list", "--count", "HEAD", "--branches", "--not", *_pushed(clone)[1], timeout=5))
                     or _out(clone, "stash", "list", timeout=5))
     except (SnapshotError, OSError, ValueError, subprocess.SubprocessError):
         return False
@@ -577,14 +626,14 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
     return out, manifest
 
 
-def _unpushed_branches(clone: Path, current: str) -> list[str]:
-    """The clone's other local branches with commits on no remote. None for an added
+def _unpushed_branches(clone: Path, current: str, pushed: list[str]) -> list[str]:
+    """The clone's other local branches with commits on no remote (`pushed`: what is on one). None for an added
     worktree: its clone's branches may be another session's."""
     if not (clone / ".git").is_dir():
         return []
     names = _out(clone, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     return [b for b in names if b != current
-            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", "--remotes") or 0)]
+            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", *pushed) or 0)]
 
 
 def _capture_one(worktree: Path, *, transcript: Path | None = None,
@@ -610,20 +659,18 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     worktree = Path(top)
     head = _out(worktree, "rev-parse", "HEAD")
     branch = _out(worktree, "symbolic-ref", "-q", "--short", "HEAD", check=False)
-    remote = _out(worktree, "remote", "get-url", "origin", check=False)
-    # A clone whose origin is only on this machine (a test repo beside its bare "origin"): the target
-    # can fetch nothing, so its whole history travels and it is restored as a repo with no origin.
-    whole = clone and _only_here(remote)
+    # A clone whose origin is only on this machine (a test repo beside its bare "origin") has no `remote`:
+    # the target can fetch nothing, so its whole history travels and it is restored as a repo with no origin.
+    remote, pushed, base = _pushed(worktree) if clone else (
+        _out(worktree, "remote", "get-url", "origin", check=False), ["--remotes"], _default_branch_ref(worktree))
     upstream = _out(worktree, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
                     check=False) if branch else ""
-    local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
+    local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", *pushed) or 0)
     # What the bundle carries: every commit not on origin's DEFAULT branch, not just
     # the ones on no remote-tracking ref. A branch pushed, merged by squash and then
     # deleted on origin leaves a stale `origin/<branch>` here: its commits look
     # pushed, are on origin no more, and the target could not get them.
-    base = "" if whole else _default_branch_ref(worktree)
-    carried = (int(_out(worktree, "rev-list", "--count", "HEAD") or 0) if whole
-               else int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local)
+    carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
     if carried and not clone and _is_shallow(worktree) and _whole_history(worktree, None, tries=1, timeout=60):
         # In a shallow clone main's history is cut, so commits that ARE on it count as
         # local work, all the way back to the first one: a clean checkout packed the
@@ -655,7 +702,7 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     manifest = {
         "format": FORMAT,
         # Normalized, never the raw URL: a cloud clone's remote can carry a token.
-        "repo": "" if whole else normalize_remote(remote),
+        "repo": normalize_remote(remote),
         "branch": branch,
         "head": head,
         "upstream": upstream,
@@ -672,13 +719,13 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         "cwd": str(worktree),
     }
     if clone:
-        manifest["branches"] = _unpushed_branches(worktree, branch)
+        manifest["branches"] = _unpushed_branches(worktree, branch, pushed)
 
     with tempfile.TemporaryDirectory(prefix="canopy-handoff-") as tmp:
         bundle = Path(tmp) / "local.bundle"
+        without = [base] if base else pushed
         if carried:
-            _git(worktree, "bundle", "create", str(bundle), "HEAD",
-                 *([] if whole else ["--not", base or "--remotes"]))
+            _git(worktree, "bundle", "create", str(bundle), "HEAD", *(["--not", *without] if without else []))
 
         others = Path(tmp) / "branches.bundle"
 
@@ -689,7 +736,7 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         if manifest.get("branches"):
             # Against the default branch, as HEAD's bundle is and for the same reason: a
             # branch made on one origin has since deleted would need commits the target cannot get.
-            pack_branches(*([] if whole else [base or "--remotes"]))
+            pack_branches(*without)
 
         def pack(with_transcript: bool) -> bytes:
             buf = io.BytesIO()
@@ -726,10 +773,10 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
             # Too big carrying the whole branch: carry only what is on no remote ref.
             bundle.unlink(missing_ok=True)
             if local:
-                _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not", "--remotes")
+                _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not", *pushed)
             manifest["carried_commits"] = local
             if manifest.get("branches"):
-                pack_branches("--remotes")
+                pack_branches(*pushed)
             archive = pack(has_transcript)
         if len(archive) > max_bytes and has_transcript:
             manifest["transcript_dropped"] = "the transcript did not fit under the size cap"
