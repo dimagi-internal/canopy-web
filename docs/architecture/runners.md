@@ -265,7 +265,7 @@ worktree's gitdir and a transcript's cwd read the same to both.
   `node-deps`, uv's Pythons, `settings.json` and the plugin records, through a hard-link farm root makes under
   `share/` by `cp -al` run as the runner (never `plugins/data/<plugin>/` itself), with each agent's plugin marketplace copied
   as its manifest and installed plugins (`_farm_manifests`); and the turn's own files
-  (`CANOPY_AGENT_ENV_FILE`, `CANOPY_CALLER`, `--mcp-config`, its canopy login, a colleague's, its chat's
+  (`CANOPY_AGENT_ENV_FILE`, `CANOPY_ON_USE_FILE`, `CANOPY_CALLER`, `--mcp-config`, its login, a colleague's, its chat's
   key: `turn_login_paths`), copied in as the runner and taken over by root.
   Only that runner may pass into `share/`; a turn has its farm mounted.
   A farm no running turn has mounted is removed by the broker's own minute loop, one a pass (`prune_farms`).

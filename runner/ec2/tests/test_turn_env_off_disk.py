@@ -598,7 +598,7 @@ def _same(name, got):
 def env_file(off_disk, monkeypatch):
     mod, _ = off_disk
     monkeypatch.setattr(mod, "_turn_values", lambda slug, **k: dict(ENV_VALUES))
-    return mod, mod.write_turn_env("eva", TID)
+    return mod, pathlib.Path(mod.write_turn_env("eva", TID)["CANOPY_AGENT_ENV_FILE"])
 
 
 def test_sourcing_the_turn_env_file_prints_nothing_and_gives_the_values(env_file):
@@ -643,7 +643,7 @@ def pem_turn(off_disk, monkeypatch):
 def test_a_multi_line_value_reaches_the_turns_process_and_its_file(pem_turn):
     """End to end but for Claude: resolve, file, environment, and a child started with them."""
     mod, logs = pem_turn
-    path = mod.write_turn_env("eva", TID)
+    path = pathlib.Path(mod.write_turn_env("eva", TID)["CANOPY_AGENT_ENV_FILE"])
     env = mod._agent_env("eva")
     child = subprocess.run(["bash", "-c", 'printf %s "$SIGNING_KEY"'], env=env, capture_output=True, text=True)
     assert child.stdout == PEM and env["NONE"] == ""
@@ -659,7 +659,7 @@ def test_a_multi_line_value_reaches_the_turns_process_and_its_file(pem_turn):
 
 def test_a_withheld_multi_line_value_stays_withheld(pem_turn):
     mod, _ = pem_turn
-    path = mod.write_turn_env("eva", TID, withheld=frozenset({"SIGNING_KEY"}))
+    path = pathlib.Path(mod.write_turn_env("eva", TID, withheld=frozenset({"SIGNING_KEY"}))["CANOPY_AGENT_ENV_FILE"])
     assert "SIGNING_KEY" not in path.read_text()
 
 
@@ -686,3 +686,61 @@ def test_a_value_no_plain_quote_pair_holds_is_left_for_parsers(cloud_runner):
     assert cloud_runner._env_line("T", "fake_Ab1-_.:/@%+=,x") == "T=fake_Ab1-_.:/@%+=,x"
     assert cloud_runner._env_line("T", "it's $5") == "T=it's $5"
     assert cloud_runner._env_line("T", "a b\\") == "T=a b\\"
+
+
+# ---- values one command reads when it runs --------------------------------------------
+
+ACCOUNT_KEY = '{"client_email": "p@example.com", "private_key": "made up"}'
+
+
+@pytest.fixture
+def resolving_box(off_disk, monkeypatch, request):
+    """`turn_box`, with the runner's own reading of what canopy's CLI answers."""
+    real = off_disk[0]._turn_values
+    mod, root, _ = request.getfixturevalue("turn_box")
+    monkeypatch.setattr(mod, "_turn_values", real)
+    monkeypatch.setattr(mod, "_TURN_ON_USE", {})
+    return mod, root
+
+
+def _runs(mod, monkeypatch, doc):
+    """One turn of an agent whose credentials canopy's CLI answers with `doc`, as the turn saw them."""
+    seen = []
+
+    def execute(*_a, **_k):
+        env = mod._agent_env("eva")
+        path = env.get("CANOPY_ON_USE_FILE")
+        seen.append((env, path, pathlib.Path(path).read_text() if path else "",
+                     pathlib.Path(env["CANOPY_AGENT_ENV_FILE"]).read_text()))
+        return True, "done", "sid"
+
+    monkeypatch.setattr(mod, "_cred_env_doc", lambda slug, turn_id, **k: doc)
+    monkeypatch.setattr(mod, "execute_prompt", execute)
+    mod._run_turn("rid", _turn())
+    return seen[0]
+
+
+def test_the_key_to_other_agents_accounts_is_in_no_turns_environment(resolving_box, monkeypatch):
+    """On 31 Dec 2026 a command that listed its environment printed the key that resets agents' Google
+    accounts, in a turn that had no use for it."""
+    mod, root = resolving_box
+    doc = {"values": {"CANOPY_WEB_PAT": "eva-pat", "GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY},
+           "on_use": ["GOOGLE_PROVISIONER_KEY"]}
+    env, path, on_use, env_file = _runs(mod, monkeypatch, doc)
+    assert "GOOGLE_PROVISIONER_KEY" not in env and "made up" not in " ".join(env.values())
+    assert "GOOGLE_PROVISIONER_KEY" not in env_file and "CANOPY_WEB_PAT=eva-pat" in env_file
+    assert f"GOOGLE_PROVISIONER_KEY='{ACCOUNT_KEY}'" in on_use and "eva-pat" not in on_use
+    assert not pathlib.Path(path).exists() and list(root.iterdir()) == []
+
+
+def test_an_older_canopy_cli_still_finds_the_key_where_it_looks(resolving_box, monkeypatch):
+    """It names no such value, and reads the key only from the environment."""
+    mod, _ = resolving_box
+    env, path, _, _ = _runs(mod, monkeypatch, {"values": {"GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY}})
+    assert env["GOOGLE_PROVISIONER_KEY"] == ACCOUNT_KEY and path is None
+
+
+def test_an_agent_without_such_a_value_gets_no_such_file(resolving_box, monkeypatch):
+    mod, _ = resolving_box
+    env, path, _, _ = _runs(mod, monkeypatch, {"values": {"CANOPY_WEB_PAT": "eva-pat"}, "on_use": []})
+    assert path is None and env["CANOPY_WEB_PAT"] == "eva-pat"

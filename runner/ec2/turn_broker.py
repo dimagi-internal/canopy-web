@@ -248,14 +248,14 @@ def relay_argv(unit: str, user: str, home: pathlib.Path, attempt: pathlib.Path,
 # ── a turn's own files, outside its agent's folders ──────────────────────────
 #
 # A turn reads a few files the runner writes for it and nothing else of the runner's: its secrets
-# (CANOPY_AGENT_ENV_FILE, under /run/canopy/<runner uid>), who is asking (CANOPY_CALLER) and its
+# (CANOPY_AGENT_ENV_FILE and CANOPY_ON_USE_FILE, under /run/canopy/<runner uid>), who is asking (CANOPY_CALLER) and its
 # connections' MCP config (`--mcp-config`). Every other runner path a turn's environment names
 # (the runner's token, state, gog secret) stays out of sight: that is the point of a turn user.
 # Each named file is copied AS THE RUNNER (it reads nothing the runner couldn't) into the attempt,
 # taken over by root before it is looked at (so the runner cannot swap in a link), handed to the
 # turn user alone, and mounted read-only at the path the turn was given.
 
-TURN_FILE_ENV = ("CANOPY_AGENT_ENV_FILE", "CANOPY_CALLER")
+TURN_FILE_ENV = ("CANOPY_AGENT_ENV_FILE", "CANOPY_ON_USE_FILE", "CANOPY_CALLER")
 TURN_FILE_FLAGS = ("--mcp-config",)
 
 
