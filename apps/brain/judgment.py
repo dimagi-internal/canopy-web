@@ -64,6 +64,8 @@ NOT_WORDS = (*KEPT_IN_BODY, "facts", "severity", "type", "signal", "fix_belongs"
 #: In a judgment, the words its question was asked of (`words`), once a repeat brought none: without it they are the ones
 #: the finding has. And what a question taken from a merged twin stands in for (`take_question`).
 ASKED_OF, INSTEAD_OF = "asked_of", "instead_of"
+#: In a restated judgment, the runs that had seen it and what the judgment it replaced said (`restated_over`).
+REPLACED = "replaced"
 
 
 class JudgmentError(ValueError):
@@ -153,9 +155,30 @@ def give_question_back(keep: BrainOutput, dup: BrainOutput) -> None:
         keep.judgment = {**rest, **j[INSTEAD_OF]["had"]}
 
 
+def _said(j: dict) -> str:
+    """What a judgment says: its question when it asks one, else how sure, why and what next."""
+    return _plain(asked(j) or {k: j.get(k) for k in ("confidence", "basis", "stakes", "route", "stricter")})
+
+
+def _replacing(o: BrainOutput) -> dict:
+    """What a restatement of `o` replaces: the last judgment a run gave, with the runs that had seen it by then."""
+    was = o.judgment or {}
+    if REPLACED in was or not was:
+        return {REPLACED: was[REPLACED]} if was else {}
+    seen = o.sightings if isinstance(o.sightings, list) else []
+    runs = {s.get("run") for s in seen if isinstance(s, dict)} | {o.run_id}
+    return {REPLACED: {"runs": sorted(r for r in runs if isinstance(r, int)), "said": _said(was)}}
+
+
+def restated_over(j: dict | None, judged: dict | None, run: BrainRun) -> bool:
+    """Whether `judged` is only the judgment `j`, a restatement, replaced, sent again by a `run` that saw it before."""
+    was = (j or {}).get(REPLACED)
+    return bool(was and judged) and run.pk in was["runs"] and was["said"] == _said(judged)
+
+
 def shown(j: dict | None) -> dict:
     """A judgment without what is kept only to tell whether its question still stands."""
-    return {k: v for k, v in (j or {}).items() if k not in (ASKED_OF, INSTEAD_OF)}
+    return {k: v for k, v in (j or {}).items() if k not in (ASKED_OF, INSTEAD_OF, REPLACED)}
 
 
 def over(new: dict, was: dict | None) -> dict:
@@ -204,7 +227,8 @@ def restate(out: BrainOutput, data: dict, *, title: str = "", body: dict | None 
         o.title = _scrub(title.strip())[:300] or o.title
         new = over(stated(data), o.judgment)
         # No new claim: the one waiting stays as it was made, or its confidence would be scored as something it wasn't.
-        o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction")}
+        o.judgment = {**new, "prediction": new["prediction"] or (o.judgment or {}).get("prediction"),
+                      **_replacing(o)}
         o.checked_at = timezone.now()
         o.save(update_fields=["title", "body", "judgment", "checked_at", "updated_at"])
     knowledge.after_commit(output_ids=[o.pk])

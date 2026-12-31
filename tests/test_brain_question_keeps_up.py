@@ -67,10 +67,17 @@ def _on_home(w):
     return [r["title"] for r in got["now"] + got["quiet"] if r["kind"] == "learning_question"]
 
 
+MIGRATION = "apps.brain.migrations.0061_questions_older_than_their_words"
+
+
+def _migrate():
+    importlib.import_module(MIGRATION).mark(apps, None)
+
+
 def _stored(out, **kw):
     """`out` as it was kept before canopy wrote down what a question was asked of, and then migrated."""
     BrainOutput.objects.filter(pk=out.pk).update(judgment=judgment.shown(out.judgment), **kw)
-    importlib.import_module("apps.brain.migrations.0061_questions_older_than_their_words").mark(apps, None)
+    _migrate()
     return BrainOutput.objects.get(pk=out.pk)
 
 
@@ -177,12 +184,52 @@ def test_one_said_again_by_the_run_that_made_it_is_older_too(w):
     assert judgment.out_of_date(out) and judgment.out_of_date(_stored(out))
 
 
-def test_a_run_s_first_words_sent_again_do_not_undo_a_restatement(w):
+def _restated(w, run, src, **kw):
+    out = _emit(run, src, judged=_j(**kw))
+    return judgment.restate(out, _j(NEW), body={"summary": "They are ready."})
+
+
+@pytest.mark.parametrize("again", [{}, {"words": "The lists are not yet checked."}, {"title": "Share the lists soon"}])
+@pytest.mark.parametrize("link", ["", "https://github.com/acme/relay/pull/12"])
+def test_a_run_s_replaced_judgment_does_not_undo_a_restatement(w, again, link):
     run, [src] = start_run(w)
-    out = _emit(run, src, judged=_j())
-    judgment.restate(out, _j(NEW), body={"summary": "They are ready."})
-    out = _emit(run, src, judged=_j(link="https://github.com/acme/relay/pull/12"))
-    assert needs.question(out) == NEW and out.judgment["link"].endswith("/12")
+    _restated(w, run, src)
+    out = _emit(run, src, judged=_j(link=link), **again)
+    assert needs.question(out) == NEW and out.body["summary"] == "They are ready." and out.judgment["link"] == link
+    judgment.restate(out, _j("Shall we send them on Monday?"))
+    assert needs.question(_emit(run, src, judged=_j(), **again)) == "Shall we send them on Monday?"
+
+
+@pytest.mark.parametrize("again", [{}, {"words": "They went out to half of them."}])
+def test_what_a_run_newly_asks_after_a_restatement_is_asked(w, again):
+    run, [src] = start_run(w)
+    _restated(w, run, src)
+    assert needs.question(_emit(run, src, judged=_j("Shall we send the rest?"), **again)) == "Shall we send the rest?"
+
+
+def test_another_run_after_a_restatement_brings_its_own_words_and_question(w):
+    run, [src] = start_run(w)
+    _restated(w, run, src)
+    nxt, src2 = _next(w, run)
+    out = _emit(nxt, src2, words="Unchecked again.", judged=_j())
+    assert needs.question(out) == OLD and out.body["summary"] == "Unchecked again."
+
+
+def test_a_judgment_that_asked_nothing_does_not_undo_a_restatement_either(w):
+    run, [src] = start_run(w)
+    _restated(w, run, src, question="", route="digest")
+    assert needs.question(_emit(run, src, words="Not yet.", judged=_j("", route="digest"))) == NEW
+    surer = _emit(run, src, words="Settled.", judged=_j("", route="digest", confidence=0.95))
+    assert needs.question(surer) == "" and surer.body["summary"] == "Settled."       # it judged anew
+
+
+def test_a_new_question_with_a_run_s_first_words_is_asked_and_its_old_one_is_not(w):
+    run, [src] = start_run(w)
+    _emit(run, src, judged=_j())
+    _emit(run, src, words="They are ready.")
+    assert judgment.out_of_date(_emit(run, src, judged=_j()))                    # the first emit once more
+    out = _emit(run, src, judged=_j(NEW))
+    assert needs.question(out) == NEW and _on_home(w) == [NEW]
 
 
 # ---- merged ----
@@ -246,13 +293,87 @@ def test_a_stored_question_is_current_where_a_judgment_shows_or_nothing_rewrote_
     assert not judgment.out_of_date(_stored(out))
 
 
-def test_a_stored_question_restated_since_is_current_and_one_only_checked_is_not(w, moved_on):
-    out, _, _ = moved_on
-    assert judgment.out_of_date(_stored(out, checked_at=timezone.now()))
+def _seen_again(w, out, run, n=1):
+    """`n` later sightings on `out`, as the run it has gave them."""
+    rows = list(out.sightings)
+    for _ in range(n):
+        rows = findings.sighted(rows, run)
+    BrainOutput.objects.filter(pk=out.pk).update(sightings=rows)
+    return BrainOutput.objects.get(pk=out.pk)
+
+
+def test_a_stored_question_judged_by_any_of_its_repeats_is_left_as_it_is(w, moved_on):
+    out, run, _ = moved_on
+    out = _seen_again(w, out, run, 2)
+    j = judgment.shown(out.judgment)
+    first = j["prediction"]
+    for kept in ({"confidence": 0.9}, {"prediction": None}, {"scored": [{**first, "held": True}]},
+                 {"prediction": None, "scored": [{**first, "held": True}, {**first, "held": True}]}):
+        BrainOutput.objects.filter(pk=out.pk).update(judgment={**j, **kept})
+        assert not judgment.out_of_date(_stored(BrainOutput.objects.get(pk=out.pk))), kept
+    for kept in ({}, {"prediction": None, "scored": [{**first, "held": True}]}):      # one claim, never judged again
+        BrainOutput.objects.filter(pk=out.pk).update(judgment={**j, **kept})
+        assert judgment.out_of_date(_stored(BrainOutput.objects.get(pk=out.pk))), kept
+
+
+@pytest.mark.parametrize("checked_kept", [True, False])                          # `checked_at` is younger than restating
+def test_a_stored_question_restated_and_then_repeated_is_left_as_it_is(w, moved_on, checked_kept):
+    out, run, src = moved_on
     r = _as(w["owner"]).post(f"/api/w/acme/brain/outputs/{out.pk}/restate", {"judgment": _j(NEW)},
                              content_type="application/json")
     assert r.status_code == 200, r.content
-    assert not judgment.out_of_date(_stored(BrainOutput.objects.get(pk=out.pk)))
+    nxt, src = _next(w, run)
+    out = _emit(nxt, src, words="They went out.", judged=_j("Shall we close it?"))
+    assert not judgment.out_of_date(_stored(out, **({} if checked_kept else {"checked_at": None})))
+
+
+def test_a_stored_question_seen_while_done_and_reopened_is_left_as_it_is(w):
+    run, [src] = start_run(w)
+    out = findings.set_status(_emit(run, src, judged=_j()), findings.DONE, by=w["owner"])
+    nxt, _ = _next(w, run)
+    out = findings.set_status(_seen_again(w, out, nxt), findings.OPEN, by=w["owner"])
+    assert not judgment.out_of_date(_stored(out)) and not judgment.out_of_date(_stored(out, checked_at=None))
+
+
+@pytest.mark.parametrize("odd", [
+    {"prediction": "soon"}, {"prediction": ["soon"]}, {"scored": 3}, {"scored": ["x"]}, {"question": 5}, {"question": ["x"]},
+    {"at": "yesterday"}, {"at": "2026-13-45T00:00:00Z"}, {"at": "2099-01-01T00:00:00"}, {"at": 5}, {"at": ["x"]},
+    {"run": "first"}, {"run": {"id": 1}}, {"run": 10**30}, {"run": [1]}, {"sightings": "x"}, {"sightings": 7}])
+def test_an_odd_row_is_left_as_it_is_and_stops_nothing(w, moved_on, odd):
+    out, run, src = moved_on
+    twin = _emit(run, src, words="Another.", title="Another", key="another", judged=_j())
+    twin = _seen_again(w, twin, run)
+    j, rows = judgment.shown(out.judgment), list(out.sightings)
+    for k, v in odd.items():
+        if k == "sightings":
+            rows = v
+        elif k in ("at", "run"):
+            rows = [rows[0], {**rows[-1], k: v}]
+        else:
+            j = {**j, k: v}
+    BrainOutput.objects.filter(pk=out.pk).update(judgment=j, sightings=rows)
+    BrainOutput.objects.filter(pk=twin.pk).update(judgment=judgment.shown(twin.judgment))
+    _migrate()
+    out.refresh_from_db()
+    twin.refresh_from_db()
+    assert out.judgment == j and out.sightings == rows and judgment.out_of_date(twin)
+
+
+def test_the_migration_reads_each_row_again_under_its_lock(w, moved_on, monkeypatch):
+    """What was written after the list of rows was read stays: here a restatement."""
+    out, _, _ = moved_on
+    BrainOutput.objects.filter(pk=out.pk).update(judgment=judgment.shown(out.judgment))
+    mig = importlib.import_module(MIGRATION)
+    was = mig._mark_one
+
+    def meanwhile(pk, *models):
+        judgment.restate(BrainOutput.objects.get(pk=pk), _j(NEW))
+        return was(pk, *models)
+
+    monkeypatch.setattr(mig, "_mark_one", meanwhile)
+    mig.mark(apps, None)
+    out.refresh_from_db()
+    assert needs.question(out) == NEW
 
 
 def test_a_sighting_that_did_not_touch_the_words_says_nothing_of_a_stored_one(w):

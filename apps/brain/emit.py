@@ -154,14 +154,17 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
     except ValueError as e:
         raise EmitRefusedError(f"judgment.question: {e}. Nothing was written") from e
     with transaction.atomic():
-        existing = BrainOutput.objects.filter(run=run, fingerprint=fingerprint).first()
+        existing = BrainOutput.objects.select_for_update().filter(run=run, fingerprint=fingerprint).first()
         if existing is not None:
             if judged:                           # the same words again, with the link of the work now on it
-                link = {"link": judged["link"]} if judged.get("link") else {}
-                # Said otherwise since (a restatement, a later emit): this judgment is about words it no longer has.
-                existing.judgment = (judgment.folded(judged, existing.judgment)
-                                     if judgment.words(clean_title, scrubbed) == judgment.words(existing.title, existing.body)
-                                     else {**(existing.judgment or {}), **link})
+                j = existing.judgment or {}
+                # Its question is out of date and this is only that one again, about words the finding no longer has.
+                same_old = (judgment.out_of_date(existing) and judgment.asked(judged) == judgment.asked(j)
+                            and judgment.words(clean_title, scrubbed) != judgment.words(existing.title, existing.body))
+                if same_old or judgment.restated_over(j, judged, run):
+                    existing.judgment = {**j, "link": judged.get("link") or j.get("link") or ""}
+                else:
+                    existing.judgment = judgment.folded(judged, j)
                 existing.save(update_fields=["judgment", "updated_at"])
             if fix_in and existing.fix_in != fix_in and existing.fix_in_by_id is None:
                 existing.fix_in = fix_in

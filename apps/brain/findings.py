@@ -300,12 +300,14 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
                     or (locked.subject_type, locked.subject) != (run.subject_type, run.subject))
         own_link = (bool(link) or finished) and last.get("run") == run.pk
         was = judgment.words(locked.title, locked.body)
+        # ... nor does a run undo a restatement by sending again the judgment that replaced: the words said since stay too
+        kept = finished or judgment.restated_over(locked.judgment, judged, run)
         if not own_link:
             # this run saying it again with the link of its own fix is not another sighting
             locked.seen += 1
             locked.last_seen_at = timezone.now()
             locked.sightings = sighted(locked.sightings, run, locked.last_seen_at)
-        if not finished and not (own_link and link != (locked.judgment or {}).get("link")):
+        if not kept and not (own_link and link != (locked.judgment or {}).get("link")):
             # ... and a link that is new adds only itself: the finding keeps the words it has, however short the repeat
             if "merged_from" in (locked.body or {}) and isinstance(body, dict) and "merged_from" not in body:
                 body = {**body, "merged_from": locked.body["merged_from"]}
@@ -314,16 +316,16 @@ def fold(out: BrainOutput, run: BrainRun, *, title: str, body: dict, cited, judg
             if concerned := concerns.together(body, locked.body):
                 body = {**body, "facts": concerned}
             locked.title, locked.body = title or locked.title, body
-        elif finished and any(n["source"] in cited for n in reviewing.notes(locked.body)):
+        elif kept and any(n["source"] in cited for n in reviewing.notes(locked.body)):
             # a session taken out of its count that is cited again counts again: its note goes, the words stay
             rest = [n for n in reviewing.notes(locked.body) if n["source"] not in cited]
             locked.body = {k: v for k, v in locked.body.items() if k != reviewing.UNCOUNTED} | (
                 {reviewing.UNCOUNTED: rest} if rest else {})
-        if finished and link:
+        if kept and link:
             locked.judgment = {**(locked.judgment or {}), "link": link}
-        elif judged and not finished:
+        elif judged and not kept:
             locked.judgment = judgment.folded(judged, locked.judgment)
-        elif not finished:
+        elif not kept:
             locked.judgment = judgment.repeated(locked.judgment, was)
         if fix_in and locked.fix_in_by_id is None and (not finished or not locked.fix_in) and locked.status != DONE:
             locked.fix_in = fix_in

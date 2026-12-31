@@ -226,7 +226,10 @@ note) beside the question, and the question is out of date while the finding say
 to nobody (Home, `answer`, a fix's yes) and shown as out of date (`question_out_of_date`) until a repeat with a judgment or
 a restatement says it again, or the words are back. A status never changes that. A merge puts a twin's current question in
 the place of one that is out of date (`judgment.take_question`), and a split gives it back. A run is told the question of
-each open finding that asks one, and whether it is out of date. Migration 0061 marked the ones held before this.
+each open finding that asks one, and whether it is out of date. Migration 0061 marked the ones held
+before this that nobody had checked, restated or set a status on, where only one judgment ever came; in doubt it left them.
+A run that saw a finding before it was restated does not undo that by sending again the judgment that was replaced: only
+its link is taken, and the restated words and question stay (`judgment.restated_over`). What it newly asks is asked.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
