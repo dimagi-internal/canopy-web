@@ -146,7 +146,7 @@ class Room:
         return self.has_memory and (self.cpu_wait_pct or 0) < BUSY_CPU_WAIT_PCT
 
     @property
-    def can_take(self) -> bool:
+    def taking_work(self) -> bool:
         """It says it takes work now, and its disk is not nearly full: a machine on that short of
         disk leaves its new work to this one."""
         return self.known and self.claiming and not self.full and not self.low_disk
@@ -222,7 +222,7 @@ def low_disk_said(runners, room: dict) -> str:
     fleet = list(Runner.objects.filter(fleet_id__in={r.fleet_id for r in low}).exclude(status=Runner.RETIRED)
                  .select_related("fleet", "leave"))
     found = rooms(fleet)
-    return HELD if all(any(_peers(o, r) and _comes_first(o) and found[o.pk].can_take for o in fleet)
+    return HELD if all(any(_peers(o, r) and _comes_first(o) and found[o.pk].taking_work for o in fleet)
                        for r in low) else ONLY
 
 

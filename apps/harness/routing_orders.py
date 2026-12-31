@@ -488,7 +488,7 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
         if not _comes_first(r) or _yields_to(r, runner):
             continue
         room = capacity.room_of(r)
-        if room.full or (room.low_disk and capacity.room_of(rows[mine]).can_take):
+        if room.full or (room.low_disk and capacity.room_of(rows[mine]).taking_work):
             continue
         if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
             return r
@@ -507,7 +507,7 @@ def spared_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
         return None
     mine = capacity.room_of(next(r for r in rows if r.pk == runner.pk))
     if mine.low_disk:
-        return next((r for r in rows if r.pk != runner.pk and _comes_first(r) and capacity.room_of(r).can_take), None)
+        return next((r for r in rows if r.pk != runner.pk and _comes_first(r) and capacity.room_of(r).taking_work), None)
     peers = [r for r in rows if _peers(r, runner)]
     if not peers or not mine.starved:
         return None
