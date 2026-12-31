@@ -321,15 +321,16 @@ def why_not_whole(manifest: dict) -> str:
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
     what stays with why. A clone in there travels as a clone, but one with no commit yet has
-    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on;
-    of a file in both places, the one written last."""
+    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on, after
+    the current ones, since there may be more than one move takes; of a file in both places, the one
+    written last."""
     folder = Path(folder)
     found: dict[str, Path] = {}
     left: list[dict] = []
     until = time.monotonic() + SCRATCH_SECONDS
     roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
     size = 0
-    for sid, root in (*roots, *clones.scratchpads(folder)):
+    for sid, root in (*clones.scratchpads(folder), *roots):
         def unread(exc, sid=sid) -> None:
             left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
 
@@ -378,8 +379,9 @@ def _has_a_commit(checkout: Path) -> bool:
 
 def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: list[dict],
                   max_bytes: int, held=(), held_left=()) -> tuple[bytes, dict]:
-    """`archive` with the scratch files that still fit in it, the smallest first. Those in `held` go
-    before them all, and one that does not travel is work left behind, not a working file."""
+    """`archive` with the scratch files that still fit in it: the session's current ones before what
+    an earlier move brought, the smallest first. Those in `held` go before them all, and one that does
+    not travel is work left behind, not a working file."""
     def leave_held(rows) -> None:
         if rows:
             manifest["clones_left"] = [*(manifest.get("clones_left") or []), *rows]
@@ -393,9 +395,9 @@ def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: 
     sized = []
     for rel, p in found.items():
         with contextlib.suppress(OSError):          # gone since: it was a working file
-            sized.append((p.stat().st_size, rel, p))
+            sized.append((SCRATCH_DIR in p.parts, p.stat().st_size, rel, p))
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for _, rel, p in sorted(sized, key=lambda x: (x[1] not in held, x)):
+        for *_, rel, p in sorted(sized, key=lambda x: (x[2] not in held, x)):
             try:
                 data, st = p.read_bytes(), p.stat()
             except OSError:
