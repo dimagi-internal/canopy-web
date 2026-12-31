@@ -198,7 +198,13 @@ def _open_lines(b: dict) -> list[str]:
 
 
 def _asks(f: dict) -> str:
-    return " It asks people a question: send its `judgment` with a repeat, the question as it stands now." if f.get("asks") else ""
+    """The question it puts to people, quoted as data."""
+    asks = f.get("asks") or ""
+    if not asks:
+        return ""
+    old = ", which is OUT OF DATE (older than its words) and asked of nobody" if f.get("question_out_of_date") else ""
+    return (f" It asks people {json.dumps(asks[:WHY_SHOWN], ensure_ascii=False)}{old}: send its `judgment` with a repeat, "
+            "the question as it stands now.")
 
 
 def _others_lines(b: dict) -> list[str]:

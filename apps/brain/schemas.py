@@ -331,9 +331,9 @@ class BrainOutputOut(StrictModel):
     sightings: list[str] = Field(default_factory=list, description="When it was seen, oldest first (ISO times).")
     judgment: dict = Field(default_factory=dict, description="A finding's {confidence, basis, stakes, route, question, "
                            "prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, "
-                           "at}], link, said_at}.")
-    question_out_of_date: bool = Field(False, description="Its `judgment.question` was asked before its words last "
-                                       "changed, so it may be settled by now and is put to nobody. A learning run that "
+                           "at}], link}.")
+    question_out_of_date: bool = Field(False, description="Its `judgment.question` was asked of other words than it "
+                                       "has now, so it may be settled by now and is put to nobody. A learning run that "
                                        "repeats it with a judgment, or `/restate`, asks it again.")
     sure_now: float | None = Field(None, description="How sure to be of it today, 0 to 1: the stated confidence, "
                                    "halved every 10 days since it last happened or was last checked, whichever is "
@@ -619,8 +619,8 @@ class BrainEmitIn(StrictModel):
                         "out when none is right or you cannot tell.")
     judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
                                              "the next step and a prediction a later run marks. Send it too with a repeat "
-                                             "of any kind that `asks` a question: without it that question goes out of "
-                                             "date and is put to nobody.")
+                                             "of any kind that `asks` a question: without it, new words leave that "
+                                             "question out of date and it is put to nobody.")
 
 
 class BrainPlacesIn(StrictModel):
@@ -1186,8 +1186,10 @@ class BrainRunContextFinding(StrictModel):
     title: str = ""
     seen: int = 1
     last_seen_at: str = Field("", description="ISO time a run last saw it.")
-    asks: bool = Field(False, description="It puts a question to a person: a repeat needs its `judgment`, or the question "
-                       "is out of date and put to nobody.")
+    asks: str = Field("", description="The question it puts to a person, if any: a repeat in new words needs its "
+                      "`judgment`, or the question is out of date and put to nobody.")
+    question_out_of_date: bool = Field(False, description="`asks` is older than its words: nobody is asked it until a "
+                                       "`judgment` comes with a repeat.")
     why: str = Field("", description="What the people it is for said of it when they set where it stands, in their words.")
 
 

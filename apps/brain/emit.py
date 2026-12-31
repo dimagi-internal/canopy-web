@@ -157,7 +157,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
         existing = BrainOutput.objects.filter(run=run, fingerprint=fingerprint).first()
         if existing is not None:
             if judged:                           # the same words again, with the link of the work now on it
-                existing.judgment = judgment.folded(judged, existing.judgment)
+                link = {"link": judged["link"]} if judged.get("link") else {}
+                # Said otherwise since (a restatement, a later emit): this judgment is about words it no longer has.
+                existing.judgment = (judgment.folded(judged, existing.judgment)
+                                     if judgment.words(clean_title, scrubbed) == judgment.words(existing.title, existing.body)
+                                     else {**(existing.judgment or {}), **link})
                 existing.save(update_fields=["judgment", "updated_at"])
             if fix_in and existing.fix_in != fix_in and existing.fix_in_by_id is None:
                 existing.fix_in = fix_in

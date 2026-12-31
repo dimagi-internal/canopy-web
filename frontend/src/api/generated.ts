@@ -56286,14 +56286,14 @@ export interface components {
             readonly sightings?: readonly string[];
             /**
              * Judgment
-             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link, said_at}.
+             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link}.
              */
             readonly judgment?: {
                 readonly [key: string]: unknown;
             };
             /**
              * Question Out Of Date
-             * @description Its `judgment.question` was asked before its words last changed, so it may be settled by now and is put to nobody. A learning run that repeats it with a judgment, or `/restate`, asks it again.
+             * @description Its `judgment.question` was asked of other words than it has now, so it may be settled by now and is put to nobody. A learning run that repeats it with a judgment, or `/restate`, asks it again.
              * @default false
              */
             readonly question_out_of_date: boolean;
@@ -73938,7 +73938,7 @@ export interface components {
              * @default
              */
             readonly fix_in: string;
-            /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it that question goes out of date and is put to nobody. */
+            /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it, new words leave that question out of date and it is put to nobody. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
         /**
@@ -76034,10 +76034,16 @@ export interface components {
             readonly last_seen_at: string;
             /**
              * Asks
-             * @description It puts a question to a person: a repeat needs its `judgment`, or the question is out of date and put to nobody.
+             * @description The question it puts to a person, if any: a repeat in new words needs its `judgment`, or the question is out of date and put to nobody.
+             * @default
+             */
+            readonly asks: string;
+            /**
+             * Question Out Of Date
+             * @description `asks` is older than its words: nobody is asked it until a `judgment` comes with a repeat.
              * @default false
              */
-            readonly asks: boolean;
+            readonly question_out_of_date: boolean;
             /**
              * Why
              * @description What the people it is for said of it when they set where it stands, in their words.

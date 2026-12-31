@@ -3,8 +3,10 @@ brings no judgment leaves the question out of date until a run or a restatement 
 from __future__ import annotations
 
 import datetime as dt
+import importlib
 
 import pytest
+from django.apps import apps
 from django.utils import timezone
 
 from apps.brain import context, emit, findings, fixes, judgment, needs, reading, review, targets
@@ -31,9 +33,9 @@ def _j(question=OLD, route="owner", **kw):
                 "claim": "the lists are out", "check_by": (timezone.now().date() + dt.timedelta(days=14)).isoformat()}, **kw}
 
 
-def _emit(run, src, words="The lists are not checked.", judged=None, kind="task", title="Share the lists"):
-    out = emit.emit(run, kind=kind, title=title, source_ids=[src], key="lists", judged=judged, body={
-        "summary": words, "evidence": [{"source": src, "index": 1, "quote": "permission denied"}]})
+def _emit(run, src, words="The lists are not checked.", judged=None, kind="task", title="Share the lists", key="lists", **more):
+    out = emit.emit(run, kind=kind, title=title, source_ids=[src], key=key, judged=judged, body={
+        "summary": words, **more, "evidence": [{"source": src, "index": 1, "quote": "permission denied"}]})
     return BrainOutput.objects.get(pk=out.pk)
 
 
@@ -65,10 +67,10 @@ def _on_home(w):
     return [r["title"] for r in got["now"] + got["quiet"] if r["kind"] == "learning_question"]
 
 
-def _legacy(out, **kw):
-    """`out` as it was kept before canopy wrote down when a judgment was said or its words changed."""
-    j = {k: v for k, v in out.judgment.items() if k not in (judgment.SAID, judgment.CHANGED)}
-    BrainOutput.objects.filter(pk=out.pk).update(judgment=j, **kw)
+def _stored(out, **kw):
+    """`out` as it was kept before canopy wrote down what a question was asked of, and then migrated."""
+    BrainOutput.objects.filter(pk=out.pk).update(judgment=judgment.shown(out.judgment), **kw)
+    importlib.import_module("apps.brain.migrations.0061_questions_older_than_their_words").mark(apps, None)
     return BrainOutput.objects.get(pk=out.pk)
 
 
@@ -117,7 +119,7 @@ def test_a_repeat_s_own_judgment_comes_with_its_words(w):
 
 def test_a_repeat_in_the_same_words_leaves_the_question_standing(w):
     run, [src] = start_run(w)
-    _legacy(_emit(run, src, judged=_j()))
+    _emit(run, src, judged=_j())
     nxt, src2 = _next(w, run)
     out = _emit(nxt, src2)
     assert out.seen == 2 and needs.question(out) == OLD
@@ -125,43 +127,157 @@ def test_a_repeat_in_the_same_words_leaves_the_question_standing(w):
     assert needs.question(_emit(nxt, src3, title="Send the lists")) == ""        # its title is its words too
 
 
-def test_a_check_that_only_keeps_it_does_not_vouch_for_the_question(w, moved_on):
+@pytest.mark.parametrize("again", [
+    {"words": " the lists are\nNOT checked. "}, {"title": "share the Lists"}, {"severity": "high", "type": "friction"},
+    {"done_when": "", "next_steps": []}, {"suggested_fix": None}])
+def test_what_changes_no_words_leaves_the_question_standing(w, again):
+    run, [src] = start_run(w)
+    _emit(run, src, judged=_j(), suggested_fix="Check them.")
+    nxt, src2 = _next(w, run)
+    assert needs.question(_emit(nxt, src2, **{"suggested_fix": "Check them.", **again})) == OLD
+
+
+def test_something_new_in_another_field_is_new_words(w):
+    run, [src] = start_run(w)
+    _emit(run, src, judged=_j())
+    nxt, src2 = _next(w, run)
+    assert judgment.out_of_date(_emit(nxt, src2, next_steps=["Send them, they are checked"]))
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_only_words_or_a_judgment_move_it_never_a_status(w, moved_on, stored):
+    out, run, src = moved_on
+    out = _stored(out) if stored else out
+    assert judgment.out_of_date(out) and _on_home(w) == []
+    for status in (findings.OPEN, findings.ACCEPTED, findings.OPEN, findings.DONE, findings.OPEN, findings.DISMISSED, findings.OPEN):
+        out = findings.set_status(out, status, by=w["owner"])
+        assert judgment.out_of_date(out), status
+        assert _read(w, out)["question_out_of_date"] is (status in findings.FOLDS_INTO), status
+    assert _on_home(w) == []
+    nxt, src = _next(w, run)
+    assert judgment.out_of_date(_emit(nxt, src, words="The lists were checked and are ready to share."))
+    nxt, src = _next(w, nxt)
+    # Back to the words it was asked of, which are known only when canopy wrote them down.
+    assert judgment.out_of_date(_emit(nxt, src)) is stored
+
+
+def test_the_fixer_s_note_is_not_the_finding_s_words(w):
+    run, [src] = start_run(w)
+    out = _emit(run, src, judged=_j())
+    findings.set_status(out, findings.DONE, by=w["owner"], worth_knowing="It ran twice.")
+    findings.set_status(out, findings.OPEN, by=w["owner"])
+    nxt, src2 = _next(w, run)
+    assert needs.question(_emit(nxt, src2)) == OLD
+
+
+def test_one_said_again_by_the_run_that_made_it_is_older_too(w):
+    run, [src] = start_run(w)
+    _emit(run, src, judged=_j())
+    out = _emit(run, src, words="They are ready.")
+    assert judgment.out_of_date(out) and judgment.out_of_date(_stored(out))
+
+
+def test_a_run_s_first_words_sent_again_do_not_undo_a_restatement(w):
+    run, [src] = start_run(w)
+    out = _emit(run, src, judged=_j())
+    judgment.restate(out, _j(NEW), body={"summary": "They are ready."})
+    out = _emit(run, src, judged=_j(link="https://github.com/acme/relay/pull/12"))
+    assert needs.question(out) == NEW and out.judgment["link"].endswith("/12")
+
+
+# ---- merged ----
+
+def _twin(run, src, question=NEW):
+    return _emit(run, src, words="Ready since Monday.", judged=_j(question), title="Lists are ready", key="ready")
+
+
+@pytest.mark.parametrize("stored", [False, True])
+def test_a_finding_with_an_older_question_asks_the_current_one_of_what_it_absorbs(w, moved_on, stored):
+    out, run, src = moved_on
+    out = _stored(out) if stored else out
+    twin = _twin(run, src)
+    kept = findings.merge(out, twin, by=None)
+    assert _on_home(w) == [NEW] and _read(w, kept)["judgment"]["question"] == NEW
+    assert not {judgment.ASKED_OF, judgment.INSTEAD_OF} & set(_read(w, kept)["judgment"])
+    nxt, src2 = _next(w, run)
+    assert judgment.out_of_date(_emit(nxt, src2, words="They went out."))       # it is asked of its words like any other
+    kept = findings.split(BrainOutput.objects.get(pk=kept.pk), twin, by=w["owner"])
+    assert kept.judgment["question"] == OLD and judgment.out_of_date(kept) and _on_home(w) == [NEW]
+
+
+def test_a_merge_leaves_a_question_that_stands_and_takes_none_that_does_not(w, moved_on):
+    out, run, src = moved_on
+    twin = _twin(run, src)
+    both = findings.merge(twin, out, by=w["owner"])
+    assert needs.question(both) == NEW
+    other = _emit(run, src, words="A third.", title="Third", key="third", judged=_j("Shall we wait for the third?"))
+    assert needs.question(findings.merge(both, other, by=w["owner"])) == NEW
+
+
+def test_a_merge_with_nothing_current_to_ask_does_not_put_the_old_one_back(w, moved_on):
+    out, run, src = moved_on
+    twin = _emit(run, src, words="Ready since Monday.", title="Lists are ready", key="ready")
+    assert judgment.out_of_date(findings.merge(_stored(out), twin, by=w["owner"])) and _on_home(w) == []
+
+
+def test_a_dismissed_twin_s_question_is_not_taken(w, moved_on):
+    out, run, src = moved_on
+    twin = findings.set_status(_twin(run, src), findings.DISMISSED, by=w["owner"])
+    assert judgment.out_of_date(findings.merge(out, twin, by=w["owner"]))
+
+
+def test_one_never_judged_asks_what_it_absorbs(w):
+    run, [src] = start_run(w)
+    out, twin = _emit(run, src), _twin(run, src)
+    kept = findings.merge(out, twin, by=w["owner"])
+    assert _on_home(w) == [NEW]
+    assert findings.split(kept, twin, by=w["owner"]).judgment == {}
+
+
+# ---- kept before the words a question was asked of were written down (migration 0061) ----
+
+def test_a_stored_question_is_current_where_a_judgment_shows_or_nothing_rewrote_it(w, moved_on):
     out, _, _ = moved_on
-    kept = findings.set_status(out, findings.OPEN, by=w["owner"])
-    assert kept.checked_at and judgment.out_of_date(kept)
-    taken = findings.set_status(kept, findings.ACCEPTED, by=w["owner"])
-    assert _read(w, taken)["needs"] == needs.WORKING and _read(w, taken)["question_out_of_date"]
-    done = findings.set_status(taken, findings.DONE, by=w["owner"])
-    assert _read(w, done)["question_out_of_date"] is False                      # nothing is asked of a closed one
+    assert not judgment.out_of_date(_stored(out, kind="finding"))              # never taken without a judgment
+    out = _stored(out, kind="task")
+    surer = {**judgment.shown(out.judgment), "confidence": 0.9}                 # the repeat's; its prediction is the first's
+    BrainOutput.objects.filter(pk=out.pk).update(judgment=surer)
+    out.refresh_from_db()
+    assert not judgment.out_of_date(_stored(out))
 
 
-def test_one_kept_before_this_was_recorded_is_told_by_its_later_repeat(w, moved_on):
+def test_a_stored_question_restated_since_is_current_and_one_only_checked_is_not(w, moved_on):
     out, _, _ = moved_on
-    old = _legacy(out)
-    assert judgment.out_of_date(old) and _on_home(w) == []
-    # Whoever checked it since the repeat had the question before them.
-    assert not judgment.out_of_date(_legacy(old, checked_at=timezone.now()))
-    # A system finding was never taken without a judgment, so its question always came with its words.
-    assert not judgment.out_of_date(_legacy(old, checked_at=None, kind="finding"))
+    assert judgment.out_of_date(_stored(out, checked_at=timezone.now()))
+    r = _as(w["owner"]).post(f"/api/w/acme/brain/outputs/{out.pk}/restate", {"judgment": _j(NEW)},
+                             content_type="application/json")
+    assert r.status_code == 200, r.content
+    assert not judgment.out_of_date(_stored(BrainOutput.objects.get(pk=out.pk)))
 
 
-def test_a_sighting_that_did_not_touch_the_words_says_nothing_of_an_older_one(w):
+def test_a_sighting_that_did_not_touch_the_words_says_nothing_of_a_stored_one(w):
     run, [src] = start_run(w)
     out = _emit(run, src, judged=_j())
     nxt, _ = _next(w, run)
     BrainRun.objects.filter(pk=nxt.pk).update(subject="another")                # another subject's run rewrites nothing
-    old = _legacy(out, sightings=findings.sighted(out.sightings, nxt))
-    assert not judgment.out_of_date(old)
+    seen = {"sightings": findings.sighted(out.sightings, nxt)}
+    assert not judgment.out_of_date(_stored(out, **seen))
     BrainRun.objects.filter(pk=nxt.pk).update(subject=out.subject)
-    assert judgment.out_of_date(old)
     dup = BrainOutput.objects.create(capability=w["sys"], kind="task", workspace=w["ws"], subject_type=out.subject_type,
                                      subject=out.subject, title="t", status="duplicate", merged_into=out,
-                                     sightings=findings.sighted([], nxt))
-    assert dup.pk and not judgment.out_of_date(old)                              # it came with a merge, which keeps the words
+                                     sightings=seen["sightings"][-1:])
+    assert not judgment.out_of_date(_stored(out, **seen))                       # it came with a merge, which keeps the words
+    dup.delete()
+    assert judgment.out_of_date(_stored(out, **seen))
 
 
 def test_a_run_is_told_which_open_findings_ask_a_question(w, moved_on):
     _, run, _ = moved_on
     doc = context.document(run)
-    assert [f["asks"] for f in doc["open_findings"]] == [True]
-    assert "send its `judgment`" in "\n".join(context.prompt_lines(run, doc=doc))
+    assert [(f["asks"], f["question_out_of_date"]) for f in doc["open_findings"]] == [(OLD, True)]
+    told = "\n".join(context.prompt_lines(run, doc=doc))
+    assert OLD in told and "OUT OF DATE" in told and "send its `judgment`" in told
+    out, run, src = moved_on
+    _emit(run, src, words="They are ready.", judged=_j(NEW))
+    told = "\n".join(context.prompt_lines(run, doc=context.document(run)))
+    assert NEW in told and OLD not in told and "OUT OF DATE" not in told

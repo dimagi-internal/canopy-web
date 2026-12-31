@@ -219,11 +219,14 @@ The run that saw it last adds the `link` of its own fix by emitting it again: no
 A new finding whose `link` is a pull request one of its cited sessions opened and merged is refused (`emit._shipped_there`):
 that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
-**A question goes with the words it was asked with** (`judgment.out_of_date`). Only a `finding` must bring a judgment, so a
-repeat of another kind may change the words and bring none: the question is then marked as older than them, put to nobody
-(Home, `answer`, a fix's yes), and shown as out of date (`question_out_of_date`) until a repeat with a judgment or a
-restatement says it again. A run is told which open findings ask one (`asks`). One said before this was recorded counts as
-out of date when a later run of its own learner rewrote it and nobody has checked it since.
+**A question goes with the words it was asked with** (`judgment.older`). Only a `finding` must bring a judgment, so a
+repeat of another kind may change the words and bring none. The first one that does writes a hash of each thing the finding
+said (`judgment.words`: its title and body fields, without case, spacing, empty fields, labels, evidence and the fixer's
+note) beside the question, and the question is out of date while the finding says something not among them. It is then put
+to nobody (Home, `answer`, a fix's yes) and shown as out of date (`question_out_of_date`) until a repeat with a judgment or
+a restatement says it again, or the words are back. A status never changes that. A merge puts a twin's current question in
+the place of one that is out of date (`judgment.take_question`), and a split gives it back. A run is told the question of
+each open finding that asks one, and whether it is out of date. Migration 0061 marked the ones held before this.
 
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
