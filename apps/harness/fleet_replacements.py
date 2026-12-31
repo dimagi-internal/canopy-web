@@ -297,13 +297,17 @@ def step(view: View) -> tuple[list[str], bool]:
 def _note_due(view: View) -> None:
     """Queue each machine that has reached the fleet's age, oldest first. One a person
     paused is theirs to deal with, and one whose replacement they cancelled is left for
-    that long again."""
+    that long again. The scaler's own change of mind about an IDLE one says nothing about
+    its age: it is due all the same, but one that could not be emptied is left for
+    `TRY_AGAIN_AFTER`."""
     fleet, now = view.fleet, view.now
     if not fleet.rotate_after_hours or fleet.group_problem:
         return
     cutoff = now - dt.timedelta(hours=fleet.rotate_after_hours)
-    taken = set(fleet.replacements.filter(Q(status__in=Row.OPEN) | Q(status=Row.CANCELLED, ended_at__gt=cutoff))
-                .values_list("instance_id", flat=True))
+    taken = _gave_up(view) | set(
+        fleet.replacements.filter(Q(status__in=Row.OPEN)
+                                  | Q(status=Row.CANCELLED, ended_at__gt=cutoff) & ~Q(reason=Row.IDLE))
+        .values_list("instance_id", flat=True))
     since = {i: dt.datetime.fromisoformat(at) for i, at in fleet.in_service_since.items()}
     for iid in sorted(since, key=since.get):
         if since[iid] <= cutoff and iid not in taken and not any(r.paused for r in view.machines.get(iid, [])):

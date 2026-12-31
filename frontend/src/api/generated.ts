@@ -58437,6 +58437,8 @@ export interface components {
             readonly until: string;
             /** Minutes */
             readonly minutes: number;
+            /** Recorded Since */
+            readonly recorded_since?: string | null;
             /** Work Minutes */
             readonly work_minutes: number;
             readonly machines: components["schemas"]["RunnerFleetMachinesOut"];
@@ -58453,6 +58455,8 @@ export interface components {
             readonly wait_seconds: components["schemas"]["SpreadOut"];
             /** Oom Kills */
             readonly oom_kills: number;
+            /** Last Oom At */
+            readonly last_oom_at?: string | null;
             readonly late_starts: components["schemas"]["RunnerFleetLateStartsOut"];
             readonly added: components["schemas"]["RunnerFleetAddedOut"];
             readonly disk: components["schemas"]["RunnerFleetDiskOut"];
@@ -58475,6 +58479,11 @@ export interface components {
              * @default []
              */
             readonly changes: readonly components["schemas"]["RunnerFleetChangeOut"][];
+            /**
+             * Changes Total
+             * @default 0
+             */
+            readonly changes_total: number;
         };
         /**
          * RunnerFleetShapeOut

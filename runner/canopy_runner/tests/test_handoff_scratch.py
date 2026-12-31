@@ -110,15 +110,18 @@ def test_scratch_files_give_way_to_the_work_and_the_conversation(session, origin
     assert m["bytes"] <= 210_000 and m["scratch"]["files"] == {} and m["scratch"]["left_count"] == 2 and report["ok"]
 
 
-def test_a_scratch_file_that_came_back_different_is_a_mismatch(session, origin, tmp_path):  # noqa: F811
+def test_a_scratch_file_an_older_one_is_in_the_way_of_goes_beside_it(session, origin, tmp_path):  # noqa: F811
     wt, pad = session
     (pad / "a").write_text("one")
     archive, _ = handoff.capture(wt)
     target = target_worktree(origin, tmp_path)
     (target / handoff.SCRATCH_DIR / SID).mkdir(parents=True)
     (target / handoff.SCRATCH_DIR / SID / "a").write_text("somebody's")
-    report = handoff.restore(target, archive)
-    assert report["ok"] is False and (target / handoff.SCRATCH_DIR / SID / "a").read_text() == "somebody's"
+    for _ in range(2):   # and a second restore of the same snapshot makes no third copy
+        report = handoff.restore(target, archive)
+        assert report["ok"] is True and report["scratch"]["beside"] == [f"{SID}/a-2"]
+        kept = {p.name: p.read_text() for p in (target / handoff.SCRATCH_DIR / SID).iterdir()}
+        assert kept == {"a": "somebody's", "a-2": "one"}
 
 
 def test_a_plain_folders_scratch_travels_once(tmp_path, tmp_root):

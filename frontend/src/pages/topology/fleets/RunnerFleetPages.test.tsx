@@ -73,6 +73,7 @@ beforeEach(() => {
   api.listFleetReplacements.mockResolvedValue([])
   const spread = { median: 1, p90: 2, p99: 90, most: 3 }
   api.getFleetReport.mockResolvedValue(partial({
+    since: '2026-12-01T00:00:00Z', recorded_since: '2026-12-05T12:00:00Z', last_oom_at: new Date(Date.now() - 3 * 86_400_000).toISOString(),
     minutes: 100, no_room: 0.12, at_most_and_no_room: 0, spare: 0.4, stuck: 0, turns: 5, oom_kills: 2,
     late_starts: { runs: 6, own_chat_busy: 4, no_machine: 1, other: 1, longest_no_machine_s: 300,
       longest: [
@@ -115,6 +116,8 @@ describe('the fleet page', () => {
     expect(report.textContent).toContain('6: 4 behind an earlier message in the same chat, 1 with no machine free')
     expect(report.textContent).toContain('3, of which 2 never ran anything')
     expect(report.textContent).toContain('95%. 1 of 4 machines went over 80%')
+    expect(report.textContent).toMatch(/Since .*2026.*, when this began to be recorded, measured each minute/)
+    expect(report.textContent).toMatch(/2 programs stopped, the last 3/)
     expect(within(report).getByTestId('fleet-shapes').textContent).toContain('4 processors, 16 GB13920')
     const waits = within(within(report).getByLabelText('The longest waits')).getAllByRole('listitem').map((li) => li.textContent)
     expect(waits[0]).toMatch(/^Waited 97 min.*It waits for the move\. \(run run-1\)$/)

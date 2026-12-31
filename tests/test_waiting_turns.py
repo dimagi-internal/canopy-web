@@ -13,6 +13,7 @@ from django.contrib.auth import get_user_model
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.canopy_sessions.models import Session
 from apps.harness import claim, waiting
 from apps.harness.models import FleetHold, Runner, RunnerAssignment, Turn, TurnEvent
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -208,3 +209,19 @@ def test_parked_runners_with_no_scheduled_resume_say_a_person_must_unpause(fleet
     why = waiting.explain(_queued(fleet["agent"]))
     assert ": maintenance." in why
     assert "a person has to unpause one" in why
+
+
+def test_a_turn_whose_chat_was_busy_at_the_last_poll_is_not_called_a_bug(fleet):
+    chat = Session.objects.create(workspace=fleet["ws"], created_by=fleet["cloud"].owner, agent=fleet["agent"])
+    now = timezone.now()
+    Runner.objects.filter(pk=fleet["cloud"].pk).update(last_claim_poll_at=now - dt.timedelta(seconds=30))
+    turn = Turn.objects.create(chat_session=chat, origin=Turn.ORIGIN_API, idempotency_key="next",
+                               pinned_runner=fleet["cloud"])
+    turn.refresh_from_db()
+    assert "bug in the claim" in waiting.explain(turn)
+    # A dispatched run names its chat in `canopy_session`.
+    Turn.objects.create(agent=fleet["agent"], origin=Turn.ORIGIN_API, idempotency_key="ahead", status=Turn.DONE,
+                        canopy_session=chat, claimed_at=now - dt.timedelta(hours=1),
+                        finished_at=now - dt.timedelta(seconds=10))
+    said = waiting.explain(turn)
+    assert "has just ended" in said and "bug" not in said

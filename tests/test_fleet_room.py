@@ -506,6 +506,20 @@ def test_the_report_says_how_full_the_disks_got(two):
     assert _report(two)["disk"] == {"fullest": 0.9, "machines": 2, "nearly_full": 1}
 
 
+def test_the_report_says_since_when_it_holds_and_what_it_leaves_out(two):
+    """A month asked of a fleet recorded for a week is a week, and memory it ran out of may be long fixed."""
+    out = _report(two)
+    assert (out["recorded_since"], out["last_oom_at"], out["changes_total"]) == (None, None, 0)
+    first, killed = (timezone.now() - dt.timedelta(minutes=m) for m in (50, 40))
+    RunnerFleetMinute.objects.bulk_create([RunnerFleetMinute(
+        fleet=two["fleet"], at=first + dt.timedelta(seconds=i), did=["x"]) for i in range(201)])
+    for at, kills in ((killed, 1), (timezone.now(), 0)):
+        MachineSample.objects.create(runner=two["first"], at=at, oom_kills=kills)
+    out = _report(two)
+    assert (out["recorded_since"], out["last_oom_at"], out["changes_total"]) == (first, killed, 201)
+    assert len(out["changes"]) == 200
+
+
 def test_only_the_fleets_owner_reads_its_report(two, client):
     url = f"/api/harness/runner-fleets/{two['fleet'].pk}/report"
     assert client.get(url).status_code == 401
