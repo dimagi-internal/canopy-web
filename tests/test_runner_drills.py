@@ -8,7 +8,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.common import ticks
-from apps.harness import caller_context, claim, initiator, services
+from apps.harness import caller_context, caller_tokens, claim, initiator, services
 from apps.harness import drills as harness_drills
 from apps.harness.models import Runner, RunnerAssignment, RunnerDrill, Turn
 from apps.mcp.tools import caller
@@ -354,15 +354,20 @@ def test_a_sensitive_box_is_checked_locked_down_on_made_up_data(django_user_mode
     assert "readiness_check" not in env             # so an answer proves the connection to canopy
 
 
+def _own_token(turn) -> dict:
+    """What the token made for `turn` says of itself."""
+    return {"token_id": caller_tokens.resolve(caller_tokens.mint(turn)).token_id}
+
+
 def test_its_figures_come_over_canopys_own_connection_and_only_to_a_check(django_user_model):
     r, a, _c = _sensitive_box(django_user_model)
     (drill,) = harness_drills.start_drill(r, [a])
-    env = caller._envelope_for_caller_token(str(drill.turn_id))
+    env = caller._envelope_for_caller_token(str(drill.turn_id), _own_token(drill.turn))
     assert env["readiness_check"] == harness_drills.sample(drill.turn)
     real, _ = services.enqueue_turn(agent=a, origin=Turn.ORIGIN_API, idempotency_key="drill:mine", prompt="q",
                                     capability="data", initiator=initiator.system(via="schedule", accountable=r.owner))
     assert real.capability == "data"
-    env = caller._envelope_for_caller_token(str(real.pk))
+    env = caller._envelope_for_caller_token(str(real.pk), _own_token(real))
     assert "readiness_check" not in env and env["capability"]["entry"] == "/data:answer"
 
 

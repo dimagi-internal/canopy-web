@@ -15,7 +15,8 @@ from django.contrib.auth.models import User
 from django.test import Client
 
 from apps.canopy_sessions.models import Attachment, RunnerBinding, Session, SessionParticipant
-from apps.harness import caller_context, sensitivity
+from apps.harness import caller_context, caller_tokens, sensitivity
+from apps.harness.models import CallerToken
 from apps.passkeys.testing import grant_step_up
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.built_once import built_once
@@ -52,7 +53,8 @@ def test_who_is_asking_refuses_a_members_read_of_a_sensitive_turn(w):
     assert _envelope_sync(w["user"].pk, str(_turn(w["cold"]).pk))["turn_id"]
     # The turn's own box (its caller token) re-reads its envelope, with none of the
     # conversation's words in it: the agent remembers them in its own session.
-    env = _envelope_for_caller_token(str(hot.pk))
+    caller_tokens.mint(hot)
+    env = _envelope_for_caller_token(str(hot.pk), {"token_id": CallerToken.objects.get(turn=hot).pk})
     assert ASKED not in str(env) and REPLY not in str(env)
 
 

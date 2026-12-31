@@ -36,7 +36,35 @@ def _tenant_of(turn) -> str | None:
     return turn.workspace_id
 
 
-def _envelope_for_caller_token(turn_id: str) -> dict:
+def _asker(turn) -> tuple:
+    """Who asked: an account or a contact, and whom an agent's login asked or reads for."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    carried = [ref.get(key) for key in ("on_behalf_of", "reads_for")]
+    return (turn.initiator_user_id, turn.initiator_contact_id,
+            *(str(c.get("user_id") or "") if isinstance(c, dict) else str(c or "") for c in carried))
+
+
+def _may_tell(turn, claims: dict) -> bool:
+    """Whether a session is told who asked for `turn`, a turn of its token's conversation. A confined one hears of the
+    turn its token was made for, of others the same person asked for, and, since a session is reused, of the one being
+    worked or the newest handed over, on its own machine and in its own profile: never of somebody else's in the same
+    thread. A full-profile one reads the conversation."""
+    from apps.harness.models import CallerToken, Turn  # noqa: PLC0415 — as its neighbours: tools load before apps
+
+    if claims.get("all_tools"):
+        return True
+    token = CallerToken.objects.select_related("turn").filter(pk=claims.get("token_id")).first()
+    if token is None:
+        return False
+    own, asker = token.turn, _asker(token.turn)
+    if turn.pk == own.pk or (any(asker) and asker == _asker(turn)):
+        return True
+    at_work = turn.status in Turn.NON_TERMINAL or str(turn.pk) == str(claims.get("turn_id") or "")
+    return bool(turn.status != Turn.QUEUED and at_work and turn.claimed_by_id
+                and (turn.claimed_by_id, turn.capability) == (own.claimed_by_id, own.capability))
+
+
+def _envelope_for_caller_token(turn_id: str, claims: dict) -> dict:
     """The middleware has already pinned `turn_id` to the token's conversation."""
     from apps.harness import drills
     from apps.harness.caller_context import build
@@ -44,7 +72,7 @@ def _envelope_for_caller_token(turn_id: str) -> dict:
 
     turn = (Turn.objects.select_related("agent", "chat_session", "initiator_user",
                                         "initiator_contact").filter(pk=turn_id).first())
-    if turn is None:
+    if turn is None or not _may_tell(turn, claims):
         raise TurnNotFound("turn not found")
     # The turn's own box, re-reading what its claim handed it.
     env = build(turn)
@@ -107,8 +135,8 @@ async def who_is_asking(turn_id: str) -> dict:
 
     user_id = current_user_id()
     try:
-        if _turn_claims() is not None:
-            env = await sync_to_async(_envelope_for_caller_token, thread_sensitive=True)(turn_id)
+        if (claims := _turn_claims()) is not None:
+            env = await sync_to_async(_envelope_for_caller_token, thread_sensitive=True)(turn_id, claims)
         else:
             env = await sync_to_async(_envelope_sync, thread_sensitive=True)(user_id, turn_id, _credential())
     except Exception as exc:  # noqa: BLE001
