@@ -1,10 +1,7 @@
 name: Contract tests (weekly, exhaustive)
 
-# Contract tests do NOT run on PRs — ci.yml has no live backend, so the suite
-# skips there (schemathesis.from_uri can't reach a server). This job is the only
-# place they actually execute: the EXHAUSTIVE property-based fuzz against a live
-# server, weekly + on demand, off the PR critical path. (A fast in-process smoke
-# on PRs via schemathesis.from_wsgi is a possible future add.)
+# Every route, with many examples, against a live server: off the PR critical path. A PR runs the same
+# suite on just the routes it changes (scripts/contract_check.py, in ci.yml's `PR fast checks`).
 #
 # Weekly, not nightly: it takes about 100 minutes, and what it finds now is mostly an answer
 # the schema does not declare, which can wait days. Its first failed scheduled run reaches an

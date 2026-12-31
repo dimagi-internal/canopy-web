@@ -188,6 +188,12 @@ it declares or a changed file, or belong to its app (`about`). Those closest to 
 `ABOUT_SECONDS`; when more are about it, the job says so and the queue runs them all.
 To see them: `git diff --name-only origin/main...HEAD | python3 scripts/ci_scope.py --pr`.
 
+**A PR checks the published schema of each route it changed** (`scripts/contract_check.py`): the weekly
+contract run's suite (`tests/contract/`), with a fixed seed, on the routes whose request, view or answer
+differs from main, 30 at most (`MOST_ROUTES`; the rest are named and left to the weekly run). A rule
+changed only in a function the view calls is not seen. State a limit in the schema, or declare the status
+the route refuses with. Before a push: `scripts/test_postgres.sh --run 0 uv run --extra dev python scripts/contract_check.py origin/main`.
+
 **A PR that changes a doc runs the tests that read it**, the runner's and the packages' included:
 `scripts/ci_scope.py --pr` finds the tests whose code names the doc by its path, its file name or
 a pattern. To see them: `echo docs/architecture/runner-jobs.md | python3 scripts/ci_scope.py --pr`.

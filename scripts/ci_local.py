@@ -45,13 +45,14 @@ ONLY_IN_CI = {
     "Runner on Windows": "a Windows machine",
 }
 #: Run here only where `POSTGRES` is set up.
-ONLY_ON_POSTGRES = "Run the migration tests"
+MIGRATIONS, CONTRACT = "Run the migration tests", "The published schema of each route this PR changed"
+ONLY_ON_POSTGRES = {MIGRATIONS, CONTRACT}
 POSTGRES = "scripts/test_postgres.sh"
 #: Steps that only prepare GitHub's machine; `_prepare` does what is needed here.
 SETUP = {"Set up Python", "Sync dependencies", "Install dependencies", "Start PostgreSQL for the changed test files"}
 #: Steps long enough to be parts of their own: how many. The backend suite is `backend_parts`.
 PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1,
-         "The tests about the code this PR changed": 1, ONLY_ON_POSTGRES: 1}
+         "The tests about the code this PR changed": 1, CONTRACT: 1, MIGRATIONS: 1}
 BACKEND = "Run pytest"
 #: The whole frontend suite, and into how many: one process running all of it can outgrow node's memory.
 VITEST, VITEST_PARTS = "npm run test", 3
@@ -188,7 +189,7 @@ def plan(base: str, root: Path = ROOT, postgres: bool = False) -> tuple[list[tup
                 if step.id in choosers or step.name in SETUP or seen & {step.name, (step.cwd, step.run)}:
                     continue  # a step both events have runs once
                 seen |= {step.name, (step.cwd, step.run)}
-                if step.name == ONLY_ON_POSTGRES and not postgres:
+                if step.name in ONLY_ON_POSTGRES and not postgres:
                     only_ci[step.name] = f"PostgreSQL: {POSTGRES} --setup"
                     continue
                 n = PARTS.get(step.name)
@@ -213,7 +214,7 @@ def plan(base: str, root: Path = ROOT, postgres: bool = False) -> tuple[list[tup
 
 def here(step: Step, base: str, workers: int | None = None, postgres: bool = False) -> Step:
     """The step on this machine: its own PostgreSQL or SQLite, no report file, and as many workers as asked."""
-    postgres = postgres and ON_POSTGRES in step.run
+    postgres = postgres and (ON_POSTGRES in step.run or step.name == CONTRACT)
     run = re.sub(r"--junitxml=\S+", "", step.run.replace(MERGED_ONTO, base))
     run = run if postgres else run.replace(ON_POSTGRES, "")
     if workers:

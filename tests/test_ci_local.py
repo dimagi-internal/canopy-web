@@ -66,7 +66,7 @@ def test_a_backend_change_runs_its_test_files_and_the_whole_backend_suite(branch
     assert _titles(parts) == ["PR fast checks", *GUARDS, "The test files this PR changed, or that read a doc it changed", *BACKEND]
     assert _step(parts, "The test files this PR changed, or that read a doc it changed").env["CHANGED"] == "tests/test_agents.py"
     assert "PR frontend checks" not in _titles(parts) and "Frontend tests" not in _titles(parts)
-    assert only_ci == {"Browser specs", "Run the migration tests"}
+    assert only_ci == {"Browser specs", *ci_local.ONLY_ON_POSTGRES}
 
 
 def test_a_change_to_a_runners_root_broker_names_the_run_only_ci_can_do(branch):
@@ -132,7 +132,7 @@ def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(bran
 def test_every_name_it_treats_apart_is_in_the_workflow():
     jobs = ci_local.workflow().values()
     names = {j.get("name") for j in jobs} | {s.get("name") for j in jobs for s in j.get("steps", [])}
-    assert {*ci_local.SETUP, *ci_local.ONLY_IN_CI, *ci_local.PARTS, ci_local.BACKEND} <= names
+    assert {*ci_local.SETUP, *ci_local.ONLY_IN_CI, *ci_local.PARTS, ci_local.BACKEND, *ci_local.ONLY_ON_POSTGRES} <= names
 
 
 def test_no_step_reaches_for_cis_database(branch):
@@ -155,6 +155,8 @@ def test_with_postgresql_here_the_steps_that_need_it_run_as_ci_runs_them(branch,
     walks = ci_local.here(_step(parts, "Run the migration tests"), base, workers=2, postgres=True)
     assert "pgtest" in walks.run and walks.databases == 0
     assert ci_local.here(_step(parts, "Guard tests"), base, postgres=True).databases is None
+    contract = ci_local.here(_step(parts, ci_local.CONTRACT), base, postgres=True)
+    assert contract.run.endswith(f"contract_check.py {base}") and contract.databases == 0
 
     script = tmp_path / ci_local.POSTGRES
     script.write_text('#!/bin/sh\necho "$@" > ran\n')

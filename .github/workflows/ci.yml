@@ -702,6 +702,16 @@ jobs:
             -m "not needs_migrations and not nightly and not advisory and not guard and not slow_guard" \
             $ABOUT || [ $? -eq 5 ]
 
+      # The weekly contract run's check on just the routes this PR changed, so that a schema that admits what
+      # its route refuses fails here and not a week later. Ends in seconds when no server code changed. Last: it
+      # writes in the migrated database itself, whose copies the tests above have used.
+      - name: The published schema of each route this PR changed
+        if: steps.changed.outputs.files != '' || steps.changes.outputs.about != ''
+        env:
+          DATABASE_URL: postgres://postgres:postgres@localhost:5432/canopy_web
+          PG_TEST_SOCKET: /tmp/pgsock
+        run: uv run python scripts/contract_check.py HEAD^1
+
   # The frontend half of the PR's fast checks: type-check the SPA and run the
   # vitest files that import what this PR changed. Frontend failures were a
   # fifth of merge-queue ejections, each one rebuilding every entry behind it.
