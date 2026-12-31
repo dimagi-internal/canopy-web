@@ -219,6 +219,12 @@ The run that saw it last adds the `link` of its own fix by emitting it again: no
 A new finding whose `link` is a pull request one of its cited sessions opened and merged is refused (`emit._shipped_there`):
 that session was the fix. A repeat, or one that came back after being done, still takes such a link.
 
+**A question goes with the words it was asked with** (`judgment.out_of_date`). Only a `finding` must bring a judgment, so a
+repeat of another kind may change the words and bring none: the question is then marked as older than them, put to nobody
+(Home, `answer`, a fix's yes), and shown as out of date (`question_out_of_date`) until a repeat with a judgment or a
+restatement says it again. A run is told which open findings ask one (`asks`). One said before this was recorded counts as
+out of date when a later run of its own learner rewrote it and nobody has checked it since.
+
 A later run of the same learner, subject and workspace is told the predictions whose day has come (`predictions_due`) and
 marks each held or not with what showed it (`brain_mark_prediction`, `POST /api/brain/run/prediction`) and `because`: what a
 miss was (a weak fix, a wrong cause, no fix yet, a claim that tested something else, ...) or what a success rests on (seen
@@ -239,7 +245,7 @@ decide are not lost among the ones an agent can take:
 - `start`: open, still at least `needs.SURE` sure (`sure_now`, below), nothing to choose: an agent can take it on.
 - `working`: accepted.
 - `watch`: a fix went out and it is too soon to say the problem stopped (`after` is `watching`).
-- `wait`: open but unsure (by now), unrated, held (`route: hold`) or faded.
+- `wait`: open but unsure (by now), unrated, held (`route: hold`), faded, or asking a question older than its words.
 - `read`: an update or a contributor page, which is read and not fixed.
 - `closed`: stopped, dismissed or a duplicate.
 

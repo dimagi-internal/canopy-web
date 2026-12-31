@@ -14,7 +14,11 @@ or only not met). It explains the record and never changes it: the learner's own
 What may is when it was seen: a miss seen only in sessions that began before the fix was in (`_from_before`, the server's own
 dates) says nothing of the fix, so it is not counted and the claim is asked again `AGAIN_DAYS` later. A pending prediction outlives a repeat (`folded`):
 a finding seen weekly would otherwise never be checked. `restate` is the people's (and an admin agent's) correction of
-an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given."""
+an open finding's words and judgment, its evidence left alone, and its waiting prediction too unless a new one is given.
+
+A question is about the words it was asked with. A repeat that changes the words and brings no judgment (only a `finding`
+must bring one) leaves it out of date (`reworded`, `out_of_date`): it is put to nobody until a judgment comes with it again.
+A check that only keeps the finding open does not renew it, for it says nothing of the question."""
 from __future__ import annotations
 
 import datetime as dt
@@ -53,6 +57,8 @@ BANDS = ((0.0, 0.5), (0.5, 0.7), (0.7, 0.9), (0.9, 1.01))
 HALF_LIFE_DAYS = 10
 #: Body fields a restatement may not touch: what was read, and what was merged in.
 KEPT_IN_BODY = ("evidence", "examples", "merged_from", "uncounted")
+#: In a judgment, when it was said; and when the finding's words first changed after that with no judgment beside them.
+SAID, CHANGED = "said_at", "words_changed_at"
 
 
 class JudgmentError(ValueError):
@@ -64,8 +70,9 @@ def stated(data: dict, *, now=None) -> dict:
     confidence it was made at written with it."""
     from .emit import _scrub  # noqa: PLC0415 — cycle: emit -> findings -> judgment
 
-    today = (now or timezone.now()).date()
-    data = _scrub(data)
+    now = now or timezone.now()
+    today = now.date()
+    data = {**_scrub(data), SAID: now.isoformat()}
     p = data["prediction"]
     if p is None:                                    # a restatement that makes no new claim (`restate`)
         return {**data, "scored": []}
@@ -87,6 +94,50 @@ def sure_now(out: BrainOutput, happened_at: dt.datetime | None, now: dt.datetime
     at = (happened_at if out.capability.purpose_class != AGGREGATE else None) or out.last_seen_at or out.created_at
     days = max((now - max(at, out.checked_at or at)).days, 0)      # whole days: a fresh one is as sure as it was stated
     return c * 0.5 ** (days / HALF_LIFE_DAYS)
+
+
+def asked(j: dict | None) -> str:
+    """The question a judgment puts to a person, out of date or not; "" when it puts none."""
+    j = j or {}
+    return str(j.get("question") or "").strip() if j.get("route") == OWNER else ""
+
+
+def words(out: BrainOutput) -> tuple:
+    """What `out` says, without what was read for it and what it is about."""
+    body = out.body if isinstance(out.body, dict) else {}
+    return out.title, {k: v for k, v in body.items() if k not in (*KEPT_IN_BODY, "facts")}
+
+
+def reworded(out: BrainOutput, *, outdated: bool) -> dict:
+    """`out`'s judgment after a repeat that brought none; `outdated` when that changed its words or its question was
+    out of date already."""
+    j = out.judgment or {}
+    if not asked(j):
+        return j
+    if outdated:
+        return {**j, CHANGED: j.get(CHANGED) or timezone.now().isoformat()}
+    return {**j, SAID: j.get(SAID) or out.created_at.isoformat()}
+
+
+def out_of_date(out: BrainOutput) -> bool:
+    """Whether `out`'s question is older than its words. One said before `SAID` was kept is taken to be when a later run
+    of its own rewrote it and nobody has checked it since: whether that run brought a judgment was not written down."""
+    j = out.judgment or {}
+    if not asked(j):
+        return False
+    if j.get(CHANGED) or j.get(SAID):
+        return bool(j.get(CHANGED))
+    if out.kind == "finding":                        # `brain_emit` never took one without its judgment
+        return False
+    checked = out.checked_at.isoformat() if out.checked_at else ""
+    later = {s.get("run") for s in out.sightings or [] if isinstance(s, dict) and str(s.get("at") or "") > checked}
+    later -= {None, out.run_id}
+    if not later:
+        return False
+    for rows in out.merged.values_list("sightings", flat=True):      # a merge adds sightings and keeps the words
+        later -= {s.get("run") for s in rows or [] if isinstance(s, dict)}
+    return BrainRun.objects.filter(pk__in=later, capability_id=out.capability_id, subject_type=out.subject_type,
+                                   subject=out.subject).exists()
 
 
 def over(new: dict, was: dict | None) -> dict:

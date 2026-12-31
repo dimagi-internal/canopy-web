@@ -56286,11 +56286,17 @@ export interface components {
             readonly sightings?: readonly string[];
             /**
              * Judgment
-             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link}.
+             * @description A finding's {confidence, basis, stakes, route, question, prediction {claim, check_by, confidence} or null once marked, scored [{claim, held, why, at}], link, said_at}.
              */
             readonly judgment?: {
                 readonly [key: string]: unknown;
             };
+            /**
+             * Question Out Of Date
+             * @description Its `judgment.question` was asked before its words last changed, so it may be settled by now and is put to nobody. A learning run that repeats it with a judgment, or `/restate`, asks it again.
+             * @default false
+             */
+            readonly question_out_of_date: boolean;
             /**
              * Sure Now
              * @description How sure to be of it today, 0 to 1: the stated confidence, halved every 10 days since it last happened or was last checked, whichever is later. Null when unrated or closed.
@@ -56298,7 +56304,7 @@ export interface components {
             readonly sure_now?: number | null;
             /**
              * Needs
-             * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. watch: a fix went out, too soon to say the problem stopped. wait: too little to act on yet. read: an update or page, nothing to fix. closed: it stopped, or was dismissed.
+             * @description What it needs next (`apps/brain/needs.py`). answer: a person's yes or no to its question. start: nothing to choose; an agent can do it once asked. working: someone took it up. watch: a fix went out, too soon to say the problem stopped. wait: too little to act on yet, or its question is out of date. read: an update or page, nothing to fix. closed: it stopped, or was dismissed.
              * @default
              */
             readonly needs: string;
@@ -73932,7 +73938,7 @@ export interface components {
              * @default
              */
             readonly fix_in: string;
-            /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. */
+            /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it that question goes out of date and is put to nobody. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
         /**
@@ -76026,6 +76032,12 @@ export interface components {
              * @default
              */
             readonly last_seen_at: string;
+            /**
+             * Asks
+             * @description It puts a question to a person: a repeat needs its `judgment`, or the question is out of date and put to nobody.
+             * @default false
+             */
+            readonly asks: boolean;
             /**
              * Why
              * @description What the people it is for said of it when they set where it stands, in their words.

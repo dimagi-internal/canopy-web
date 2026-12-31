@@ -194,6 +194,8 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
     asks = needs.question(out)
     if asks:
         lines.append(f"The question: {asks}")
+    if outdated := needs.outdated_question(out):
+        lines.append(f"A question it asked before its words last changed, so out of date: {outdated}")
     if at := happened.times([out]).get(out.pk):
         lines.append(f"Last known to happen: {at:%Y-%m-%d %H:%M} UTC")
     if link := str((out.judgment or {}).get("link") or "").strip():
@@ -276,6 +278,9 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
                       "nothing wider." if answered else
                    f"- The question in the fence is still open: ask {person} here before doing anything that turns on "
                    "it.")
+    if outdated and purpose == FIX:
+        how.insert(0, f"- This turned on a choice only a person makes, and the question in the fence is out of date. Work out "
+                      f"what is still to decide and ask {person} here before doing anything that turns on it.")
     said = [f"{person} added: {note.strip()}"] if note.strip() else []
     return "\n\n".join([
         f"{person} asked you to {what} finding {out.pk} of {out.capability.slug} (workspace {out.workspace_id}). "

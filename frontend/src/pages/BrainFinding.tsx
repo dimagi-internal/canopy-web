@@ -156,6 +156,7 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
             </span>
             <span className="flex flex-wrap items-center gap-x-2 gap-y-1 text-xs text-muted-foreground">
               {question && <StatusBadge tone="info">Needs your answer</StatusBadge>}
+              {o.question_out_of_date && <StatusBadge tone="neutral">Question out of date</StatusBadge>}
               {(status === 'done' || status === 'dismissed') && (
                 <StatusBadge tone={after?.tone ?? STATUS_TONE[status]}>{after?.word ?? STATUS_WORD[status]}</StatusBadge>
               )}
@@ -303,7 +304,16 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
   const refs = (live ? o.tried : o.fix_refs) ?? []
   return (
     <div className="min-w-0 space-y-4">
-      {!questionOf(o) && str(j.question) && <Field label="The question it asked">{str(j.question)}</Field>}
+      {!questionOf(o) && str(j.question) && (
+        <Field label="The question it asked">
+          {str(j.question)}
+          {o.question_out_of_date && (
+            <span className="mt-1 block text-xs text-muted-foreground">
+              Out of date: it was asked before the finding below last changed. Nobody is asked it until learning asks again.
+            </span>
+          )}
+        </Field>
+      )}
       {str(body.summary) && <Field label="What learning saw">{str(body.summary)}</Field>}
       {str(body.what_happened) && <Field label="What's wrong">{str(body.what_happened)}</Field>}
       {(str(body.suggested_fix) || where) && (
