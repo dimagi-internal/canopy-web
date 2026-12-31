@@ -97,6 +97,9 @@ FOLDER_SKIP_DIRS = frozenset({
     ".pytest_cache", ".ruff_cache", ".tox", ".cache", "dist", "build", ".next",
 })
 
+#: The most a clone that travels with its whole history may take (`_only_here`). A test repo is far
+#: smaller; a big project copied from a folder here must not push the conversation out of the move.
+MAX_WHOLE_BYTES = 4 * 1024 * 1024
 #: Where a move puts the session's clones, in its folder; kept out of `git status`
 #: (`info/exclude`), and found there again by the next move.
 CLONES_DIR = ".canopy-clones"
@@ -205,6 +208,17 @@ def normalize_remote(url: str) -> str:
     if u.endswith(".git"):
         u = u[:-4]
     return u.lower()
+
+
+def _only_here(url: str) -> bool:
+    """Is a remote's `url` missing, or a place on this machine (a path, `file://`)? Another machine
+    cannot fetch from it. A `host:path` is a remote one, a Windows drive (`C:\\x`, `C:/x`) is not."""
+    u = (url or "").strip()
+    if not u or u.lower().startswith("file:"):
+        return True
+    if "://" in u:
+        return False
+    return bool(re.match(r"[A-Za-z]:[\\/]", u)) or not re.match(r"[^/\\]+:", u)
 
 
 def _default_branch_ref(worktree: Path) -> str:
@@ -492,12 +506,14 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             left.append({**row, "why": "there were too many clones to pack in the time a move has"})
             continue
         try:
-            row["repo"] = normalize_remote(_out(path, "remote", "get-url", "origin", check=False))
+            url = _out(path, "remote", "get-url", "origin", check=False)
+            row["repo"] = "" if _only_here(url) else normalize_remote(url)
             if not _has_a_commit(path):
                 if status_entries(path) and not any(path.is_relative_to(r) for r in scratch):
                     left.append({**row, "why": "it has no commit yet, so there is nothing to pack it against"})
                 continue
-            archive, m = _capture_one(path, max_bytes=max_bytes, clone=True)
+            archive, m = _capture_one(path, clone=True,
+                                      max_bytes=min(max_bytes, MAX_WHOLE_BYTES) if _only_here(url) else max_bytes)
             row.update({k: m[k] for k in ("repo", "branch", "head", "local_commits", "staged_files",
                                           "unstaged_files", "untracked_files", "skipped", "branches")})
             stashes = len(_out(path, "stash", "list", check=False).splitlines())
@@ -595,6 +611,9 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     head = _out(worktree, "rev-parse", "HEAD")
     branch = _out(worktree, "symbolic-ref", "-q", "--short", "HEAD", check=False)
     remote = _out(worktree, "remote", "get-url", "origin", check=False)
+    # A clone whose origin is only on this machine (a test repo beside its bare "origin"): the target
+    # can fetch nothing, so its whole history travels and it is restored as a repo with no origin.
+    whole = clone and _only_here(remote)
     upstream = _out(worktree, "rev-parse", "--abbrev-ref", "--symbolic-full-name", "@{u}",
                     check=False) if branch else ""
     local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
@@ -602,8 +621,9 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     # the ones on no remote-tracking ref. A branch pushed, merged by squash and then
     # deleted on origin leaves a stale `origin/<branch>` here: its commits look
     # pushed, are on origin no more, and the target could not get them.
-    base = _default_branch_ref(worktree)
-    carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
+    base = "" if whole else _default_branch_ref(worktree)
+    carried = (int(_out(worktree, "rev-list", "--count", "HEAD") or 0) if whole
+               else int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local)
     if carried and not clone and _is_shallow(worktree) and _whole_history(worktree, None, tries=1, timeout=60):
         # In a shallow clone main's history is cut, so commits that ARE on it count as
         # local work, all the way back to the first one: a clean checkout packed the
@@ -635,7 +655,7 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     manifest = {
         "format": FORMAT,
         # Normalized, never the raw URL: a cloud clone's remote can carry a token.
-        "repo": normalize_remote(remote),
+        "repo": "" if whole else normalize_remote(remote),
         "branch": branch,
         "head": head,
         "upstream": upstream,
@@ -657,19 +677,19 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
     with tempfile.TemporaryDirectory(prefix="canopy-handoff-") as tmp:
         bundle = Path(tmp) / "local.bundle"
         if carried:
-            _git(worktree, "bundle", "create", str(bundle), "HEAD", "--not",
-                 *([base] if base else ["--remotes"]))
+            _git(worktree, "bundle", "create", str(bundle), "HEAD",
+                 *([] if whole else ["--not", base or "--remotes"]))
 
         others = Path(tmp) / "branches.bundle"
 
         def pack_branches(*without: str) -> None:
             _git(worktree, "bundle", "create", str(others),
-                 *(f"refs/heads/{b}" for b in manifest["branches"]), "--not", *without)
+                 *(f"refs/heads/{b}" for b in manifest["branches"]), *(["--not", *without] if without else []))
 
         if manifest.get("branches"):
             # Against the default branch, as HEAD's bundle is and for the same reason: a
             # branch made on one origin has since deleted would need commits the target cannot get.
-            pack_branches(base or "--remotes")
+            pack_branches(*([] if whole else [base or "--remotes"]))
 
         def pack(with_transcript: bool) -> bytes:
             buf = io.BytesIO()
@@ -1142,7 +1162,7 @@ def _adopt(folder: Path, manifest: dict, report: dict, env, origin_url: str) -> 
     there stay, as untracked files the restore leaves alone."""
     url = origin_url or origin_url_for(manifest.get("repo") or "")
     if not url and "branches" in manifest and not manifest.get("repo"):
-        # A clone with no origin at all (`git init`): its bundle holds its whole history.
+        # A clone with no origin another machine can reach: its bundle holds its whole history.
         folder.mkdir(parents=True, exist_ok=True)
         _git(folder, "init", "-q")
         return

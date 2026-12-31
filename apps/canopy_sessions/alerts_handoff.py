@@ -122,6 +122,14 @@ def _only_code(h) -> bool:
     return bool(whats) and all(w.startswith(("the clone ", "clones ")) for w in whats)
 
 
+def why_kept(h) -> str:
+    """Why this old copy is kept, for another alert's list. The runner's own words, with paths and
+    commit ids, are this alert's `details`."""
+    if _only_code(h):
+        return f"some code it had been working on did not copy across.{_at_stake(h)}"
+    return h.close_error or "left open: it holds the only copy of its work"
+
+
 def reconcile(now) -> list[Raise]:
     # A task the session came back into is its live one: settle it, never offer to close it.
     handoff.settle_superseded()
