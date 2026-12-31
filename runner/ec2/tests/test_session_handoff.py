@@ -658,6 +658,7 @@ def test_a_canopy_runner_that_knows_no_more_tries_makes_one(cloud_runner, box, m
     _, turn = _late(cloud_runner, box, monkeypatch)
     given, _ = _tries(cloud_runner, monkeypatch, turn)
     monkeypatch.delattr(handoff, "LATE_CLONES_PAUSE")
+    monkeypatch.delattr(handoff, "late_tries")
     assert cloud_runner._restore_late_clones("r1", turn, box.tmp, None) == ""
     assert given == [None] and _reports(box) == 1
 

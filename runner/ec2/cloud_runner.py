@@ -17733,7 +17733,7 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
     (`tries`, on one download) or at a later one, and canopy-web asks a person when it keeps failing. The
     chat waits meanwhile, so all of it takes no longer than one try may."""
     hc = _handoff_core()
-    pause = getattr(hc, "LATE_CLONES_PAUSE", None)      # None: an older canopy_runner, which makes one try
+    tries = getattr(hc, "late_tries", lambda *a: [{}])      # an older canopy_runner makes one
     until = time.monotonic() + HANDOFF_RESTORE_SECONDS
     put: list[dict] = []
     for item in turn.get("late_clones") or []:
@@ -17745,9 +17745,7 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
             if archive is None:
                 _log(f"handoff {hid[:8]}: could not download the clones it still holds; tried again next turn")
                 continue
-            limit: dict = {}        # the first try has its own time, another only what is left
-            for more in reversed(range(int(item.get("tries") or 1) if pause is not None else 1)):
-                began = time.monotonic()
+            for limit in tries(item.get("tries") or 1, until, lambda: stop_requested(str(turn.get("id") or ""))):
                 try:
                     if getattr(_TURN_ENV, "own_user", False):
                         report = _restore_as_turn_user(hc, hid, slug, cwd, archive, env,
@@ -17757,21 +17755,13 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
                 except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
                     report = {"late_clones": True, "ok": False, "clones": [],
                               "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
-                took = time.monotonic() - began
                 status, _ = _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
                 good = [c for c in report.get("clones") or [] if c.get("ok")]
                 put += good
                 _log(f"handoff {hid[:8]}: {len(good)} of {len(paths)} clone(s) from an earlier move put in late")
                 paths = [p for p in paths if p not in {c.get("path") for c in good}]
-                # A try that could not have the time the last one took is left for a later turn, and so is
-                # one after a report canopy-web did not take: it would cost the chat another message.
-                if (not more or not paths or status != 200 or stop_requested(str(turn.get("id") or ""))
-                        or until - time.monotonic() - pause < took):
+                if not paths or status != 200:      # not taken: counting a later one would cost the chat a message
                     break
-                time.sleep(pause)
-                if stop_requested(str(turn.get("id") or "")):
-                    break
-                limit = {"seconds": until - time.monotonic()}
         except Exception as exc:  # noqa: BLE001
             _log(f"handoff {hid[:8]}: clones from an earlier move not put in: {exc}")
     if not put:

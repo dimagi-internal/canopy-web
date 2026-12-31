@@ -933,11 +933,27 @@ def restore_into(out: str, folder: str, packed: str) -> None:
     (Path(out) / "restored.json").write_text(json.dumps(report))
 
 
-#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim). A cloud
-#: runner that does not find it here makes one try: this copy's `restore_late_clones` takes no `seconds`.
+#: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim).
 LATE_CLONES_PAUSE = 5
 #: `until`: when every git command of this thread must have ended (`restore_late_clones`).
 _LIMIT = threading.local()
+
+
+def late_tries(tries: int, until: float, stopped):
+    """For each try a turn makes at its late clones, what to give `restore_late_clones` with it: the first
+    has its own time, another only what is left before `until`. One that could not have the time the last
+    took is left for a later turn, and none starts once `stopped()`."""
+    limit: dict = {}
+    for more in reversed(range(int(tries))):
+        began = time.monotonic()
+        yield limit
+        took = time.monotonic() - began
+        if not more or stopped() or until - time.monotonic() - LATE_CLONES_PAUSE < took:
+            return
+        time.sleep(LATE_CLONES_PAUSE)
+        if stopped():
+            return
+        limit = {"seconds": until - time.monotonic()}
 
 
 def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,
