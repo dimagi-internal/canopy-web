@@ -17528,8 +17528,7 @@ def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | 
 
 
 def _restore_as_turn_user(hc, hid: str, slug: str, cwd: pathlib.Path, archive: bytes | None, env: dict | None,
-                          do: str = "restore_into", args: tuple = (),
-                          seconds: float = HANDOFF_RESTORE_SECONDS) -> dict:
+                          do: str = "restore_into", args: tuple = (), seconds: float = HANDOFF_RESTORE_SECONDS) -> dict:
     """`handoff.restore` (or `do`, given `args` too) as the agent's own user, whose git and files they
     are, in `seconds`; the snapshot goes in as a file sent with a turn does. -> the report. Raises TurnUserError."""
     sent = ATTACHMENT_DIR / hid
@@ -17730,8 +17729,7 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
     """The git clones an earlier move could not put into this chat's folder (`turn["late_clones"]`), put
     in now, before its agent starts, and reported: canopy-web closes the old copy only when all are in.
     Returns the line that tells the agent, or "". Never stops the turn: what fails is tried again, here
-    (`tries`, on one download) or at a later one, and canopy-web asks a person when it keeps failing. The
-    chat waits meanwhile, so all of it takes no longer than one try may."""
+    (`tries`, on one download) or at a later one, and canopy-web asks a person when it keeps failing."""
     hc = _handoff_core()
     tries = getattr(hc, "late_tries", lambda *a: [{}])      # an older canopy_runner makes one
     until = time.monotonic() + HANDOFF_RESTORE_SECONDS
@@ -17753,8 +17751,7 @@ def _restore_late_clones(runner_id: str, turn: dict, cwd: pathlib.Path, env: dic
                     else:
                         report = hc.restore_late_clones(cwd, archive, paths, env=env, **limit)
                 except Exception as exc:  # noqa: BLE001 — said, so that it is not tried for ever
-                    report = {"late_clones": True, "ok": False, "clones": [],
-                              "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
+                    report = {"late_clones": True, "ok": False, "mismatch": [{"what": "clones", "why": str(exc)[:300]}]}
                 status, _ = _api("POST", f"/runners/{runner_id}/handoffs/{hid}/restored", {"report": report})
                 good = [c for c in report.get("clones") or [] if c.get("ok")]
                 put += good
