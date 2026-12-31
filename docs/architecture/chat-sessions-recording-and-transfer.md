@@ -170,8 +170,8 @@ and ignored files never travel.
   cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
-  Those written on this machine go before what an earlier move brought, the newest first; installed and unpacked
-  packages stay (`handoff._installed`, `_unpacked`). They are working files: they give way to the work and the transcript under the size cap, and one that stays
+  The current ones go before what an earlier move brought, the newest first and small notes ahead
+  (`handoff.SMALL_SCRATCH_BYTES`); what pip installed in a virtual environment stays, whatever its name. They are working files: they give way to the work and the transcript under the size cap, and one that stays
   behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
   under `/tmp` do not travel, and the agent is told so.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
@@ -199,7 +199,7 @@ and ignored files never travel.
   `LATE_CLONE_TRIES` run out, when nobody writes in the chat for `alerts_handoff.LATE_QUIET`, or at once
   when the source machine is leaving. A leaving machine does not wait for someone to write: canopy sends the
   chat one turn for the move (`handoff.fetch_late_clones`), the runner makes every try left before its agent starts
-  (`tries`), so the chat is told once whether the code came; a chat that was closed is closed again.
+  (`tries`), so the chat is told once whether the code came, and again only if a reported try ended with some left; a chat that was closed is closed again.
 - **What the person sees.** A move's prompt opens with `handoff.MOVE_MARK` and one plain
   line (`handoff.move_notice`: where to, by fleet and short machine id, and whether the
   work came, with up to three clones or temporary files that stayed named and the rest counted); the chat draws that line and folds the rest under "What the agent was told"

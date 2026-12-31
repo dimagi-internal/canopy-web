@@ -96,10 +96,6 @@ FOLDER_SKIP_DIRS = frozenset({
     ".git", "node_modules", ".venv", "venv", "__pycache__", ".mypy_cache",
     ".pytest_cache", ".ruff_cache", ".tox", ".cache", "dist", "build", ".next",
 })
-#: Why one was left; canopy-web never counts these as a person's files (its `handoff._REMADE`).
-REMADE = "dependencies, caches or build output"
-#: The time npm gives every file of a package it publishes (26 October 1985).
-NPM_PACKED_AT = 499162500
 
 #: Where a move puts the session's clones, in its folder; kept out of `git status`
 #: (`info/exclude`), and found there again by the next move.
@@ -120,6 +116,8 @@ HELD = "held"
 MAX_SCRATCH_FILES = 2000
 MAX_SCRATCH_BYTES = 64 * 1024 * 1024
 SCRATCH_SECONDS = 20.0
+#: Notes this small go before larger files, up to half the count, so a few large new files never push them out.
+SMALL_SCRATCH_BYTES = 16 * 1024
 #: Scratch files named one by one as left behind; the rest are counted.
 MAX_LEFT_NAMED = 40
 
@@ -323,13 +321,14 @@ def why_not_whole(manifest: dict) -> str:
 
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
-    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, those to
-    take first first, and what stays with why. A clone in there travels as a clone, but one with no commit
-    yet has nothing to pack it against: its files are loose ones. The files written on this machine come
-    before what an earlier move brought, and the newest before older ones, since there may be more than one
-    move takes; of a file in both places, the one written last."""
+    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, the first to
+    take first, and what stays with why. A clone in there travels as a clone, but one with no commit yet has
+    nothing to pack it against: its files are loose ones. There may be more than one move takes, so the
+    current ones go before what an earlier move brought (told by the folder it is in, never by a clock), and
+    in each the newest before older ones, small ones ahead (`SMALL_SCRATCH_BYTES`). Of a file in both
+    places, the one written last."""
     folder = Path(folder)
-    seen: dict[str, tuple[bool, int, int, Path]] = {}   # brought by a move, minus when written, size, file
+    seen: dict[str, tuple[bool, int, int, Path]] = {}   # brought by an earlier move, when written, size, file
     left: list[dict] = []
     too_many = "there was more than one move takes"
     until = time.monotonic() + SCRATCH_SECONDS
@@ -342,17 +341,15 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
         for at, dirs, names in os.walk(root, onerror=unread):
             here = Path(at)
             rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
-            installed, packages = _installed(here, dirs)
-            if packages:
-                left.append({"path": f"{rel_dir}/ ({packages} installed package(s))", "why": REMADE})
+            # What pip put in a virtual environment, whatever that one is called: never the files beside it.
+            in_venv = here.name == "lib" and (here.parent / "pyvenv.cfg").is_file()
             keep = []
             for d in sorted(dirs):
                 p = here / d
-                if (p.is_symlink() or d == ".git" or d in installed
-                        or (clones.is_checkout(p) and _has_a_commit(p))):
+                if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
                     continue
-                if d in FOLDER_SKIP_DIRS or _unpacked(p):
-                    left.append({"path": f"{rel_dir / d}/", "why": REMADE})
+                if d in FOLDER_SKIP_DIRS or (in_venv and d.startswith("python")):
+                    left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
                 else:
                     keep.append(d)
             dirs[:] = keep
@@ -371,41 +368,24 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                 elif rel not in seen and time.monotonic() > until:
                     why = too_many
                 else:
-                    if rel not in seen or -st.st_mtime_ns < seen[rel][1]:
-                        # A restore gives a file back the time it was written, long before it was put here.
-                        brought = n >= len(current) and st.st_ctime - st.st_mtime > 2
-                        seen[rel] = (brought, -st.st_mtime_ns, st.st_size, p)
+                    was = seen.get(rel)
+                    if was is None or st.st_mtime_ns > was[1]:
+                        seen[rel] = (was[0] if was else n >= len(current), st.st_mtime_ns, st.st_size, p)
                     continue
                 left.append({"path": rel, "why": why})
+    order: list[str] = []
+    for brought in (False, True):
+        newest = sorted((rel for rel in seen if seen[rel][0] is brought), key=lambda rel: (-seen[rel][1], rel))
+        order += [rel for rel in newest if seen[rel][2] <= SMALL_SCRATCH_BYTES][:MAX_SCRATCH_FILES // 2] + newest
     found: dict[str, Path] = {}
     total = 0
-    for rel, (_, _, size, p) in sorted(seen.items(), key=lambda x: (*x[1][:2], x[0])):
+    for rel in dict.fromkeys(order):
+        _, _, size, p = seen[rel]
         if len(found) >= MAX_SCRATCH_FILES or total + size > MAX_SCRATCH_BYTES:
             left.append({"path": rel, "why": too_many})
         else:
             found[rel], total = p, total + size
     return found, left
-
-
-def _installed(here: Path, dirs: list[str]) -> tuple[set[str], int]:
-    """The folders in `here` that Python packages installed or unpacked there say are theirs, and how many
-    packages those are. What else is in `here` may be the session's own work."""
-    theirs, packages = set(), 0
-    for d in dirs:
-        if d.endswith(".dist-info"):
-            with contextlib.suppress(OSError):
-                lines = (here / d / "RECORD").read_text(errors="replace").splitlines()
-                packages += 1
-                theirs |= {d, *(line.split("/", 1)[0].strip('"') for line in lines if "/" in line)}
-    return theirs, packages
-
-
-def _unpacked(folder: Path) -> bool:
-    """Is `folder` a virtual environment, whatever its name, or a package npm published?"""
-    with contextlib.suppress(OSError):
-        return ((folder / "pyvenv.cfg").is_file()
-                or int((folder / "package.json").stat().st_mtime) == NPM_PACKED_AT)
-    return False
 
 
 def _has_a_commit(checkout: Path) -> bool:
@@ -927,7 +907,7 @@ def restore_into(out: str, folder: str, packed: str) -> None:
 
 
 #: Seconds before another try in the same turn, where canopy-web allows one (`tries` on the claim).
-LATE_CLONES_PAUSE = 15
+LATE_CLONES_PAUSE = 30
 
 
 def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env: dict | None = None,

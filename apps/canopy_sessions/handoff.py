@@ -89,15 +89,15 @@ SCRATCH_DIR = ".canopy-scratch"
 LATE_CLONE_TRIES = 3
 #: A leaving machine's clones are fetched without telling anyone for this long (`fetching_late_clones`).
 FETCH_WITHIN = dt.timedelta(hours=1)
-#: The turn that brings them when nobody writes in the chat and the old machine is leaving. A move sends one at
-#: most: its agent starts once they are in, or once every try has failed, and `{missing}` lets it tell which.
+#: The turn that brings them when nobody writes in the chat and the old machine is leaving. Its agent starts once
+#: they are in, or once every try has failed, and `{missing}` lets it tell which.
 LATE_CLONES_PROMPT = (
     "<!-- canopy:moved -->\n"     # MOVE_MARK
     "Canopy tried again to bring over code this chat had been working on before it moved.\n\n"
     "canopy sent this message only to say how that went: nothing is asked of you. Do no work, and change, push "
     "or delete nothing. Still missing before this try: {missing}. What a line below says has arrived is here now. "
-    "What no line below names, and is not under `.canopy-clones/` in your folder, could not be brought here: its "
-    "old copy is kept, and canopy asks a person what to do with it. Your whole reply is one short line saying which arrived and which did not.")
+    "What no line below names, and is not under `.canopy-clones/` in your folder, has not arrived: its old "
+    "copy is kept, and canopy sees to it. Your whole reply is one short line saying which arrived and which did not.")
 #: `Session.metadata`: the turn a closed chat was opened for (`fetch_late_clones`). It is closed again after it.
 OPENED_FOR_CLONES_KEY = "opened_for_late_clones"
 
@@ -1270,9 +1270,8 @@ def _late_tries(h: SessionHandoff) -> int:
 _FETCH_KEY = "late-clones:"
 
 
-def _fetch_turns(h: SessionHandoff):
-    """What `fetch_late_clones` has sent for `h`: one at most. (An older release sent one for each try.)"""
-    return Turn.objects.filter(idempotency_key__startswith=f"{_FETCH_KEY}{h.id.hex}")
+def _fetch_key(h: SessionHandoff) -> str:
+    return f"{_FETCH_KEY}{h.id.hex}:{_late_tries(h)}"
 
 
 def fetching_late_clones(h: SessionHandoff, now=None) -> bool:
@@ -1281,15 +1280,17 @@ def fetching_late_clones(h: SessionHandoff, now=None) -> bool:
     leave = getattr(h.source_runner, "leave", None) if h.source_runner_id else None
     return (leave is not None and (now or timezone.now()) - leave.started_at < FETCH_WITHIN
             and clones_on_their_way(h)
-            and not _fetch_turns(h).exclude(status__in=list(Turn.NON_TERMINAL)).exists())
+            and not Turn.objects.filter(idempotency_key=_fetch_key(h))
+            .exclude(status__in=list(Turn.NON_TERMINAL)).exists())
 
 
 def fetch_late_clones() -> int:
     """A machine that is leaving waits for clones that go in at their chat's next turn
-    (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for each
-    move, however it ends: the runner makes every try before the agent starts, so the chat is told
-    once whether they came, and the alert reaches a person when they did not. A chat that was closed
-    is closed again after it."""
+    (`clones_on_their_way`), and a finished chat never has one: give it that turn. One for a
+    move: the runner makes every try before the agent starts, so the chat is told once whether they
+    came. Another only when it reported a try and ended with some left (a runner on older code, or one that
+    stopped half way), or the code would not come. One that never reports is not sent again, and the
+    alert reaches a person. A chat that was closed is closed again after it."""
     from . import control  # noqa: PLC0415 — cycle: control reaches placement, which imports this module
 
     _close_again()
@@ -1301,7 +1302,8 @@ def fetch_late_clones() -> int:
         if (not clones_on_their_way(h)
                 or Turn.objects.filter(chat_session=session, status__in=list(Turn.NON_TERMINAL)).exists()):
             continue
-        if _fetch_turns(h).exists():
+        key = _fetch_key(h)
+        if Turn.objects.filter(idempotency_key=key).exists():
             continue
         missing = [p for each in _with_late_clones(session.pk) for p in late_clones(each)]
         try:
@@ -1309,7 +1311,7 @@ def fetch_late_clones() -> int:
                 opened = control.unarchive_session(session, reason="its code is coming from a leaving machine")
                 turn, _ = harness_services.enqueue_turn(
                     session=session, origin=_origin(session), prompt=LATE_CLONES_PROMPT.format(missing=_names(missing)),
-                    idempotency_key=f"{_FETCH_KEY}{h.id.hex}",
+                    idempotency_key=key,
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
                     enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),

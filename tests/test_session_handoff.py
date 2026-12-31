@@ -1235,24 +1235,27 @@ def test_a_chat_is_sent_one_message_about_late_code_and_all_tries_ride_on_it(ctx
     assert _fetching(s).count() == 1 and len(_alerts()) == 1
 
 
-@pytest.mark.parametrize("reported", [False, True])
-def test_a_fetch_that_ended_with_tries_left_asks_a_person_and_never_the_chat_again(ctx, reported):
-    """A machine on older code tries once; one that went away says nothing."""
+def test_a_fetch_that_never_reported_asks_a_person_and_not_the_chat_again(ctx):
     s, h = _leaving_with_a_clone(ctx)
     handoff.fetch_late_clones()
-    if reported:
-        _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
-    _fetching(s).update(status=Turn.DONE)
+    _fetching(s).update(status=Turn.LOST)
     handoff.fetch_late_clones()
     assert _fetching(s).count() == 1 and len(_alerts()) == 1
     assert _offered(s), "the next message in the chat still brings it"
 
 
-def test_a_chat_told_before_this_release_is_not_told_again(ctx):
+@pytest.mark.parametrize("ended", [Turn.DONE, Turn.LOST])
+def test_a_fetch_that_ended_with_tries_left_never_costs_the_code(ctx, ended):
+    """A runner on older code tries once a turn, and one can stop half way: the tries left still bring it."""
     s, h = _leaving_with_a_clone(ctx)
-    Turn.objects.create(chat_session=s, workspace=ctx.ws, prompt="x", status=Turn.DONE,
-                        idempotency_key=f"late-clones:{h.id.hex}:0")
-    assert handoff.fetch_late_clones() == 0 and len(_alerts()) == 1
+    handoff.fetch_late_clones()
+    h = _late_report(ctx, h, {"path": MISSED, "ok": False, "error": "no such commit"})
+    _fetching(s).update(status=ended)
+    assert handoff.fetch_late_clones() == 1 and _alerts() == []
+    second = _fetching(s).order_by("-created_at").first()
+    assert _offered(s, idempotency_key=second.idempotency_key)[0]["tries"] == handoff.LATE_CLONE_TRIES - 1
+    h = _late_report(ctx, h, {"path": MISSED, "ok": True})
+    assert h.close_status == SessionHandoff.PENDING
 
 
 def test_a_chat_someone_wrote_in_since_stays_open(ctx):
