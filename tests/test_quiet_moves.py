@@ -250,6 +250,24 @@ def test_a_moved_chat_no_message_waits_in_still_says_what_is_unfinished(ctx):
     assert handoff.UNFINISHED_NOTE in prompt and handoff.MESSAGE_FIRST_NOTE not in prompt
 
 
+def test_a_woken_agents_line_with_nobody_writing_says_what_the_chat_waited_for(ctx):
+    """It said "nothing changed", as it was told to, and the owner then had to ask where the work stood."""
+    s = _session(ctx)
+    Turn.objects.create(workspace=ctx.ws, project="p", canopy_session=s, status=Turn.DONE,
+                        origin_ref={"thread_key": "t1"}, origin=Turn.ORIGIN_API, idempotency_key="agent-run")
+    _leave(ctx.old, ctx.new, ctx.user)
+    prompt = _pack(s).turn.prompt
+    assert handoff.WHERE_IT_STANDS in prompt and "nothing changed.\"" not in prompt
+    assert "Only when something is wrong or unfinished" in prompt
+
+
+def test_with_a_message_waiting_the_line_leaves_where_things_stand_to_its_answer(ctx):
+    s, h = _parked(ctx)
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    assert handoff.PICKED_UP in h.turn.prompt and handoff.WHERE_IT_STANDS not in h.turn.prompt
+
+
 def test_a_run_that_was_cut_off_still_says_how_far_it_got_before_the_message(ctx):
     """Its brief asks for that (`carry_on.WROTE_BRIEF`): nobody has been told yet."""
     s, h = _parked(ctx)
