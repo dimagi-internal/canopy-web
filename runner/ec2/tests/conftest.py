@@ -148,7 +148,7 @@ def _legacy_secret_files_by_default(monkeypatch):
     cannot answer honestly. The tests written before it pin the legacy file path, so
     it stays the default here; tests/test_turn_env_off_disk.py turns it back on."""
     monkeypatch.setenv("RUNNER_SECRET_FILES", "1")
-    for name in ("CANOPY_RUNNER_INSTANCE", "CANOPY_GOG_SECRET_FILE", "CANOPY_TURN_ENV_ROOT"):
+    for name in ("CANOPY_RUNNER_INSTANCE", "CANOPY_GOG_SECRET_FILE", "CANOPY_TURN_ENV_ROOT", "CANOPY_ON_USE_FILE"):
         monkeypatch.delenv(name, raising=False)
 
 
