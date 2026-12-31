@@ -623,3 +623,20 @@ def test_only_the_strictest_github_setting_counts_as_closed_to_strangers():
             "d": {"approval_policy": "first_time_contributors_new_to_github"}, "e": {}}
     gh = c.GitHub("org", dict.fromkeys(said, "t"), call=lambda m, url, *a: said[url.split("/")[5]])
     assert gh.open_to_strangers() == ["b", "d", "e"]
+
+
+def test_jobs_are_sent_here_whether_or_not_the_variable_is_already_there_and_taken_back_twice():
+    there, writes = {"a": "old"}, []
+
+    def call(method, url, token, body=None):
+        repo = url.split("/")[5]
+        if (method == "POST" and repo in there) or (method == "DELETE" and repo not in there):
+            raise c.HttpFailed(url, 409 if method == "POST" else 404)
+        writes.append((method, repo))
+        there.pop(repo) if method == "DELETE" else there.update({repo: body["value"]})
+    gh = c.GitHub("org", {"a": "t", "b": "t"}, call=call)
+    gh.route(True)
+    assert there == {"a": c.LABEL, "b": c.LABEL} and writes == [("PATCH", "a"), ("POST", "b")]
+    gh.route(False)
+    gh.route(False)
+    assert there == {}
