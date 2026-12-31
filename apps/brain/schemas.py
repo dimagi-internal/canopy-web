@@ -1503,6 +1503,8 @@ class BrainAuditLabelIn(StrictModel):
     fix: str = Field(default="", description="A real finding: would its fix stop the problem (`fixes`).")
     issues: int = Field(default=0, ge=0, description="A session with issues: how many separate problems.")
     issue_types: list[str] = Field(default_factory=list, description="A session with issues: each kind there was.")
+    improvements: int | None = Field(None, ge=0, description="A session: how many clear improvements it showed a need for, "
+                                     "though nothing broke. Left out: not looked for.")
 
 
 class BrainAuditFound(StrictModel):
@@ -1513,14 +1515,16 @@ class BrainAuditFound(StrictModel):
 
 class BrainAuditLabelOut(StrictModel):
     id: int
-    match: bool = Field(description="Whether it is still to be said how many of the problems you named are in `found`.")
+    match: bool = Field(description="Whether it is still to be said how many of the problems and improvements you named "
+                       "are in `found`.")
     found: list[BrainAuditFound] = Field(description="What the learner had found in the session, when `match`.")
 
 
 class BrainAuditMatchIn(StrictModel):
     model_config = ConfigDict(extra="forbid")
 
-    caught: int = Field(ge=0, description="How many of the problems you named the learner had found too.")
+    caught: int = Field(0, ge=0, description="How many of the problems you named the learner had found too.")
+    improvements_caught: int = Field(0, ge=0, description="How many of the improvements you named it had found too.")
 
 
 class BrainProgressShare(StrictModel):
@@ -1533,7 +1537,10 @@ class BrainProgressWeek(BrainProgressShare):
 
 
 class BrainProgressPart(StrictModel):
-    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "runs"]
+    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "imp_caught", "imp_real", "imp_fix",
+                 "imp_helped", "runs"]
+    about: Literal["problems", "improvements", "all"] = Field(
+        description="Whether it is counted over findings of a problem, of an improvement to something that works, or neither.")
     more_is_better: bool
     now: BrainProgressShare
     before: BrainProgressShare
@@ -1543,12 +1550,26 @@ class BrainProgressPart(StrictModel):
                             "before the fix.")
 
 
+class BrainFoundWeek(StrictModel):
+    week: dt.date
+    raised: int
+    taken_up: int = Field(description="Of `raised`, those accepted or done now.")
+    declined: int
+    waiting: int = Field(description="Of `raised`, those nobody has decided.")
+
+
+class BrainFound(StrictModel):
+    kind: Literal["problems", "improvements", "ideas"]
+    weeks: list[BrainFoundWeek] = Field(description="By the week it was raised, oldest first, the last one not over.")
+
+
 class BrainProgressOut(StrictModel):
     """Is Brain getting better, part by part (`apps/brain/progress.py`)."""
 
     week: dt.date | None = Field(description="The Monday of the week the latest round of audits asked about.")
     waiting: int = Field(description="Audits drawn and not judged yet.")
     parts: list[BrainProgressPart]
+    found: list[BrainFound] = Field(description="What became of what learning raised, by kind, of the outputs you may read.")
 
 
 # ---- Brain by level (`apps/brain/levels.py`) ------------------------------------------------------------------------

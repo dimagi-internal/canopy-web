@@ -8,8 +8,12 @@ Once a week, `LAG_DAYS` after a week ends, each workspace whose whole tree a sys
   the learner may read, read or not — what went wrong in it? Then, only once that is saved, how much of it had Brain found?
   Half are ones a person typed in and half ran with nobody in them, in both spans: when automatic runs double, a plain
   sample would show the mix changing, not Brain. One of fewer than `MIN_ROWS` rows had no chance of a problem and is left out;
-  `FINDINGS` findings raised in that week, and as many from the weeks before — is the problem real, the cause right, and
-  would the fix stop it? Only ones with a session behind them the labeller may open (`_finding_frame`).
+  `FINDINGS` findings of a problem raised in that week, and as many from the weeks before — is the problem real, the cause
+  right, and would the fix stop it? Only ones with a session behind them the labeller may open (`_finding_frame`);
+  `IMPROVEMENTS` findings of an improvement (`is_improvement`), the same way: was the need real, and would the suggestion
+  meet it? Drawn apart, because they are so few that a draw over all findings would hold none.
+
+A session is asked two things: the problems in it, and the improvements it clearly showed a need for though nothing broke.
 
 **Now and before are judged in the same round, mixed together.** A model that grades more strictly next month would look
 like Brain getting worse; comparing only labels one round made (`progress`) takes that away.
@@ -41,12 +45,15 @@ from .models import SYSTEM, BrainAudit, BrainOutput, BrainRunRead, BrainTarget, 
 SESSIONS = 40
 MIN_ROWS = 10
 FINDINGS = 25
+IMPROVEMENTS = 10
 BEFORE_WEEKS = 4
 LAG_DAYS = 2
 #: The most problems one session may be said to have.
 MAX_ISSUES = 20
-#: The problem types a session's problems are named by: the same closed words findings use.
-TYPES = tuple(budget.FADE_BY_TYPE)
+#: The `signal` of a finding about something that works and could work better.
+IMPROVEMENT = "improvement"
+#: The problem types a session's problems are named by: the words findings use, but for the one that is no problem.
+TYPES = tuple(t for t in budget.FADE_BY_TYPE if t != IMPROVEMENT)
 #: What a finding's cause and fix may be said to be.
 CAUSES = ("right", "wrong", "none", "unsure")
 FIXES = ("right", "weak", "wrong", "none", "unsure")
@@ -54,6 +61,11 @@ FIXES = ("right", "weak", "wrong", "none", "unsure")
 
 class AuditError(ValueError):
     """A label that may not be written, with why."""
+
+
+def is_improvement(out: BrainOutput) -> bool:
+    """Is this finding an improvement to something that works, rather than a problem."""
+    return isinstance(out.body, dict) and out.body.get("signal") == IMPROVEMENT
 
 
 def monday(at: dt.datetime) -> dt.date:
@@ -85,13 +97,13 @@ def _whole_workspaces() -> list[BrainTarget]:
     return list(found.values())
 
 
-def _finding_frame(target: BrainTarget, labeller, start, end) -> list[int]:
-    """The findings to draw from: those with a session behind them the labeller may open. Without one it can only be
+def _finding_frame(target: BrainTarget, labeller, start, end, *, improvement: bool) -> list[int]:
+    """The findings to draw from, improvements or problems: those with a session behind them the labeller may open. Without one it can only be
     `unsure`, which measures its access and not the finding."""
-    pks = list(BrainOutput.objects.filter(
+    pks = [o.pk for o in BrainOutput.objects.filter(
         capability=target.capability, kind=findings.FINDING, state=BrainOutput.ACTIVE, created_at__gte=start,
         created_at__lt=end, workspace_id__in=wsvc.descendant_slugs({target.workspace_id}) | {target.workspace_id})
-        .exclude(status=findings.DUPLICATE).order_by("pk").values_list("pk", flat=True))
+        .exclude(status=findings.DUPLICATE).order_by("pk").only("pk", "body") if is_improvement(o) is improvement]
     cited = list(OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(pk) for pk in pks], cited=True,
                                               source__session__isnull=False).values_list("output_id", "source__session_id"))
     readable = access.readable_ids(labeller, {sid for _, sid in cited})
@@ -128,7 +140,8 @@ def draw(now=None) -> int:
             for kind, field, frame, size in (
                     (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=True), SESSIONS // 2),
                     (BrainAudit.SESSION, "source_id", _session_frame(target, labeller, a, b, person=False), SESSIONS // 2),
-                    (BrainAudit.FINDING, "output_id", _finding_frame(target, labeller, a, b), FINDINGS)):
+                    (BrainAudit.FINDING, "output_id", _finding_frame(target, labeller, a, b, improvement=False), FINDINGS),
+                    (BrainAudit.FINDING, "output_id", _finding_frame(target, labeller, a, b, improvement=True), IMPROVEMENTS)):
                 done = set(BrainAudit.objects.filter(kind=kind, labeller=labeller, capability=target.capability)
                            .values_list(field, flat=True))                     # each is judged once by one labeller
                 frame = [pk for pk in frame if pk not in done]
@@ -193,9 +206,10 @@ def _claim(audit: BrainAudit, by) -> None:
 
 
 def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 0, cause: str = "",
-          fix: str = "") -> BrainAudit:
+          fix: str = "", improvements: int | None = None) -> BrainAudit:
     """`by` (the labeller, only) judges a finding (`right`, `wrong` or `unsure`, and when it is right its `cause` and
-    `fix`), or says how many `issues` a session had, and of which types, or that it had `none`. Once: a label is a
+    `fix`), or says how many `issues` a session had, and of which types, or that it had `none`; and either way
+    how many `improvements` it showed a need for (None: not asked, and counted nowhere). Once: a label is a
     measurement, not an opinion to revise."""
     _claim(audit, by)
     if audit.kind == BrainAudit.FINDING:
@@ -203,6 +217,8 @@ def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 
             raise AuditError("a finding audit's verdict is one of right, wrong, unsure")
         if verdict == BrainAudit.RIGHT and (cause not in CAUSES or fix not in FIXES):
             raise AuditError(f"a real problem also takes cause ({', '.join(CAUSES)}) and fix ({', '.join(FIXES)})")
+        if improvements is not None:
+            raise AuditError("`improvements` is said of a session, not of a finding")
         kinds, answers = [], {"cause": cause, "fix": fix} if verdict == BrainAudit.RIGHT else {}
     else:
         if verdict not in (BrainAudit.ISSUES, BrainAudit.NONE):
@@ -212,10 +228,14 @@ def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 
                                              or not len(kinds) <= issues <= MAX_ISSUES):
             raise AuditError(f"say how many problems (`issues`, up to {MAX_ISSUES}) and name each kind there was: "
                              f"{', '.join(TYPES)}")
+        if improvements is not None and not 0 <= improvements <= MAX_ISSUES:
+            raise AuditError(f"improvements is 0 to {MAX_ISSUES}")
         n, read = issues if verdict == BrainAudit.ISSUES else 0, was_read(audit)
         answers = {"issues": n, "read": read}
-        if n and read and not found_in(audit):
-            answers["caught"] = 0                          # nothing to compare them with
+        if improvements is not None:
+            answers["improvements"] = improvements
+        if read and (n or improvements) and not found_in(audit):       # nothing to compare them with
+            answers |= {caught: 0 for named, caught in MATCHED if answers.get(named)}
     if not BrainAudit.objects.filter(pk=audit.pk, labelled_at__isnull=True).update(
             verdict=verdict, issue_types=kinds, answers=answers, labelled_at=timezone.now()):
         raise AuditError("this audit is labelled already")
@@ -225,22 +245,32 @@ def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 
     return audit
 
 
+#: What a session's label counts, and the answer that says how many of them the learner had found too.
+MATCHED = (("issues", "caught"), ("improvements", "improvements_caught"))
+
+
 def waits_for_match(audit: BrainAudit) -> bool:
-    """Is it still to be said how many of this session's problems the learner had found."""
+    """Is it still to be said how many of what this session's label named the learner had found."""
     said = audit.answers
-    return bool(audit.kind == BrainAudit.SESSION and said.get("issues") and said.get("read") and "caught" not in said)
+    return bool(audit.kind == BrainAudit.SESSION and said.get("read")
+                and any(said.get(named) and caught not in said for named, caught in MATCHED))
 
 
-def match(audit: BrainAudit, *, by, caught: int) -> BrainAudit:
-    """How many of the problems `by` named the learner had found too, once `label` has shown what it found. Once."""
+def match(audit: BrainAudit, *, by, caught: int = 0, improvements_caught: int = 0) -> BrainAudit:
+    """How many of the problems, and of the improvements, `by` named the learner had found too, once `label` has shown what it found. Once."""
     _claim(audit, by)
     with transaction.atomic():
         audit = BrainAudit.objects.select_for_update().get(pk=audit.pk)
         if not waits_for_match(audit):
             raise AuditError("this audit has nothing to match: it is not labelled yet, or it is finished")
-        if not 0 <= caught <= audit.answers["issues"]:
-            raise AuditError(f"caught is 0 to {audit.answers['issues']}, the problems you named")
-        audit.answers = {**audit.answers, "caught": caught}
+        got, said = {"caught": caught, "improvements_caught": improvements_caught}, {}
+        for named, key in MATCHED:
+            most = audit.answers.get(named) or 0
+            if not 0 <= got[key] <= most:
+                raise AuditError(f"{key} is 0 to {most}, the {'problems' if named == 'issues' else named} you named")
+            if most:
+                said[key] = got[key]
+        audit.answers = {**audit.answers, **said}
         audit.save(update_fields=["answers"])
     facts.audit_labelled(audit)
     return audit
@@ -248,5 +278,6 @@ def match(audit: BrainAudit, *, by, caught: int) -> BrainAudit:
 
 def labelled(slugs):
     """Every finished label about the workspaces `slugs`, oldest round first."""
-    rows = BrainAudit.objects.filter(workspace_id__in=list(slugs), labelled_at__isnull=False).order_by(F("week"), "pk")
+    rows = (BrainAudit.objects.filter(workspace_id__in=list(slugs), labelled_at__isnull=False)
+            .select_related("output").order_by(F("week"), "pk"))
     return [a for a in rows if not waits_for_match(a)]

@@ -26388,9 +26388,9 @@ export interface paths {
         /**
          * Judge an audit drawn for you
          * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-         *     `issues` a drawn session had and their `issue_types`, or `none`. Once. For a session with problems the answer then
-         *     shows what the learner had `found` there: say how many of yours are among them (`match_audit`). It changes no finding:
-         *     it is how Brain is measured.
+         *     `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+         *     for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
+         *     among them (`match_audit`). It changes no finding: it is how Brain is measured.
          */
         readonly post: operations["label_audit"];
         readonly delete?: never;
@@ -26410,8 +26410,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Say how many of a session's problems learning had found
-         * @description After `label_audit` answered with `match`: how many of the problems you named are among what the learner had found.
-         *     The same problem, in whatever words; not one of the same kind. Once.
+         * @description After `label_audit` answered with `match`: how many of the problems, and of the improvements, you named are among
+         *     what the learner had found. The same one, in whatever words; not one of the same kind. Once.
          */
         readonly post: operations["match_audit"];
         readonly delete?: never;
@@ -26431,7 +26431,8 @@ export interface paths {
          * Is Brain getting better, part by part
          * @description Each part of Brain's work as a share now against before, with whether the difference is more than chance: fewer
          *     problems, sessions read, problems caught, findings that are real, causes and fixes that are right, fixes that held,
-         *     runs that went well. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
+         *     runs that went well; and for improvements to things that work, those caught, real, worth making and that helped. `found`
+         *     is what became of the problems, improvements and project ideas raised, of those you may read. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
          *     workspace's and the ones below it, where you manage learning.
          */
         readonly get: operations["get_progress"];
@@ -74347,7 +74348,7 @@ export interface components {
             readonly id: number;
             /**
              * Match
-             * @description Whether it is still to be said how many of the problems you named are in `found`.
+             * @description Whether it is still to be said how many of the problems and improvements you named are in `found`.
              */
             readonly match: boolean;
             /**
@@ -74387,14 +74388,61 @@ export interface components {
              * @description A session with issues: each kind there was.
              */
             readonly issue_types?: readonly string[];
+            /**
+             * Improvements
+             * @description A session: how many clear improvements it showed a need for, though nothing broke. Left out: not looked for.
+             */
+            readonly improvements?: number | null;
         };
         /** BrainAuditMatchIn */
         readonly BrainAuditMatchIn: {
             /**
              * Caught
              * @description How many of the problems you named the learner had found too.
+             * @default 0
              */
             readonly caught: number;
+            /**
+             * Improvements Caught
+             * @description How many of the improvements you named it had found too.
+             * @default 0
+             */
+            readonly improvements_caught: number;
+        };
+        /** BrainFound */
+        readonly BrainFound: {
+            /**
+             * Kind
+             * @enum {string}
+             */
+            readonly kind: "problems" | "improvements" | "ideas";
+            /**
+             * Weeks
+             * @description By the week it was raised, oldest first, the last one not over.
+             */
+            readonly weeks: readonly components["schemas"]["BrainFoundWeek"][];
+        };
+        /** BrainFoundWeek */
+        readonly BrainFoundWeek: {
+            /**
+             * Week
+             * Format: date
+             */
+            readonly week: string;
+            /** Raised */
+            readonly raised: number;
+            /**
+             * Taken Up
+             * @description Of `raised`, those accepted or done now.
+             */
+            readonly taken_up: number;
+            /** Declined */
+            readonly declined: number;
+            /**
+             * Waiting
+             * @description Of `raised`, those nobody has decided.
+             */
+            readonly waiting: number;
         };
         /**
          * BrainProgressOut
@@ -74413,6 +74461,11 @@ export interface components {
             readonly waiting: number;
             /** Parts */
             readonly parts: readonly components["schemas"]["BrainProgressPart"][];
+            /**
+             * Found
+             * @description What became of what learning raised, by kind, of the outputs you may read.
+             */
+            readonly found: readonly components["schemas"]["BrainFound"][];
         };
         /** BrainProgressPart */
         readonly BrainProgressPart: {
@@ -74420,7 +74473,13 @@ export interface components {
              * Key
              * @enum {string}
              */
-            readonly key: "problems" | "read" | "caught" | "real" | "cause" | "fix" | "held" | "runs";
+            readonly key: "problems" | "read" | "caught" | "real" | "cause" | "fix" | "held" | "imp_caught" | "imp_real" | "imp_fix" | "imp_helped" | "runs";
+            /**
+             * About
+             * @description Whether it is counted over findings of a problem, of an improvement to something that works, or neither.
+             * @enum {string}
+             */
+            readonly about: "problems" | "improvements" | "all";
             /** More Is Better */
             readonly more_is_better: boolean;
             readonly now: components["schemas"]["BrainProgressShare"];
