@@ -12755,9 +12755,19 @@ def _acp_register(turn_id: str, agent) -> None:
 
 #: Reported on the heartbeat as `midturn` (`midturn_version`).
 MIDTURN_VERSION = 1
+#: How long the adapter gets to take a steer. It answers once the message is queued
+#: for the model, not when the model has read it.
+RIDER_STEER_TIMEOUT_SECONDS = 30
 #: Whether this box's adapter takes `steer`, as the last one that started said in its
 #: `initialize`. None until an adapter has started here.
 _ACP_STEERING: bool | None = None
+
+
+#: claude-agent-acp's steering request (`canopy_acp.client.STEER_METHOD`). Named here
+#: too because the canopy_acp this daemon imported can be a start older than this file:
+#: a new daemon imports it for the turns it adopts BEFORE its bootstrap moves the clone
+#: to the deployed sha (`_forget_turn_packages`), and those turns keep that copy.
+STEER_METHOD = "_session/steering"
 
 
 def _keeping_initialize(agent):
@@ -12787,6 +12797,18 @@ def _note_acp_steering(agent) -> None:
     init = getattr(agent, "init_result", None)
     if init:
         _ACP_STEERING = _advertises_steering(init)
+
+
+def _acp_steer(agent, text: str):
+    """Send `text` into `agent`'s running turn: `AcpAgent.steer` where the imported
+    canopy_acp has it, else the same request over its connection."""
+    if hasattr(agent, "steer"):
+        return agent.steer(text)
+    return agent.conn.request(STEER_METHOD, {
+        "sessionId": agent.session_id,
+        "prompt": [{"type": "text", "text": text}],
+        "_meta": {"steering": {"idleBehavior": "promptRequired"}},
+    })
 
 
 def midturn_version() -> int:
@@ -12819,50 +12841,34 @@ def _rider_prompt(turn: dict) -> str:
             + _files_not_sent(turn.get("prompt", ""), 0))
 
 
-def _carries_files(turn: dict) -> bool:
-    return any(r.get("id") for r in (turn.get("origin_ref") or {}).get("attachments") or [])
-
-
 def _rider_refusal(turn: dict, agent) -> str:
     """Why `turn` cannot ride its running turn on this box, or ""."""
     if agent is None:
         return "its running turn is not running on this box's ACP executor"
     if not (hasattr(agent, "steer") or hasattr(agent, "conn")) or not getattr(agent, "session_id", ""):
         return "the running turn's session cannot take a follow-up"
-    if _carries_files(turn):
+    if any(r.get("id") for r in (turn.get("origin_ref") or {}).get("attachments") or []):
         # Attachments are fetched into a turn's own directory as it starts.
         return "it carries attachments"
     return ""
 
 
 def deliver_rider(turn: dict) -> bool:
-    """Deliver a claimed rider into its running turn. True if it was delivered. One whose turn is still
-    starting waits for its session: refused, it would wait for that turn's END. Never raises. One not
-    delivered is finished `failed` with nothing reported as typed, which canopy-web reads as "run it when
-    the turn ends"."""
+    """Deliver a claimed rider into its running turn. True if it was delivered. Never raises. One not delivered is
+    finished `failed` with nothing reported as typed, which canopy-web reads as "run it when the turn ends"."""
     turn_id = str(turn["id"])
     _holds_claim(turn)
     host = str(turn.get("rides_turn_id") or "")
-
-    # This run of it: one that could not start is queued again, this message with it, and both may be back here.
-    run = _STARTED_AT.get(host)
-
-    def starting() -> bool:   # set up here, no session yet
-        with _STOP_LOCK:
-            known = host in _TURN_SESSIONS
-        return (not known and not _carries_files(turn) and host in _in_flight_ids()
-                and _STARTED_AT.get(host) == run)
-
-    try:
-        _acp_core()
-        from canopy_acp import rider  # noqa: PLC0415 — off the clone, whose copy can be a start older
-    except ImportError:
-        rider, reason = None, "this box is being updated"
-    else:
-        reason = rider.put_in(host, starting=starting,
-                              agent_of=lambda: _acp_agent_for(host) if _STARTED_AT.get(host) == run else None,
-                              refusal=lambda agent: _rider_refusal(turn, agent),
-                              steer=lambda agent: rider.steer(agent, _rider_prompt(turn)))
+    agent = _acp_agent_for(host)
+    reason = _rider_refusal(turn, agent)
+    if not reason:
+        try:
+            outcome = (_acp_steer(agent, _rider_prompt(turn))
+                       .result(timeout=RIDER_STEER_TIMEOUT_SECONDS) or {}).get("outcome")
+        except Exception as exc:  # noqa: BLE001 — any failure leaves the message for later
+            outcome, reason = None, f"the adapter did not take it ({str(exc)[:160]})"
+        if outcome != "injected" and not reason:
+            reason = "the running turn had just ended"
     if reason:
         _log(f"rider {turn_id[:8]} not delivered into turn {host[:8]}: {reason}")
         _post_finish(turn_id, {"status": "failed",

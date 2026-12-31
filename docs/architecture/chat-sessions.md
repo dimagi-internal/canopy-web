@@ -47,8 +47,6 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   sends it through the ACP adapter's steering request (`cloud_runner.deliver_rider`;
   `midturn` only on an ACP box whose adapter advertises steering). One it cannot
   deliver is finished `failed` with no session, which queues it again behind the turn.
-  On the cloud runner one that arrives while the turn is still being set up waits for its
-  session (`canopy_acp/rider.py`), a moved chat's hand-over turn above all.
   A dispatched turn runs in its `canopy_session`, and takes a rider there only on a cloud box
   (`routing_orders.ridden_conversation`); on a laptop the message waits for it. It is
   acted on with that turn's authority, so it rides only when its sender gains nothing by that

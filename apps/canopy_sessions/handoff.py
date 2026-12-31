@@ -408,7 +408,8 @@ WOKEN_NOTE = (
 MESSAGE_FIRST_NOTE = (
     "A message is waiting in this conversation, and it decides what happens next. It reaches you while you check the "
     "state above, or right after. Do not say where things stand or list unfinished work before it. Say only what went "
-    "wrong with the move itself, if anything did, or else the one short line; then answer the message in full.\n")
+    "wrong with the move itself, if anything did, or else the one short line. If the message is here, answer it in "
+    "full. If it is not here when you have checked, end your turn: it starts the next one, so never wait for it.\n")
 #: Briefs that ask how far a cut-off run got: nobody has been told that yet.
 SAYS_HOW_FAR = (carry_on.WITHDRAWN_BRIEF, carry_on.STOPPED_BRIEF, carry_on.WROTE_BRIEF, carry_on.TYPED_BRIEF,
                 carry_on.NOT_ALLOWED_BRIEF)

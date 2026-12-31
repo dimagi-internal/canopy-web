@@ -10,7 +10,6 @@ behind the running turn" (`services.finish_turn`, MIDTURN_FAILED): late, never l
 from __future__ import annotations
 
 import threading
-import time
 
 import pytest
 
@@ -92,12 +91,9 @@ def test_a_rider_is_steered_into_the_running_turn_and_started(box):
     (_Agent(outcome="promptRequired"), "had just ended"),
     (_Agent(error="Method not found"), "did not take it"),
 ])
-def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, why, monkeypatch):
+def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, why):
     """Finished failed with no session started, so canopy-web queues it again behind
     the running turn rather than ending the person's message failed."""
-    from canopy_acp import rider
-
-    monkeypatch.setattr(rider, "PROMPT_GRACE_SECONDS", 0)
     if agent is not None:
         box._acp_register(HOST, agent)
 
@@ -107,112 +103,6 @@ def test_a_rider_that_cannot_ride_is_handed_back_for_after_the_turn(box, agent, 
     assert finish["status"] == "failed"
     assert why in finish["result_note"]
     assert not [p for _m, p, _b in box.calls if p.endswith("/start")]
-
-
-@pytest.fixture
-def starting(box, monkeypatch):
-    """HOST is on this box and still being set up; `sleep` runs what happens meanwhile."""
-    monkeypatch.setitem(box._IN_FLIGHT, HOST, None)
-    steps: list = []
-    monkeypatch.setattr(box.time, "sleep", lambda _s: steps.pop(0)() if steps else
-                        pytest.fail("waited with nothing left to happen"))
-    yield steps
-    box._clear_stop(HOST)
-
-
-def test_a_rider_waits_for_a_turn_that_is_still_starting(box, starting):
-    """A moved chat's hand-over turn takes a minute to set up, and the message that woke
-    the chat is claimed a second after it."""
-    agent = _Agent()
-    starting += [lambda: None, lambda: box._acp_register(HOST, agent),
-                 lambda: box._announce_session(HOST, "acp-session-1")]
-
-    assert box.deliver_rider(_rider()) is True
-
-    assert len(agent.steered) == 1 and _finishes(box) == []
-
-
-def test_a_rider_there_before_the_prompt_is_offered_again(box, starting):
-    agent = _Agent(outcome="promptRequired")
-
-    def session():
-        box._acp_register(HOST, agent)
-        box._announce_session(HOST, "acp-session-1")
-
-    starting += [session, lambda: setattr(agent, "_outcome", "injected")]
-    assert box.deliver_rider(_rider()) is True
-    assert len(agent.steered) == 2
-
-
-def test_a_rider_whose_turn_never_starts_is_handed_back(box, starting):
-    starting += [lambda: box._IN_FLIGHT.pop(HOST)]
-    assert box.deliver_rider(_rider()) is False
-    assert _finishes(box)[0]["status"] == "failed"
-
-
-def test_a_rider_claimed_just_before_the_prompt_goes_in_is_offered_again(box, starting):
-    """The session is announced, then reported to canopy-web, then prompted: a rider that
-    arrives in between waited for nothing, and the turn has not ended either."""
-    agent = _Agent(outcome="promptRequired")
-    box._acp_register(HOST, agent)
-    box._announce_session(HOST, "acp-session-1")
-    starting += [lambda: setattr(agent, "_outcome", "injected")]
-    assert box.deliver_rider(_rider()) is True
-
-
-def test_a_rider_never_joins_a_later_run_of_the_turn_it_waited_for(box, starting):
-    """A turn that failed to start is queued again under its own id, and this message with it.
-    Claimed again, both are back here: put in by this wait too, it would be answered twice."""
-    later = _Agent()
-    box._STARTED_AT[HOST] = 1.0
-
-    def run_again():
-        box._STARTED_AT[HOST] = 2.0
-        box._acp_register(HOST, later)
-        box._announce_session(HOST, "acp-session-2")
-
-    starting += [run_again]
-    try:
-        assert box.deliver_rider(_rider(claimed_at="first")) is False
-    finally:
-        box._STARTED_AT.pop(HOST, None)
-    assert later.steered == []
-    # Named by its claim, so canopy-web leaves the message's next claim alone.
-    assert _finishes(box)[0]["claimed_at"] == "first"
-
-
-def test_messages_that_waited_go_in_in_the_order_they_were_claimed(box, monkeypatch):
-    """Each is delivered on its own thread, and all wake at the same moment."""
-    from canopy_acp import rider
-
-    monkeypatch.setattr(rider, "POLL_SECONDS", 0.01)
-    agent = _Agent()
-    monkeypatch.setitem(box._IN_FLIGHT, HOST, None)
-    first_waits = threading.Event()
-    real = box._in_flight_ids
-
-    def in_flight():   # the first claimed is the last to look
-        if threading.current_thread().name == "one":
-            first_waits.set()
-            time.sleep(0.05)
-        return real()
-
-    monkeypatch.setattr(box, "_in_flight_ids", in_flight)
-    one = threading.Thread(target=box.deliver_rider, args=(_rider(prompt="one"),), name="one")
-    two = threading.Thread(target=box.deliver_rider, args=(_rider(id="two", prompt="two"),), name="two")
-    one.start()
-    assert first_waits.wait(2)
-    two.start()
-    time.sleep(0.02)
-    box._acp_register(HOST, agent)
-    box._announce_session(HOST, "acp-session-1")
-    one.join(5), two.join(5)
-    box._clear_stop(HOST)
-    assert [text.rsplit("\n", 1)[-1] for text in agent.steered] == ["one", "two"]
-
-
-def test_a_rider_with_attachments_does_not_wait_for_the_start(box, starting):
-    assert box.deliver_rider(_rider(origin_ref={"attachments": [{"id": 3}]})) is False
 
 
 def test_a_start_canopy_did_not_take_is_reported_again(box, monkeypatch):

@@ -259,16 +259,18 @@ def test_a_run_that_was_cut_off_still_says_how_far_it_got_before_the_message(ctx
     assert "how far it got" in h.turn.prompt and handoff.MESSAGE_FIRST_NOTE not in h.turn.prompt
 
 
-def test_the_message_joins_the_start_and_outlives_one_that_fails(ctx):
-    """One step on a box that delivers into a running turn; a start that fails takes neither with it."""
+def test_a_message_the_starting_hand_over_cannot_take_runs_right_after_it(ctx):
+    """A cloud box refuses a message for a turn that has no session yet: the message is never held or lost, and
+    the hand-over is told not to wait for it."""
     ctx.new.capabilities = {**ctx.new.capabilities, "midturn": 1}
     ctx.new.save(update_fields=["capabilities"])
     s, h = _parked(ctx)
     msg = _write(s, ctx.user)
-    h.refresh_from_db()
-    for _ in range(2):   # the second time after the failed start: both again, in the same order
-        first, rider = claim.claim_next_turn(ctx.new), claim.claim_next_turn(ctx.new)
-        assert (first.pk, rider.pk, rider.rides_turn_id) == (h.turn_id, msg.pk, h.turn_id)
-        services.finish_turn(first, status=Turn.FAILED, result_note="no session")
-        msg.refresh_from_db()
-        assert (msg.status, msg.rides_turn_id) == (Turn.QUEUED, None)
+    first, rider = claim.claim_next_turn(ctx.new), claim.claim_next_turn(ctx.new)
+    assert (rider.pk, rider.rides_turn_id) == (msg.pk, first.pk)
+    assert "If it is not here when you have checked, end your turn" in first.prompt
+    services.finish_turn(rider, status=Turn.FAILED, result_note="not delivered mid-turn")
+    assert claim.claim_next_turn(ctx.new) is None
+    close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
+    again = claim.claim_next_turn(ctx.new)
+    assert (again.pk, again.rides_turn_id) == (msg.pk, None)
