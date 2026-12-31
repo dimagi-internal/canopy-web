@@ -693,8 +693,18 @@ def test_a_value_no_plain_quote_pair_holds_is_left_for_parsers(cloud_runner):
 ACCOUNT_KEY = '{"client_email": "p@example.com", "private_key": "made up"}'
 
 
-def _runs(mod, monkeypatch, values, *, cli):
-    """One turn of an agent holding `values`, as it saw them: (its environment, its on-use file or "")."""
+@pytest.fixture
+def resolving_box(off_disk, monkeypatch, request):
+    """`turn_box`, with the runner's own reading of what canopy's CLI answers."""
+    real = off_disk[0]._turn_values
+    mod, root, _ = request.getfixturevalue("turn_box")
+    monkeypatch.setattr(mod, "_turn_values", real)
+    monkeypatch.setattr(mod, "_TURN_ON_USE", {})
+    return mod, root
+
+
+def _runs(mod, monkeypatch, doc):
+    """One turn of an agent whose credentials canopy's CLI answers with `doc`, as the turn saw them."""
     seen = []
 
     def execute(*_a, **_k):
@@ -704,45 +714,33 @@ def _runs(mod, monkeypatch, values, *, cli):
                      pathlib.Path(env["CANOPY_AGENT_ENV_FILE"]).read_text()))
         return True, "done", "sid"
 
-    monkeypatch.setattr(mod, "_canopy_cli_version", lambda **k: cli)
-    monkeypatch.setattr(mod, "_turn_values", lambda slug, **k: dict(values))
+    monkeypatch.setattr(mod, "_cred_env_doc", lambda slug, turn_id, **k: doc)
     monkeypatch.setattr(mod, "execute_prompt", execute)
     mod._run_turn("rid", _turn())
     return seen[0]
 
 
-def test_the_key_to_other_agents_accounts_is_in_no_turns_environment(turn_box, monkeypatch):
+def test_the_key_to_other_agents_accounts_is_in_no_turns_environment(resolving_box, monkeypatch):
     """On 31 Dec 2026 a command that listed its environment printed the key that resets agents' Google
     accounts, in a turn that had no use for it."""
-    mod, root, _ = turn_box
-    values = {"CANOPY_WEB_PAT": "eva-pat", "GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY}
-    env, path, on_use, env_file = _runs(mod, monkeypatch, values, cli=mod.ON_USE_MIN_CLI)
+    mod, root = resolving_box
+    doc = {"values": {"CANOPY_WEB_PAT": "eva-pat", "GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY},
+           "on_use": ["GOOGLE_PROVISIONER_KEY"]}
+    env, path, on_use, env_file = _runs(mod, monkeypatch, doc)
     assert "GOOGLE_PROVISIONER_KEY" not in env and "made up" not in " ".join(env.values())
     assert "GOOGLE_PROVISIONER_KEY" not in env_file and "CANOPY_WEB_PAT=eva-pat" in env_file
     assert f"GOOGLE_PROVISIONER_KEY='{ACCOUNT_KEY}'" in on_use and "eva-pat" not in on_use
     assert not pathlib.Path(path).exists() and list(root.iterdir()) == []
 
 
-def test_an_older_canopy_cli_still_finds_the_key_where_it_looks(turn_box, monkeypatch):
-    mod, _, _ = turn_box
-    values = {"CANOPY_WEB_PAT": "eva-pat", "GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY}
-    env, path, _, _ = _runs(mod, monkeypatch, values, cli=(0, 2, 1246))
+def test_an_older_canopy_cli_still_finds_the_key_where_it_looks(resolving_box, monkeypatch):
+    """It names no such value, and reads the key only from the environment."""
+    mod, _ = resolving_box
+    env, path, _, _ = _runs(mod, monkeypatch, {"values": {"GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY}})
     assert env["GOOGLE_PROVISIONER_KEY"] == ACCOUNT_KEY and path is None
 
 
-def test_an_agent_without_such_a_value_gets_no_such_file(turn_box, monkeypatch):
-    mod, _, _ = turn_box
-    env, path, _, _ = _runs(mod, monkeypatch, {"CANOPY_WEB_PAT": "eva-pat"}, cli=mod.ON_USE_MIN_CLI)
+def test_an_agent_without_such_a_value_gets_no_such_file(resolving_box, monkeypatch):
+    mod, _ = resolving_box
+    env, path, _, _ = _runs(mod, monkeypatch, {"values": {"CANOPY_WEB_PAT": "eva-pat"}, "on_use": []})
     assert path is None and env["CANOPY_WEB_PAT"] == "eva-pat"
-
-
-def test_a_cli_updated_while_a_turn_starts_does_not_lose_the_key(off_disk, monkeypatch):
-    """The files were written for the older CLI, so the environment stays what they say."""
-    mod, _ = off_disk
-    monkeypatch.setattr(mod, "_api", lambda *a, **k: (200, {}))
-    monkeypatch.setattr(mod, "_turn_values", lambda slug, **k: {"GOOGLE_PROVISIONER_KEY": ACCOUNT_KEY})
-    monkeypatch.setattr(mod, "_canopy_cli_version", lambda **k: (0, 2, 1246))
-    files = mod.write_turn_env("eva", TID)
-    monkeypatch.setattr(mod._TURN_ENV, "extra", files, raising=False)
-    monkeypatch.setattr(mod, "_canopy_cli_version", lambda **k: mod.ON_USE_MIN_CLI)
-    assert mod._agent_env("eva")["GOOGLE_PROVISIONER_KEY"] == ACCOUNT_KEY

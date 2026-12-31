@@ -6363,6 +6363,7 @@ def _turn_values(slug: str, *, now: float | None = None, outside_turn: bool = Fa
     _TURN_ENV_ERRORS.pop(slug, None)
     note_cred_success(slug)
     _TURN_VALUE_GAPS[slug] = _value_gaps(doc)
+    _TURN_ON_USE[slug] = frozenset(map(str, doc.get("on_use") or []))
     # The resolve-time extras, when the CLI hands them over (`RESOLVE_EXTRAS`): it
     # resolved WITH this runner's device proof (and unwrapped a zero-knowledge
     # vault), which a runner's own (proofless) resolve cannot attach.
@@ -6450,21 +6451,10 @@ def backed_off_slugs(*, now: float | None = None) -> list[str]:
     return sorted(slugs)
 
 
-#: Values that open accounts beyond the agent's own: in no environment and no env file. A turn gets
-#: them in a second file (`CANOPY_ON_USE_FILE`), read only by the canopy command that uses one, when it
-#: runs. canopy's `agent_env_file.READ_ON_USE` names the same values: change both together.
-READ_ON_USE = frozenset({"GOOGLE_PROVISIONER_KEY"})
+#: Per agent, the names of its values no environment may hold (they open other agents' accounts). canopy's CLI
+#: says which (`on_use` in `cred env --print-json`), as only one that does reads them from `CANOPY_ON_USE_FILE`.
+_TURN_ON_USE: dict[str, frozenset] = {}
 ON_USE_VAR = "CANOPY_ON_USE_FILE"
-#: The first canopy CLI that looks in that file. An older one finds the value only in the environment.
-ON_USE_MIN_CLI = (0, 2, 1247)
-
-
-def _split_on_use(values: dict) -> tuple[dict, dict]:
-    """(what the turn's environment and env file hold, what only its on-use file holds)."""
-    if (_canopy_cli_version() or ()) < ON_USE_MIN_CLI:
-        return values, {}
-    return ({k: v for k, v in values.items() if k not in READ_ON_USE},
-            {k: v for k, v in values.items() if k in READ_ON_USE})
 
 
 def _turn_env_dir(turn_id: str, *, create: bool = True) -> pathlib.Path | None:
@@ -6530,7 +6520,7 @@ def _unquoted(value: str) -> str:
 
 def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> dict | None:
     """`<root>/<turn>/env` (dir 0700, file 0600) holding `slug`'s env for ONE turn, and beside it
-    `on-use` for the values of `READ_ON_USE`, when it has any. Returns the variables that name them
+    `on-use` for the values of `_TURN_ON_USE`, when it has any. Returns the variables that name them
     (`CANOPY_AGENT_ENV_FILE`, `CANOPY_ON_USE_FILE`); `remove_turn_env` deletes both in
     the turn's `finally`. None when it cannot be written (the turn still has the
     values in its environment). `withheld` names are left out: a turn held on a site's
@@ -6539,7 +6529,8 @@ def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> dict | N
     values = _turn_values(slug)
     if d is None or values is None:
         return None
-    values, on_use = _split_on_use({k: v for k, v in values.items() if k not in withheld})
+    values = {k: v for k, v in values.items() if k not in withheld}
+    on_use = {k: values.pop(k) for k in _TURN_ON_USE.get(slug, ()) if k in values}
 
     def write(name: str, held: dict) -> str:
         path = d / name
@@ -6756,11 +6747,8 @@ def _agent_env(slug: str | None) -> dict:
         # turn's own tmpfs file (`CANOPY_AGENT_ENV_FILE`, in `extra`) for the readers
         # that cannot see this environment (the MCP headersHelper). No
         # `~/.<slug>/.env` is read or written — `cred sync` would write one.
-        held = _turn_values(slug) or {}
-        # A turn whose files are written follows them: the CLI may have been updated in between.
-        if ON_USE_VAR in extra or "CANOPY_AGENT_ENV_FILE" not in extra:
-            held = _split_on_use(held)[0]
-        lines = [_env_line(k, v) if v.splitlines() != [v] else f"{k}={v}" for k, v in held.items()]
+        lines = [_env_line(k, v) if v.splitlines() != [v] else f"{k}={v}"
+                 for k, v in (_turn_values(slug) or {}).items() if k not in _TURN_ON_USE.get(slug, ())]
         if _TURN_VALUE_GAPS.get(slug):
             env[VAULT_GAPS_ENV] = _TURN_VALUE_GAPS[slug]
         env_file = pathlib.Path(str(extra.get("CANOPY_AGENT_ENV_FILE") or "(memory)"))
