@@ -8,7 +8,8 @@
 the commits not on main, and runs the same shell of the same steps. So a step added there runs here with no
 edit, and one only GitHub can run must be named in `ONLY_IN_CI` with the reason (tests/test_ci_local.py).
 
-A part runs all its steps even after one fails, so one run names everything that is wrong. CI's tests run
+A part runs all its steps even after one fails, so one run names everything that is wrong. Only its steps of a
+second (`AT_ONCE`) run before it waits for other test runs, and it ends there when one fails. CI's tests run
 on PostgreSQL, and so do they here once `scripts/test_postgres.sh --setup` has made one. Without it they run on
 SQLite, which says nothing about row locks, column lengths or types.
 """
@@ -53,6 +54,9 @@ SETUP = {"Set up Python", "Sync dependencies", "Install dependencies", "Start Po
 #: Steps long enough to be parts of their own: how many. The backend suite is `backend_parts`.
 PARTS = {"Guard tests": 2, "The test files this PR changed, or that read a doc it changed": 1,
          "The tests about the code this PR changed": 1, CONTRACT: 1, MIGRATIONS: 1}
+#: Steps that take a second and import nothing of the project: run before the part waits its turn.
+AT_ONCE = {"Lint (ruff — pyflakes)", "dimagi-canopy needs a version bump when its source changes",
+           "Published packages need a version bump when their source changes"}
 BACKEND = "Run pytest"
 #: The whole frontend suite, and into how many: one process running all of it can outgrow node's memory.
 VITEST, VITEST_PARTS = "npm run test", 3
@@ -260,15 +264,23 @@ def main(argv: list[str]) -> int:
     if not 1 <= args.part <= len(parts):
         sys.exit(f"There is no part {args.part}: 1 to {len(parts)}.")
     title, steps = parts[args.part - 1]
-    failed = []
+    failed: list[str] = []
+
+    def go(some: list[Step]) -> None:
+        for step in some:
+            print(f"\n== {step.name}", flush=True)
+            if _shell(here(step, base, args.workers, postgres), base, ROOT)[0]:
+                failed.append(step.name)
+
+    go([s for s in steps if s.name in AT_ONCE])
+    if failed:
+        print(f"\nFAILED: {', '.join(failed)} (the rest of part {args.part} of {len(parts)}, {title}, has not run)")
+        return 1
     what = f"ci_local.py {args.part} ({title})"
     with one_at_a_time(lock_path(), what), machine_turn(what), _locks_kept(ROOT):
         started = time.monotonic()
         _prepare(steps, ROOT)
-        for step in steps:
-            print(f"\n== {step.name}", flush=True)
-            if _shell(here(step, base, args.workers, postgres), base, ROOT)[0]:
-                failed.append(step.name)
+        go([s for s in steps if s.name not in AT_ONCE])
     took = f"part {args.part} of {len(parts)}, {title}, {time.monotonic() - started:.0f}s, any wait for its turn not counted"
     print(f"\n{'FAILED: ' + ', '.join(failed) if failed else 'Passed'} ({took})")
     return 1 if failed else 0

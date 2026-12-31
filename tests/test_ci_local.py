@@ -1,6 +1,7 @@
 """scripts/ci_local.py runs what CI will run: a step it left out unsaid would pass here by not running."""
 from __future__ import annotations
 
+import contextlib
 import os
 import shutil
 import subprocess
@@ -132,7 +133,8 @@ def test_every_step_a_merge_waits_for_runs_here_or_is_named_with_its_reason(bran
 def test_every_name_it_treats_apart_is_in_the_workflow():
     jobs = ci_local.workflow().values()
     names = {j.get("name") for j in jobs} | {s.get("name") for j in jobs for s in j.get("steps", [])}
-    assert {*ci_local.SETUP, *ci_local.ONLY_IN_CI, *ci_local.PARTS, ci_local.BACKEND, *ci_local.ONLY_ON_POSTGRES} <= names
+    assert {*ci_local.SETUP, *ci_local.ONLY_IN_CI, *ci_local.PARTS, ci_local.BACKEND, *ci_local.ONLY_ON_POSTGRES,
+            *ci_local.AT_ONCE} <= names
 
 
 def test_no_step_reaches_for_cis_database(branch):
@@ -196,3 +198,34 @@ def test_an_expression_reads_as_github_reads_it(expression, value):
     context = {"github.event_name": "merge_group", "steps.scope.outputs.backend": "false",
                "steps.scope.outputs.shards": "2", "matrix.shard": 3}
     assert ci_local.evaluate(expression, context) == value
+
+
+def test_a_parts_lint_runs_before_its_wait_and_an_error_ends_it_there(tmp_path, monkeypatch, capfd):
+    """The lint takes a second, and stood four minutes behind another part of the same checkout."""
+    waited = []
+
+    @contextlib.contextmanager
+    def turn(*args):
+        waited.append((tmp_path / "log").read_text().split())
+        yield
+
+    def steps(lint):
+        return [ci_local.Step("j", "Slow", "echo slow >> log", ".", {}),
+                ci_local.Step("j", "Lint (ruff — pyflakes)", f"echo lint >> log; {lint}", ".", {})]
+
+    monkeypatch.setattr(ci_local, "ROOT", tmp_path)
+    monkeypatch.setattr(ci_local, "_git", lambda *args: args[0])
+    monkeypatch.setattr(ci_local.pre_push, "install", lambda: False)
+    monkeypatch.setattr(ci_local, "postgres_here", lambda: False)
+    monkeypatch.setattr(ci_local, "one_at_a_time", turn)
+    monkeypatch.setattr(ci_local, "machine_turn", turn)
+    shell = ci_local._shell
+    monkeypatch.setattr(ci_local, "_shell", lambda step, base, root: shell(step, base, tmp_path))
+    monkeypatch.setattr(ci_local, "plan", lambda base, postgres: ([("Checks", steps("false"))], {}))
+    assert ci_local.main(["1"]) == 1 and not waited
+    said = capfd.readouterr().out
+    assert "FAILED: Lint" in said and "has not run" in said
+    (tmp_path / "log").unlink()
+    monkeypatch.setattr(ci_local, "plan", lambda base, postgres: ([("Checks", steps("true"))], {}))
+    assert ci_local.main(["1"]) == 0 and waited == [["lint"], ["lint"]]
+    assert (tmp_path / "log").read_text().split() == ["lint", "slow"]

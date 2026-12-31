@@ -9,8 +9,9 @@ pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes pa
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
 frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
 changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
-are left to scripts/guards.py and CI. A push never waits longer than `TURN` and `allowed`: on a busy machine what has
-not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
+are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the access rules) does not wait
+for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
+`allowed`: on a busy machine what has not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
 
@@ -33,10 +34,13 @@ from scripts import access_review, ci_scope, gen_api_types, guards  # noqa: E402
 LIMIT = 80
 #: The most it takes where a command may run longer: agents often put a limit of 200 s on a push themselves.
 MOST = 150
-#: What it first waits for another test run on the machine to end; with the limit still inside the command's own.
+#: What the lint and then the wait for another test run on the machine take at most; with the limit still inside the
+#: command's own.
 TURN = 30
 #: A guard file that takes longer than this in CI (tests/fixtures/shard_weights.json) is not a quick one.
 QUICK = 3
+#: Takes a second, so it runs before the wait.
+LINT = {"Lint": [sys.executable, "-m", "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"]}
 MARKER = "canopy-web: scripts/pre_push.py"
 #: Published to npm: a change to their source needs a new version (ci.yml, "Published packages need a version bump").
 PUBLISHED = ("canopy-ui", "canopy-client")
@@ -151,15 +155,14 @@ def workers(cores: int) -> int:
 
 
 def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
-    """What to run for these files: a name and its command."""
-    python, new = [sys.executable, "-m"], [sys.executable, "scripts/ci_new_failures.py", base]
+    """What to run for these files once it is this push's turn: a name and its command."""
+    new = [sys.executable, "scripts/ci_new_failures.py", base]
     files = quick_guards(changed=changed)
     if not ci_scope.needed(changed)["backend"]:
         from tests._outside import reads_outside
 
         files = [f for f in files if reads_outside(f)]
     return {
-        "Lint": [*python, "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"],
         "The docs' own checks": [*new, "--only-new-fail", "-q", "--no-header", *ci_scope.DOC_CHECKS],
         "The quick guards": [*new, "-v", "--no-header", "-n", str(workers(cores)), "--dist", "loadfile",
                              "--no-loadscope-reorder", "-m", "guard and not slow_guard and not needs_migrations", *files],
@@ -230,14 +233,19 @@ def main() -> int:
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `run` ends what it started
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
-    with guards.machine_turn("the push's check", most=TURN):
-        started = time.monotonic()
-        failed, unfinished = run(checks(base, changed, os.cpu_count() or 1))
+    began = started = time.monotonic()
+    failed, unfinished = run(LINT, TURN)
     if same := unbumped(base, changed):
         failed.append("Published packages need a new version")
         print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
     if review := review_needed(base):
-        print(f"\n{review}\n", file=sys.stderr)
+        print(f"\n{review}\n", file=sys.stderr, flush=True)
+    if not failed:
+        again = LINT if unfinished else {}  # cut off on a machine too busy for it: once more, beside the guards
+        with guards.machine_turn("the push's check", most=max(0, TURN - (time.monotonic() - began))):
+            started = time.monotonic()
+            left = began + TURN + allowed() - started
+            failed, unfinished = run({**again, **checks(base, changed, os.cpu_count() or 1)}, min(allowed(), max(1, left)))
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",
