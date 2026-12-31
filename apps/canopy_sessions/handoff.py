@@ -383,13 +383,20 @@ MOVE_MARK = "<!-- canopy:moved -->"
 
 #: What an idle session's agent is told about its reply. The person did not ask for a
 #: report: they see one line saying the conversation moved, so a clean move needs no
-#: more than one line back.
+#: more than one line back. `{line}`: `WHERE_IT_STANDS`, or `PICKED_UP` when a message waits.
 REPLY_RULE = (
     "The person sees only a one-line note that this conversation moved. If the restore "
     "report is `\"ok\": true` (or there was nothing to restore) and nothing was in flight, "
-    "your whole reply is ONE short line, for example: \"Picked up on the new machine; "
-    "nothing changed.\" Only when something is wrong or unfinished, say what, briefly. A file listed below as "
-    "left behind that this work needs is something wrong: name it, never say nothing was lost.\n")
+    "your whole reply is ONE short line{line} Only when something is wrong or unfinished, say what, briefly. A file "
+    "listed below as left behind that this work needs is something wrong: name it, never say nothing was lost.\n")
+#: That line is the last thing the person reads, so it stands in for the reply before the move.
+WHERE_IT_STANDS = (
+    ", and it says what this conversation is waiting for: what your last reply before the move asked the person "
+    "for, or, when it asked for nothing, what was done. For example: \"Still waiting for your yes to send the "
+    "summary.\" or \"The report is finished; nothing is waiting for you.\" Never only that you moved or that "
+    "nothing changed. If what came with you does not show what it waits for, say so.")
+#: The answer to the waiting message follows it and says where things stand.
+PICKED_UP = ", for example: \"Picked up on the new machine; nothing changed.\""
 #: Added when nothing else is about to run here. A move is canopy's doing, so it takes back nothing the person
 #: asked for; told only to wait, an agent asked for a go-ahead it already had. Never with a message queued
 #: behind the move: that message is its own turn, and this would do it twice. Nor when the work did not come.
@@ -628,10 +635,10 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
         head = (CARRY_ON_PREAMBLE if h.carry_on else TRANSFER_PREAMBLE).format(
             source=source_name, target=target_name)
     if not h.carry_on:
-        head += "\n" + REPLY_RULE
         came = h.capture_status == SessionHandoff.NOTHING or (h.capture_status == SessionHandoff.CAPTURED and h.manifest)
         # A parked one starts because somebody writes: `wake` runs just before that message's turn exists.
         waits = bool(h.parked_at) or Turn.objects.filter(chat_session_id=h.session_id, status=Turn.QUEUED).exists()
+        head += "\n" + REPLY_RULE.format(line=PICKED_UP if waits else WHERE_IT_STANDS)
         if came and not waits:
             head += "\n" + UNFINISHED_NOTE
         if h.parked_at:
