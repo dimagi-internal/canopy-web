@@ -99,3 +99,30 @@ def test_two_turns_nobody_known_asked_for_are_not_one_persons(w):
 def test_a_full_session_still_reads_the_conversation(w):
     earlier, own = _turn(w, "owner", running=False, confined=False), _turn(w, "editor", confined=False)
     assert w["owner"].email in _asks(caller_tokens.mint(own, scoped=True), earlier)
+
+
+@pytest.mark.parametrize("end", [Turn.CANCELLED, Turn.MISSED])
+def test_a_message_that_no_session_was_ever_handed_is_not_told(w, end):
+    raw = caller_tokens.mint(_turn(w, "ann"))
+    later = asked_turn(None, initiator_contact=w["bob"], initiator_kind="contact", chat_session=w["chat"], prompt="me too",
+                       capability="read", status=end, finished_at=timezone.now())
+    assert _asks(raw, later) == ""
+
+
+def test_a_reused_session_hears_who_asked_for_the_turn_it_works_while_another_waits(w):
+    raw = caller_tokens.mint(_turn(w, "ann", running=False))
+    at_work = _turn(w, "bob")
+    waiting = asked_turn(w["editor"], chat_session=w["chat"], prompt="and me", capability="read", status=Turn.QUEUED)
+    assert w["bob"].email in _asks(raw, at_work)
+    assert _asks(raw, waiting) == ""
+
+
+@pytest.mark.parametrize("same", [True, False])
+def test_two_people_one_agents_login_asked_for_are_two(w, same):
+    def turn(who, **kw):
+        return asked_turn(w["owner"], chat_session=w["chat"], prompt="hello", claimed_by=w["box"], capability="read",
+                          origin_ref={"on_behalf_of": {"user_id": w[who].pk, "agent": "cee", "turn": "t"}}, **kw)
+
+    earlier = turn("editor", status=Turn.DONE, finished_at=timezone.now())
+    own = turn("editor" if same else "owner", status=Turn.RUNNING)
+    assert bool(_asks(caller_tokens.mint(own), earlier)) is same
