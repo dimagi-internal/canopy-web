@@ -61,7 +61,7 @@ def _listed(lines: list[str]) -> list[str]:
 def _sessions(r: RunnerFleetReplacement) -> str:
     """Each session keeping the machine, on the fleet owner's own runners, and what
     settles it; "" when the problem is not about sessions."""
-    from apps.canopy_sessions import handoff, runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
+    from apps.canopy_sessions import alerts_handoff, handoff, runner_leave  # noqa: PLC0415 — canopy_sessions imports harness
     from apps.canopy_sessions.models import Session, SessionHandoff  # noqa: PLC0415 — same cycle
     from apps.canopy_sessions.session_names import session_label  # noqa: PLC0415 — same cycle
 
@@ -73,7 +73,7 @@ def _sessions(r: RunnerFleetReplacement) -> str:
         return ""
     parts = []
     kept = [f"- {session_label(h.session)} ({runner_label(h.source_runner)}): "
-            f"{h.close_error or 'left open: it holds the only copy of its work'}\n  {_link(h.session)}"
+            f"{alerts_handoff.why_kept(h)}\n  {_link(h.session)}"
             for h in (SessionHandoff.objects.filter(source_runner__in=mine, close_status=SessionHandoff.KEPT)
                       .exclude(handoff.bound_task_q(same_session=True))
                       .select_related("session__agent", "session__created_by", "source_runner__fleet",

@@ -872,6 +872,17 @@ def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
     assert rec == {"session_id": str(s.pk), "outcome": "kept", "why": why, "ended": "finished",
                    "agent": "Echo", "person": "jj@dimagi.com", "title": "export-audit"}
 
+    # Only code did not copy across: said in words, never the runner's own report.
+    path = "/tmp/claude-1/scratchpad/repo"
+    SessionHandoff.objects.update(
+        close_error=f"left open: x could not restore its work exactly ([{{'what': 'the clone {path}'}}])",
+        manifest={"clones": [{"path": path, "local_commits": 1}]},
+        restore_report={"clones": [{"path": path, "ok": False}],
+                        "mismatch": [{"what": f"the clone {path}", "why": "y"}]})
+    (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
+    assert "did not copy across. When the chat moved, that code had 1 saved change not yet on GitHub." in raised.body
+    assert path not in raised.body and "[{" not in raised.body
+
     SessionHandoff.objects.update(close_status=SessionHandoff.PENDING, close_error="",
                                   restore_status=SessionHandoff.MISMATCH,
                                   restore_report={"mismatch": "git status differs"})
