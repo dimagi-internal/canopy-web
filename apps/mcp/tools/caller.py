@@ -37,28 +37,31 @@ def _tenant_of(turn) -> str | None:
 
 
 def _asker(turn) -> tuple:
-    """Who asked: an account or a contact, and whom an agent's login asked for."""
-    carried = (turn.origin_ref or {}).get("on_behalf_of") or {}
-    return turn.initiator_user_id, turn.initiator_contact_id, str(carried.get("user_id") or "")
+    """Who asked: an account or a contact, and whom an agent's login asked or reads for."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    carried = [ref.get(key) for key in ("on_behalf_of", "reads_for")]
+    return (turn.initiator_user_id, turn.initiator_contact_id,
+            *(str(c.get("user_id") or "") if isinstance(c, dict) else str(c or "") for c in carried))
 
 
 def _may_tell(turn, claims: dict) -> bool:
     """Whether a session is told who asked for `turn`, a turn of its token's conversation. A confined one hears of the
-    turn its token was made for, the one being worked, the newest once it was handed to a session (one it is reused
-    for), and others the same person asked for: never of somebody else's in the same thread. A full-profile one reads
-    the conversation."""
+    turn its token was made for, of others the same person asked for, and, since a session is reused, of the one being
+    worked or the newest handed over, on its own machine and in its own profile: never of somebody else's in the same
+    thread. A full-profile one reads the conversation."""
     from apps.harness.models import CallerToken, Turn  # noqa: PLC0415 — as its neighbours: tools load before apps
 
     if claims.get("all_tools"):
         return True
-    if turn.claimed_by_id and (turn.status in Turn.NON_TERMINAL - {Turn.QUEUED}
-                               or turn.status != Turn.QUEUED and str(turn.pk) == str(claims.get("turn_id") or "")):
-        return True
-    own = CallerToken.objects.select_related("turn").filter(pk=claims.get("token_id")).first()
-    if own is None:
+    token = CallerToken.objects.select_related("turn").filter(pk=claims.get("token_id")).first()
+    if token is None:
         return False
-    asker = _asker(own.turn)
-    return turn.pk == own.turn_id or (any(asker) and asker == _asker(turn))
+    own, asker = token.turn, _asker(token.turn)
+    if turn.pk == own.pk or (any(asker) and asker == _asker(turn)):
+        return True
+    at_work = turn.status in Turn.NON_TERMINAL or str(turn.pk) == str(claims.get("turn_id") or "")
+    return bool(turn.status != Turn.QUEUED and at_work and turn.claimed_by_id
+                and (turn.claimed_by_id, turn.capability) == (own.claimed_by_id, own.capability))
 
 
 def _envelope_for_caller_token(turn_id: str, claims: dict) -> dict:

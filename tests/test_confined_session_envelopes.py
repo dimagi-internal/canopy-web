@@ -14,8 +14,9 @@ from apps.agents.models import Agent
 from apps.canopy_sessions.models import Session
 from apps.contacts.models import Contact
 from apps.harness import caller_tokens
-from apps.harness.models import Runner, Turn
+from apps.harness.models import CallerToken, Runner, Turn
 from apps.mcp.server import mcp
+from apps.mcp.tools import caller
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.built_once import built_once
 from tests.fixtures.mcp_calls import as_token
@@ -117,11 +118,36 @@ def test_a_reused_session_hears_who_asked_for_the_turn_it_works_while_another_wa
     assert _asks(raw, waiting) == ""
 
 
+@pytest.mark.parametrize("status", [Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN])
+@pytest.mark.parametrize("other", ["whole agent", "other machine"])
+def test_a_turn_another_session_works_is_not_told(w, status, other):
+    raw = caller_tokens.mint(_turn(w, "ann", running=False))
+    box = w["box"] if other == "whole agent" else Runner.objects.create(
+        name="box2", kind=Runner.CLOUD, owner=w["owner"], workspace=w["ws"])
+    theirs = asked_turn(w["owner"], chat_session=w["chat"], prompt="mine", status=status, claimed_by=box,
+                        capability="" if other == "whole agent" else "read")
+    asked_turn(None, initiator_contact=w["ann"], initiator_kind="contact", chat_session=w["chat"], prompt="again",
+               capability="read", status=Turn.QUEUED)
+    assert _asks(raw, theirs) == ""
+
+
+@pytest.mark.parametrize("ref", [["x"], "x", 3, {"on_behalf_of": "x"}, {"on_behalf_of": [1]}, {"reads_for": 3}])
+def test_an_odd_origin_never_costs_a_session_its_own_turn(w, ref):
+    """Asked of the rule itself: the token's own reading takes `origin_ref` for a dict, as `enqueue_turn` writes it."""
+    earlier, own = _turn(w, "owner", running=False), _turn(w, "ann", running=False)
+    caller_tokens.mint(own)
+    Turn.objects.filter(pk=own.pk).update(origin_ref=ref)
+    claims = {"token_id": CallerToken.objects.get(turn=own).pk}
+    assert caller._may_tell(Turn.objects.get(pk=own.pk), claims)
+    assert not caller._may_tell(earlier, claims)
+
+
 @pytest.mark.parametrize("same", [True, False])
-def test_two_people_one_agents_login_asked_for_are_two(w, same):
+@pytest.mark.parametrize("carried", ["on_behalf_of", "reads_for"])
+def test_two_people_one_agents_login_asked_for_are_two(w, same, carried):
     def turn(who, **kw):
         return asked_turn(w["owner"], chat_session=w["chat"], prompt="hello", claimed_by=w["box"], capability="read",
-                          origin_ref={"on_behalf_of": {"user_id": w[who].pk, "agent": "cee", "turn": "t"}}, **kw)
+                          origin_ref={carried: {"user_id": w[who].pk, "agent": "cee", "turn": "t"}}, **kw)
 
     earlier = turn("editor", status=Turn.DONE, finished_at=timezone.now())
     own = turn("editor" if same else "owner", status=Turn.RUNNING)
