@@ -18,7 +18,7 @@ from collections import defaultdict
 from django.db.models import Avg, Count, FloatField, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 
-from . import fleet_replacements, machine_disk, machine_names, turn_access
+from . import fleet_replacements, low_disk, machine_disk, machine_names, turn_access
 from .models import MachineSample, Runner, Turn
 from .runner_requirements import is_sensitive_data_box
 from .turn_queries import visible_turns_qs
@@ -237,6 +237,7 @@ def _machine(key, runners, states, series, newest, first, since, until, turns: i
         "runners": [_runner_row(r) for r in runners],
         "now": now_row, "cpus": _most(s.cpus for s in latest),
         "not_claiming": sorted({s.not_claiming for s in latest if s.not_claiming}),
+        "low_disk": any(low_disk.low(r) for r in runners if r.status != Runner.RETIRED),
         "points": points, "turns": turns,
         "oom_kills": sum(p["oom_kills"] for p in points),
         "lowest_available_mb": _least(p["mem_available_min_mb"] for p in points),

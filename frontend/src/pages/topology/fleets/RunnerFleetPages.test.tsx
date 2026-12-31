@@ -96,6 +96,15 @@ beforeEach(() => {
 afterEach(() => { cleanup(); vi.clearAllMocks() })
 
 describe('the fleet page', () => {
+  it('says when a disk is nearly full', async () => {
+    api.listFleetMachines.mockResolvedValue([machine({ disk_pct: 93, low_disk: true }), machine({ instance_id: NEW, disk_pct: 60 })])
+    show()
+    const row = await screen.findByTestId(`machine-${OLD}`)
+    expect(row.textContent).toContain('Disk nearly full')
+    expect(row.textContent).toContain('New chats go to another machine of the fleet when one can take them')
+    expect(screen.getByTestId(`machine-${NEW}`).textContent).not.toContain('Disk nearly full')
+  })
+
   it('replaces a used machine only after asking, and offers nothing for a spare', async () => {
     show()
     const row = await screen.findByTestId(`machine-${OLD}`)

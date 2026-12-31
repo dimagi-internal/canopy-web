@@ -44,6 +44,7 @@ export function machineState(m: MachineOut): { text: string; tone: 'success' | '
   if (m.state === 'starting') return { text: 'starting', tone: 'neutral' }
   if (!states.some((s) => s === 'online' || s === 'paused' || s === 'degraded')) return { text: 'not answering', tone: 'destructive' }
   if (m.not_claiming.length) return { text: `full: ${m.not_claiming.map((r) => WHY[r] ?? r).join(', ')}`, tone: 'warning' }
+  if (m.low_disk) return { text: 'disk nearly full: another machine takes new chats when it can', tone: 'warning' }
   if (states.includes('degraded')) return { text: 'degraded', tone: 'warning' }
   if (states.every((s) => s === 'paused' || s === 'retired')) return { text: 'paused', tone: 'neutral' }
   return { text: 'taking work', tone: 'success' }

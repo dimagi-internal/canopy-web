@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from apps.harness import capacity, clis, fleets, routing, runner_sync, sensitivity
+from apps.harness import capacity, clis, fleets, low_disk, routing, runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 from apps.harness.session_ownership import NONE as NO_OWNER
 from apps.harness.session_ownership import Declared
@@ -199,7 +199,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     if not members:
         return None
     room = capacity.rooms(members)
-    return min(members, key=lambda m: room[m.pk].order(m.name))
+    return low_disk.first_for(sorted(members, key=lambda m: room[m.pk].order(m.name)), session)
 
 
 def _placement_forbidden(session: Session, runner) -> ValueError:

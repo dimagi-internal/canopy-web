@@ -50,7 +50,7 @@ from django.utils import timezone
 
 from apps.events import activity
 
-from . import canopy_release, capacity, fleet_minutes
+from . import canopy_release, capacity, fleet_minutes, low_disk
 from .models import FleetHold, Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
 from .runner_vault_diagnosis import proving_key
@@ -1055,6 +1055,7 @@ def machines_out(fleet: RunnerFleet) -> list[dict]:
             "instance_id": iid, "state": _machine_state(rs, row), "in_service_since": at,
             "due_at": (at + dt.timedelta(hours=fleet.rotate_after_hours) if at and fleet.rotate_after_hours else None),
             "disk_pct": next((p for p in map(disk_pct, rs) if p is not None), None),
+            "low_disk": any(map(low_disk.low, rs)),
             "replacement_id": row.pk if row is not None else None,
             "taking_over_from": next((x.instance_id for x in rows.values() if x.replacement_instance_id == iid), ""),
             "runners": [{"runner_id": r.pk, "name": r.name, "workspace": r.workspace_id,

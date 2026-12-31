@@ -105,6 +105,8 @@ class Room:
 
     known: bool = False
     full: bool = False
+    #: It says it is asking for work.
+    claiming: bool = False
     free_mb: int | None = None
     #: Of what `free_mb` leaves out, what no sample has shown: `NEW_TURN_MB` for each turn
     #: claimed since the last one.
@@ -200,7 +202,7 @@ def rooms(runners, now: dt.datetime | None = None) -> dict:
         free = mine["mem_available_mb"]
         cap = mine["turn_cap"]
         out[r.pk] = Room(
-            known=True,
+            known=True, claiming=mine["not_claiming"] == "",
             full=mine["not_claiming"] in (MEMORY, DISK) or bool(cap and len(running.get(r.pk, ())) >= cap),
             free_mb=None if free is None else max(0, free - since * NEW_TURN_MB),
             expected_mb=0 if free is None else min(free, since * NEW_TURN_MB),

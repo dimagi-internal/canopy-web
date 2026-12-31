@@ -7,7 +7,7 @@ from .models import (
     Runner,
     Turn,
 )
-from .routing_orders import _cascade_allows, order_for
+from .routing_orders import _cascade_allows, order_for, unlisted_left
 
 # ---- project chats: a chat with no agent, only a repo ----
 #
@@ -75,7 +75,21 @@ def project_session_allows(runner: Runner, turn: Turn, orders: dict, now, *,
     if not project_session_covers(runner, turn, orders, admins=admins):
         return False
     rows = project_session_rows(turn, orders)
-    return rows is None or _cascade_allows(runner, rows, turn, now)
+    if rows is not None:
+        return _cascade_allows(runner, rows, turn, now)
+    from .runners import administered_runner_ids  # noqa: PLC0415 — as `_chatter_administers`
+
+    known = {} if admins is None else admins
+
+    def theirs(peers: list) -> list:
+        who = turn.enqueued_by_id
+        if ask := [p for p in peers if (p.id, who) not in known]:
+            mine = administered_runner_ids(turn.enqueued_by, ask)
+            known.update({(p.id, who): p.id in mine for p in ask})
+        return [p for p in peers if known[(p.id, who)]]
+
+    sess = turn.chat_session
+    return not unlisted_left(runner, turn, sess.project, sess.workspace_id, now, only=theirs)
 
 
 def project_session_waits_why(turn: Turn, orders: dict) -> str:
