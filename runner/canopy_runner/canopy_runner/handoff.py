@@ -120,9 +120,6 @@ HELD = "held"
 MAX_SCRATCH_FILES = 2000
 MAX_SCRATCH_BYTES = 64 * 1024 * 1024
 SCRATCH_SECONDS = 20.0
-#: Notes this small go before larger files, so a few large new ones never push them out: up to half the bytes
-#: and nine tenths of the count, which leaves the newest large files room.
-SMALL_SCRATCH_BYTES = 64 * 1024
 #: Scratch files named one by one as left behind; the rest are counted.
 MAX_LEFT_NAMED = 40
 
@@ -388,20 +385,18 @@ def why_not_whole(manifest: dict) -> str:
 
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
-    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, the first to
-    take first, and what stays with why. A clone in there travels as a clone, but one with no commit yet has
-    nothing to pack it against: its files are loose ones. There may be more than one move takes, so the
-    current ones go before what an earlier move brought (told by the folder it is in, never by a clock), and
-    in each the newest before older ones, small ones ahead (`SMALL_SCRATCH_BYTES`). Of a file in both
-    places, the one written last."""
+    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
+    what stays with why. A clone in there travels as a clone, but one with no commit yet has
+    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on, after
+    the current ones, since there may be more than one move takes; of a file in both places, the one
+    written last."""
     folder = Path(folder)
-    seen: dict[str, tuple[bool, int, int, Path]] = {}   # brought by an earlier move, when written, size, file
+    found: dict[str, Path] = {}
     left: list[dict] = []
-    too_many = "there was more than one move takes"
     until = time.monotonic() + SCRATCH_SECONDS
     roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
-    current = clones.scratchpads(folder)
-    for n, (sid, root) in enumerate((*current, *roots)):
+    size = 0
+    for sid, root in (*clones.scratchpads(folder), *roots):
         def unread(exc, sid=sid) -> None:
             left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
 
@@ -430,31 +425,17 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                     why = "its name says it holds a secret"
                 elif st.st_size > MAX_FILE_BYTES:
                     why = f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"
-                elif rel not in seen and time.monotonic() > until:
-                    why = too_many
+                elif rel in found:
+                    if st.st_mtime > found[rel].stat().st_mtime:
+                        found[rel] = p
+                    continue
+                elif (len(found) >= MAX_SCRATCH_FILES or size + st.st_size > MAX_SCRATCH_BYTES
+                      or time.monotonic() > until):
+                    why = "there was more than one move takes"
                 else:
-                    was = seen.get(rel)
-                    if was is None or st.st_mtime_ns > was[1]:
-                        seen[rel] = (was[0] if was else n >= len(current), st.st_mtime_ns, st.st_size, p)
+                    found[rel], size = p, size + st.st_size
                     continue
                 left.append({"path": rel, "why": why})
-    order: list[str] = []
-    for brought in (False, True):
-        newest = sorted((rel for rel in seen if seen[rel][0] is brought), key=lambda rel: (-seen[rel][1], rel))
-        small, room = [rel for rel in newest if seen[rel][2] <= SMALL_SCRATCH_BYTES], MAX_SCRATCH_BYTES // 2
-        for rel in small[:MAX_SCRATCH_FILES * 9 // 10]:
-            if (room := room - seen[rel][2]) < 0:
-                break
-            order.append(rel)
-        order += newest
-    found: dict[str, Path] = {}
-    total = 0
-    for rel in dict.fromkeys(order):
-        _, _, size, p = seen[rel]
-        if len(found) >= MAX_SCRATCH_FILES or total + size > MAX_SCRATCH_BYTES:
-            left.append({"path": rel, "why": too_many})
-        else:
-            found[rel], total = p, total + size
     return found, left
 
 
@@ -464,9 +445,9 @@ def _has_a_commit(checkout: Path) -> bool:
 
 def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: list[dict],
                   max_bytes: int, held=(), held_left=()) -> tuple[bytes, dict]:
-    """`archive` with the scratch files that still fit in it, in the order of `found` (`scratch_files`).
-    Those in `held` go before them all, the smallest first, and one that does not travel is work left
-    behind, not a working file."""
+    """`archive` with the scratch files that still fit in it: the session's current ones before what
+    an earlier move brought, the smallest first. Those in `held` go before them all, and one that does
+    not travel is work left behind, not a working file."""
     def leave_held(rows) -> None:
         if rows:
             manifest["clones_left"] = [*(manifest.get("clones_left") or []), *rows]
@@ -478,11 +459,11 @@ def _with_scratch(archive: bytes, manifest: dict, found: dict[str, Path], left: 
     buf = io.BytesIO()
     room = max_bytes - len(archive) - 64 * 1024     # what is left for them, and their names
     sized = []
-    for n, (rel, p) in enumerate(found.items()):
+    for rel, p in found.items():
         with contextlib.suppress(OSError):          # gone since: it was a working file
-            sized.append((rel not in held, p.stat().st_size if rel in held else n, rel, p))
+            sized.append((SCRATCH_DIR in p.parts, p.stat().st_size, rel, p))
     with tarfile.open(fileobj=buf, mode="w:gz") as tar:
-        for *_, rel, p in sorted(sized):
+        for *_, rel, p in sorted(sized, key=lambda x: (x[2] not in held, x)):
             try:
                 data, st = p.read_bytes(), p.stat()
             except OSError:

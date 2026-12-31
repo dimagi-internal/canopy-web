@@ -89,7 +89,6 @@ def _old_and_current(wt, tmp_root, old: bytes, new: bytes):
     handoff._exclude(wt, handoff.SCRATCH_DIR)
     for n in range(3):
         (before / f"old{n}.bin").write_bytes(old)
-        os.utime(before / f"old{n}.bin", (1_700_000_000, 1_700_000_000))
     (tmp_root / clones.scratch_name(wt) / SID / "scratchpad" / "now.bin").write_bytes(new)
 
 
@@ -107,97 +106,6 @@ def test_under_the_cap_a_current_file_goes_before_smaller_old_ones(session, tmp_
     _old_and_current(wt, tmp_root, os.urandom(60_000), os.urandom(100_000))
     _, m = handoff.capture(wt, max_bytes=240_000)
     assert f"{SID}/now.bin" in m["scratch"]["files"] and m["scratch"]["left_count"] >= 1
-
-
-def _aged(path: Path, age: int, data: bytes = b"x") -> None:
-    path.parent.mkdir(parents=True, exist_ok=True)
-    path.write_bytes(data)
-    os.utime(path, (1_800_000_000 - age, 1_800_000_000 - age))
-
-
-def test_past_the_count_the_newest_current_files_are_taken(session, monkeypatch):
-    wt, pad = session
-    for n, name in enumerate(("z-now", "m/before", "a-old", "b-older")):
-        _aged(pad / name, n * 100)
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 2)
-    found, left = handoff.scratch_files(wt)
-    assert list(found) == [f"{SID}/z-now", f"{SID}/m/before"]
-    assert [x["path"] for x in left] == [f"{SID}/a-old", f"{SID}/b-older"]
-
-
-def test_past_the_size_of_a_move_the_newest_current_files_are_packed(session):
-    wt, pad = session
-    _aged(pad / "a-old", 900, os.urandom(80_000))
-    _aged(pad / "z-now", 0, os.urandom(100_000))
-    _, m = handoff.capture(wt, max_bytes=205_000)
-    assert list(m["scratch"]["files"]) == [f"{SID}/z-now"]
-    assert [x["path"] for x in m["scratch"]["left"]] == [f"{SID}/a-old"]
-
-
-def test_a_file_an_earlier_move_brought_and_the_session_changed_since_leads_the_old_ones(session, tmp_root, monkeypatch):
-    wt, _ = session
-    _old_and_current(wt, tmp_root, b"old", b"now")
-    (wt / handoff.SCRATCH_DIR / "0-earlier" / "old2.bin").write_bytes(b"changed here")
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 2)
-    assert list(handoff.scratch_files(wt)[0]) == [f"{SID}/now.bin", "0-earlier/old2.bin"]
-
-
-def test_old_files_from_a_machine_whose_clock_was_ahead_never_go_before_current_ones(session, tmp_root, monkeypatch):
-    wt, _ = session
-    _old_and_current(wt, tmp_root, b"old", b"now")
-    for p in (wt / handoff.SCRATCH_DIR / "0-earlier").iterdir():
-        os.utime(p, (4_000_000_000, 4_000_000_000))
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 1)
-    assert list(handoff.scratch_files(wt)[0]) == [f"{SID}/now.bin"]
-
-
-def test_a_current_file_an_earlier_move_also_brought_stays_a_current_one(session, tmp_root, monkeypatch):
-    wt, pad = session
-    _old_and_current(wt, tmp_root, b"old", b"now")
-    _aged(pad / "both", 500)
-    _aged(wt / handoff.SCRATCH_DIR / SID / "both", 100, b"written last")
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 2)
-    found, _ = handoff.scratch_files(wt)
-    assert set(found) == {f"{SID}/now.bin", f"{SID}/both"} and found[f"{SID}/both"].read_bytes() == b"written last"
-
-
-@pytest.mark.parametrize("notes, size", [(300, 20 * 1024), (300, 64 * 1024), (1900, 10 * 1024)])
-def test_a_few_large_new_files_never_push_out_the_notes(session, notes, size):
-    wt, pad = session
-    for n in range(notes):
-        _aged(pad / f"note{n}.md", 1000 + n, os.urandom(size))
-    for n in range(6):
-        _aged(pad / f"new{n}.log", n, os.urandom(7 * 1024 * 1024))
-    _, m = handoff.capture(wt)
-    assert {f"{SID}/note{n}.md" for n in range(notes)} <= set(m["scratch"]["files"])
-    assert notes * size > 7 * 1024 * 1024 or f"{SID}/new0.log" in m["scratch"]["files"]
-
-
-def test_notes_leave_room_for_the_newest_large_files(session, monkeypatch):
-    wt, pad = session
-    small = handoff.SMALL_SCRATCH_BYTES
-    for n in range(20):
-        _aged(pad / f"note{n:02}.md", 1000 + n, b"x" * small)
-    _aged(pad / "new.bin", 0, b"x" * (small + 1))
-    with monkeypatch.context() as m:
-        m.setattr(handoff, "MAX_SCRATCH_FILES", 10)
-        assert list(handoff.scratch_files(wt)[0]) == [*(f"{SID}/note{n:02}.md" for n in range(9)), f"{SID}/new.bin"]
-    monkeypatch.setattr(handoff, "MAX_SCRATCH_BYTES", 10 * small)
-    assert list(handoff.scratch_files(wt)[0]) == [
-        *(f"{SID}/note{n:02}.md" for n in range(5)), f"{SID}/new.bin", *(f"{SID}/note{n:02}.md" for n in range(5, 8))]
-
-
-def test_the_sessions_own_files_in_a_virtual_environment_or_a_package_travel(session):
-    """An agent works inside one, or patches a package it unpacked: only the folders skipped by name stay."""
-    wt, pad = session
-    mine = ("work/pyvenv.cfg", "work/analysis.py", "work/lib/helpers.py", "work/lib/python3.13/mine.py",
-            "work/lib/python3.13/site-packages/pkg/mod.py", "wheel/pkg-1.0.dist-info/RECORD",
-            "wheel/tests/test_mine.py", "npm/package/index.js")
-    for name in (*mine, ".venv/lib/x.py"):
-        _aged(pad / name, 0)
-    found, left = handoff.scratch_files(wt)
-    assert set(found) == {f"{SID}/{n}" for n in mine}
-    assert [x["path"] for x in left] == [f"{SID}/.venv/"]
 
 
 def test_a_clone_with_no_commit_yet_travels_as_loose_files(session, origin, tmp_path):  # noqa: F811

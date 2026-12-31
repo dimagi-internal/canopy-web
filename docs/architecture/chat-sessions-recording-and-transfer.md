@@ -174,8 +174,7 @@ and ignored files never travel.
   cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
-  The current ones go before what an earlier move brought, the newest first and small notes ahead
-  (`handoff.SMALL_SCRATCH_BYTES`). They are working files: they give way to the work and the transcript under the size cap, and one that stays
+  They are working files: they give way to the work and the transcript under the size cap, and one that stays
   behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
   under `/tmp` do not travel, and the agent is told so.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
