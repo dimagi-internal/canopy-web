@@ -3,7 +3,10 @@
 Google work (mail in a Google mailbox, Drive, Docs, Calendar) runs with the agent's sign-in on the machine that has
 the turn, and each machine gets that sign-in, or does not, on its own. So work moved to another machine can fail there
 while the agent looks set up. Two reports say so: what the machine's heartbeat says it reads (`mail_reading`), and what
-its last set-up of the agent found (`AgentBootstrapReport`). A machine that reported nothing has nothing said of it.
+its last set-up of the agent found (`AgentBootstrapReport`).
+
+"Missing" is only ever what a machine FOUND. An agent with no Google account has nothing to miss, and a machine that
+reported nothing, or whose set-up stopped before it got as far as Google, has not said: neither is warned of.
 
 It only ever warns: the routing writes and reads carry it on the machine's row, `alerts_google_sign_in` shows it to the
 agent's people. No route is refused or changed for it.
@@ -18,6 +21,11 @@ from .models import AgentBootstrapReport, AgentCredential
 
 #: How a machine notes that an agent whose mail canopy hosts has a Google sign-in that did not arrive there.
 NOT_STAGED = "google sign-in (optional"
+#: How its report begins when it has no copy of the agent's code: the set-up ended there, before anything of Google's.
+NO_CODE = "repo:"
+#: What it notes when the sign-in was delivered but could not be tried, for want of that same code (a fleet machine
+#: is given an agent's sign-in before the agent's first turn there brings its code).
+NOT_TRIED = "verify: no .claude-plugin/plugin.json"
 
 
 def warnings(agent, runners) -> dict:
@@ -34,24 +42,44 @@ def lacking(routed: dict) -> dict:
     stored = dict(AgentCredential.objects.filter(agent__in=agents, name=GOG_TOKEN_REF).order_by("updated_at")
                   .values_list("agent_id", "updated_at"))
     return {(agent.pk, r.pk): _sentence(agent, r)
-            for agent in agents for r in routed[agent]
+            for agent in agents if _google_address(agent) for r in routed[agent]
             if _lacks(agent, r, reports.get((agent.pk, r.name)), stored.get(agent.pk))}
 
 
-def _lacks(agent, runner, report, stored) -> bool:
-    address = (agent.google_account or agent.email or "").strip().lower()
+def _google_address(agent) -> str:
+    """The address its Google sign-in is for, or "" for an agent that has none."""
+    return (agent.google_account or agent.email or "").strip().lower()
+
+
+def _lacks(agent, runner, report, stored_at) -> bool:
+    """Did `runner` find `agent`'s sign-in missing? Its heartbeat is the newer word, so it is asked before its
+    `report`; `stored_at` is when canopy-web was last given a sign-in to hand out, or None."""
+    address = _google_address(agent)
     if mail_reading.cannot_read(runner, address):
         return True
     if report is None or mail_reading.reads(runner, address):
         return False
-    if stored is not None and report.reported_at < stored:
+    if stored_at is not None and report.reported_at < stored_at:
         return False  # it speaks of the sign-in this one replaced
     if report.mailbox_ok:
-        # A Google mailbox it reads; or mail canopy hosts, which is fine without Google, so its Google is said apart.
-        return NOT_STAGED in report.detail or bool(
-            agent.google_account and not report.gog_client and mailbox.describe(agent)["kind"] == "hosted")
-    # The machine stopped at the agent's code, and never got as far as Google.
-    return report.turn_ready is not True and not report.detail.strip().startswith("repo:")
+        return _hosted_without_google(agent, report)
+    return report.turn_ready is not True and not _never_checked(report)
+
+
+def _hosted_without_google(agent, report) -> bool:
+    """The mailbox works. A Google one works by the sign-in, so that is there; mail canopy hosts works without one, so
+    there the report says it apart, or the agent names a Google account the machine holds nothing for."""
+    return NOT_STAGED in report.detail or bool(
+        agent.google_account and not report.gog_client and mailbox.describe(agent)["kind"] == "hosted")
+
+
+def _never_checked(report) -> bool:
+    """The mailbox was not found working only because the machine lacks the agent's code. Whether Google works there is
+    then unknown, unless the sign-in itself did not arrive, which needs no code to see."""
+    if report.detail.strip().startswith(NO_CODE):
+        return True
+    delivered = bool(report.gog_client) and report.client_creds_ok
+    return delivered and NOT_TRIED in report.detail
 
 
 def _sentence(agent, runner) -> str:

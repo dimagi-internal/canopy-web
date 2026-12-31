@@ -110,6 +110,28 @@ def test_a_machine_that_did_not_find_it_missing_is_not_warned_of(world, report):
     assert _warnings(world) == {}
 
 
+NOT_TRIED = ("verify: no .claude-plugin/plugin.json in /home/x/agents/eva \u2014 run this from an agent repo root, or pass "
+             "--agent <slug> to act as that agent from anywhere")
+
+
+def test_a_sign_in_that_arrived_before_the_agents_code_is_not_missing(world):
+    """A fleet machine gets the sign-in before the agent's first turn there brings its code, and cannot try it yet."""
+    _said(world, detail=NOT_TRIED, gog_client="canopy", client_creds_ok=True)
+    assert _warnings(world) == {}
+    _said(world, detail=f"token: no gog token on canopy-web for eva; {NOT_TRIED}", gog_client="", client_creds_ok=False)
+    assert set(_warnings(world)) == {world["cloud"].pk}, "that it never arrived shows without the code"
+    _said(world, detail="gmail: token refused", gog_client="canopy", client_creds_ok=True, turn_ready=False)
+    assert set(_warnings(world)) == {world["cloud"].pk}, "nor does arriving excuse one that was tried and refused"
+
+
+def test_an_agent_with_no_google_account_has_none_to_miss(world):
+    _said(world, detail="canopy-web records no mailbox for eva \u2014 Gmail not set up")
+    assert _warnings(world)
+    Agent.objects.filter(pk=world["eva"].pk).update(email="", google_account="")
+    world["eva"].refresh_from_db()
+    assert _warnings(world) == {}
+
+
 def test_a_report_older_than_the_sign_in_stored_since_is_no_answer(world):
     _token(world, ago=dt.timedelta(hours=1))
     _said(world)

@@ -129,15 +129,25 @@ def projects_read(run: BrainRun) -> list[AgentProject]:
     return list(AgentProject.objects.filter(pk=run.subject)) if run.subject_type == "project" else []
 
 
+def _weak_ties(project_id: str) -> dict:
+    """What a project's judge rules on, as a filter on `SourceLink`: sessions only weakly tied to it, never one already
+    judged or declared (a link above `signals` is settled)."""
+    return {"subject_type": SourceLink.PROJECT_SUBJECT, "subject": project_id,
+            "tier": SourceLink.CANDIDATE, "how": SourceLink.SIGNALS}
+
+
+def all_ties_settled(run: BrainRun) -> bool:
+    """Is `run` a project's judge with no weak tie to rule on, readable by it or not? Then it has no work to miss."""
+    return (run.subject_type == "project" and run.purpose == JUDGE
+            and not SourceLink.objects.filter(**_weak_ties(run.subject)).exists())
+
+
 def eligible_for(run: BrainRun):
     """The eligible sources of this run's feature, subject and scope (no window, nothing left out for having been read)."""
     cap = run.capability
     qs = BrainSource.objects.all()
     if run.subject_type == "project" and run.purpose == JUDGE:
-        # What the judge rules on: sessions only weakly tied to the project, never one already judged or
-        # declared (a link above `signals` is settled).
-        qs = qs.filter(links__subject_type=SourceLink.PROJECT_SUBJECT, links__subject=run.subject,
-                       links__tier=SourceLink.CANDIDATE, links__how=SourceLink.SIGNALS)
+        qs = qs.filter(**{f"links__{field}": value for field, value in _weak_ties(run.subject).items()})
     elif run.subject_type in ("project", "group"):
         # A subquery, not a join: a session tied to two of a group's projects is one source.
         qs = qs.filter(pk__in=SourceLink.objects.filter(

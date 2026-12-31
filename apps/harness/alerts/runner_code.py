@@ -14,7 +14,8 @@ fallback, and it defers while a turn is in flight. So right after a deploy every
 live box is briefly `outdated`, and that is not a problem. A new `outdated`
 alert waits `OUTDATED_GRACE` from when this server knew the new expectation —
 the later of this process starting (a deploy restarts it) and the expected
-sha's commit time. An alert already open stays open through the grace, so a
+sha's commit time. A fleet box that was switched off missed every deploy since, so
+its wait starts when it was switched on. An alert already open stays open through the grace, so a
 deploy does not resolve and reopen every long-stuck box.
 
 A box NEWER than what shipped (its commit timestamp is later than the expected
@@ -110,9 +111,14 @@ def _raise(runner, kind: str) -> Raise:
 
 def _in_grace(runner, now) -> bool:
     """Is this box still within its chance to update itself to the deployed sha?"""
-    committed = runner.expected_code_committed_at()
-    known_since = max(STARTED_AT, datetime.fromtimestamp(committed, tz=UTC)) if committed else STARTED_AT
-    return now - known_since < OUTDATED_GRACE
+    if runner.power in (Runner.POWER_STOPPED, Runner.POWER_WAKING):
+        return True  # it is beating, so it has just come up and the fleet has yet to record it, or it is going off
+    chance_began = [STARTED_AT]
+    if committed := runner.expected_code_committed_at():
+        chance_began.append(datetime.fromtimestamp(committed, tz=UTC))
+    if runner.power_changed_at:
+        chance_began.append(runner.power_changed_at)
+    return now - max(chance_began) < OUTDATED_GRACE
 
 
 def reconcile(now) -> list[Raise]:

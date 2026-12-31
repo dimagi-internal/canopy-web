@@ -11,9 +11,10 @@ it was served and left notes raises nothing here. WHO HAS IT:
   pull request fixes it (`_being_fixed`). Runs can start
   a second apart, so a second bad one is no sign by itself: `_in_hand` says when an agent still has it.
 
-It is a true condition, not an event: the next run of the target that reads cleanly ends it, and a new bad run raises
+It is a true condition, not an event: the next run of the target that reads cleanly ends it, or, when there is nothing
+left for a next run to read, the fix of what stopped this one (`_over`); a new bad run raises
 it again (its fingerprint is the run). A target that has NEVER run a day after its first slot is told too
-(`_never_ran`), to its operator agent only, with why no run starts. A failed turn is told by
+(`_never_ran`), to its operator agent only, with why no run starts; not a link judge with nothing to sort. A failed turn is told by
 `harness.alerts.turn_failure`, not here. Counts, kinds and the run's own one-line reports; never a word of a session."""
 from __future__ import annotations
 
@@ -75,6 +76,16 @@ def _in_hand(inv: FailureInvestigation, before: BrainRun, run: BrainRun) -> bool
     return fixed is None or before.finished_at is None or fixed < before.finished_at
 
 
+def _over(t: BrainTarget, run: BrainRun) -> bool:
+    """Was all that stopped `run` fixed since, with nothing left to read? No run starts then, so none would ever come to
+    show that the fix holds, and the alert would stay for good."""
+    looked_into = _investigations(run)
+    return (bool(looked_into)
+            and all(inv.status == FailureInvestigation.RESOLVED and inv.resolved_at is not None
+                    and inv.resolved_at >= run.created_at for inv in looked_into)
+            and not targets.has_new(t))
+
+
 def _being_fixed(run: BrainRun, row: dict) -> bool:
     """Did every session arrive, and does an open pull request fix all that `run` said stopped its reading?"""
     stopped = [p for p in run.problems or [] if p.get("kind") == "read"]
@@ -104,6 +115,8 @@ def _never_ran(t: BrainTarget, now) -> Raise | None:
         return None
     refused = targets.why_not(t, accountable=_accountable(t))
     empty = not refused and not targets.has_new(t)
+    if empty and targets.has_nothing_to_judge(t):
+        return None
     if not refused and not empty and _waits_for_its_next_slot(t, now):
         return None
     why = refused or ("there is nothing it may read" if empty else "nothing stops one now, and none was started")
@@ -139,6 +152,8 @@ def reconcile(now) -> list[Raise]:
         if not rows or not health.could_not_read(rows[0]):
             continue
         run, row, name = latest[t.pk][0], rows[0], f"{t.capability.name} for {targets.label(t)}"
+        if _over(t, run):
+            continue
         again = len(rows) > 1 and health.could_not_read(rows[1])
         person = (_accountable(t) if again and not _being_fixed(run, row) and not any(_in_hand(inv, latest[t.pk][1], run)
                                                        for inv in _investigations(run)) else None)
