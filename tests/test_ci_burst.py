@@ -34,6 +34,10 @@ def _tag(loader, tag, node):
 _Cfn.add_multi_constructor("!", _tag)
 
 
+class Broken(BaseException):
+    """A rule of the burst was broken. Not an Exception, so the controller cannot swallow it."""
+
+
 class World:
     """canopy's record, AWS and GitHub, with the app's own rule that a finished burst never comes back."""
 
@@ -43,14 +47,16 @@ class World:
         self.up, self.registered, self.routed, self.n = {}, {}, False, 0
         self.jobs, self.boots, self.canopy_down, self.over, self.launch_error = 0, True, False, False, None
         self.strangers, self.down, self.github_down = [], None, False
+        self.secrets, self.hung, self.look_error, self.aws_error = {"GITHUB_TOKEN": "t"}, set(), None, None
+        self.web_jobs = 0
         self.restart()
 
     def restart(self):
         self.controller = c.Controller(self, self, self.github, now=lambda: self.t)
 
     def github(self, repos):
-        self.repos = c.chosen(repos, {"GITHUB_TOKEN": "t"})
-        return self
+        self.repos, wrong = c.chosen(repos, self.secrets)
+        return self, wrong
 
     # canopy
     def burst(self):
@@ -71,16 +77,21 @@ class World:
         return self.t < self.b["until"]
 
     def list(self):
+        if self.aws_error:
+            raise RuntimeError(self.aws_error)
         return list(self.up.values())
 
     def launch(self, repo, name, user_data):
-        assert self.may_launch(), "a launch after the approved time"
-        if self.launch_error:
-            raise RuntimeError(self.launch_error)
-        self.up[name] = {"id": name, "repo": repo}
+        if not self.may_launch():
+            raise Broken("a launch after the approved time")
+        if self.launch_error and self.launch_error[0] in (repo, "*"):
+            raise RuntimeError(self.launch_error[1])
+        self.up[name] = {"id": name, "repo": repo, "name": name, "since": self.t}
 
     def terminate(self, ids):
-        assert self.github_down or not self.routed, "machines ended while jobs were still being sent to them"
+        can_get_jobs = {r["name"] for r in self.registered.values()} & set(self.up)
+        if self.routed and not self.github_down and (set(ids) & can_get_jobs) - self.hung:
+            raise Broken("working machines ended while jobs were still being sent to them")
         for i in ids:
             self.up.pop(i)
 
@@ -89,7 +100,8 @@ class World:
         if self.github_down:
             raise RuntimeError("labs: HTTP 401")
         if on:
-            assert self.boots and self.up, "jobs sent here with no machine online"
+            if not (self.boots and self.up):
+                raise Broken("jobs sent here with no machine online")
         self.routed = on
 
     def release(self):
@@ -104,14 +116,26 @@ class World:
         self.registered[self.n] = r
         return {"runner": r, "encoded_jit_config": JIT}
 
-    def runners(self):
-        return [{**r, "status": "online" if self.boots and r["repo"] != self.down and r["name"] in self.up else "offline"} for r in self.registered.values()]
+    def runners(self, repo):
+        if self.look_error and repo == "labs":
+            raise RuntimeError(self.look_error)
+        return [{**r, "status": "online" if self.boots and repo != self.down and r["name"] in self.up
+                 and r["name"] not in self.hung else "offline"} for r in self.registered.values() if r["repo"] == repo]
+
+    def busy(self, *names):
+        for r in self.registered.values():
+            r["busy"] = r["name"] in names
+
+    def of(self, repo):
+        return [m["name"] for m in self.up.values() if m["repo"] == repo]
 
     def forget(self, repo, i):
+        if self.registered.get(i, {}).get("busy") and not self.b["status"] == "done":
+            raise RuntimeError("HTTP 422: the runner is running a job")
         self.registered.pop(i, None)
 
-    def waiting(self):
-        return {"labs": self.jobs, "web": 0}
+    def waiting(self, repo):
+        return self.jobs if repo == "labs" else self.web_jobs
 
     def go(self, seconds, step=15):
         """As `main` does it, canopy's restarts included."""
@@ -130,18 +154,18 @@ class World:
 def test_a_burst_starts_runs_for_its_time_and_leaves_nothing():
     w = World()
     w.go(60)
-    assert w.b["status"] == "running" and w.routed and len(w.up) == 3
+    assert w.b["status"] == "running" and w.routed and len(w.up) == 2   # one for each repo until jobs come
     w.go(3600 + 120)
     assert w.b["status"] == "done" and w.gone()
-    assert 110 < w.b["machine_minutes"] < 200
+    assert 80 < w.b["machine_minutes"] < 130
 
 
 def test_a_finished_machine_is_replaced():
     w = World()
     w.go(60)
     w.up.popitem()
-    w.go(30)
-    assert len(w.up) == 3
+    w.go(75)
+    assert len(w.of("labs")) == len(w.of("web")) == 1
 
 
 def test_winding_down_takes_no_new_jobs_and_waits_for_the_ones_it_has():
@@ -203,7 +227,7 @@ def test_machines_that_never_come_online_get_no_jobs_and_are_ended():
 
 def test_a_launch_that_fails_is_shown_and_leaves_no_runner_registered():
     w = World()
-    w.launch_error = "AWS says no"
+    w.launch_error = ("*", "AWS says no")
     w.go(30)
     assert "AWS says no" in w.b["message"] and not w.registered
     w.go(c.START_S)
@@ -236,20 +260,104 @@ def test_when_canopy_takes_the_burst_away_everything_goes():
     assert w.gone()
 
 
+def test_a_burst_canopy_took_away_and_gave_back_sends_jobs_here_again():
+    w = World()
+    w.go(60)
+    w.over = True
+    w.go(15)
+    assert w.gone()
+    w.over = False
+    w.go(120)
+    assert w.b["status"] == "running" and len(w.up) == 2 and w.routed
+
+
+def test_a_token_gone_at_a_restart_takes_jobs_back_before_ending_the_machines():
+    w = World()
+    w.go(60)
+    w.secrets = {"GITHUB_TOKEN_LABS": "t"}
+    w.restart()
+    w.go(15)   # World.terminate fails the test if jobs still come here
+    assert w.b["status"] == "failed" and not w.up and not w.routed
+    assert "GITHUB_TOKEN_WEB" in w.b["message"] and "CI_HEAVY_RUNNER" in w.b["message"]
+
+
+def test_jobs_go_back_when_no_machine_can_be_started_for_them():
+    w = World(hours=3)
+    w.go(60)
+    w.launch_error, w.jobs = ("*", "no capacity"), 5
+    w.up.clear()
+    w.go(c.UNSERVED_S - 60)
+    assert w.b["status"] == "running" and "no capacity" in w.b["message"]
+    w.go(300)
+    assert w.b["status"] == "failed" and w.gone() and "no capacity" in w.b["message"]
+
+
+def test_one_repos_failed_launch_does_not_keep_the_others_from_theirs():
+    w = World()
+    w.go(60)
+    w.launch_error = ("labs", "no capacity")
+    w.up.clear()
+    w.go(90)
+    assert {m["repo"] for m in w.up.values()} == {"web"} and "labs: no capacity" in w.b["message"]
+    w.launch_error = None
+    w.go(90)
+    assert len(w.up) == 2 and w.b["message"] == ""
+
+
+def test_a_machine_that_hangs_while_starting_is_replaced_and_a_busy_one_is_not():
+    w = World(hours=3)
+    w.go(60)
+    [hung], [busy] = w.of("labs"), w.of("web")
+    w.hung = {hung, busy}
+    w.busy(busy)   # GitHub lost sight of it mid-job
+    w.go(c.BOOT_S - 90)
+    assert hung in w.up
+    w.go(180)
+    assert hung not in w.up and busy in w.up and len(w.of("labs")) == 1
+
+
+def test_when_github_stops_answering_the_page_says_so_and_the_burst_ends_on_time():
+    w = World()
+    w.go(60)
+    w.look_error = "HTTP 401 Bad credentials"
+    w.go(120)
+    assert "401" in w.b["message"] and w.t - c.ts(w.b["seen_at"]) <= 75 and w.up
+    w.go(3600)
+    assert not w.routed and w.b["status"] == "winding_down"
+
+
 def test_an_oversized_burst_is_refused():
     big = World(machines=500)
     big.go(20)
     assert big.b["status"] == "failed" and not big.n
+    most = World(machines=c.MAX_MACHINES, hours=c.MAX_HOURS)
+    most.go(60)
+    most.web_jobs = 99
+    most.go(75)
+    assert most.b["status"] == "running" and len(most.up) == c.MAX_MACHINES
+
+
+def test_one_job_watches_the_whole_burst_and_hands_over_without_a_gap():
+    """A look that says there is nothing left to do ends the job, and canopy would start it again."""
+    w = World(hours=4)
+    first = w.controller
+    w.go(c.RUN_S)
+    assert w.controller is first
+    before = set(w.up)
+    w.restart()   # canopy's fresh start after the hand-over
+    w.go(1800)
+    assert set(w.up) == before and w.routed and w.log.count("mark_running") == 1
+    w.go(4 * 3600)
+    assert w.b["status"] == "done" and w.gone()
 
 
 def test_each_repo_needs_its_own_token():
-    got = c.chosen("connect-labs, canopy-web", {"GITHUB_TOKEN_CONNECT_LABS": "a", "GITHUB_TOKEN_CANOPY_WEB": "b"})
-    assert {k: v["token"] for k, v in got.items()} == {"connect-labs": "a", "canopy-web": "b"}
-    with pytest.raises(ValueError, match="canopy-web .save it as GITHUB_TOKEN_CANOPY_WEB"):
-        c.chosen("connect-labs canopy-web", {"GITHUB_TOKEN_CONNECT_LABS": "a"})
+    got, wrong = c.chosen("connect-labs, canopy-web", {"GITHUB_TOKEN_CONNECT_LABS": "a", "GITHUB_TOKEN_CANOPY_WEB": "b"})
+    assert got == {"connect-labs": "a", "canopy-web": "b"} and not wrong
+    got, wrong = c.chosen("connect-labs canopy-web", {"GITHUB_TOKEN_CONNECT_LABS": "a"})
+    assert list(got) == ["connect-labs"] and "canopy-web (save it as GITHUB_TOKEN_CANOPY_WEB)" in wrong
     for bad in ("", "a/../b", "x;y"):
-        with pytest.raises(ValueError):
-            c.chosen(bad, {"GITHUB_TOKEN": "t"})
+        assert c.chosen(bad, {"GITHUB_TOKEN": "t"})[0] == {} and c.chosen(bad, {"GITHUB_TOKEN": "t"})[1]
     w = World()
     w.b["repos"] = "../x"
     w.go(15)
@@ -266,11 +374,63 @@ def test_no_jobs_are_sent_until_every_repo_has_a_machine():
     assert w.b["status"] == "running" and w.routed
 
 
-def test_machines_are_divided_by_share_and_every_repo_gets_one():
-    repos = {"labs": {"share": 16}, "web": {"share": 12}}
-    assert c.split(28, repos) == {"labs": 16, "web": 12}
-    assert c.split(2, repos) == {"labs": 1, "web": 1}
-    assert all(sum(c.split(n, repos).values()) == n for n in range(2, 61))
+def test_machines_go_where_the_jobs_are_and_a_queue_in_one_repo_never_shuts_another_out():
+    assert c.divide(16, {"labs": 0, "web": 0}, {"labs": 0, "web": 0}, 1) == {"labs": 1, "web": 1}
+    assert c.divide(16, {"labs": 4, "web": 0}, {"labs": 0, "web": 2}, 1) == {"labs": 5, "web": 3}
+    assert c.divide(16, {"labs": 0, "web": 90}, {"labs": 0, "web": 0}, 1) == {"labs": 1, "web": 15}
+    assert c.divide(6, {"labs": 9, "web": 9}, {"labs": 0, "web": 0}, 1) == {"labs": 3, "web": 3}
+    assert c.divide(16, {"labs": 1, "web": 0}, {"labs": 2, "web": 1}, 0) == {"labs": 3, "web": 1}
+
+
+def test_machines_follow_the_jobs_up_to_the_limit_and_go_when_there_are_none():
+    w = World(machines=8, hours=3)
+    w.go(60)
+    w.web_jobs = 20
+    w.go(75)
+    assert len(w.up) == 8 and len(w.of("labs")) == 1
+    w.web_jobs = 0
+    w.busy(*w.of("web")[:3])
+    w.go(c.IDLE_S - 60)
+    assert len(w.up) == 8   # not at once: a job may be on its way
+    w.go(180)
+    assert len(w.of("web")) == 4 and len(w.of("labs")) == 1 and w.routed   # three at work and one ready
+    assert {r["name"] for r in w.registered.values() if r["busy"]} <= set(w.up)
+
+
+def test_an_idle_machine_makes_room_for_the_repo_whose_jobs_wait():
+    w = World(machines=4, hours=3)
+    w.go(60)
+    w.jobs = 9
+    w.go(75)
+    assert len(w.of("labs")) == 3
+    w.jobs, w.web_jobs = 0, 9
+    w.busy(*w.of("web"))
+    w.go(c.IDLE_S + 150)
+    assert len(w.of("web")) == 3 and len(w.of("labs")) == 1 and len(w.up) == 4
+
+
+def test_a_machine_just_given_a_job_is_not_ended_as_idle():
+    w = World(machines=4, hours=3)
+    w.go(60)
+    w.jobs = 9
+    w.go(75)
+    w.jobs = 0
+    real, taken = w.runners, w.of("labs")
+    w.busy(*taken)                                                                 # GitHub gave them jobs after
+    w.runners = lambda repo: [{**r, "busy": False} for r in real(repo)]            # it answered that they were idle
+    w.go(c.IDLE_S + 150)
+    assert set(taken) <= set(w.up)
+
+
+def test_an_aws_error_mid_burst_is_shown_and_does_not_stop_the_burst():
+    w = World(hours=3)
+    w.go(60)
+    w.aws_error = "AWS is not answering"
+    w.go(90)
+    assert "AWS is not answering" in w.b["message"] and w.routed
+    w.aws_error = None
+    w.go(90)
+    assert w.b["message"] == "" and w.b["status"] == "running"
 
 
 def test_a_repo_open_to_strangers_gets_no_machines():
@@ -287,10 +447,39 @@ def test_one_repos_dead_token_does_not_strand_the_others_jobs():
         if token == "dead":
             raise c.HttpFailed(url, 401)
         done.append((method, url))
-    gh = c.GitHub("org", {"a": {"token": "dead"}, "b": {"token": "ok"}}, call=call)
+    gh = c.GitHub("org", {"a": "dead", "b": "ok"}, call=call)
     with pytest.raises(RuntimeError, match="a: "):
         gh.route(False)
     assert done == [("DELETE", "https://api.github.com/repos/org/b/actions/variables/CI_HEAVY_RUNNER")]
+
+
+def test_one_repos_dead_token_does_not_stop_the_others_machines():
+    def call(method, url, token, body=None):
+        if token == "dead":
+            raise c.HttpFailed(url, 401)
+        return {"tag_name": "v2.3.4", "assets": [{"name": "actions-runner-linux-x64-2.3.4.tar.gz", "digest": "sha256:" + "a" * 64}]}
+    assert c.GitHub("org", {"a": "dead", "b": "ok"}, call=call).release() == ("2.3.4", "a" * 64)
+    with pytest.raises(c.HttpFailed):
+        c.GitHub("org", {"a": "dead"}, call=call).release()
+
+
+def test_a_runner_program_without_a_checksum_is_never_used():
+    for digest in (None, "", "sha256:abc", "md5:" + "a" * 64):
+        rel = {"tag_name": "v2.3.4", "assets": [{"name": "actions-runner-linux-x64-2.3.4.tar.gz", "digest": digest}]}
+        with pytest.raises(RuntimeError, match="no checksum"):
+            c.GitHub("org", {"a": "t"}, call=lambda *a, rel=rel: rel).release()
+
+
+def test_only_jobs_waiting_for_our_machines_are_counted_once_each():
+    jobs = {1: [("queued", "ci-burst"), ("queued", "ubuntu-latest"), ("in_progress", "ci-burst")],
+            2: [("queued", "ci-burst"), ("completed", "ci-burst")]}
+
+    def call(method, url, token, body=None):
+        if "/runs?" in url:   # run 1 moves from queued to in progress between the two reads
+            return {"workflow_runs": [{"id": 1}] if "status=queued" in url else [{"id": 1}, {"id": 2}]}
+        run = int(re.search(r"/runs/(\d+)/jobs", url)[1])
+        return {"jobs": [{"status": s, "labels": [label]} for s, label in jobs[run]]}
+    assert c.GitHub("org", {"a": "t"}, call=call).waiting("a") == 2
 
 
 def test_the_machines_are_isolated():
@@ -346,7 +535,7 @@ elif args[1] == "run-instances" and "m7a.xlarge" in args:
 elif args[1] == "run-instances" and "denied" in str(args):
     sys.exit("An error occurred (UnauthorizedOperation) when calling the RunInstances operation: no")
 elif args[1] == "describe-instances":
-    print(json.dumps({{"Reservations": [{{"Instances": [{{"InstanceId": "i-1", "Tags": [{{"Key": "repo", "Value": "labs"}}]}}]}}]}}))
+    print(json.dumps({{"Reservations": [{{"Instances": [{{"InstanceId": "i-1", "LaunchTime": "2027-01-15T08:00:00+00:00", "Tags": [{{"Key": "repo", "Value": "labs"}}, {{"Key": "Name", "Value": "n"}}]}}]}}]}}))
 """
 
 
@@ -368,7 +557,7 @@ def aws(tmp_path, monkeypatch):
 
 def test_machines_start_and_end_with_the_right_role_and_no_secret_on_the_command_line(aws):
     aws.launch("labs", "ci-burst-00000000aa", "#!/bin/bash the-secret")
-    assert aws.list() == [{"id": "i-1", "repo": "labs"}]
+    assert aws.list() == [{"id": "i-1", "repo": "labs", "name": "n", "since": T0}]
     aws.terminate(["i-1"])
     calls = aws.calls()
     assert [(x["args"][1], x["key"]) for x in calls] == [
@@ -423,7 +612,31 @@ def test_canopy_is_told_how_to_run_it():
 
 def test_the_app_offers_no_more_than_the_program_allows():
     fields = json.loads((ROOT / "deploy/ci-burst/app/manifest.json").read_text())["collections"]["burst"]["fields"]
-    assert (fields["machines"]["max"], fields["hours"]["max"]) == (c.MAX_MACHINES, c.MAX_HOURS) == (28, 8)
+    assert (fields["machines"]["max"], fields["hours"]["max"]) == (c.MAX_MACHINES, c.MAX_HOURS) == (16, 8)
     page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
-    offered = page.split('label="Machines"')[1].split("/>")[0]
+    offered = page.split('label="At most, machines at once"')[1].split("/>")[0]
     assert max(int(n) for n in re.findall(r"value: '(\d+)'", offered)) == c.MAX_MACHINES
+
+
+def test_only_the_strictest_github_setting_counts_as_closed_to_strangers():
+    said = {"a": {"approval_policy": "all_external_contributors"}, "b": {"approval_policy": "first_time_contributors"},
+            "d": {"approval_policy": "first_time_contributors_new_to_github"}, "e": {}}
+    gh = c.GitHub("org", dict.fromkeys(said, "t"), call=lambda m, url, *a: said[url.split("/")[5]])
+    assert gh.open_to_strangers() == ["b", "d", "e"]
+
+
+def test_jobs_are_sent_here_whether_or_not_the_variable_is_already_there_and_taken_back_twice():
+    there, writes = {"a": "old"}, []
+
+    def call(method, url, token, body=None):
+        repo = url.split("/")[5]
+        if (method == "POST" and repo in there) or (method == "DELETE" and repo not in there):
+            raise c.HttpFailed(url, 409 if method == "POST" else 404)
+        writes.append((method, repo))
+        there.pop(repo) if method == "DELETE" else there.update({repo: body["value"]})
+    gh = c.GitHub("org", {"a": "t", "b": "t"}, call=call)
+    gh.route(True)
+    assert there == {"a": c.LABEL, "b": c.LABEL} and writes == [("PATCH", "a"), ("POST", "b")]
+    gh.route(False)
+    gh.route(False)
+    assert there == {}

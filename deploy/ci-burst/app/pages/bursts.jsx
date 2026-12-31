@@ -1,6 +1,6 @@
 // Ask for a burst, watch it, wind it down. Asking makes a request a workspace owner approves with a passkey;
 // then canopy runs the job (canopy-web: deploy/ci-burst/burst.py), which does the work and reports the numbers back.
-const RATE = '0.25' // dollars per machine-hour: a 4-core machine, its disk and address
+const RATE = '0.28' // dollars per machine-hour in us-east-1: an m7a.xlarge (0.23), its fast disk (0.04) and address (0.005)
 const LIVE = ['asked', 'requested', 'running', 'winding_down']
 const LABEL = { asked: 'Waiting for approval', requested: 'Starting', running: 'On', winding_down: 'Winding down', done: 'Finished', failed: "Didn't work", cancelled: 'Cancelled' }
 const TONE = { asked: 'warning', requested: 'warning', running: 'success', winding_down: 'warning', done: 'default', failed: 'destructive', cancelled: 'default' }
@@ -21,13 +21,13 @@ function Start({ act, busy, repos }) {
   return (
     <Card title="Start a burst">
       <Stack gap={3}>
-        <p>Runs the slowest test jobs of these repos on our own machines, so GitHub's slots are free for everything else.</p>
+        <p>Runs the slowest test jobs of these repos on our own machines, so GitHub's slots are free for everything else. Machines start as jobs come and end when there are none, so it usually costs well under the most shown.</p>
         <Grid cols={2}>
           <Select label="For" value={hours} onChange={setHours} options={[
             { value: '0.5', label: '30 minutes' }, { value: '1', label: '1 hour' }, { value: '2', label: '2 hours' },
             { value: '3', label: '3 hours' }, { value: '4', label: '4 hours' }, { value: '6', label: '6 hours' }, { value: '8', label: '8 hours' }]} />
-          <Select label="Machines" value={machines} onChange={setMachines} options={[
-            { value: '4', label: '4 (a trial)' }, { value: '16', label: '16' }, { value: '28', label: '28 (the most)' }]} />
+          <Select label="At most, machines at once" value={machines} onChange={setMachines} options={[
+            { value: '4', label: '4 (a trial)' }, { value: '8', label: '8' }, { value: '12', label: '12' }, { value: '16', label: '16 (the most)' }]} />
         </Grid>
         <div role="group" aria-label="Repos" className="flex flex-wrap gap-4">
           {repos.map((r) => (
@@ -52,7 +52,7 @@ function Asked({ b, act, busy, may, canopy }) {
     <Card title={<span>Burst <Badge tone={TONE.asked}>{LABEL.asked}</Badge></span>}
       actions={may && <Button disabled={busy} onClick={() => act('cancel', { record: b.id })}>Cancel</Button>}>
       <Stack gap={3}>
-        <p>{b.requested_by} asked for {b.machines} machines for {b.hours === 0.5 ? '30 minutes' : b.hours === 1 ? '1 hour' : `${b.hours} hours`}, for {b.repos}. A workspace owner needs to approve it with a passkey. No machines are on yet.</p>
+        <p>{b.requested_by} asked for up to {b.machines} machines for {b.hours === 0.5 ? '30 minutes' : b.hours === 1 ? '1 hour' : `${b.hours} hours`}, for {b.repos}. A workspace owner needs to approve it with a passkey. No machines are on yet.</p>
         {b.approval_url && <div><Button tone="primary" onClick={() => canopy.open(b.approval_url)}>Open the approval</Button></div>}
       </Stack>
     </Card>
@@ -80,7 +80,7 @@ function Tokens({ repos, vault, canopy }) {
 function Now({ b, act, busy, may }) {
   const quietFor = (Date.now() - new Date(b.seen_at || b.requested_at).getTime()) / 60000
   const line = {
-    requested: 'Machines are starting. Jobs move over once every repo has one ready, usually in about 3 minutes.',
+    requested: 'Machines are starting. Jobs move over once every repo has one ready, usually within 2 minutes.',
     running: `Heavy test jobs are going to our machines until ${clock(b.ends_at)}.`,
     winding_down: "New jobs are back on GitHub's machines. Ours shut down as their last jobs finish.",
   }[b.status]
@@ -93,7 +93,7 @@ function Now({ b, act, busy, may }) {
         {b.message && <p>{b.message}</p>}
         {quietFor > 5 && <p role="alert">No update for {Math.round(quietFor)} minutes. canopy starts the burst's job again by itself. If this stays, machines still shut themselves off at their time limit, but jobs could be left waiting; ask Hal to check.</p>}
         <Grid cols={4}>
-          <Stat label="Machines ready" value={`${b.online || 0} of ${b.machines}`} />
+          <Stat label="Machines ready" value={b.online || 0} hint={`${b.machines_up || 0} on, ${b.machines} at most`} />
           <Stat label="Running a job" value={b.busy || 0} />
           <Stat label="Jobs waiting for one" value={b.waiting || 0} />
           <Stat label="Spent so far" value={dollars(spent(b))} hint="estimate" />
@@ -136,7 +136,7 @@ function View({ data, app, canopy }) {
         <Table rows={past} empty="None yet." columns={[
           { key: 'requested_at', label: 'Started', render: (b) => day(b.requested_at) },
           { key: 'requested_by', label: 'By' },
-          { key: 'machines', label: 'Machines' },
+          { key: 'machines', label: 'At most' },
           { key: 'cost', label: 'Cost', render: (b) => dollars(spent(b)) },
           { key: 'status', label: 'Result', render: (b) => <Badge tone={TONE[b.status]}>{LABEL[b.status]}</Badge> },
           { key: 'message', label: 'Note' },

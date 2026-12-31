@@ -233,6 +233,9 @@ steps. Whoever picks it up makes room, in this order:
 3. Delete a test that another one already covers.
 4. Add a shard only with a measurement: each holds one of the organisation's 20 runners.
 
+When jobs wait for a runner at all, that is not this: a CI burst adds machines for a few hours
+(`deploy/ci-burst/README.md`).
+
 Raising the number is not on the list.
 
 ### Flakes

@@ -160,7 +160,9 @@ and ignored files never travel.
   restored under `.canopy-clones/` in the target's folder, beside (never over) a different copy an earlier
   move left there. One whose origin is only a folder on the old machine (a test repo beside its bare "origin")
   travels with its whole history, up to `MAX_WHOLE_BYTES`, and comes back as a repo with no origin: the target could
-  fetch nothing (`handoff._only_here`). One that cannot be carried (over the size cap, a stash)
+  fetch nothing (`handoff._only_here`). In a clone of a folder, `origin/x` is that folder's own branch, pushed or not,
+  also after its origin is pointed at GitHub: what counts as saved is what the folder got from GitHub, and only the rest
+  travels (`handoff._pushed`). One that cannot be carried (over the size cap, a stash)
   is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
   travel, only the normalized repo name.
   On a box where an agent's turns run as its own user, the packing does too, through the turn broker

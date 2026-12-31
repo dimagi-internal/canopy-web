@@ -16,24 +16,35 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
 
 - Heavy jobs read their runner from the repo variable `CI_HEAVY_RUNNER` and use `ubuntu-latest` without it:
   connect-labs `pytest-shard`; canopy-web `test-backend`, `test-migrations-and-packages`, `test-e2e`. Deploys never do.
-- `burst.py` sets the variable once every repo has a machine online, and removes it before ending anything.
-- Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement.
-- Jobs stop coming up to 15 minutes before the approved time, while one still waiting can get a machine. Those
-  running finish (at most 45 minutes), then all is ended.
-- canopy runs `burst.py` as a plain job (`.canopy/jobs.yaml`) and starts it again if it stops, so it keeps no state and
-  hands over by itself every 110 minutes. It holds one canopy machine's only job slot while a burst is on.
+- `burst.py` sets the variable once every repo has a machine online, usually within 2 minutes of the approval, and
+  removes it before ending anything.
+- Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement. One that is not
+  online 8 minutes after it started is ended and replaced.
+- **Machines follow the jobs.** Once a minute `burst.py` gives each repo a machine for every job it has running or
+  waiting, and one spare; the number asked for is the most at once. One idle for 3 minutes beyond that is ended, after
+  GitHub agrees to let it go. When they do not all fit, the repo furthest short gets the next, and each keeps one.
+- One machine takes one job at a time. The test jobs use all four cores and the same database port, and AWS charges by
+  the core, so fewer, larger machines would cost the same and mix jobs that must not meet.
+- A repo that cannot get machines (no capacity at AWS, a refused token) does not stop the others; the page says why.
 - Between bursts: no machines and no cost. The empty network, the launch template and the two roles stay.
 
-It ends by itself at its time limit, when a repo has no machine online in 15 minutes, and when GitHub gives our idle
-machines no jobs. Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines
-still go, but jobs sent to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
+It ends by itself:
+
+- at its time limit;
+- when some repo still has no machine online 15 minutes after the approval;
+- when a repo's jobs wait and none of its machines takes one: after about 4 minutes if a machine is online, 10 if none is;
+- when a repo's token is no longer in the vault. That repo's jobs keep coming to machines that are gone until someone
+  deletes its `CI_HEAVY_RUNNER`; the page says so.
+
+Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines still go, but jobs sent
+to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 
 ## Isolation
 
 - **Machines:** own network, no inbound rule, web-only outbound, no SSH key, **no IAM role**, one job each.
 - **AWS:** two roles, given only to an approved run of this job (canopy-web's `CANOPY_APP_JOB_AWS_ROLES`, and each role's own
   trust). `ci-burst` starts four sizes of machine in that network, for the approved time only. `ci-burst-destroy` ends those
-  machines and nothing else, and stays open until everything is down. AWS cannot cap how many are started; `burst.py` never has more than 28 up.
+  machines and nothing else, and stays open until everything is down. AWS cannot cap how many are started; `burst.py` never has more than 16 up.
 - **GitHub, repo by repo.** Nothing org-wide is changed. A repo is in only because one of its admins saved a token for it,
   and a machine serves only the repo it was started for.
 - **What that token could do.** GitHub manages a repo's runners only under its "Administration" permission, which also covers
@@ -47,7 +58,7 @@ still go, but jobs sent to them wait until canopy is back, or until someone dele
 1. In its `ci.yml`, give the heavy jobs the same `runs-on` line as connect-labs' `pytest-shard`.
 2. Add it to the app's "Repos that opted in" setting, and do what the app's "GitHub tokens" card says.
 
-`SHARES` in `burst.py` divides the machines; a repo not named there counts 10. A token lasts 90 days: save a new one over it.
+A token lasts 90 days: save a new one over it.
 To take a repo out, remove it from the setting and delete its token. Do neither while a burst is on.
 
 ## Setting it up, once
@@ -55,7 +66,8 @@ To take a repo out, remove it from the setting and delete its token. Do neither 
 1. AWS: deploy `stack.cfn.yaml` as `ci-burst` in us-east-1 (`--capabilities CAPABILITY_NAMED_IAM`). It takes rights to create IAM roles.
 2. canopy, in dimagi: the agent `github-ci`; the project `github-ci` with it as a member; a vault marked **locked**, attached to
    that project; the app, from `app/` (below).
-3. Each repo's admin saves a token. Then try 4 machines for 30 minutes.
+3. In each repo, an admin saves a token and sets Settings, Actions, General, "Require approval for all external
+   contributors". Then try 4 machines for 30 minutes.
 
 The image is the Ubuntu release behind `ubuntu-latest`, with GitHub's paths, because the repos' caches are shared. Move `ImageId`
 in `stack.cfn.yaml` and `ImageOS` in `boot.sh` when GitHub moves.
@@ -70,5 +82,20 @@ The made-up burst that is on has dates in 2099, so that Practice never says it h
 
 ## Emergency
 
-**Wind down** in the app. Without canopy: delete the `CI_HEAVY_RUNNER` variable in each repo's Actions settings, then terminate the
-instances tagged `ci-burst=runner`. Never switch the app off during a burst: that locks the job out of its own clean-up.
+**Wind down** in the app. Only if canopy is down: delete the `CI_HEAVY_RUNNER` variable in each repo's Actions settings,
+then terminate the instances tagged `ci-burst=runner`. While canopy is up this does not stop a burst: `burst.py` starts
+new machines, and sets the variable again when it next hands over. Never switch the app off during a burst: that locks
+the job out of its own clean-up.
+
+## Why 16
+
+Replaying the busiest three hours of 23, 24 and 27 December 2026 (a 5-minute test job, up to 35 wanted at once):
+
+| | 9 in 10 jobs start within | Cost of 3 hours |
+|---|---|---|
+| GitHub's machines, as it was | 9 minutes | - |
+| up to 12, following the jobs | 10 minutes | $9 |
+| **up to 16, following the jobs** | **3 minutes** | **$10** |
+| 28 always on, split 16 to 12 | 8 minutes | $24 |
+
+A fixed split fails because the mix moves: canopy-web had half the work on one of those days and nine tenths on another.
