@@ -21,6 +21,7 @@ Run against a live backend:
 """
 from __future__ import annotations
 
+import json
 import os
 
 import pytest
@@ -32,14 +33,14 @@ import pytest
 # and pinned `starlette<1`, which blocked FastMCP 4 (and therefore mcp SDK 2.2,
 # and therefore resource subscriptions). Every schemathesis 4.x also requires
 # pytest>=9, so keeping it in-graph meant a pytest major bump across ~2900 tests
-# to satisfy a tool that never runs on a PR.
+# to satisfy a tool that shares no code with them.
 #
-# A nightly test tool must not be able to pin the production MCP library. It is
-# installed by contract-nightly.yml into its own environment instead, and this
+# A fuzz tool must not be able to pin the production MCP library. It is
+# installed into an environment of its own instead (contract-nightly.yml, scripts/contract_check.py), and this
 # module skips wherever it is absent.
 schemathesis = pytest.importorskip(
     "schemathesis",
-    reason="schemathesis is installed only by the weekly contract job",
+    reason="schemathesis is installed only for the contract check",
 )
 import requests  # noqa: E402 — a schemathesis dependency, so present wherever it is
 from hypothesis import HealthCheck, settings  # noqa: E402
@@ -190,8 +191,8 @@ def _own_token_ids() -> set[int]:
 
 # Per-endpoint example count. Schemathesis is property-based: each (path × method)
 # runs `max_examples` generated requests. These tests need a live server (from_uri
-# below), which PR CI does not stand up — so on PRs the suite SKIPS. It runs in the
-# weekly job (.github/workflows/contract-nightly.yml), which sets
+# below), so among a PR's other tests the suite SKIPS; scripts/contract_check.py runs it
+# there on the routes the PR changed. Every route runs in the weekly job (.github/workflows/contract-nightly.yml), which sets
 # SCHEMATHESIS_MAX_EXAMPLES high for exhaustive fuzzing, and locally against a
 # running server. The low default here keeps an ad-hoc local run fast.
 _MAX_EXAMPLES = int(os.environ.get("SCHEMATHESIS_MAX_EXAMPLES", "6"))
@@ -200,13 +201,12 @@ SCHEMA_URL = os.environ.get(
     "SCHEMATHESIS_SCHEMA_URL", "http://localhost:8000/api/openapi.json"
 )
 AUTH_BEARER = os.environ.get("SCHEMATHESIS_AUTH_BEARER")
+#: The only routes to check, as a JSON list of "METHOD /path"; every route when it is not set.
+_ONLY = frozenset(json.loads(os.environ.get("SCHEMATHESIS_ONLY", "[]")))
 
 # Load schema lazily so collection passes when no server is running.
 try:
-    # `from_uri` in 3.x; `openapi.from_url` in 4.x. NOTE this file SKIPS in PR
-    # CI (no live backend) and runs nightly, so a break here is invisible to the
-    # checks on the PR that causes it — the v4 call sites were verified by
-    # importing the package and inspecting signatures, not by a green run.
+    # `from_uri` in 3.x; `openapi.from_url` in 4.x.
     schema = schemathesis.openapi.from_url(SCHEMA_URL)
     # No NUL in generated strings. The API refuses NUL in every JSON body — a value
     # or a key, at any depth — with 400 "Value cannot be stored" (apps/api/nul_guard.py,
@@ -216,6 +216,9 @@ try:
     # documents a "schema-valid request rejected". Generating no NUL is the suite
     # agreeing with that rule, not hiding a failure: the rule has its own tests.
     schema.config.generation.update(allow_x00=False)
+    # A pull request's run names the routes it changed (scripts/contract_check.py).
+    if _ONLY:
+        schema = schema.include(lambda ctx: f"{ctx.operation.method.upper()} {ctx.operation.path}" in _ONLY)
     _schema_available = True
 except Exception:
     schema = None
