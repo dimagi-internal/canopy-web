@@ -6450,6 +6450,23 @@ def backed_off_slugs(*, now: float | None = None) -> list[str]:
     return sorted(slugs)
 
 
+#: Values that open accounts beyond the agent's own: in no environment and no env file. A turn gets
+#: them in a second file (`CANOPY_ON_USE_FILE`), read only by the canopy command that uses one, when it
+#: runs. canopy's `agent_env_file.READ_ON_USE` names the same values: change both together.
+READ_ON_USE = frozenset({"GOOGLE_PROVISIONER_KEY"})
+ON_USE_VAR = "CANOPY_ON_USE_FILE"
+#: The first canopy CLI that looks in that file. An older one finds the value only in the environment.
+ON_USE_MIN_CLI = (0, 2, 1247)
+
+
+def _split_on_use(values: dict) -> tuple[dict, dict]:
+    """(what the turn's environment and env file hold, what only its on-use file holds)."""
+    if (_canopy_cli_version() or ()) < ON_USE_MIN_CLI:
+        return values, {}
+    return ({k: v for k, v in values.items() if k not in READ_ON_USE},
+            {k: v for k, v in values.items() if k in READ_ON_USE})
+
+
 def _turn_env_dir(turn_id: str, *, create: bool = True) -> pathlib.Path | None:
     root = _turn_env_root(create=create)
     if root is None or not re.fullmatch(r"[0-9a-zA-Z-]{8,64}", str(turn_id)):
@@ -6511,9 +6528,10 @@ def _unquoted(value: str) -> str:
     return value
 
 
-def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> pathlib.Path | None:
-    """`<root>/<turn>/env` (dir 0700, file 0600) holding `slug`'s env for ONE turn.
-    The turn gets its path as `CANOPY_AGENT_ENV_FILE`; `remove_turn_env` deletes it in
+def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> dict | None:
+    """`<root>/<turn>/env` (dir 0700, file 0600) holding `slug`'s env for ONE turn, and beside it
+    `on-use` for the values of `READ_ON_USE`, when it has any. Returns the variables that name them
+    (`CANOPY_AGENT_ENV_FILE`, `CANOPY_ON_USE_FILE`); `remove_turn_env` deletes both in
     the turn's `finally`. None when it cannot be written (the turn still has the
     values in its environment). `withheld` names are left out: a turn held on a site's
     page never holds the agent's own login there (`page_site`)."""
@@ -6521,19 +6539,26 @@ def write_turn_env(slug: str, turn_id: str, *, withheld=frozenset()) -> pathlib.
     values = _turn_values(slug)
     if d is None or values is None:
         return None
-    values = {k: v for k, v in values.items() if k not in withheld}
-    try:
-        d.mkdir(mode=0o700, exist_ok=True)
-        os.chmod(d, 0o700)
-        path = d / "env"
+    values, on_use = _split_on_use({k: v for k, v in values.items() if k not in withheld})
+
+    def write(name: str, held: dict) -> str:
+        path = d / name
         body = f"# {slug} credentials for one turn ({turn_id[:8]}), removed when it ends.\n" + \
-            "".join(f"{_env_line(k, v)}\n" for k, v in values.items()
+            "".join(f"{_env_line(k, v)}\n" for k, v in held.items()
                     if re.fullmatch(r"[A-Za-z_][A-Za-z0-9_]*", k))
         fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_TRUNC | os.O_NOFOLLOW, 0o600)
         with os.fdopen(fd, "w") as fh:
             fh.write(body)
         os.chmod(path, 0o600)
-        return path
+        return str(path)
+
+    try:
+        d.mkdir(mode=0o700, exist_ok=True)
+        os.chmod(d, 0o700)
+        named = {"CANOPY_AGENT_ENV_FILE": write("env", values)}
+        if on_use:
+            named[ON_USE_VAR] = write("on-use", on_use)
+        return named
     except OSError as exc:
         _TURN_ENV_ERRORS[slug] = str(exc)[:300]
         _log(f"warn: {slug}: could not write this turn's env file ({exc})")
@@ -6731,8 +6756,11 @@ def _agent_env(slug: str | None) -> dict:
         # turn's own tmpfs file (`CANOPY_AGENT_ENV_FILE`, in `extra`) for the readers
         # that cannot see this environment (the MCP headersHelper). No
         # `~/.<slug>/.env` is read or written — `cred sync` would write one.
-        lines = [_env_line(k, v) if v.splitlines() != [v] else f"{k}={v}"
-                 for k, v in (_turn_values(slug) or {}).items()]
+        held = _turn_values(slug) or {}
+        # A turn whose files are written follows them: the CLI may have been updated in between.
+        if ON_USE_VAR in extra or "CANOPY_AGENT_ENV_FILE" not in extra:
+            held = _split_on_use(held)[0]
+        lines = [_env_line(k, v) if v.splitlines() != [v] else f"{k}={v}" for k, v in held.items()]
         if _TURN_VALUE_GAPS.get(slug):
             env[VAULT_GAPS_ENV] = _TURN_VALUE_GAPS[slug]
         env_file = pathlib.Path(str(extra.get("CANOPY_AGENT_ENV_FILE") or "(memory)"))
@@ -20670,15 +20698,15 @@ def _run_turn(runner_id: str, turn: dict) -> None:
                 _post_finish(turn_id, {"status": "failed", "result_note": note})
                 _log(f"turn {turn_id[:8]} NOT run — {note}")
                 return
-            env_path = write_turn_env(slug, str(turn_id), withheld=_withheld())
-            if env_path is None:
+            env_files = write_turn_env(slug, str(turn_id), withheld=_withheld())
+            if env_files is None:
                 note = (f"[runner] could not write {slug}'s per-turn credentials file: "
                         f"{_TURN_ENV_ERRORS.get(slug) or 'no tmpfs root'}")
                 _post_finish(turn_id, {"status": "failed", "result_note": note})
                 _log(f"turn {turn_id[:8]} NOT run — {note}")
                 return
-            per_turn["CANOPY_AGENT_ENV_FILE"] = str(env_path)
-            _TURN_ENV.extra["CANOPY_AGENT_ENV_FILE"] = str(env_path)
+            per_turn.update(env_files)
+            _TURN_ENV.extra.update(env_files)
             off_disk_env = True
         try:
             prep_started = time.time()

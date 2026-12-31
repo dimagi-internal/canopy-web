@@ -191,6 +191,11 @@ def test_only_the_turns_named_files_are_copied_in(tb):
                      "/home/cu-dimagi/.canopy/mcp/t.json"]
 
 
+def test_the_file_of_values_read_on_use_reaches_the_turn(tb):
+    env = {"CANOPY_AGENT_ENV_FILE": "/made-up/t/env", "CANOPY_ON_USE_FILE": "/made-up/t/on-use"}
+    assert tb.turn_file_paths(env, ["claude"]) == ["/made-up/t/env", "/made-up/t/on-use"]
+
+
 def test_a_turn_file_is_copied_as_the_runner_and_handed_to_the_turn(tb, tmp_path):
     r = _runner(tmp_path)
     caller = pathlib.Path(r["home"]) / ".canopy" / "caller" / "t.json"
