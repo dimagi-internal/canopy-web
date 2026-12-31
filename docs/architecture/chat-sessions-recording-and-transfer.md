@@ -154,7 +154,8 @@ and ignored files never travel.
   that if the restore fails.
 - **The session's clones travel too** (`runner/canopy_runner/canopy_runner/clones.py`): git clones and added
   worktrees inside its folder, in the Claude CLI's scratch folder for it, or made by a command in its transcript
-  after it began (one only mentioned, or older, is another session's). One holding commits, changes or untracked
+  after it began (one only mentioned, or older, is another session's), or handed out by `canopy-repo-worktree`, which
+  names the folder after the session (`_handed_out`). One holding commits, changes or untracked
   files that are on no remote is packed like the session's own checkout, its other unpushed branches included, and
   restored under `.canopy-clones/` in the target's folder, beside (never over) a different copy an earlier
   move left there. One that cannot be carried (over the size cap, a stash)

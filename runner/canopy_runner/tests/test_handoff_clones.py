@@ -368,3 +368,30 @@ def test_only_the_named_clones_go_in_late_and_an_unknown_one_is_not_ok(session, 
     report = handoff.restore_late_clones(target, archive, ["/not/in/it"], clone_url=lambda repo: str(origin))
     assert report["ok"] is False and report["clones"] == []
     assert [p.name for p in older.parent.iterdir()] == ["canopy"]
+
+
+@pytest.mark.parametrize("key", ["312dec11", "d55e6251-24a6-4285-bb06-053c735a3ab5"], ids=["its folder's", "its chat's"])
+def test_a_checkout_the_helper_handed_out_travels(origin, tmp_path, key):  # noqa: F811
+    """`C="$(canopy-repo-worktree x)"` makes it with no `git clone` in the transcript. On 31 Dec 2026 a chat's
+    unpushed commit in one stayed behind when its machine was replaced, and nothing said so."""
+    work = tmp_path / "work"
+    (work / "agents" / "hal").mkdir(parents=True)
+    wt = target_worktree(origin, work / "agents" / "hal", "312dec11")
+    log = tmp_path / "s1.jsonl"
+    say(log, 'cd "$(canopy-repo-worktree widgets 2>/dev/null)" && git commit -qam done', wt)
+    (work / "repos" / ".clones").mkdir(parents=True)
+    for name in (key, "0ther5e5"):
+        git(clone(origin, work / "repos" / ".clones" / name), "worktree", "add", "-q", "--detach",
+            str(work / "repos" / "acme.widgets" / name), "origin/main")
+        c = work / "repos" / "acme.widgets" / name
+        (c / "app.py").write_text(f"print('{name}')\n")
+        git(c, "commit", "-q", "-am", "never pushed")
+
+    sid = "d55e6251-24a6-4285-bb06-053c735a3ab5"
+    archive, m = handoff.capture(wt, session_log=log, session_id=sid)
+    [row] = m["clones"]        # and not another session's
+    assert row["path"] == str(work / "repos" / "acme.widgets" / key) and row["local_commits"] == 1
+    assert handoff.clones_with_work(wt, log, sid) == [row["path"]]
+    target = target_worktree(origin, tmp_path, "target")
+    assert handoff.restore(target, archive, clone_url=lambda repo: str(origin))["ok"]
+    assert (target / handoff.CLONES_DIR / "acme.widgets" / "app.py").read_text() == f"print('{key}')\n"

@@ -1075,7 +1075,8 @@ def test_a_late_pack_that_left_a_clone_behind_keeps_the_source_open(ctx):
     SessionHandoff.objects.filter(pk=h.pk).update(settled_at=timezone.now(),
                                                   capture_status=SessionHandoff.TIMED_OUT)
     h = _upload(ctx, h, manifest=_manifest(**CLEAN, clones_left=[LEFT]))
-    assert h.close_status == SessionHandoff.KEPT and LEFT["path"] in h.close_error and _due(ctx) == []
+    assert h.close_status == SessionHandoff.KEPT and _due(ctx) == []
+    assert f"{LEFT['why']}: {LEFT['path']}" in h.close_error
 
 
 # --- clones a move could not put in go in at the chat's next turn ------------

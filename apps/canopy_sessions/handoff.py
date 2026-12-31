@@ -1167,8 +1167,8 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
 
 
 def _left_note(manifest: dict) -> str:
-    left = [str(c.get("path")) for c in manifest.get("clones_left") or []]
-    return f"left open: work in git clones the session made was not carried ({', '.join(left)})"[:500]
+    left = [f"{str(c.get('why') or 'no reason given')[:160]}: {c.get('path')}" for c in manifest.get("clones_left") or []]
+    return f"left open: work in git clones the session made was not carried ({'; '.join(left)})"[:500]
 
 
 def record_close(h: SessionHandoff, *, ok: bool, error: str) -> SessionHandoff:

@@ -17516,7 +17516,7 @@ def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | 
         if not wt.exists() and (pathlib.Path(AGENT_ROOT) / slug / ".git").exists():
             # Tidied away since, with nothing in it: the same folder again, for its /tmp hangs off its path.
             _ready_as_agent(slug, wt)
-        with _handoff_as_agent(hc, hid, slug, wt, "pack_into", [str(log or ""), bool(item.get("transcript"))],
+        with _handoff_as_agent(hc, hid, slug, wt, "pack_into", [str(log or ""), bool(item.get("transcript")), item.get("session_id") or ""],
                                env, HANDOFF_PACK_SECONDS) as (out, uid):
             answer = json.loads(_read_own(out / "pack.json", uid))
             if answer.get("error"):
@@ -17565,7 +17565,7 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
         # Its folder was tidied away and its scratch files were not: they are packed as an empty folder's.
         wt.mkdir(parents=True, exist_ok=True)
     elif not wt.exists():
-        if lost := hc.clones_with_work(wt, log):
+        if lost := hc.clones_with_work(wt, log, item["session_id"]):
             _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
                  {"ok": False, "error": ("the session's folder is gone, but clones it made hold work that was never "
                                          f"pushed: {', '.join(lost)}")[:1000]})
@@ -17577,7 +17577,7 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
              {"ok": False, "nothing": True,
               "error": f"no worktree for this session on {socket.gethostname()}"})
         return
-    elif not (wt / ".git").exists() and not any(wt.iterdir()) and hc.nothing_to_lose(wt, log):
+    elif not (wt / ".git").exists() and not any(wt.iterdir()) and hc.nothing_to_lose(wt, log, item["session_id"]):
         # A plain folder with nothing in it: no work to lose either.
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "nothing": True,
@@ -17589,7 +17589,8 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
         if own_user:
             archive, manifest = _capture_as_turn_user(hc, item, wt, log)
         else:
-            archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log)
+            archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log,
+                                           session_id=item["session_id"])
     except hc.SnapshotError as exc:
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "error": str(exc)[:1000]})
@@ -17627,7 +17628,7 @@ def _check_pack(runner_id: str, hc, item: dict) -> None:
                 if not left:
                     break
     elif wt.exists():
-        why = hc.check(wt, log)
+        why = hc.check(wt, log, item["session_id"])
     _while_away(lambda: _post_handoff(f"/runners/{runner_id}/pack-checks", {
         "session_id": item["session_id"], "ok": not why, "why": why[:300]}, "pack check"))
     _log(f"session {item['session_id'][:8]}: {'could be packed now' if not why else f'cannot be packed whole ({why})'}")
@@ -17652,8 +17653,8 @@ def _check_closed(runner_id: str, hc, item: dict) -> None:
                 if not there and _adopted_link(wt):
                     _reap(wt)
         elif wt.exists():
-            manifest = hc.capture(wt, session_log=log)[1]
-        elif hc.clones_with_work(wt, log):
+            manifest = hc.capture(wt, session_log=log, session_id=item["session_id"])[1]
+        elif hc.clones_with_work(wt, log, item["session_id"]):
             manifest = {"clones": True}
         said["work"] = hc.own_work(manifest)
         said["held"] = {"mine": manifest.get("held") or [], "others": manifest.get("held_others") or []}

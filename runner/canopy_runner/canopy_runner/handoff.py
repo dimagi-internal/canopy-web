@@ -219,15 +219,15 @@ def _default_branch_ref(worktree: Path) -> str:
 
 
 def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path | None = None,
-            max_bytes: int = MAX_ARCHIVE_BYTES) -> tuple[bytes, dict]:
+            max_bytes: int = MAX_ARCHIVE_BYTES, session_id: str = "") -> tuple[bytes, dict]:
     """Pack `worktree`'s work, and that of the clones the session made. Returns (archive
     bytes, manifest).
 
     `transcript` is the conversation to carry, when it is wanted. `session_log` is the same
-    file, given always: only read, to find the clones (`clones.find`)."""
+    file, given always: only read, to find the clones (`clones.find`), as is `session_id`."""
     log = session_log or transcript
     try:
-        found, trouble = clones.find(worktree, log), ""
+        found, trouble = clones.find(worktree, log, session_id), ""
     except Exception as exc:  # noqa: BLE001 — the session's own work still travels, and this is said
         found, trouble = [], f"could not look for the clones this session made ({redact(str(exc))[:200]})"
     archive, manifest = _capture_one(worktree, transcript=transcript, max_bytes=max_bytes)
@@ -296,12 +296,12 @@ def own_work(manifest: dict) -> bool:
                                          "files", "skipped", "clones", "clones_left", "held"))
 
 
-def check(folder: Path, session_log: Path | None) -> str:
+def check(folder: Path, session_log: Path | None, session_id: str = "") -> str:
     """Why the session of `folder` could not be packed whole now, "" when it could. Its run may
     be writing meanwhile, so a pack that broke on a file that changed is tried again."""
     for left in (2, 1, 0):
         try:
-            _, manifest = capture(folder, session_log=session_log)
+            _, manifest = capture(folder, session_log=session_log, session_id=session_id)
         except SnapshotError as exc:
             return redact(str(exc))
         except (OSError, subprocess.SubprocessError) as exc:
@@ -440,12 +440,13 @@ def _repack(archive: bytes, keep, manifest: dict, more: list[tuple[str, bytes]])
     return buf.getvalue()
 
 
-def pack_into(out: str, folder: str, session_log: str, with_transcript: bool) -> None:
+def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, session_id: str = "") -> None:
     """`capture` for a caller that is another user: the archive and its manifest, or why there is
     none, as files in `out`."""
     log = Path(session_log) if session_log else None
     try:
-        archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log)
+        archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log,
+                                    session_id=session_id)
     except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
         answer = {"error": redact(str(exc))[:1000]}
     else:
@@ -454,16 +455,17 @@ def pack_into(out: str, folder: str, session_log: str, with_transcript: bool) ->
     (Path(out) / "pack.json").write_text(json.dumps(answer))
 
 
-def nothing_to_lose(folder: Path, session_log: Path | None) -> bool:
+def nothing_to_lose(folder: Path, session_log: Path | None, session_id: str = "") -> bool:
     """For a folder that is gone, or a plain one with nothing in it: no clone of the session
     holds work, and its scratch folder has no file."""
-    return not clones_with_work(folder, session_log) and not scratch_files(folder)[0]
+    return not clones_with_work(folder, session_log, session_id) and not scratch_files(folder)[0]
 
 
-def clones_with_work(folder: Path, session_log: Path | None) -> list[str]:
+def clones_with_work(folder: Path, session_log: Path | None, session_id: str = "") -> list[str]:
     """The paths of the session's clones that hold work on no remote. For a box with no
     folder of the session left to pack: there may still be something to lose."""
-    carried, left, _ = _capture_clones(clones.find(folder, session_log), MAX_ARCHIVE_BYTES, _scratch_roots(folder))
+    carried, left, _ = _capture_clones(clones.find(folder, session_log, session_id), MAX_ARCHIVE_BYTES,
+                                       _scratch_roots(folder))
     return ([row["path"] for _, row in carried] + [row["path"] for row in left]
             + [str(p) for p in clones.held(session_log)[0]])
 
@@ -532,7 +534,7 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
     while True:
         taken, rows, packed = set(), [], []
         for n, (data, row) in enumerate(carried):
-            base = re.sub(r"[^A-Za-z0-9._-]", "-", Path(row["path"]).name).lstrip(".") or "clone"
+            base = re.sub(r"[^A-Za-z0-9._-]", "-", clones.name_of(row["path"])).lstrip(".") or "clone"
             name = next(x for x in (base, *(f"{base}-{i}" for i in range(2, len(carried) + 2))) if x not in taken)
             taken.add(name)
             rows.append({**row, "name": name, "member": f"clones/{n}.tar.gz"})
