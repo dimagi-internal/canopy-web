@@ -158,8 +158,8 @@ def _fleet_refusal(request: HttpRequest, fleet_id: uuid.UUID, *, owner_only: boo
 
 
 def _fleet_or_404(request: HttpRequest, fleet_id: uuid.UUID) -> RunnerFleet:
-    """A fleet its caller owns or is an admin of, to read it or replace a machine. What only
-    its owner may do asks `_own_fleet_or_404`."""
+    """A fleet its caller owns or is an admin of, to read it, replace a machine or set
+    when machines are replaced. What only its owner may do asks `_own_fleet_or_404`."""
     fleet = RunnerFleet.objects.select_related("owner", "account_list").filter(pk=fleet_id).first()
     if fleet is None or not fleet_admins.may_look_after(request.user, fleet):
         raise _fleet_refusal(request, fleet_id)
@@ -530,15 +530,15 @@ def set_runner_fleet_size(request: HttpRequest, fleet_id: uuid.UUID, payload: Ru
 
 
 @router.put("/{fleet_id}/rotation", response=RunnerFleetOut, summary="Set when a fleet replaces its machines")
-# its owner only
+# its owner or one of its admins
 @gate("self", setting=True)
 def set_runner_fleet_rotation(request: HttpRequest, fleet_id: uuid.UUID, payload: RunnerFleetRotationIn):
     """A machine in service for `rotate_after_hours` is replaced: a clean one is started,
     the old one's sessions move to it, and the old one is deleted with its disk, one
     machine at a time. Null turns that off. `drain_minutes` is how long running work
     gets, on any machine being emptied, before it is stopped and carried on where it
-    lands (0: no limit)."""
-    fleet = _own_fleet_or_404(request, fleet_id)
+    lands (0: no limit). The fleet's owner and its admins may set it."""
+    fleet = _fleet_or_404(request, fleet_id)
     before = {"rotate_after_hours": fleet.rotate_after_hours, "drain_minutes": fleet.drain_minutes}
     after = {"rotate_after_hours": payload.rotate_after_hours, "drain_minutes": payload.drain_minutes}
     if before != after:
@@ -546,7 +546,7 @@ def set_runner_fleet_rotation(request: HttpRequest, fleet_id: uuid.UUID, payload
         fleet.save(update_fields=["rotate_after_hours", "drain_minutes", "updated_at"])
     events_audit.note_change(scope=f"runner-fleet:{fleet.name}", before=before, after=after,
                              workspace=fleet.workspace)
-    return fleet_out(fleet)
+    return fleet_out(fleet, viewer=request.user)
 
 
 @router.put("/{fleet_id}/box-features", response=RunnerFleetOut,

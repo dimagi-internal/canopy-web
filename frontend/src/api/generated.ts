@@ -16144,7 +16144,7 @@ export interface paths {
          *     the old one's sessions move to it, and the old one is deleted with its disk, one
          *     machine at a time. Null turns that off. `drain_minutes` is how long running work
          *     gets, on any machine being emptied, before it is stopped and carried on where it
-         *     lands (0: no limit).
+         *     lands (0: no limit). The fleet's owner and its admins may set it.
          */
         readonly put: operations["set_runner_fleet_rotation"];
         readonly post?: never;

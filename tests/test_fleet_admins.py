@@ -1,8 +1,8 @@
 """A fleet's admins (`apps/harness/fleet_admins.py`): who its owner lets look after it.
 
 - the grant is on the fleet, so it outlasts its machines, which are replaced daily;
-- an admin reads it and replaces a machine; size, rotation, keys, names, retirement and the
-  admins themselves are its owner's;
+- an admin reads it, replaces a machine and sets its rotation; size, keys, names, retirement
+  and the admins themselves are its owner's;
 - it opens no session, and names no account list or vault;
 - it ends with membership of the fleet's workspace.
 """
@@ -64,6 +64,28 @@ def test_an_admin_reads_the_fleet_and_replaces_a_machine(w):
     assert SettingChange.objects.filter(operation="grant_runner_fleet_admin").exists()
 
 
+def test_an_admin_sets_when_machines_are_replaced_and_nothing_else_of_it(w):
+    body = {"rotate_after_hours": 4, "drain_minutes": 45}
+    assert w.a.put(f"{w.base}/rotation", data=body, content_type=JSON).status_code == 403
+    w.fleet.refresh_from_db()
+    assert (w.fleet.rotate_after_hours, w.fleet.drain_minutes) != (4, 45)
+
+    _grant(w)
+    got = w.a.put(f"{w.base}/rotation", data={**body, "max_members": 9}, content_type=JSON)
+    assert got.status_code == 200, got.content
+    w.fleet.refresh_from_db()
+    assert (w.fleet.rotate_after_hours, w.fleet.drain_minutes, w.fleet.max_members) == (4, 45, 3)
+    # The answer is an admin's view of it: whose secrets it uses stays untold.
+    assert not got.json()["can_manage"] and got.json()["account_list_id"] is None
+    assert SettingChange.objects.get(operation="set_runner_fleet_rotation").actor == w.ada
+
+    # The grant counts only while they are in the fleet's workspace.
+    WorkspaceMembership.objects.filter(user=w.ada, workspace=w.ws).delete()
+    assert w.a.put(f"{w.base}/rotation", data={"rotate_after_hours": 1}, content_type=JSON).status_code in (403, 404)
+    w.fleet.refresh_from_db()
+    assert w.fleet.rotate_after_hours == 4
+
+
 def test_the_grant_outlasts_the_machines(w):
     _grant(w)
     Runner.objects.filter(instance_id=OLD).update(status=Runner.RETIRED)
@@ -74,7 +96,7 @@ def test_the_grant_outlasts_the_machines(w):
 def test_what_costs_money_opens_secrets_or_widens_the_list_stays_the_owners(w):
     _grant(w)
     for method, path, body in (
-        ("put", "/size", {"min_members": 1, "max_members": 9}), ("put", "/rotation", {}),
+        ("put", "/size", {"min_members": 1, "max_members": 9}),
         ("put", "/box-features", {"shared_env": True}), ("post", "/retire", None), ("get", "/agents", None),
         ("post", "/rsa-key/approve", None), ("post", "/trees", {"workspace": "marshellis"}),
         ("post", "/admins", {"email": "jj@dimagi.com"}), ("delete", f"/admins/{w.ada.pk}", None),

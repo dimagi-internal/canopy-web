@@ -2,10 +2,11 @@
 
 A fleet's machines are replaced daily, so a grant on one of its runners does not last; this
 one is on the fleet. An admin reads its machines, its report (every change of size and why)
-and its replacements, may replace a machine or stop that, and may run a readiness check on its
-machines (`checkable_runner_ids`). Its size, rotation, keys,
-approvals, account list and retirement, and who its admins are, stay with the owner
-(`api_runner_fleets._own_fleet_or_404`): each spends money, opens secrets or widens the list.
+and its replacements, may replace a machine or stop that, may set when machines are replaced and
+how long running work gets (its rotation: the same replacement, on a clock), and may run a readiness
+check on its machines (`checkable_runner_ids`). Its size, box features, keys, approvals, account list
+and retirement, and who its admins are, stay with the owner (`api_runner_fleets._own_fleet_or_404`):
+each raises what the fleet may cost, opens secrets or widens the list.
 
 A grant counts only while the person is in the fleet's workspace: asked at every read here,
 and the row goes when they leave (`departure.py`).
