@@ -98,7 +98,7 @@ def scorecard(user, pin: str, slugs, *, as_person: bool, acting=None, now=None) 
     slugs = set(slugs)
     aimed = [t for t in targets_out(acting if acting is not None else user, pin) if t["workspace"] in slugs]
     starts = week_starts(now)
-    visible = (outputs.visible_to(user, as_person=as_person, acting=acting)
+    visible = (findings.current(outputs.visible_to(user, as_person=as_person, acting=acting))
                .filter(workspace_id__in=slugs, run__target_id__in=[t["id"] for t in aimed])
                .exclude(status=findings.DUPLICATE)
                .select_related("capability", "run"))

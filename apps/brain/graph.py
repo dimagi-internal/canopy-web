@@ -44,7 +44,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import associate, outputs, participants, scope
+from . import associate, findings, outputs, participants, scope
 from .models import (
     AGGREGATE,
     BRAIN_RUN_KEY,
@@ -129,7 +129,7 @@ def brain_reads(viewer, slugs, *, sessions, unsealed, as_person: bool, manager_l
         lines = list(ReportingLine.objects.filter(workspace_id__in=slugs, ended_at__isnull=True)
                      .filter(Q(workspace_id__in=owned) | Q(person=viewer) | Q(manager=viewer))
                      .values("person_id", "manager_id", "workspace_id", "created_at"))
-    outs = list(outputs.visible_to(viewer, as_person=manager_leg).filter(workspace_id__in=slugs)
+    outs = list(findings.current(outputs.visible_to(viewer, as_person=manager_leg)).filter(workspace_id__in=slugs)
                 .order_by("-created_at", "-pk").values("pk", "title", "kind", "workspace_id", "subject_type",
                                                        "subject", "created_at",
                                                        "capability__purpose_class")[:MAX_OUTPUTS + 1])

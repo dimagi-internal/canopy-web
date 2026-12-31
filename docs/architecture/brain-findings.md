@@ -11,6 +11,12 @@ rule, each change an event in its workspace naming who made it). Only someone wh
 (`findings.may_set`; an admin agent only a `system` or `project` one, `findings.actor_may_set`): a `system` finding's workspace owners and admins (or an ancestor's) or a canopy admin, a `project`
 output's members who may read the project, an `individual` or `memory` output's own person.
 
+**A project's update drafts: only the newest stands** (`findings.current`). Each run may write one, so an open draft with a
+newer one of the same learner, workspace and project is left out of every list and count (the outputs list, the scorecard,
+the levels, the graph, a run's `open_findings`), worked out when read. It keeps its status, words and sources, and is
+read by its id. Letting the newest go or posting it brings none back; a removal that takes an undecided one does, since
+nobody turned down the one before it. A new list or count of outputs reads through `findings.current`.
+
 **What fixed it** (`apps/brain/evidence.py`, `BrainOutput.fix_refs`). A status change to `done` may carry `refs`: pull
 request or commit URLs, other https links, or canopy task keys (a task only one the actor's login is a member of the
 workspace of), stored as `{kind, url}`. **An agent marking a finding done must give at least one** (422 otherwise,
