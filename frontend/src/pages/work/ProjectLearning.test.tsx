@@ -16,6 +16,7 @@ const brain = vi.hoisted(() => ({
   getProjectLearning: vi.fn<typeof BrainApi.getProjectLearning>(),
   listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
   addOutputTask: vi.fn<typeof BrainApi.addOutputTask>(),
+  setOutputHome: vi.fn<typeof BrainApi.setOutputHome>(),
   setOutputStatus: vi.fn<typeof BrainApi.setOutputStatus>(),
   mergeOutputs: vi.fn<typeof BrainApi.mergeOutputs>(),
   keepOutputsApart: vi.fn<typeof BrainApi.keepOutputsApart>(),
@@ -90,6 +91,25 @@ describe('a project’s Learning tab', () => {
     expect(reload).toHaveBeenCalled()
     fireEvent.click(screen.getByRole('tab', { name: /Taken up/ }))
     expect((await screen.findByRole('link', { name: 'DIM-4' })).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
+  })
+
+  it('keeps what another project fixes out of what to decide, and brings it back when somebody says so', async () => {
+    const list = { workspace: 'dimagi', handle: 'shop-upkeep', name: 'Shop upkeep', url: '/w/dimagi/projects/shop-upkeep' }
+    const fix_in = { type: 'area', object: 'area:shop/reports', name: 'Shop: Reports', url: '', said: false, list }
+    const one = found({ fix_in })
+    brain.listProjectFindings.mockResolvedValue([one, found({ id: 2, title: 'Ours', fix_in: { ...fix_in, list: { ...list, handle: 'talk' } } })])
+    show()
+    await screen.findByRole('button', { name: 'Add to tasks: Ours' })
+    expect(screen.queryByText('Send the outline')).toBeNull()
+    fireEvent.click(screen.getByRole('tab', { name: /Handled elsewhere/ }))
+    expect((await screen.findByRole('link', { name: 'Shop upkeep' })).getAttribute('href')).toBe('/w/dimagi/projects/shop-upkeep/learning?finding=1')
+    expect(screen.queryByRole('button', { name: /^Add to tasks/ })).toBeNull()
+    brain.setOutputHome.mockResolvedValue({ ...one, fix_in: null })
+    fireEvent.click(screen.getByRole('button', { name: 'Decide it here: Send the outline' }))
+    await waitFor(() => expect(screen.queryByText('Send the outline')).toBeNull())
+    expect(brain.setOutputHome).toHaveBeenCalledWith('dimagi', 1, '')
+    fireEvent.click(screen.getByRole('tab', { name: /To decide/ }))
+    expect(await screen.findByRole('button', { name: 'Add to tasks: Send the outline' })).toBeTruthy()
   })
 
   describe('a finding that looks like another learner’s', () => {

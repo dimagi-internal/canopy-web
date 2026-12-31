@@ -19,7 +19,7 @@ from apps.products.schemas import ProductUsageOut
 from apps.tokens import kinds
 
 from . import emit as emit_mod
-from . import findings, health, judgment, learning_reads, lineage, reading
+from . import findings, health, judgment, learning_reads, lineage, places, reading
 from .models import BRAIN_RUN_KEY, BrainRun
 from .schemas import (
     BrainEmitIn,
@@ -28,6 +28,8 @@ from .schemas import (
     BrainLinkOut,
     BrainMarkIn,
     BrainMarkOut,
+    BrainPlacesIn,
+    BrainPlacesOut,
     BrainReadOut,
     BrainReportIn,
     BrainReportOut,
@@ -117,6 +119,21 @@ def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
     return [product_usage(p, weeks) for p in products_services.owned_by_tree(run.scope)] if run.scope else []
 
 
+@router.post("/brain/run/places", response={200: BrainPlacesOut, **refusals(403, 404)},
+             summary="What the fix for a finding may belong in")
+@gate("caller-token", kind="action")  # the caller token of a turn in a brain run only; reads canopy's records, writes nothing
+def brain_places(request: HttpRequest, payload: BrainPlacesIn) -> dict:
+    """For a turn in a learning run, before it emits something that is not this run's subject's own to fix: the few
+    things its fix may belong in, most likely first, each with what it is. Describe what has to change in `about`. A whole
+    product stands beside its parts: when the product is right and no listed part is, ask again with `within` its slug for
+    all its parts. Put the `object` of the one you are sure of in `brain_emit`'s `fix_in`. It is a shortlist by likeness of
+    words, not an answer: when none is right, or you cannot tell, leave `fix_in` out. What a problem AFFECTS goes in
+    `body.facts`, not here. Read from canopy's own records, never from other runs' findings."""
+    run, _turn = _run_of(request)
+    return {"places": [{"object": p.object, "type": p.type, "name": p.name, "about": p.about[:300]}
+                       for p in places.near(run, payload.about, within=payload.within)]}
+
+
 @router.post("/brain/run/emit", response={200: BrainEmitOut, **refusals(403, 404, 422)}, summary="Write what this run learned")
 @gate("caller-token", kind="action")  # the caller token of a turn in a brain run only
 def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
@@ -137,7 +154,7 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
     try:
         out = emit_mod.emit(run, kind=payload.kind, title=payload.title, body=payload.body,
                             source_ids=payload.sources, turn_id=str(turn.pk), key=payload.key,
-                            same_as=payload.same_as,
+                            same_as=payload.same_as, fix_in=payload.fix_in,
                             judged=payload.judgment.model_dump(mode="json") if payload.judgment else None)
     except emit_mod.EmitRefusedError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e

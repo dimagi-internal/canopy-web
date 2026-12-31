@@ -183,6 +183,25 @@ what the other rests on, and keeps everyone who was in a session when either rea
 not in its scope (`cascade.removed_reason`), merged or not; a run is told only of findings resting wholly on sessions its own learner may read, and adds
 to one only if that finding's learner may read all the run has read.
 
+**What it affects, and what has to change** (`apps/brain/places.py`). The subject of a finding is where the problem was
+seen; `BrainOutput.fix_in` is the one thing that has to change: a product, one of its areas, a project, an agent or a
+specialty's skill. They are often different, so one is never taken from the other. A run asks for a shortlist
+(`brain_places`, in plain words), is given at most `SHORTLIST` candidates with what each is about, and names one in
+`brain_emit` or none: unsure means none. It gets whole products first and a product's areas with `within`, and only
+places it could name anyway. Words only rank them: the run chooses, and `emit` checks that the place exists.
+
+The finding is then on the list of the project that looks after that place (`places.homes`): the project itself, the
+specialty of a skill, or the project a product is looked after from (`Product.project`). That project's lead is asked its
+question, its task goes there, and the project it is about shows it under "Handled elsewhere". It is on nobody else's
+list when the place has no open project of the finding's own workspace, when that project is personal or keeps its
+learning to its people, or when the subject does. Who may read it never changes (`outputs.visible_to`). A choice only
+the subject's people can make is a finding of its own, with no `fix_in`. Whoever may set its status may say otherwise
+(`POST …/outputs/{id}/home`, `set_output_home`), and no later run changes what they said.
+
+**One problem found about two projects** has two sets of readers, so it is never merged. Findings on one list that read
+alike name each other (`also_found`, `alike.elsewhere`) to whoever reads both. Only findings of one list are compared, at
+most `MAX_COMPARED`, so this grows with a list and not with everything found.
+
 **What it also concerns.** `body.facts` names other projects, agents, repos, areas and a specialty's skills;
 `brain_read` gives each session's `may_name`. A skill (`skill:<specialty id>/<skill>`) may be named only when a cited
 session loaded it, from the call log (`concerns.skills_used`); a session with no canopy turn has none. The project and

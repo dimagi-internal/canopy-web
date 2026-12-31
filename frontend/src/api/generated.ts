@@ -26038,6 +26038,31 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/run/places": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * What the fix for a finding may belong in
+         * @description For a turn in a learning run, before it emits something that is not this run's subject's own to fix: the few
+         *     things its fix may belong in, most likely first, each with what it is. Describe what has to change in `about`. A whole
+         *     product stands beside its parts: when the product is right and no listed part is, ask again with `within` its slug for
+         *     all its parts. Put the `object` of the one you are sure of in `brain_emit`'s `fix_in`. It is a shortlist by likeness of
+         *     words, not an answer: when none is right, or you cannot tell, leave `fix_in` out. What a problem AFFECTS goes in
+         *     `body.facts`, not here. Read from canopy's own records, never from other runs' findings.
+         */
+        readonly post: operations["brain_places"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/run/emit": {
         readonly parameters: {
             readonly query?: never;
@@ -26525,6 +26550,30 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/brain/outputs/{output_id}/home": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say where a finding is to be fixed
+         * @description The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
+         *     repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
+         *     it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+         *     changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
+         *     recorded in its workspace's log.
+         */
+        readonly post: operations["set_output_home"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/brain/outputs/{output_id}/fix": {
         readonly parameters: {
             readonly query?: never;
@@ -26978,10 +27027,12 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change a product: its name, description, repositories, host site, or the agent responsible for it
+         * Change a product: its name, description, repositories, host site, responsible agent or project
          * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
          *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
          *     `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
+         *     `project` is the project of its workspace it is run from, by handle: what Brain finds must be fixed in this product
+         *     is on that project's list; "" for none.
          *     Owners and admins of the product's workspace only.
          */
         readonly patch: operations["update_product"];
@@ -56087,6 +56138,26 @@ export interface components {
             /** Name */
             readonly name: string;
         };
+        /** BrainOutputElsewhere */
+        readonly BrainOutputElsewhere: {
+            /** Id */
+            readonly id: number;
+            /** Title */
+            readonly title: string;
+            /** About */
+            readonly about: string;
+        };
+        /** BrainOutputList */
+        readonly BrainOutputList: {
+            /** Workspace */
+            readonly workspace: string;
+            /** Handle */
+            readonly handle: string;
+            /** Name */
+            readonly name: string;
+            /** Url */
+            readonly url: string;
+        };
         /** BrainOutputOut */
         readonly BrainOutputOut: {
             /** Id */
@@ -56249,6 +56320,13 @@ export interface components {
              * @default
              */
             readonly about: string;
+            /** @description The one thing that has to change to fix it, when that is not what it is about. Null when it is, or nobody has said. */
+            readonly fix_in?: components["schemas"]["BrainOutputPlace"] | null;
+            /**
+             * Also Found
+             * @description Open findings about something else that look like the same problem with the same fix, of those you read. They are not merged: other people read them.
+             */
+            readonly also_found?: readonly components["schemas"]["BrainOutputElsewhere"][];
             /**
              * Concerns
              * @description What else it is about, of what you read: projects, agents, repos, product areas, a specialty's skills.
@@ -56348,6 +56426,31 @@ export interface components {
              * @description Which of `sessions` each cited source is, by source id, so a quote in its evidence links to its session. Only sessions you read yourself; a source not listed is one you do not read.
              */
             readonly source_sessions?: readonly components["schemas"]["BrainOutputSourceSession"][];
+        };
+        /** BrainOutputPlace */
+        readonly BrainOutputPlace: {
+            /**
+             * Type
+             * @description area | repo | project | agent | skill
+             */
+            readonly type: string;
+            /** Object */
+            readonly object: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * Url
+             * @default
+             */
+            readonly url: string;
+            /** @description The project on whose list the finding is, because its fix belongs there. Null: nobody's, so it stays with whoever it is about. */
+            readonly list?: components["schemas"]["BrainOutputList"] | null;
+            /**
+             * Said
+             * @description Somebody said so (`set_output_home`), rather than the run.
+             * @default false
+             */
+            readonly said: boolean;
         };
         /** BrainOutputSession */
         readonly BrainOutputSession: {
@@ -73716,6 +73819,48 @@ export interface components {
             /** Reports */
             readonly reports: readonly components["schemas"]["AreaReportOut"][];
         };
+        /** BrainPlace */
+        readonly BrainPlace: {
+            /**
+             * Object
+             * @description What to put in `fix_in`.
+             */
+            readonly object: string;
+            /**
+             * Type
+             * @description area | repo (a whole product) | project | agent | skill
+             */
+            readonly type: string;
+            /** Name */
+            readonly name: string;
+            /**
+             * About
+             * @default
+             */
+            readonly about: string;
+        };
+        /** BrainPlacesOut */
+        readonly BrainPlacesOut: {
+            /**
+             * Places
+             * @description Most likely first; empty when nothing canopy knows of is like it.
+             */
+            readonly places: readonly components["schemas"]["BrainPlace"][];
+        };
+        /** BrainPlacesIn */
+        readonly BrainPlacesIn: {
+            /**
+             * About
+             * @description What has to change, in your own words: the part of the product, the page, the tool, the instruction.
+             */
+            readonly about: string;
+            /**
+             * Within
+             * @description A product's slug, to list all its parts.
+             * @default
+             */
+            readonly within: string;
+        };
         /** BrainEmitOut */
         readonly BrainEmitOut: {
             /** Id */
@@ -73772,6 +73917,12 @@ export interface components {
              * @description The id of an open finding in your run context this one is the same problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.
              */
             readonly same_as?: number | null;
+            /**
+             * Fix In
+             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of whoever looks after that, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
+             * @default
+             */
+            readonly fix_in: string;
             /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
@@ -74575,6 +74726,20 @@ export interface components {
         readonly BrainOutputTaskOut: {
             readonly task: components["schemas"]["BrainOutputTask"];
             readonly output: components["schemas"]["BrainOutputOut"];
+        };
+        /** BrainOutputHomeIn */
+        readonly BrainOutputHomeIn: {
+            /**
+             * Fix In
+             * @description What has to change: `area:<product>/<area>`, `repo:<name>`, `project:<id>`, `agent:<slug>` or `skill:<specialty id>/<skill>`; "" when whoever it is about fixes it themselves.
+             * @default
+             */
+            readonly fix_in: string;
+            /**
+             * Why
+             * @default
+             */
+            readonly why: string;
         };
         /** BrainOutputAskable */
         readonly BrainOutputAskable: {
@@ -76772,6 +76937,11 @@ export interface components {
              * @description The agent its problems go to, by slug; "" is canopy's default.
              */
             readonly responder?: string | null;
+            /**
+             * Project
+             * @description The project of its workspace it is run from, by handle: what Brain finds must be fixed in this product is on that project's list. "" for none.
+             */
+            readonly project?: string | null;
         };
         /**
          * ProductConnectionOut
@@ -77221,6 +77391,7 @@ export interface components {
             readonly responder: components["schemas"]["ProblemAgentOut"] | null;
             /** Responder Chosen */
             readonly responder_chosen: boolean;
+            readonly project?: components["schemas"]["ProductProjectOut"] | null;
             /** Open */
             readonly open: number;
             /** Fixed */
@@ -77234,6 +77405,13 @@ export interface components {
             readonly since?: components["schemas"]["SinceReleaseOut"] | null;
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
+        };
+        /** ProductProjectOut */
+        readonly ProductProjectOut: {
+            /** Handle */
+            readonly handle: string;
+            /** Name */
+            readonly name: string;
         };
         /** SinceReleaseOut */
         readonly SinceReleaseOut: {
@@ -113159,6 +113337,48 @@ export interface operations {
             };
         };
     };
+    readonly brain_places: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainPlacesIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainPlacesOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
     readonly brain_emit: {
         readonly parameters: {
             readonly query?: never;
@@ -114025,6 +114245,59 @@ export interface operations {
                 };
                 content: {
                     readonly "application/json": components["schemas"]["BrainOutputTaskOut"];
+                };
+            };
+            /** @description Forbidden */
+            readonly 403: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+            /** @description Unprocessable Content */
+            readonly 422: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly set_output_home: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["BrainOutputHomeIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["BrainOutputOut"];
                 };
             };
             /** @description Forbidden */

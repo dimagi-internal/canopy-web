@@ -13,7 +13,7 @@ from apps.attention import plain
 from apps.attention.types import ASKING, AttentionRow
 from apps.workspaces.links import scoped_path
 
-from . import findings, happened, judgment, needs, outputs, registry, review
+from . import findings, happened, judgment, needs, outputs, places, registry, review
 from .api_admin import manager_leg_open
 from .models import BrainOutput, LearningGroup
 
@@ -21,9 +21,11 @@ SHOWN = 3
 
 
 def asked(out: BrainOutput, memo: dict) -> int | None:
-    """The user id of the one person `out`'s question is for: its agent's owner, its project's lead, who made its
-    learning group, or the person it is about; for canopy as a whole, or when there is none, who set the learning up."""
+    """The user id of the one person `out`'s question is for: the lead of the project it is to be fixed in (`places`),
+    its agent's owner, its project's lead, who made its learning group, or the person it is about; for canopy as a whole, or when there is none, who set the learning up."""
     who = None
+    if (home := places.homes([out]).get(out.pk)) is not None and home.owner_user_id is not None:
+        return home.owner_user_id                     # whoever fixes it decides it, not whoever it happened to
     if out.subject_agent_id is not None:
         who = Agent.objects.filter(pk=out.subject_agent_id).values_list("owner_id", flat=True).first()
     elif out.subject_project_id is not None:

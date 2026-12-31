@@ -87,6 +87,16 @@ def stated(out: BrainOutput, agents: dict, names: dict) -> list[tuple[str, Ref]]
     return got
 
 
+def _fixed_in(out: BrainOutput, agents: dict, names: dict) -> Ref | None:
+    """Where its fix belongs (`BrainOutput.fix_in`), as the graph names it; None for a skill, or an agent since removed."""
+    if not out.fix_in:
+        return None
+    typ, key = v.parse(out.fix_in)
+    if typ == v.SKILL or (typ == v.AGENT and key not in agents):
+        return None
+    return Ref(typ, key, name=names.get((typ, key), "" if typ == v.PROJECT else key))
+
+
 def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = None, names: dict | None = None,
                  roots: dict | None = None) -> list[Desired]:
     """The facts output `out` states now. `first_decided` is when it first left `open`; `agents` slug -> exists;
@@ -134,6 +144,10 @@ def output_facts(out: BrainOutput, *, first_decided=None, agents: dict | None = 
         facts.append(Desired(me, "affects", object=Ref(v.AGENT, slug, name=slug), valid_from=t0, **common))
     if repo := v.normal_repo(str(belongs.get("repo") or "")):
         facts.append(Desired(me, "belongs_to", object=Ref(v.REPO, repo, name=repo), valid_from=t0, **common))
+    if (home := _fixed_in(out, agents, names)) is not None and all(d.object != home or d.predicate != "belongs_to"
+                                                                   for d in facts):
+        facts.append(Desired(me, "belongs_to", object=home, valid_from=t0, **(common if out.fix_in_by_id is None else {
+            **common, "basis": KnowledgeAssertion.ATTESTED})))
     have = {(d.predicate, d.object) for d in facts if d.object is not None}
     for pred, obj in stated(out, agents, names):
         if (pred, obj) not in have and v.PREDICATES[pred][1] and obj.type in v.PREDICATES[pred][1]:
@@ -189,6 +203,8 @@ def _stated_raw(out: BrainOutput):
             yield (row or {}).get("predicate"), v.parse(str((row or {}).get("object") or ""))
         except ValueError:
             continue
+    if out.fix_in:
+        yield "belongs_to", v.parse(out.fix_in)
 
 
 def _area_exists(key: str) -> bool:
@@ -202,9 +218,7 @@ def check_stated(body: dict, *, workspaces: set[str], sources=()) -> None:
     `{predicate, object}` with a predicate of `LEARNER_STATED`, an object of the type it takes, never a person; an
     agent that exists; a project of the run's workspaces; a skill a session of `sources`, the ones the output cites, did
     load. ValueError, saying which, otherwise."""
-    from .. import concerns  # noqa: PLC0415 — cycle: concerns -> knowledge
-
-    used = None
+    memo: dict = {}
     rows = body.get("facts")
     if not isinstance(rows, list) or len(rows) > v.MAX_STATED:
         raise ValueError(f"facts is a list of at most {v.MAX_STATED} {{predicate, object}}")
@@ -215,26 +229,37 @@ def check_stated(body: dict, *, workspaces: set[str], sources=()) -> None:
         if pred not in v.LEARNER_STATED:
             raise ValueError(f"facts[{i}].predicate is one of {', '.join(sorted(v.LEARNER_STATED))}")
         typ, key = v.parse(str(row.get("object") or ""))
-        allowed = v.PREDICATES[pred][1] or frozenset()
+        # where the fix belongs has a field of its own (`BrainOutput.fix_in`); here it is a repository only
+        allowed = frozenset({v.REPO}) if pred == "belongs_to" else v.PREDICATES[pred][1] or frozenset()
         if typ == v.PERSON or typ not in allowed:
             raise ValueError(f"facts[{i}]: {pred} takes an object of {sorted(allowed - {v.PERSON})}, not {typ}")
-        if typ == v.AGENT and not Agent.objects.filter(slug=key).exists():
-            raise ValueError(f"facts[{i}]: no agent {key!r}")
-        if typ == v.PROJECT and not (key.isdecimal() and AgentProject.objects.filter(
-                pk=int(key), workspace_id__in=sorted(workspaces)).exclude(visibility=AgentProject.PERSONAL).exists()):
-            raise ValueError(f"facts[{i}]: project {key!r} is not a workspace project of this run's workspaces "
-                             "(name it by its id)")
-        if typ == v.AREA and not _area_exists(key):
-            raise ValueError(f"facts[{i}]: no product area {key!r} (name it <product>/<area key>, one that is not "
-                             "retired)")
-        if typ == v.SKILL:
-            used = concerns.skills_of_sources(sources) if used is None else used
-            if key not in used:
-                raise ValueError(f"facts[{i}]: no session this cites loaded the skill {key!r} (name one from a cited "
-                                 "session's `may_name`)")
-        if typ == v.GROUP and not (key.isdecimal() and LearningGroup.objects.filter(
-                pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
-            raise ValueError(f"facts[{i}]: learning group {key!r} is not one of this run's workspaces")
+        check_thing(typ, key, workspaces=workspaces, sources=sources, where=f"facts[{i}]", memo=memo)
+
+
+def check_thing(typ: str, key: str, *, workspaces: set[str], sources=(), where: str, memo: dict | None = None) -> None:
+    """That `typ:key` is something a run may name: it exists, in the run's workspaces, and a skill was loaded by a
+    session of `sources`. ValueError, starting with `where`, otherwise."""
+    from .. import concerns  # noqa: PLC0415 — cycle: concerns -> knowledge
+
+    memo = {} if memo is None else memo
+    if typ == v.AGENT and not Agent.objects.filter(slug=key).exists():
+        raise ValueError(f"{where}: no agent {key!r}")
+    if typ == v.PROJECT and not (key.isdecimal() and AgentProject.objects.filter(
+            pk=int(key), workspace_id__in=sorted(workspaces)).exclude(visibility=AgentProject.PERSONAL).exists()):
+        raise ValueError(f"{where}: project {key!r} is not a workspace project of this run's workspaces "
+                         "(name it by its id)")
+    if typ == v.AREA and not _area_exists(key):
+        raise ValueError(f"{where}: no product area {key!r} (name it <product>/<area key>, one that is not "
+                         "retired)")
+    if typ == v.SKILL:
+        if "used" not in memo:
+            memo["used"] = concerns.skills_of_sources(sources)
+        if key not in memo["used"]:
+            raise ValueError(f"{where}: no session this cites loaded the skill {key!r} (name one from a cited "
+                             "session's `may_name`)")
+    if typ == v.GROUP and not (key.isdecimal() and LearningGroup.objects.filter(
+            pk=int(key), workspace_id__in=sorted(workspaces)).exists()):
+        raise ValueError(f"{where}: learning group {key!r} is not one of this run's workspaces")
 
 
 def _first_decisions(ids) -> dict[int, object]:

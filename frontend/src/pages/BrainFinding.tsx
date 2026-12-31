@@ -312,6 +312,21 @@ function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
           {where && <span className="mt-1 block text-xs text-muted-foreground">Belongs in {where}</span>}
         </Field>
       )}
+      {o.fix_in && (
+        <Field label="Where the fix belongs">
+          {o.fix_in.url ? <Link className="underline" to={o.fix_in.url}>{o.fix_in.name}</Link> : o.fix_in.name}
+          {o.fix_in.list && o.fix_in.list.url !== o.fix_in.url && (
+            <> (handled in <Link className="underline" to={o.fix_in.list.url}>{o.fix_in.list.name}</Link>)</>
+          )}
+        </Field>
+      )}
+      {(o.also_found ?? []).length > 0 && (
+        <Field label="Looks like the same problem in">
+          <ul className="space-y-0.5">
+            {(o.also_found ?? []).map((a) => <li key={a.id}>{a.about}: {a.title}</li>)}
+          </ul>
+        </Field>
+      )}
       {(o.concerns ?? []).length > 0 && (
         <Field label="Also about">
           {(o.concerns ?? []).map((c, i) => (

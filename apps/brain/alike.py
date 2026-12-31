@@ -14,6 +14,9 @@ same subject, and learners of the `project` class with the same audience, so who
 * **Offered to people** (`LookAlike`, `offered`): the pairs that may not merge by themselves, both taken up already or
   resting on sessions the other's learner may not read. They merge them or say they are different (`apart`).
 
+* **Named across subjects** (`elsewhere`): findings about different projects whose fix belongs in the same place and whose
+  words are alike each name the other, to whoever reads both.
+
 A finding fed by another learner's reads keeps saying so (`OutputLineage.learners`): someone who stops THAT learner
 reading their sessions still reaches it (`cascade`)."""
 from __future__ import annotations
@@ -36,6 +39,8 @@ SESSIONS_AT = 0.5
 WORDS_AT = 0.25
 #: How many of the other learners' findings a run is told of, the most recently seen first.
 MAX_TOLD = 20
+#: How many findings of one list `elsewhere` compares with, the most recently seen first.
+MAX_COMPARED = 200
 _LIVE = ("open", "accepted")
 _WORD = re.compile(r"[a-z0-9]+")
 _STOP = frozenset("a an and are as at be by for from in is it its of on or that the this to was when with without "
@@ -102,6 +107,11 @@ def _words(out: BrainOutput) -> frozenset[str]:
     return frozenset(w for w in _WORD.findall(text) if len(w) > 2 and w not in _STOP)
 
 
+def _common(a: frozenset[str], b: frozenset[str]) -> float:
+    """How much of the words of two are in both."""
+    return len(a & b) / len(a | b) if a | b else 0.0
+
+
 def pairs(outs: list[BrainOutput], cited: dict[int, set[int]]) -> list[tuple[BrainOutput, BrainOutput, float]]:
     """(older, newer, how much of their words is common) for each two that look like one problem."""
     by_subject = defaultdict(list)
@@ -116,8 +126,7 @@ def pairs(outs: list[BrainOutput], cited: dict[int, set[int]]) -> list[tuple[Bra
             mine, theirs = cited.get(a.pk, set()), cited.get(b.pk, set())
             if not mine or not theirs or len(mine & theirs) < SESSIONS_AT * min(len(mine), len(theirs)):
                 continue
-            every = words[a.pk] | words[b.pk]
-            score = len(words[a.pk] & words[b.pk]) / len(every) if every else 0.0
+            score = _common(words[a.pk], words[b.pk])
             if score >= WORDS_AT:
                 found.append((a, b, round(score, 2)))
     return found
@@ -208,6 +217,34 @@ def offered(visible, rows) -> dict[int, list[BrainOutput]]:
     others = {o.pk: o for o in visible.filter(pk__in={t for ts in twins.values() for t in ts}, status__in=_LIVE)
               .select_related("capability")}
     return {pk: [others[t] for t in sorted(twins[pk]) if t in others] for pk in ids if pk in twins}
+
+
+def elsewhere(visible, rows, at: dict) -> dict[int, list[BrainOutput]]:
+    """output id -> the live findings about ANOTHER subject that look like the same problem with the same fix, for `rows`;
+    only those in `visible`. Only findings whose fix belongs in the same place are compared (`at` is `places.homes(rows)`),
+    so the work grows with one list and not with all there is. They have other readers, so they are never merged."""
+    from . import places  # noqa: PLC0415 — cycle: places -> concerns
+
+    rows = [o for o in rows if o.fix_in and o.status in _LIVE]
+    if not rows:
+        return {}
+    q = Q(fix_in__in={o.fix_in for o in rows})
+    for project in {p.pk: p for p in at.values()}.values():
+        q |= places.on_list_of(project)
+    others = list(visible.filter(q, status__in=_LIVE).exclude(kind__in=needs.READING).select_related("capability")
+                  .order_by("-last_seen_at", "-pk")[:MAX_COMPARED])
+    home, words = places.homes(others), {o.pk: _words(o) for o in [*rows, *others]}
+
+    def place(o, homes_) -> object:
+        return homes_[o.pk].pk if o.pk in homes_ else o.fix_in
+
+    out = {}
+    for a in rows:
+        got = [b for b in others if (a.workspace_id, a.subject_type, a.subject) != (b.workspace_id, b.subject_type, b.subject)
+               and place(a, at) == place(b, home) and _common(words[a.pk], words[b.pk]) >= WORDS_AT]
+        if got:
+            out[a.pk] = got
+    return out
 
 
 def apart(a: BrainOutput, b: BrainOutput, *, by) -> bool:

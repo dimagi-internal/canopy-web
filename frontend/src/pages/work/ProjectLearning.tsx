@@ -7,7 +7,7 @@ import { Link, useSearchParams } from 'react-router-dom'
 import { Button, Input, Loading, Switch, buttonVariants } from 'canopy-ui/ui'
 
 import {
-  addOutputTask, addTarget, listProjectFindings, listUnsureSessions, runTargetNow, setOutputStatus,
+  addOutputTask, addTarget, listProjectFindings, listUnsureSessions, runTargetNow, setOutputHome, setOutputStatus,
   setProjectLearningAudience, setProjectNames, type BrainOutput, type BrainOutputStatus, type ProjectLearning,
 } from '@/api/brain'
 import { declareMySessionProject } from '@/api/learning'
@@ -23,7 +23,7 @@ import { scopedPath } from '@/lib/scopedLinks'
 import { FindingRow, FindingsHead, statusOf, str, type Facts } from '@/pages/BrainFinding'
 import { PostUpdateDialog } from './ProjectUpdates'
 import { projectPath, useProject } from './projectContext'
-import { isReading, isUnsure } from './useProjectLearning'
+import { handledIn, isReading, isUnsure } from './useProjectLearning'
 
 const LEARNER = 'project-learning'
 const JUDGE = 'project-link-judge'
@@ -32,10 +32,12 @@ const DAILY = { [JUDGE]: '0 5 * * *', [LEARNER]: '0 6 * * *' }
 const TOP = 3
 const SHOWN = 10
 
-type Group = 'open' | 'unsure' | 'taken' | 'updates' | 'settled'
+type Group = 'open' | 'elsewhere' | 'unsure' | 'taken' | 'updates' | 'settled'
 const GROUPS: { id: Group; label: string; means: string; none: string; facts: Facts }[] = [
   { id: 'open', label: 'To decide', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for a decision.',
     means: 'Next steps, risks and ideas from the conversations about this project, best first. Add one to the tasks, where everyone who sees the project reads its title, or open it to let it go.' },
+  { id: 'elsewhere', label: 'Handled elsewhere', facts: { rated: false, when: 'happened' }, none: 'Nothing that affects this project is waiting on another one.',
+    means: 'These affect this project, but the fix belongs to another one, whose people decide. Nothing to do here.' },
   { id: 'unsure', label: 'Not sure yet', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for more evidence.',
     means: 'Seen too little, or too long ago, to ask anyone about. Nothing to do: one comes back to To decide when it is seen again.' },
   { id: 'taken', label: 'Taken up', facts: { rated: false, when: 'happened' }, none: 'Nothing has been taken up yet.',
@@ -45,10 +47,11 @@ const GROUPS: { id: Group; label: string; means: string; none: string; facts: Fa
   { id: 'settled', label: 'Settled', facts: { rated: false, when: 'closed' }, none: 'Nothing is settled yet.',
     means: 'Done, or let go.' },
 ]
-const groupOf = (o: BrainOutput): Group => {
+const groupIn = (o: BrainOutput, workspace: string, handle: string): Group => {
   const status = statusOf(o)
   if (status !== 'open' && status !== 'accepted') return 'settled'
   if (isReading(o)) return 'updates'
+  if (handledIn(o, workspace, handle)) return 'elsewhere'
   return status === 'accepted' ? 'taken' : isUnsure(o) ? 'unsure' : 'open'
 }
 
@@ -171,6 +174,7 @@ const targetIn = (workspace: string, project: string, learner: typeof JUDGE | ty
 /** What it found, by what is left to do with it. */
 function Found(): JSX.Element | null {
   const { detail, workspace, handle, learning, reload } = useProject()
+  const groupOf = (o: BrainOutput) => groupIn(o, workspace, handle)
   const [params, setParams] = useSearchParams()
   const asked = Number(params.get('finding')) || 0
   const wanted = GROUPS.find((g) => g.id === params.get('group'))?.id
@@ -223,6 +227,20 @@ function Found(): JSX.Element | null {
   const whole = all || list.findIndex((o) => o.id === asked) >= SHOWN
   const shown = whole ? list : list.slice(0, SHOWN)
   const action = (o: BrainOutput) => {
+    const other = handledIn(o, workspace, handle)
+    if (group === 'elsewhere' && other) {
+      return (
+        <span className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
+          <Link to={`${projectPath(other.workspace, other.handle, 'learning')}?finding=${o.id}`} className="underline">{other.name}</Link>
+          {o.may_set_status && (
+            <Button size="sm" variant="ghost" disabled={busy === o.id} aria-label={`Decide it here: ${o.title}`}
+                    onClick={() => void act(o.id, () => setOutputHome(workspace, o.id, ''))}>
+              Decide it here
+            </Button>
+          )}
+        </span>
+      )
+    }
     if (o.may_add_task) {
       return (
         <Button size="sm" variant="outline" disabled={busy === o.id} aria-label={`Add to tasks: ${o.title}`}

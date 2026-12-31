@@ -15,7 +15,7 @@ from django.db import IntegrityError, transaction
 from django.db.models import QuerySet
 from django.utils import timezone
 
-from apps.agents.models import Agent
+from apps.agents.models import Agent, AgentProject
 from apps.tokens.models import AppCredential
 from apps.workspaces import permissions as perms
 from apps.workspaces.models import Workspace
@@ -71,6 +71,18 @@ def _responder(product: Product, slug: str) -> Agent | None:
     return agent
 
 
+def _project(product: Product, handle: str) -> AgentProject | None:
+    """The project the product is run from: an open one of its own workspace that everyone there reads."""
+    if not (handle or "").strip():
+        return None
+    found = AgentProject.objects.filter(
+        workspace_id=product.workspace_id, handle=handle.strip().lower(), visibility=AgentProject.WORKSPACE,
+        learning_people_only=False, status__in=AgentProject.OPEN_STATUSES).first()
+    if found is None:
+        raise AreaError(f"no open project {handle.strip()!r} in {product.workspace_id} that everyone there reads")
+    return found
+
+
 def create_product(*, workspace_id: str, slug: str, name: str, description: str = "", repos=None,
                    site: str = "") -> Product:
     if not v.is_key(slug or ""):
@@ -84,9 +96,10 @@ def create_product(*, workspace_id: str, slug: str, name: str, description: str 
         raise ProductTaken(f"the slug {slug!r} is taken; choose another") from e
 
 
-def edit_product(product: Product, *, name=None, description=None, repos=None, site=None, responder=None) -> Product:
+def edit_product(product: Product, *, name=None, description=None, repos=None, site=None, responder=None,
+                 project=None) -> Product:
     """Change what is given; `site` is a host site's name, "" to unlink; `responder` an agent's slug, "" for canopy's
-    default."""
+    default; `project` the handle of the project it is run from, "" for none."""
     new = {}
     if name is not None:
         new["name"] = _name(name)
@@ -98,6 +111,8 @@ def edit_product(product: Product, *, name=None, description=None, repos=None, s
         new["site"] = _site(product.workspace_id, site)
     if responder is not None:
         new["responder"] = _responder(product, responder)
+    if project is not None:
+        new["project"] = _project(product, project)
     for field, value in new.items():
         setattr(product, field, value)
     product.save(update_fields=[*new, "updated_at"])

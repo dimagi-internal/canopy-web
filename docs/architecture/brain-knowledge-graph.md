@@ -143,6 +143,9 @@ The graph serves dedicated Brain runs and questions someone asks; it is not put 
   (`project.check_stated`): the agent must exist, the project be in the run's workspaces, the skill be one a cited session
   loaded, and never a person (what is learned about a person is an output about
   them, under their own class). An aggregate pattern states none.
+* **Where the fix belongs** is a finding's `fix_in` ([brain-findings.md](brain-findings.md)), stated as `belongs_to` its
+  area, repo, project or agent (never a skill, which stays out of the graph): inferred when a run said it, attested when
+  a person did. In `body.facts`, `belongs_to` takes a repo only.
 * **Agents record what they took up**: `POST /api/w/<ws>/brain/knowledge/learned {output, taken}` (MCP
   `knowledge_learned`), from an agent's own login in its own turn, for an output it may read: `agent:<slug> learned
   <problem|practice|pattern|risk>` in the agent's namespace, read by the agent and its owner while they may read the

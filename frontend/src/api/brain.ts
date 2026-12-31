@@ -226,6 +226,15 @@ export async function setOutputStatus(ws: string, id: number, status: BrainOutpu
   return unwrap(res, 'Could not change its status') as BrainOutput
 }
 
+/** Say what has to change to fix it (`area:<product>/<key>`, `project:<id>`, …), which decides whose list it is on; '' leaves
+ *  it with whoever it is about. No later run changes what a person said. */
+export async function setOutputHome(ws: string, id: number, fixIn: string): Promise<BrainOutput> {
+  const res = await apiV2.POST('/api/brain/outputs/{output_id}/home', {
+    params: { path: { output_id: id } }, body: { fix_in: fixIn, why: '' }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not change where it belongs') as BrainOutput
+}
+
 /** Fold `duplicate` into `id` as the same problem; the one kept takes its sightings and evidence. */
 export async function mergeOutputs(ws: string, id: number, duplicate: number): Promise<BrainOutput> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/merge', {

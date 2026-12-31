@@ -18,7 +18,7 @@ from apps.agents.services.projects import task_read_q
 from apps.contacts.people import agent_of_login
 from apps.workspaces import permissions as perms
 
-from . import findings, needs
+from . import findings, needs, places
 from .models import PROJECT, BrainOutput
 
 _TITLE = 300
@@ -30,15 +30,18 @@ class NotATaskError(ValueError):
 
 
 def fits(out: BrainOutput) -> bool:
-    """Whether `out` is something to do about one project, rather than to read or about canopy."""
-    return (out.capability.purpose_class == PROJECT and out.kind not in needs.READING
-            and out.subject_project_id is not None)
+    """Whether `out` is something to do about a project, rather than to read or about canopy."""
+    return out.capability.purpose_class == PROJECT and out.kind not in needs.READING
 
 
 def lists_of(rows) -> dict[int, AgentProject]:
-    """The project whose task list each of `rows` can go on, by the finding's id. None for one about no single project,
+    """The project whose task list each of `rows` can go on, by the finding's id: the one it is to be fixed in (`places.homes`), else
+    the one it is about. None for one about no single project,
     one whose project left its workspace, or one whose project keeps its learning to its people."""
-    about = {o.pk: o.subject_project_id for o in rows if fits(o)}
+    rows = [o for o in rows if fits(o)]
+    home = places.homes(rows)
+    about = {o.pk: home[o.pk].pk if o.pk in home else o.subject_project_id for o in rows}
+    about = {pk: p for pk, p in about.items() if p is not None}
     if not about:
         return {}
     held = {p.pk: p for p in AgentProject.objects.filter(
@@ -82,12 +85,14 @@ def file(out: BrainOutput, *, by, acting: dict | None = None) -> AgentTask:
 
 def tasks_of(user, rows) -> dict[int, dict]:
     """The task each of `rows` became, by the finding's id: only one `user` may read, still in the project it is
-    about."""
+    about or is to be fixed in."""
     about = {o.task_id: o for o in rows if o.task_id is not None}
     if not about:
         return {}
+    home = places.homes(about.values())
+    held = {task: {o.subject_project_id, home[o.pk].pk if o.pk in home else None} - {None} for task, o in about.items()}
     return {about[t.pk].pk: shown(t) for t in AgentTask.objects.filter(task_read_q(user), pk__in=about)
-            if t.project_id == about[t.pk].subject_project_id and t.workspace_id == about[t.pk].workspace_id}
+            if t.project_id in held[t.pk] and t.workspace_id == about[t.pk].workspace_id}
 
 
 def taken_back(output_ids) -> None:

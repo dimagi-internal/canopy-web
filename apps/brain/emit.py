@@ -18,7 +18,8 @@ are scrubbed like every learning read, keys as well as values. Emitting the same
 
 Every piece of evidence (`body.evidence`, `{source, index, quote}`) must be a quote of a row this run read
 (`grounding.check`): one that is not is refused whole, naming the item and why, so the run fixes it and emits again.
-The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`).
+The sources evidence names are cited with the ones in `source_ids`. A finding carries its `judgment` (`judgment`)
+and may name what has to change to fix it (`fix_in`, `places`).
 A finding's `body.outcome_signal`, the number its fix should move, is one of a closed list, checked here
 (`outcomes.check_signal`): one that is not refuses the emit whole. A new finding whose `judgment.link` is a pull request
 one of its own sessions opened and merged is refused (`_shipped_there`): that session was the fix."""
@@ -36,7 +37,7 @@ from apps.attention import plain
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import aggregate, alike, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, reading, reviewing
+from . import aggregate, alike, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, places, reading, reviewing
 from .eligibility import eligible
 from .knowledge import project as knowledge
 from .models import (
@@ -67,7 +68,7 @@ ONE_PROJECTS = ("update_draft", "contributor_page")
 
 
 def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_id: str = "", key: str = "",
-         same_as: int | None = None, judged: dict | None = None):
+         same_as: int | None = None, judged: dict | None = None, fix_in: str = ""):
     """Write one output, or fold a repeat into the open one it matches (`findings`). Returns the output; `folded` on
     it says which happened."""
     cap = run.capability
@@ -132,6 +133,11 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             knowledge.check_stated(body, workspaces={workspace} | wsvc.descendant_slugs({workspace}), sources=ids)
         except ValueError as e:
             raise EmitRefusedError(f"{e}. Nothing was written") from e
+    try:
+        fix_in = places.checked(fix_in, workspaces={workspace} | wsvc.descendant_slugs({workspace}), sources=ids,
+                                subject=(run.subject_type, run.subject)) if not aggregate_class else ""
+    except ValueError as e:
+        raise EmitRefusedError(f"{e}. Nothing was written") from e
     if outcomes.FIELD in body:
         try:
             scrubbed = {**scrubbed, outcomes.FIELD: outcomes.check_signal(body[outcomes.FIELD])}
@@ -153,6 +159,10 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             if judged:                           # the same words again, with the link of the work now on it
                 existing.judgment = judgment.folded(judged, existing.judgment)
                 existing.save(update_fields=["judgment", "updated_at"])
+            if fix_in and existing.fix_in != fix_in and existing.fix_in_by_id is None:
+                existing.fix_in = fix_in
+                existing.save(update_fields=["fix_in", "updated_at"])
+                knowledge.after_commit(output_ids=[existing.pk])
             existing.folded = False
             return existing
         if same_as is not None:
@@ -176,7 +186,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
                                                             came_back_of.status_at or came_back_of.created_at):
             repeat = came_back_of                # read after it was done, but it happened before: it did not come back
         if repeat is not None:                   # a repeat costs no output of the budget
-            out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged)
+            out = findings.fold(repeat, run, title=clean_title, body=scrubbed, cited=ids, judged=judged, fix_in=fix_in)
             out.folded = True
             knowledge.after_commit(output_ids=[out.pk])
             return out
@@ -196,7 +206,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             capability=cap, kind=kind, workspace_id=workspace, subject_type=run.subject_type,
             subject=run.subject, title=clean_title, body=scrubbed, turn_id=turn_id, run=run,
             fingerprint=fingerprint, key=clean_key, judgment=judged or {}, last_seen_at=now, sightings=findings.sighted([], run, now),
-            recurs_of=came_back_of)
+            recurs_of=came_back_of, fix_in=fix_in)
         write_lineage(run, out, cited=ids)
         if kind == findings.FINDING:
             facts.raised(out)

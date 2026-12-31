@@ -65,6 +65,9 @@ class ProductPatchIn(StrictModel):
                                                                "\"\" unlinks it.")
     responder: str | None = Field(None, max_length=64, description="The agent its problems go to, by slug; \"\" is "
                                                                    "canopy's default.")
+    project: str | None = Field(None, max_length=60, description="The project of its workspace it is run from, by "
+                                "handle: what Brain finds must be fixed in this product is on that project's list. "
+                                "\"\" for none.")
 
 
 class ProductConnectionOut(StrictModel):
@@ -474,6 +477,11 @@ class SinceReleaseOut(StrictModel):
     new: int
 
 
+class ProductProjectOut(StrictModel):
+    handle: str
+    name: str
+
+
 class ProductProblemsOut(StrictModel):
     product: str
     name: str
@@ -492,6 +500,8 @@ class ProductProblemsOut(StrictModel):
     responder: ProblemAgentOut | None
     # A manager chose it, rather than canopy's default.
     responder_chosen: bool
+    # The project whose list what Brain finds to fix in it goes on; null when none was chosen.
+    project: ProductProjectOut | None = None
     open: int
     fixed: int
     ignored: int
