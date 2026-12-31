@@ -26268,7 +26268,8 @@ export interface paths {
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
          *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
          *     what is about that project, with what spans it and others (the learning groups it is in) and what names
-         *     it or, for a specialty, one of its skills. An agent that could see nothing here is
+         *     it or, for a specialty, one of its skills. Of a project's update drafts only the newest is listed: an open one that a
+         *     newer one replaced is read by its id (`get_output`). An agent that could see nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
          *     Newest first, a faded finding (no run re-saw it within its fade window) below the fresh ones.

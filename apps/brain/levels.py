@@ -210,7 +210,7 @@ def _read(user, scope: set[str], *, as_person: bool, acting, days: int, now) -> 
                            .values_list("source_id", "user_id")):
         w.source_people.setdefault(source_id, set()).add(uid)
 
-    for row in (outputs.visible_to(user, as_person=as_person, acting=acting)
+    for row in (findings.current(outputs.visible_to(user, as_person=as_person, acting=acting))
                 .filter(workspace_id__in=scope).exclude(status=findings.DUPLICATE).order_by()
                 .values_list("pk", "capability_id", "kind", "workspace_id", "subject_type", "subject", "status",
                              "created_at", "body__fix_belongs")):

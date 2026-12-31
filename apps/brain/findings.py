@@ -35,7 +35,10 @@ and a later repeat of either key folds into the first. An event in the workspace
 An open or accepted finding no run re-saw within the fade window of its type at its target (`budget.fade_days_for`:
 friction fades in weeks, design in a quarter) is faded (`faded`): a computed state, nothing is deleted. It is not shown to runs as an existing finding, the page lists it below the fresh
 ones, a repeat that folds into it makes it fresh again, and setting its status to open or accepted keeps it (`set_status`
-moves its `last_seen_at` to now)."""
+moves its `last_seen_at` to now).
+
+Of a project's update drafts only the newest is current (`current`, read by every list and count): a newer one replaces
+the open ones before it, worked out when read. A replaced one keeps its status, words and sources and is read by its id."""
 from __future__ import annotations
 
 import datetime as dt
@@ -44,7 +47,8 @@ import json
 import logging
 
 from django.db import transaction
-from django.db.models import F, Q
+from django.db.models import Case, Exists, F, OuterRef, Q, When
+from django.db.models.functions import Coalesce, Least
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
@@ -64,6 +68,8 @@ logger = logging.getLogger(__name__)
 
 #: The output kind a finding is (`BrainOutput.kind`): the one the status, fading and the scorecard are about.
 FINDING = "finding"
+#: The output kind that is a project's status update, not posted yet. Each run may write one, and only the newest stands.
+UPDATE_DRAFT = "update_draft"
 OPEN, ACCEPTED, DISMISSED, DONE = "open", "accepted", "dismissed", "done"
 STATUSES = (OPEN, ACCEPTED, DISMISSED, DONE)
 #: Set only by `merge`, never through `set_status`.
@@ -84,6 +90,25 @@ def _ours(run: BrainRun, workspace: str | None):
     qs = BrainOutput.objects.filter(capability_id=run.capability_id, subject_type=run.subject_type,
                                     subject=run.subject, state=BrainOutput.ACTIVE)
     return qs.filter(workspace_id=workspace) if workspace else qs
+
+
+def current(outs):
+    """`outs` (a queryset) without the update drafts a newer one replaced: what every list and count reads. Never who may
+    read one, which is `outputs.visible_to` alone: a replaced draft is still read by its id.
+
+    An OPEN draft is replaced by a newer one of its learner, workspace and subject, which are what decide who reads it, so
+    whoever could read the one reads the other. Newer is by what it covers: when a run last wrote it, and for one that was
+    dismissed or done, no later than that. A newer one replaces whatever became of it, so letting it go or posting it does
+    not bring the older ones back; but one taken back by a removal (`cascade`) that nobody had decided on replaces nothing
+    any more, and one merged into another (`duplicate`) stands for that one."""
+    seen = Coalesce("last_seen_at", "created_at")
+    covers = Case(When(status__in=(DISMISSED, DONE), status_at__isnull=False, then=Least(seen, "status_at")), default=seen)
+    drafts = BrainOutput.objects.filter(kind=UPDATE_DRAFT).alias(covers=covers)
+    newer = (drafts.filter(Q(state=BrainOutput.ACTIVE) | Q(status__in=(DISMISSED, DONE))).exclude(status=DUPLICATE)
+             .filter(capability=OuterRef("capability"), workspace=OuterRef("workspace"),
+                     subject_type=OuterRef("subject_type"), subject=OuterRef("subject"))
+             .filter(Q(covers__gt=OuterRef("covers")) | Q(covers=OuterRef("covers"), pk__gt=OuterRef("pk"))))
+    return outs.exclude(pk__in=drafts.filter(Exists(newer), status=OPEN).values("pk"))
 
 
 def _cooldown_since(run: BrainRun, now=None):
@@ -209,7 +234,7 @@ def open_for(run: BrainRun, *, workspace: str | None, limit: int = MAX_OPEN_IN_C
     What the run is told, so it reuses a key for the same problem."""
     target = run.target if run.target_id else None
     since = timezone.now() - dt.timedelta(days=budget.longest_fade(target))
-    qs = (_ours(run, workspace).filter(status__in=FOLDS_INTO)
+    qs = (current(_ours(run, workspace)).filter(status__in=FOLDS_INTO)
           .filter(Q(last_seen_at__gte=since) | Q(last_seen_at__isnull=True, created_at__gte=since)))
     rows = _fresh(qs.order_by(F("last_seen_at").desc(nulls_last=True), "-pk").values(
         "pk", "kind", "key", "title", "seen", "last_seen_at", "created_at", "body", "status_why"), target)
@@ -431,7 +456,8 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         row = _locked(out)
         if row.status == DUPLICATE:
             raise ValueError(f"output {out.pk} was merged into {row.merged_into_id}; set that one's status")
-        keep = status in FOLDS_INTO and faded(row, fade_days_of(row))
+        # An update draft is not kept: that would make it the newest (`current`) with no newer words in it.
+        keep = status in FOLDS_INTO and row.kind != UPDATE_DRAFT and faded(row, fade_days_of(row))
         was, now = row.status, timezone.now()
         said = {} if acting else {"person_said_at": now}       # `acting` names an agent
         same = status == was and not keep
