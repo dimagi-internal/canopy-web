@@ -14,7 +14,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import handoff, handoff_report, placement, runner_leave, send, staleness
+from apps.canopy_sessions import carry_on, handoff, handoff_report, placement, runner_leave, send, staleness
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, SessionHandoff
 from apps.harness import claim, services
 from apps.harness.models import Runner, RunnerLeave, Turn
@@ -223,3 +223,54 @@ def test_a_one_off_agent_chat_moves_quietly_and_a_thread_that_goes_on_does_not(c
     _leave(ctx.old, ctx.new, ctx.user)
     assert _pack(s).parked is not wakes
     assert _turns(s).exists() is wakes
+
+
+@pytest.mark.parametrize("when", ["parked", "packing"])
+def test_a_moved_chat_does_not_report_its_unfinished_work_ahead_of_the_message_that_starts_it(ctx, when):
+    """It listed the work, waited, and listed it again when the message reached it."""
+    if when == "parked":
+        s, h = _parked(ctx, transcript={"session_id": "t-task-1"})
+        _write(s, ctx.user)
+    else:
+        s = _session(ctx)
+        _leave(ctx.old, ctx.new, ctx.user)
+        _write(s, ctx.user)
+        h = _pack(s, transcript={"session_id": "t-task-1"})
+    h.refresh_from_db()
+    for prompt in (h.turn.prompt, h.turn.origin_ref["handoff"]["cold_prompt"]):
+        assert handoff.MESSAGE_FIRST_NOTE in prompt and handoff.UNFINISHED_NOTE not in prompt
+
+
+def test_a_moved_chat_no_message_waits_in_still_says_what_is_unfinished(ctx):
+    s = _session(ctx)
+    Turn.objects.create(workspace=ctx.ws, project="p", canopy_session=s, status=Turn.DONE,
+                        origin_ref={"thread_key": "t1"}, origin=Turn.ORIGIN_API, idempotency_key="agent-run")
+    _leave(ctx.old, ctx.new, ctx.user)
+    prompt = _pack(s).turn.prompt
+    assert handoff.UNFINISHED_NOTE in prompt and handoff.MESSAGE_FIRST_NOTE not in prompt
+
+
+def test_a_run_that_was_cut_off_still_says_how_far_it_got_before_the_message(ctx):
+    """Its brief asks for that (`carry_on.WROTE_BRIEF`): nobody has been told yet."""
+    s, h = _parked(ctx)
+    SessionHandoff.objects.filter(pk=h.pk).update(brief=carry_on.WROTE_BRIEF)
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    assert "how far it got" in h.turn.prompt and handoff.MESSAGE_FIRST_NOTE not in h.turn.prompt
+
+
+def test_a_message_the_starting_hand_over_cannot_take_runs_right_after_it(ctx):
+    """A cloud box refuses a message for a turn that has no session yet: the message is never held or lost, and
+    the hand-over is told not to wait for it."""
+    ctx.new.capabilities = {**ctx.new.capabilities, "midturn": 1}
+    ctx.new.save(update_fields=["capabilities"])
+    s, h = _parked(ctx)
+    msg = _write(s, ctx.user)
+    first, rider = claim.claim_next_turn(ctx.new), claim.claim_next_turn(ctx.new)
+    assert (rider.pk, rider.rides_turn_id) == (msg.pk, first.pk)
+    assert "If it is not here when you have checked, end your turn" in first.prompt
+    services.finish_turn(rider, status=Turn.FAILED, result_note="not delivered mid-turn")
+    assert claim.claim_next_turn(ctx.new) is None
+    close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
+    again = claim.claim_next_turn(ctx.new)
+    assert (again.pk, again.rides_turn_id) == (msg.pk, None)

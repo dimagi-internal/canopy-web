@@ -403,6 +403,16 @@ WOKEN_NOTE = (
     "This conversation was idle when it moved, and it starts here now because someone has "
     "written in it. Their message reaches you right after this one: once the state above is "
     "checked, answer it. \"Wait\" above means only: nothing before their message.\n")
+#: Added whenever a message waits behind the move. It joins this turn or runs after it, and is answered with where
+#: things stand: said before it too, the person reads one long report twice. Not after a cut-off run (`SAYS_HOW_FAR`).
+MESSAGE_FIRST_NOTE = (
+    "A message is waiting in this conversation, and it decides what happens next. It reaches you while you check the "
+    "state above, or right after. Do not say where things stand or list unfinished work before it. Say only what went "
+    "wrong with the move itself, if anything did, or else the one short line. If the message is here, answer it in "
+    "full. If it is not here when you have checked, end your turn: it starts the next one, so never wait for it.\n")
+#: Briefs that ask how far a cut-off run got: nobody has been told that yet.
+SAYS_HOW_FAR = (carry_on.WITHDRAWN_BRIEF, carry_on.STOPPED_BRIEF, carry_on.WROTE_BRIEF, carry_on.TYPED_BRIEF,
+                carry_on.NOT_ALLOWED_BRIEF)
 _HANDOFF_TURN_KEYS = ("transfer:", "handoff-restore:")
 
 
@@ -620,11 +630,14 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
     if not h.carry_on:
         head += "\n" + REPLY_RULE
         came = h.capture_status == SessionHandoff.NOTHING or (h.capture_status == SessionHandoff.CAPTURED and h.manifest)
-        if (came and not h.parked_at
-                and not Turn.objects.filter(chat_session_id=h.session_id, status=Turn.QUEUED).exists()):
+        # A parked one starts because somebody writes: `wake` runs just before that message's turn exists.
+        waits = bool(h.parked_at) or Turn.objects.filter(chat_session_id=h.session_id, status=Turn.QUEUED).exists()
+        if came and not waits:
             head += "\n" + UNFINISHED_NOTE
-    if h.parked_at and not h.carry_on:
-        head += "\n" + WOKEN_NOTE
+        if h.parked_at:
+            head += "\n" + WOKEN_NOTE
+        if waits and h.brief not in SAYS_HOW_FAR:
+            head += "\n" + MESSAGE_FIRST_NOTE
     head = f"{MOVE_MARK}\n{move_notice(h)}\n\n{head}"
     if h.to_cli:
         head += (f"\nIt also moved to {clis.label(h.to_cli)}"
