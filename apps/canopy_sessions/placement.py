@@ -199,7 +199,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     if not members:
         return None
     room = capacity.rooms(members)
-    return low_disk.prefer(sorted(members, key=lambda m: room[m.pk].order(m.name)), session)[0]
+    return low_disk.first_for(sorted(members, key=lambda m: room[m.pk].order(m.name)), session)
 
 
 def _placement_forbidden(session: Session, runner) -> ValueError:

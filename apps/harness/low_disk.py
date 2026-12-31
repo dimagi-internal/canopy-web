@@ -4,7 +4,7 @@ another machine of its fleet can really take that very work now.
 Only a preference between interchangeable machines (`routing_orders._peers`), never a hold of its own:
 in any doubt about the other machine the nearly full one is used, as if its disk were empty. The claim
 asks it inside the ten seconds one machine leaves a turn to another anyway (`routing_orders._held_for`),
-and whatever picks a machine for a chat through `prefer`. The free share is the runner's own `disk`
+and `placement.fleet_member_for` for a chat started "on the fleet" (`first_for`). The free share is the runner's own `disk`
 check in its last heartbeat, so nobody reads the database to know it. Below about 2 GB free the box
 itself stops claiming (`cloud_runner.claim_gate`), which is `capacity.full`'s matter.
 """
@@ -30,11 +30,13 @@ _REFUSED_FOR_S = 90
 
 
 def free_share(runner: Runner) -> float | None:
-    """The share of its disk that is free, as its last heartbeat said; None when it did not."""
-    for check in (runner.health or {}).get("checks") or []:
-        if (check.get("name") == "disk" and (m := _FREE.search(check.get("detail") or ""))
-                and float(m.group(1)) > 0):
-            return float(m.group(2)) / float(m.group(1))
+    """The share of its disk that is free, as its last heartbeat said; None when it did not. Never raises."""
+    try:
+        for check in (runner.health or {}).get("checks") or []:
+            if check.get("name") == "disk" and (m := _FREE.search(check.get("detail") or "")):
+                return float(m.group(2)) / float(m.group(1))
+    except (AttributeError, TypeError, ValueError, ZeroDivisionError):
+        pass  # a box's own words, read inside the claim: what makes no sense says nothing
     return None
 
 
@@ -83,7 +85,7 @@ def _ready(other: Runner, than: Runner, agent) -> bool:
     if behind(other) and not behind(than):
         return False
     room = capacity.room_of(other)
-    return (room.known and room.claiming and not room.full and not room.starved
+    return (room.has_memory and room.claiming and not room.starved
             and not cannot_serve(other, agent) and not _refuses(other, agent))
 
 
@@ -127,31 +129,26 @@ def unlisted_peers(runner: Runner, turn: Turn, project: str, workspace_id) -> li
             and (not project or p.offers_project_in(project, workspace_id))]
 
 
-def prefer(ranked: list[Runner], session) -> list[Runner]:
-    """`ranked` (best first) for `session`'s next machine, with each machine nearly out of disk
-    behind those of its peers that could run the chat now. Unchanged when there is none."""
-    from apps.canopy_sessions import placement  # noqa: PLC0415 — canopy_sessions imports harness
-
+def first_for(ranked: list[Runner], session) -> Runner:
+    """The machine for a chat being started: the first of `ranked` (best first), or when its disk is nearly
+    full, the next that could run the chat now. Only for one chat at a time: whatever moves many in one pass
+    spreads them by its own count, which this knows nothing of."""
     from .routing_machine import prime_machine_runners  # noqa: PLC0415 — the routing stack asks this module
     from .routing_orders import _peers  # noqa: PLC0415 — as above
 
-    if not any(low(r) for r in ranked):
-        return ranked
+    first = ranked[0]
+    if not low(first):
+        return first
     prime_machine_runners(ranked)
     capacity.prime(ranked)
     agent = session.agent if session.agent_id else None
     wants = [session.cli] if session.cli else clis.offered(agent)
 
-    def able(other: Runner, than: Runner) -> bool:
+    def able(other: Runner) -> bool:
         has = clis.reported(other)
-        return (_peers(other, than) and _ready(other, than, agent)
+        return (_peers(other, first) and _ready(other, first, agent)
                 and any(c in has and has[c].signed_in for c in wants)
-                and placement._placeable_runner(session, other.pk) is not None)
+                # Chats sent there and not begun are in no count of its turns: a burst would pass its cap.
+                and not Turn.objects.filter(status=Turn.QUEUED, pinned_runner=other).exists())
 
-    out: list[Runner] = []
-    for r in ranked:
-        if low(r):
-            out += [o for o in ranked if o not in out and able(o, r)]
-        if r not in out:
-            out.append(r)
-    return out
+    return next((r for r in ranked[1:] if able(r)), first)

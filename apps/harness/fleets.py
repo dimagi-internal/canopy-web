@@ -93,7 +93,6 @@ from . import (
     fleet_minutes,
     fleet_replacements,
     fleet_rsa,
-    low_disk,
     machine_names,
     mail_reading,
     runner_checks,
@@ -1830,7 +1829,7 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                 and m.owner_id == b.runner.owner_id]
         if not mine:
             continue  # the grow step brings a member, with a runner for this tree
-        target = low_disk.prefer(sorted(mine, key=lambda m: load[m.pk]), session)[0]
+        target = min(mine, key=lambda m: load[m.pk])
         owner = b.runner.owner
         if b.pk not in waiting:
             try:
@@ -1921,7 +1920,7 @@ def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
                 and m.owner_id == source.owner_id and given[m.pk] < MOVES_PER_TARGET]
         if not mine:
             continue
-        target = low_disk.prefer(sorted(mine, key=lambda m: (given[m.pk], room[m.pk].order(m.name))), session)[0]
+        target = min(mine, key=lambda m: (given[m.pk], room[m.pk].order(m.name)))
         try:
             moved = session_placement.move_queued_turns(
                 session=session, placement=str(target.id), user=source.owner, why="was full",

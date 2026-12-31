@@ -122,6 +122,25 @@ def test_a_machine_of_no_fleet_or_that_says_nothing_is_not_low(two):
         assert not low_disk.low(Runner(name="x", kind=Runner.CLOUD, fleet=two["fleet"], health=health))
 
 
+@pytest.mark.parametrize("health", [
+    "x", [1], {"checks": 5}, {"checks": ["disk"]}, {"checks": [None]},
+    *({"checks": [{"name": "disk", "detail": d}]} for d in (
+        7, ["x"], {"a": 1}, None, " of 1.2.3 GiB, 4 GiB free", " of 200 GiB, 1.2.3 GiB free", " of . GiB, . GiB free",
+        " of 0.0 GiB, 0.0 GiB free"))])
+def test_a_disk_check_that_makes_no_sense_says_nothing(health):
+    assert low_disk.free_share(Runner(name="x", kind=Runner.CLOUD, health=health)) is None
+
+
+@pytest.mark.parametrize("detail", [7, ["x"], " of 1.2.3 GiB, 4 GiB free"])
+def test_nor_does_it_stop_a_claim(two, detail):
+    """Its own, or the other machine's."""
+    bad = {"checks": [{"name": "disk", "detail": detail}]}
+    _set(two["other"], health=bad)
+    assert _takes(two["low"], _turn(two["agent"], "one"))
+    _set(two["low"], health=bad)
+    assert _takes(two["low"], _turn(two["agent"], "two"))
+
+
 # ---- in any doubt the nearly full one takes it, at once, as it did ---------------------------
 
 def _make(two, what, settings):
@@ -134,6 +153,8 @@ def _make(two, what, settings):
         MachineSample.objects.filter(runner=box).delete()
     elif what == "starved":
         _samples(box, cpu=95.0)
+    elif what == "little memory":
+        _samples(box, mem=2150)
     elif what == "code":
         settings.RUNNER_CLOUD_CODE_SHA = CURRENT_SHA
         _set(two["low"], code_sha=CURRENT_SHA)
@@ -154,7 +175,7 @@ def _make(two, what, settings):
         }[what])
 
 
-DOUBTS = ["memory", "disk", "setup", "turn_cap", "token_refused", "silent", "starved", "code", "leaving", "low",
+DOUBTS = ["memory", "disk", "setup", "turn_cap", "token_refused", "silent", "starved", "little memory", "code", "leaving", "low",
           "no disk report", "restarting", "not polling", "never polled", "signed out", "agent not set up", "offline",
           "paused", "not ready", "spare", "gone"]
 
@@ -278,53 +299,60 @@ def test_a_chat_is_never_pinned_to_a_machine_that_may_not_take_it(two, what, set
     assert placement.fleet_member_for(_chat(two), two["fleet"].pk) == two["low"]
 
 
-@pytest.mark.parametrize(("what", "first"), [(None, "other"), ("memory", "low"), ("setup", "low"), ("silent", "low")])
-def test_the_chats_of_a_machine_being_emptied(two, what, first, settings):
-    if what:
-        _make(two, what, settings)
-    source = _member(two["fleet"], "i-0cccccccccccccccc")
-    got = runner_leave.candidates(source, two["low"].owner, _chat(two))
-    assert [r.pk for r in got][0] == two[first].pk and len(got) == 2
+def test_a_burst_of_chats_on_the_fleet_never_passes_the_others_cap(two):
+    """One turn from its cap, the other gets one chat more; the rest go where they went before."""
+    MachineSample.objects.filter(runner=two["other"]).update(turn_cap=5, cpus=1)
+    for i in range(4):
+        _turn(two["agent"], f"busy{i}", status=Turn.RUNNING, claimed_by=two["other"], claimed_at=timezone.now()
+              - dt.timedelta(minutes=5))
+    got = []
+    for i in range(20):
+        chat = _chat(two)
+        got.append(placement.fleet_member_for(chat, two["fleet"].pk))
+        _turn(None, f"c{i}", chat_session=chat, pinned_runner=got[-1])
+    assert got == [two["other"]] + [two["low"]] * 19
 
 
-def _lost_chat(two):
+# Many chats moved in one pass: spread as they were before, by the pass's own count.
+
+def _where(chats):
+    at = dict(RunnerBinding.objects.filter(session__in=chats).values_list("session", "runner__name"))
+    return [at[c.pk] for c in chats]
+
+
+def _bound(two, runner, n, **kw):
+    chats = [_chat(two) for _ in range(n)]
+    for i, chat in enumerate(chats):
+        RunnerBinding.objects.create(session=chat, runner=runner, session_key=f"k{i}", host="h")
+        _turn(None, f"c{i}", chat_session=chat, enqueued_by=two["org"]["user"], **kw)
+    return chats
+
+
+def test_the_chats_of_a_lost_machine_are_spread(two):
+    MachineSample.objects.filter(runner__fleet=two["fleet"]).update(turn_cap=10)
     gone = _member(two["fleet"], "i-0cccccccccccccccc", online=False)
     _set(gone, status=Runner.RETIRED)
-    chat = _chat(two)
-    RunnerBinding.objects.create(session=chat, runner=gone, session_key="k", host="h")
-    _turn(None, "chat", chat_session=chat)
-    return chat
-
-
-def test_the_chats_of_a_lost_machine(two, settings):
-    low, other = two["low"], two["other"]
-    _turn(two["agent"], "busy", status=Turn.RUNNING, claimed_by=other, claimed_at=timezone.now())
-    chat = _lost_chat(two)
+    chats = _bound(two, gone, 20)
     fleets.fail_over(two["fleet"], timezone.now())
-    assert RunnerBinding.objects.get(session=chat).runner == other
-    assert low.pk != other.pk
+    at = _where(chats)
+    assert at.count(two["low"].name) == at.count(two["other"].name) == 10
 
 
-def test_the_chats_of_a_lost_machine_do_not_go_to_a_full_one(two, settings):
-    _make(two, "memory", settings)
-    third = _third(two)
-    for r in (two["other"], third):
-        _turn(two["agent"], f"busy-{r.name}", status=Turn.RUNNING, claimed_by=r, claimed_at=timezone.now())
-    chat = _lost_chat(two)
-    fleets.fail_over(two["fleet"], timezone.now())
-    assert RunnerBinding.objects.get(session=chat).runner == third
-
-
-def test_as_many_chats_leave_a_full_machine_as_before(two, settings):
+@pytest.mark.parametrize("n", [2, 8])
+def test_the_chats_of_a_full_machine_are_spread(two, n):
     full = _box(two["fleet"], I3)
     _samples(full, why="memory")
-    for i in range(8):
-        chat = _chat(two)
-        RunnerBinding.objects.create(session=chat, runner=full, session_key=f"k{i}", host="h")
-        _turn(None, f"c{i}", chat_session=chat, age_seconds=60, enqueued_by=two["org"]["user"])
+    chats = _bound(two, full, n, age_seconds=60)
     did = fleets.relieve_full(list(two["fleet"].members.select_related("fleet", "owner")), timezone.now())
-    assert len(did) == 2 * fleets.MOVES_PER_TARGET
-    assert did[0].endswith(two["other"].name)
+    each = min(n // 2, fleets.MOVES_PER_TARGET)
+    at = _where(chats)
+    assert len(did) == 2 * each and at.count(two["low"].name) == at.count(two["other"].name) == each
+
+
+def test_the_chats_of_a_machine_being_emptied_go_where_they_did(two):
+    source = _member(two["fleet"], "i-0cccccccccccccccc")
+    got = runner_leave.candidates(source, two["low"].owner, _chat(two))
+    assert [r.pk for r in got] == [two["low"].pk, two["other"].pk]
 
 
 # ---- what it costs ---------------------------------------------------------------------------

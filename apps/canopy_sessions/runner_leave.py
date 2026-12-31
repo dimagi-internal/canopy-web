@@ -76,8 +76,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.harness import initiator as who
-from apps.harness import low_disk, sensitivity
 from apps.harness import runners as harness_runners
+from apps.harness import sensitivity
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, RunnerAssignment, RunnerLeave, Turn
 from apps.harness.routing import EXECUTING
@@ -754,7 +754,7 @@ def candidates(source: Runner, user, session: Session, *, to_fleet=None,
         return (not (source.fleet_id and r.fleet_id == source.fleet_id),
                 ranks.get(r.pk, 1 << 16), same_kind_first and r.kind != source.kind, r.name)
 
-    return low_disk.prefer(sorted(rows, key=key), session)
+    return sorted(rows, key=key)
 
 
 # ---- the two hooks ---------------------------------------------------------------
