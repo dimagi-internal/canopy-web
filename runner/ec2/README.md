@@ -57,7 +57,7 @@ aws sso login --profile labs      # you, once per session
 `leave_runner` MCP tool) and wait until `GET …/leave` says `done`: its sessions move
 to the new box as their turns end, carrying their work. A run still going after 30
 minutes (`time_limit_minutes`; 0 for no limit) is stopped and carries on there
-(`docs/architecture/runners.md` § A runner leaving).
+(`docs/architecture/runner-leaving.md` § A runner leaving).
 
 **A new box pairs by invitation and holds no PAT.** Creating a stack needs
 `--workspace <slug>` (the workspace it pairs into; up.sh lists yours when it is

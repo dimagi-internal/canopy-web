@@ -9,8 +9,8 @@ pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes pa
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
 frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
 changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
-are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the access rules) does not wait
-for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
+are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the size limits, the access rules) does not
+wait for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
 `allowed`: on a busy machine what has not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
@@ -57,10 +57,11 @@ uv run --quiet --extra dev python scripts/pre_push.py </dev/null
 """
 
 
-def _git(*args: str, cwd: Path = ROOT) -> str:
+def _git(*args: str, cwd: Path = ROOT, strip: bool = True) -> str:
     # In a hook, git names its own repository in the environment; what runs here finds it from the folder.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    return subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, check=False).stdout.strip()
+    said = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", check=False).stdout
+    return said.strip() if strip else said
 
 
 def install(root: Path = ROOT) -> bool:
@@ -123,6 +124,30 @@ def unbumped(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
             now = version("HEAD", f"{folder}/package.json")
             if now and now == version(base, f"{folder}/package.json"):
                 out.append(f"{folder}/package.json: src changed but the version is still {now}. Raise it.")
+    return out
+
+
+def oversized(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
+    """The changed files over their size limit and longer than in `base`, with how much has to go. The limits are the
+    tests' own, which say it too, but only after a minute."""
+    from tests import test_claude_md_budget as docs
+    from tests import test_runner_size as runner
+
+    out = []
+    for path in changed:
+        if path == "CLAUDE.md":
+            most, unit = docs.CEILING, "characters"
+        elif re.fullmatch(r"docs/architecture/[^/]+\.md", path) and Path(path).name not in docs.TOPIC_DOC_ALLOWLIST:
+            most, unit = docs.TOPIC_DOC_CEILING, "characters"
+        elif path == runner.RUNNER.relative_to(ROOT).as_posix():
+            most, unit = runner.MAX_LINES, "lines"
+        else:
+            continue
+        size = len if unit == "characters" else lambda text: len(text.splitlines())
+        now = size(_git("show", f"HEAD:{path}", cwd=root, strip=False))
+        if now > most and now > size(_git("show", f"{base}:{path}", cwd=root, strip=False)):
+            out.append(f"{path}: {now:,} {unit}, {now - most:,} over its limit of {most:,}. Move a subject to a file of its own "
+                       "rather than cutting words.")
     return out
 
 
@@ -238,6 +263,9 @@ def main() -> int:
     if same := unbumped(base, changed):
         failed.append("Published packages need a new version")
         print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
+    if over := oversized(base, changed):
+        failed.append("A file is over its size limit")
+        print("\n== A file is over its size limit", *over, sep="\n  ", file=sys.stderr)
     if review := review_needed(base):
         print(f"\n{review}\n", file=sys.stderr, flush=True)
     if not failed:

@@ -180,6 +180,29 @@ def test_a_published_package_changed_without_a_new_version_is_told_before_the_pu
     assert not pre_push.unbumped(base, changed, work)
 
 
+def test_a_file_over_its_size_limit_is_told_with_how_much_has_to_go(clone):
+    """One push was refused three times for it, after more than a minute each."""
+    work, git, _ = clone
+    doc, runner = "docs/architecture/runners.md", "runner/ec2/cloud_runner.py"
+
+    def commit(**files):
+        for path, text in ((doc, files["doc"]), (runner, files["runner"])):
+            (work / path).parent.mkdir(parents=True, exist_ok=True)
+            (work / path).write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", "x")
+        return git("rev-parse", "HEAD").stdout.strip()
+
+    base = commit(doc="é" * 50_000, runner="x\n" * 22_000)
+    assert not pre_push.oversized(base, [doc, runner], work)
+    over = commit(doc="é" * 50_005, runner="x\n" * 22_006)
+    said = pre_push.oversized(base, [doc, runner, "apps/a.py"], work)
+    assert "5 over its limit of 50,000" in said[0] and "6 over its limit of 22,000" in said[1] and len(said) == 2
+    # Already over on main, and this push makes it shorter: not its doing.
+    commit(doc="é" * 50_001, runner="x\n" * 22_001)
+    assert not pre_push.oversized(over, [doc, runner], work)
+
+
 def test_changed_frontend_tests_run_with_late_answers_where_the_frontend_is_installed(tmp_path):
     test = tmp_path / "frontend/src/A.test.tsx"
     test.parent.mkdir(parents=True)
@@ -219,6 +242,7 @@ def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeyp
     monkeypatch.setattr(pre_push, "checks", lambda *args: {})
     monkeypatch.setattr(pre_push, "run", lambda *args: ([], []))
     monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
+    monkeypatch.setattr(pre_push, "oversized", lambda *args: [])
     monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {"apps/agents/access.py may_read": "x"})
     assert pre_push.main() == 0  # the text is not written yet: said, never refused
     said = capfd.readouterr().err
@@ -247,6 +271,7 @@ def push(tmp_path, monkeypatch, capfd):
     monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: git[args[0]])
     monkeypatch.setattr(pre_push, "checks", lambda *args: {"The quick guards": guard})
     monkeypatch.setattr(pre_push, "unbumped", lambda *args: [])
+    monkeypatch.setattr(pre_push, "oversized", lambda *args: [])
     monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
     monkeypatch.setattr(pre_push, "allowed", lambda: 20)
     monkeypatch.setattr(pre_push.signal, "signal", lambda *args: None)
@@ -286,6 +311,12 @@ def test_a_lint_error_stops_the_push_without_waiting_for_another_run(push, held)
 def test_a_lint_error_on_a_free_machine_stops_the_push_before_the_guards(push):
     code, said, guards_ran = push(WRONG)
     assert code == pre_push.REFUSED and "F401 unused" in said and not guards_ran
+
+
+def test_a_file_over_its_limit_stops_the_push_without_waiting_or_running_the_guards(push, held, monkeypatch):
+    monkeypatch.setattr(pre_push, "oversized", lambda *args: ["runners.md: 5 over"])
+    code, said, guards_ran = push(CLEAN)
+    assert code == pre_push.REFUSED and "runners.md: 5 over" in said and "WAITING" not in said and not guards_ran
 
 
 def test_with_the_lint_clean_the_guards_still_wait_their_turn(push, held, monkeypatch):
