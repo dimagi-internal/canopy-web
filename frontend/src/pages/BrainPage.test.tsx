@@ -177,10 +177,13 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
     { name: 'Bold', now: false, earned: true, judged: 40, held: 0.75, days: 30, sure: 0.4, sure_once: 0.7 },
     { name: 'Maximum', now: true, earned: false, judged: 0, held: 0, days: null, sure: 0.25, sure_once: 0.25 }] })
   getBrainProgress.mockResolvedValue({ week: '2026-12-14', waiting: 3, parts: [
-    { key: 'problems', more_is_better: false, now: { count: 12, of: 40 }, before: { count: 24, of: 40 }, verdict: 'improved', less_often: 0,
+    { key: 'problems', about: 'all', more_is_better: false, now: { count: 12, of: 40 }, before: { count: 24, of: 40 }, verdict: 'improved', less_often: 0,
       earlier: [{ week: '2026-11-30', count: 28, of: 40 }, { week: '2026-12-07', count: 26, of: 40 }] },
-    { key: 'held', more_is_better: true, now: { count: 4, of: 8 }, before: { count: 0, of: 0 }, verdict: 'too_few', earlier: [], less_often: 2 },
-  ] })
+    { key: 'held', about: 'problems', more_is_better: true, now: { count: 4, of: 8 }, before: { count: 0, of: 0 }, verdict: 'too_few', earlier: [], less_often: 2 },
+    { key: 'imp_caught', about: 'improvements', more_is_better: true, now: { count: 3, of: 9 }, before: { count: 0, of: 0 },
+      verdict: 'too_few', earlier: [], less_often: 0 },
+  ], found: [{ kind: 'ideas', weeks: [{ week: '2026-12-07', raised: 5, taken_up: 1, declined: 0, waiting: 4 },
+    { week: '2026-12-14', raised: 9, taken_up: 0, declined: 2, waiting: 7 }] }] })
   listLearningGroups.mockResolvedValue([{ workspace: 'dimagi', handle: 'kc-and-mbw', name: 'KC and MBW', about: 'Photos',
     projects: [{ handle: 'kc', name: 'KC', read: true }, { handle: 'mbw', name: 'MBW', read: true }],
     can_manage: owner, targets: [] }])
@@ -385,6 +388,8 @@ describe('BrainPage', () => {
     expect(row('Sessions with a problem')).toMatch(/30%.*12 of 40.*60%.*24 of 40.*Better/)
     expect(row('Fixes that held')).toMatch(/50%.*4 of 8.*2 more happen less often than before.*None yet.*Too few to say/)
     expect(card.getByText(/Rounds before: 70%, 65%/)).toBeTruthy()
+    expect(row('Improvements it caught')).toMatch(/33%.*3 of 9.*None yet.*Too few to say/)
+    expect(row('Project ideas')).toMatch(/Week by week: 5, 9.*14.*1.*2.*11/)
     expect(card.getByText(/3 are still being checked/)).toBeTruthy()
   })
 

@@ -326,12 +326,14 @@ Precision measured on the findings people chose to decide flatters a learner, an
 So once a week `audits.draw` makes a **round** for each workspace a system learner covers whole, two days after the week
 ends: `SESSIONS` sessions started in that week and as many from the four weeks before, drawn uniformly from every session
 the learner may read (read or not), half with a person's words in them and half with none so that more automatic runs do
-not look like fewer problems, and `FINDINGS` findings raised in each span. The learner's operator agent judges them
+not look like fewer problems, and findings raised in each span: `FINDINGS` of a
+problem and, drawn apart because they are few, `IMPROVEMENTS` of an improvement (`audits.is_improvement`). The learner's operator agent judges them
 in its own turn (`GET /api/brain/audits`, `POST …/{id}/label`), through a fresh agent that knows nothing else:
 
-* a finding: is the problem real, is the cause right, would the fix stop it;
-* a session: how many separate problems, of which types. Only once that is saved does the answer show what the learner had
-  found there, and the labeller says how many of its own are among them (`POST …/{id}/match`).
+* a finding: is the problem (or the need for the improvement) real, is the cause right, would the fix stop (or meet) it;
+* a session: how many separate problems, of which types, and how many improvements it clearly showed a need for though
+  nothing broke. Only once that is saved does the answer show what the learner had
+  found there, and the labeller says how many of its own, of each, are among them (`POST …/{id}/match`).
 
 **Blind**: no week, no stated confidence, nothing of what the learner found before the label is in. **Same grader**: now
 and before are mixed in one round, so a stricter model next month is not read as Brain getting worse. What Brain did about
@@ -344,4 +346,9 @@ share before and a verdict by the two-proportion test (`outcomes.verdict`; under
 a problem, sessions read, problems caught, findings that are real, causes right and fixes right come from the latest round;
 fixes that held (`autonomy.judged`) and runs that went well (`health.verdict`) are counted from the record. It heads the
 Setup and audit tab (`frontend/src/pages/brain/Progress.tsx`). Pulse's Learning lens counts the same labels by the week
-they were made (pulse.md). Ada runs a round with her `brain-measure` skill.
+they were made (pulse.md).
+
+**By kind.** Each part says what it is `about`. Problems and improvements are never pooled: an improvement has its own caught,
+real and fix parts, and `imp_helped` (did the number it named as its outcome signal move) where a problem has `held`.
+`progress.found` counts what became of the problems, improvements and project ideas raised in each of the last weeks, over
+the outputs the reader may read; no audit judges an idea. Ada runs a round with her `brain-measure` skill.

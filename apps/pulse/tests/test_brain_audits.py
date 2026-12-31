@@ -299,3 +299,98 @@ def test_the_labeller_is_shown_no_quote_from_a_session_they_may_not_open(w, monk
     _readable(monkeypatch, lambda sid: sid == opened.session_id)
     a = _audit(w, kind="finding", output=BrainOutput.objects.get(pk=out.pk))
     assert _audit_out(a)["evidence"] == ["open words"]
+
+
+# ---- problems, improvements and ideas, told apart ----------------------------------------------------------------------
+
+def _improvement(w, i, at=IN_WEEK, **kw):
+    o = _finding(w, i, at)
+    BrainOutput.objects.filter(pk=o.pk).update(body={**o.body, "type": "design", "signal": "improvement"}, **kw)
+    return BrainOutput.objects.get(pk=o.pk)
+
+
+def _parts():
+    return {p["key"]: p for p in progress.progress(["acme"], NOW)["parts"]}
+
+
+def test_improvements_are_drawn_apart_so_that_a_few_among_many_problems_are_still_judged(w, monkeypatch):
+    _readable(monkeypatch)
+    monkeypatch.setattr(audits, "FINDINGS", 3)
+    src = _session(w, NOW)
+    better = _improvement(w, 99)
+    _cites(src, better)
+    for i in range(8):
+        _cites(src, _finding(w, i))
+    audits.draw(NOW)
+    rows = BrainAudit.objects.filter(kind="finding").select_related("output")
+    assert [(a.frame, a.drawn) for a in rows if a.output_id == better.pk] == [(1, 1)]
+    assert [(a.frame, a.drawn) for a in rows if a.output_id != better.pk] == [(8, 3)] * 3
+
+
+def test_a_judged_finding_counts_only_for_its_own_kind(w):
+    for out, verdict, fix in ((_finding(w, 1), "right", "right"), (_finding(w, 2), "wrong", ""),
+                              (_improvement(w, 3), "right", "weak")):
+        _audit(w, kind="finding", output=out, verdict=verdict, labelled_at=NOW,
+               answers={"cause": "right", "fix": fix} if fix else {})
+    parts = _parts()
+    assert (parts["real"]["now"], parts["fix"]["now"]) == ({"count": 1, "of": 2}, {"count": 1, "of": 1})
+    assert (parts["imp_real"]["now"], parts["imp_fix"]["now"]) == ({"count": 1, "of": 1}, {"count": 0, "of": 1})
+    assert {p["about"] for k, p in parts.items() if k.startswith("imp_")} == {"improvements"}
+
+
+def test_an_improvement_a_session_needed_is_asked_for_though_nothing_went_wrong(w):
+    src = _session(w)
+    _read(w, src)
+    _cites(src, _improvement(w, 1))
+    a = audits.label(_audit(w, source=src), by=w["ada"].user, verdict="none", improvements=2)
+    assert audits.waits_for_match(a) and _parts()["imp_caught"]["now"]["of"] == 0         # not finished yet
+    with pytest.raises(audits.AuditError):
+        audits.match(a, by=w["ada"].user, improvements_caught=3)
+    with pytest.raises(audits.AuditError):
+        audits.match(a, by=w["ada"].user, caught=1)                                       # it named no problem
+    assert audits.match(a, by=w["ada"].user, improvements_caught=1).answers == {
+        "issues": 0, "read": True, "improvements": 2, "improvements_caught": 1}
+    parts = _parts()
+    assert (parts["imp_caught"]["now"], parts["caught"]["now"]) == ({"count": 1, "of": 2}, {"count": 0, "of": 0})
+    assert parts["problems"]["now"] == {"count": 0, "of": 1}
+
+
+def test_improvements_nobody_was_asked_about_are_counted_nowhere_and_missed_ones_are(w):
+    old, missed = _session(w), _session(w)
+    _read(w, old), _read(w, missed)
+    audits.label(_audit(w, source=old), by=w["ada"].user, verdict="none")                 # a label from before the question
+    assert audits.label(_audit(w, source=missed), by=w["ada"].user, verdict="none", improvements=1).answers[
+        "improvements_caught"] == 0
+    assert _parts()["imp_caught"]["now"] == {"count": 0, "of": 1}
+    with pytest.raises(audits.AuditError):
+        audits.label(_audit(w, kind="finding", output=_finding(w, 1)), by=w["ada"].user, verdict="wrong", improvements=1)
+    with pytest.raises(audits.AuditError):                                                # an improvement is no problem
+        audits.label(_audit(w), by=w["ada"].user, verdict="issues", issues=1, issue_types=["improvement"])
+
+
+def test_an_improvement_helped_when_the_number_it_named_moved(w, monkeypatch):
+    done = {"status": "done", "status_at": NOW - dt.timedelta(days=20)}
+    up, flat, unsaid, broke = (_improvement(w, 1, **done), _improvement(w, 2, **done), _improvement(w, 3, **done), _finding(w, 4))
+    BrainOutput.objects.filter(pk=broke.pk).update(**done)
+    word = {up.pk: "improved", flat.pk: "no_change", unsaid.pk: "too_few", broke.pk: "improved"}
+    monkeypatch.setattr(progress.outcomes, "checks", lambda rows, now=None: {
+        o.pk: {"verdict": word[o.pk], "derived": False} for o in rows})
+    assert _parts()["imp_helped"]["now"] == {"count": 1, "of": 2}
+
+
+def test_what_became_of_what_was_raised_is_told_by_kind_and_only_of_what_the_reader_may_read(w):
+    _finding(w, 1), _improvement(w, 2, status="done"), _improvement(w, 3, status="dismissed"), _improvement(w, 4)
+    _improvement(w, 5, status="duplicate")
+    idea = _finding(w, 6)
+    BrainOutput.objects.filter(pk=idea.pk).update(kind="idea")
+    got = {f["kind"]: {x["week"]: x for x in f["weeks"]} for f in progress.found(BrainOutput.objects.all(), NOW)}
+    assert len(got["ideas"]) == progress.FOUND_WEEKS
+    assert got["improvements"][WEEK] == {"week": WEEK, "raised": 3, "taken_up": 1, "declined": 1, "waiting": 1}
+    assert got["problems"][WEEK]["raised"] == got["ideas"][WEEK]["waiting"] == 1
+
+    def raised(who):
+        c = Client()
+        c.force_login(w[who])
+        return sum(x["raised"] for f in c.get("/api/w/acme/brain/progress").json()["found"] for x in f["weeks"])
+    BrainOutput.objects.update(created_at=dt.datetime.now(dt.UTC))
+    assert raised("owner") > 0 and raised("alice") == 0

@@ -487,13 +487,14 @@ def _my_audit(request: HttpRequest, audit_id: int) -> BrainAudit:
 @gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
 def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
     """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-    `issues` a drawn session had and their `issue_types`, or `none`. Once. For a session with problems the answer then
-    shows what the learner had `found` there: say how many of yours are among them (`match_audit`). It changes no finding:
-    it is how Brain is measured."""
+    `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+    for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
+    among them (`match_audit`). It changes no finding: it is how Brain is measured."""
     a = _my_audit(request, audit_id)
     try:
         a = audits.label(a, by=a.labeller, verdict=payload.verdict, issue_types=payload.issue_types,
-                         issues=payload.issues, cause=payload.cause, fix=payload.fix)
+                         issues=payload.issues, cause=payload.cause, fix=payload.fix,
+                         improvements=payload.improvements)
     except audits.AuditError as e:
         raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
     wait = audits.waits_for_match(a)
@@ -506,11 +507,11 @@ def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn)
              summary="Say how many of a session's problems learning had found")
 @gate("self", kind="telemetry")  # the labeller only (audits.match); a measurement
 def match_audit(request: HttpRequest, audit_id: int, payload: BrainAuditMatchIn):
-    """After `label_audit` answered with `match`: how many of the problems you named are among what the learner had found.
-    The same problem, in whatever words; not one of the same kind. Once."""
+    """After `label_audit` answered with `match`: how many of the problems, and of the improvements, you named are among
+    what the learner had found. The same one, in whatever words; not one of the same kind. Once."""
     a = _my_audit(request, audit_id)
     try:
-        a = audits.match(a, by=a.labeller, caught=payload.caught)
+        a = audits.match(a, by=a.labeller, caught=payload.caught, improvements_caught=payload.improvements_caught)
     except audits.AuditError as e:
         raise ProblemError(422, "Nothing to match", type_=TYPE_VALIDATION, detail=str(e)) from e
     return {"id": a.pk, "match": False, "found": []}
@@ -521,10 +522,15 @@ def match_audit(request: HttpRequest, audit_id: int, payload: BrainAuditMatchIn)
 def get_progress(request: HttpRequest) -> dict:
     """Each part of Brain's work as a share now against before, with whether the difference is more than chance: fewer
     problems, sessions read, problems caught, findings that are real, causes and fixes that are right, fixes that held,
-    runs that went well. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
+    runs that went well; and for improvements to things that work, those caught, real, worth making and that helped. `found`
+    is what became of the problems, improvements and project ideas raised, of those you may read. Most come from random audits judged blind (`week` is the latest). Pinned to a workspace, that
     workspace's and the ones below it, where you manage learning."""
     actor = actor_mod.of(request)
-    return progress.progress(actor.managed(scope.of_request(request)))
+    slugs = scope.of_request(request)
+    as_person = manager_leg_open(request)
+    acting = None if as_person else actor_mod.resolve(request)[0]
+    mine = outputs.visible_to(request.user, as_person=as_person, acting=acting if acting is not None and acting.is_agent else None)
+    return {**progress.progress(actor.managed(slugs)), "found": progress.found(mine.filter(workspace_id__in=slugs))}
 
 
 def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
