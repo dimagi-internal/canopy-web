@@ -26,6 +26,21 @@ def session(origin, tmp_path):  # noqa: F811
     return wt, log
 
 
+REAL_RULE = handoff._only_here
+
+
+@pytest.fixture(autouse=True)
+def reachable(monkeypatch):
+    """`origin` here is a folder that stands for GitHub; a test about one that is just a folder
+    takes `just_a_folder`."""
+    monkeypatch.setattr(handoff, "_only_here", lambda url: not url)
+
+
+@pytest.fixture
+def just_a_folder(reachable, monkeypatch):
+    monkeypatch.setattr(handoff, "_only_here", REAL_RULE)
+
+
 def say(log, command, cwd, at=None):
     stamp = time.strftime("%Y-%m-%dT%H:%M:%S.000Z", time.gmtime(at or time.time()))
     with open(log, "a") as fh:
@@ -395,3 +410,50 @@ def test_a_checkout_the_helper_handed_out_travels(origin, tmp_path, key):  # noq
     target = target_worktree(origin, tmp_path, "target")
     assert handoff.restore(target, archive, clone_url=lambda repo: str(origin))["ok"]
     assert (target / handoff.CLONES_DIR / "acme.widgets" / "app.py").read_text() == f"print('{key}')\n"
+
+
+def test_a_test_repo_whose_origin_is_a_folder_here_travels_whole(session, origin, tmp_path, just_a_folder):  # noqa: F811
+    """A helper's throwaway repo beside its own bare "origin". Only the commits past that origin
+    were packed, no other machine could fetch the rest, and the old machine was kept for it."""
+    wt, log = session
+    bare = tmp_path / "scratch" / "repo.git"
+    bare.parent.mkdir()
+    git(tmp_path, "clone", "-q", "--bare", str(origin), str(bare))
+    c = beside(bare, tmp_path, log, wt, name="repo")
+    git(c, "checkout", "-q", "-b", "side")
+    (c / "side.py").write_text("side\n")
+    git(c, "add", ".")
+    git(c, "commit", "-q", "-m", "on another branch")
+    git(c, "checkout", "-q", "-b", "feat", "origin/main")
+    (c / "app.py").write_text("print('feat')\n")
+    git(c, "commit", "-q", "-am", "never pushed")
+    (c / "README.md").write_text("half done\n")
+
+    archive, m = handoff.capture(wt, session_log=log)
+    [row] = m["clones"]
+    assert (row["repo"], row["local_commits"], row["branches"]) == ("", 1, ["side"])
+    target = target_worktree(origin, tmp_path)
+    report = handoff.restore(target, archive)          # nothing it could fetch from is offered
+    assert report["ok"] is True, report
+    back = target / handoff.CLONES_DIR / "repo"
+    assert git(back, "rev-parse", "HEAD", "side") == git(c, "rev-parse", "HEAD", "side")
+    assert git(back, "rev-list", "--count", "HEAD") == "2" and (back / "README.md").read_text() == "half done\n"
+
+
+def test_a_big_project_copied_from_a_folder_here_never_costs_the_conversation(
+        session, origin, tmp_path, just_a_folder, monkeypatch):  # noqa: F811
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "app.py").write_text(os.urandom(40_000).hex())
+    monkeypatch.setattr(handoff, "MAX_WHOLE_BYTES", 10_000)
+    _, m = handoff.capture(wt, session_log=log, transcript=log)
+    assert m["transcript"] and not m["clones"] and "cap" in m["clones_left"][0]["why"]
+
+
+@pytest.mark.parametrize("url, here", [
+    ("", True), ("/tmp/x/repo.git", True), ("../repo.git", True), (".", True), ("file:///tmp/x", True),
+    (r"C:\work\repo", True), ("C:/work/repo", True),
+    ("https://github.com/o/r.git", False), ("git@github.com:o/r.git", False), ("ssh://git@host/o/r", False),
+    ("host:o/r.git", False)])
+def test_which_origins_only_this_machine_can_reach(url, here):
+    assert REAL_RULE(url) is here
