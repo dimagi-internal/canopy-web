@@ -33,11 +33,6 @@ const WHY: Record<string, string> = {
   token_refused: 'its login was refused', data_mode: 'its data mode is not known',
 }
 
-/** A fleet's machine with under 10% of its disk free (`capacity.LOW_DISK`). */
-const LOW_DISK: Record<string, string> = {
-  held: 'disk nearly full: new chats go to other machines', only: 'disk nearly full: takes new chats, no other machine can',
-}
-
 /** Deleted: it only has a history now. */
 export const isGone = (m: MachineOut): boolean => m.runners.every((r) => r.status === 'retired')
 
@@ -49,7 +44,7 @@ export function machineState(m: MachineOut): { text: string; tone: 'success' | '
   if (m.state === 'starting') return { text: 'starting', tone: 'neutral' }
   if (!states.some((s) => s === 'online' || s === 'paused' || s === 'degraded')) return { text: 'not answering', tone: 'destructive' }
   if (m.not_claiming.length) return { text: `full: ${m.not_claiming.map((r) => WHY[r] ?? r).join(', ')}`, tone: 'warning' }
-  if (m.low_disk) return { text: LOW_DISK[m.low_disk] ?? LOW_DISK.held, tone: 'warning' }
+  if (m.low_disk) return { text: 'disk nearly full: another machine takes new chats when it can', tone: 'warning' }
   if (states.includes('degraded')) return { text: 'degraded', tone: 'warning' }
   if (states.every((s) => s === 'paused' || s === 'retired')) return { text: 'paused', tone: 'neutral' }
   return { text: 'taking work', tone: 'success' }

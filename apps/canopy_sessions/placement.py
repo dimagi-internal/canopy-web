@@ -11,7 +11,7 @@ from django.db import transaction
 from django.db.models import Max
 from django.utils import timezone
 
-from apps.harness import capacity, clis, fleets, routing, runner_sync, sensitivity
+from apps.harness import capacity, clis, fleets, low_disk, routing, runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerFleet, RunnerLeave, Turn
 from apps.harness.session_ownership import NONE as NO_OWNER
 from apps.harness.session_ownership import Declared
@@ -199,7 +199,7 @@ def fleet_member_for(session: Session, fleet_id, *, user=None, exclude=None):
     if not members:
         return None
     room = capacity.rooms(members)
-    return min(members, key=lambda m: room[m.pk].order(m.name))
+    return low_disk.prefer(sorted(members, key=lambda m: room[m.pk].order(m.name)), session)[0]
 
 
 def _placement_forbidden(session: Session, runner) -> ValueError:
@@ -240,10 +240,9 @@ def _resolve_placement(session: Session, placement: str | None, user=None):
         chosen = _placeable_runner(session, rid) if rid else None
         if meta.get("requested_fleet_id"):
             # Started "on the fleet": the machine picked at creation, unless it has
-            # left service since (replaced, emptied, gone quiet) or its disk is nearly
-            # full; then the fleet picks again, by the same rule, for the person who
-            # started the chat.
-            if chosen is None or not fleets.in_service([chosen]) or capacity.room_of(chosen).low_disk:
+            # left service since (replaced, emptied, gone quiet); then the fleet
+            # picks again, by the same rule, for the person who started the chat.
+            if chosen is None or not fleets.in_service([chosen]):
                 chosen = fleet_member_for(session, meta["requested_fleet_id"],
                                           user=session.created_by) or chosen
         return chosen

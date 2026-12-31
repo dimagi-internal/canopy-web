@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, mail_reading, riders, shared_lane, turn_snapshot
+from . import isolation, low_disk, mail_reading, riders, shared_lane, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -238,6 +238,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # one cache read and no AWS call rides the claim. It never raises.
     _capability_sweep()
     _record_poll(runner)
+    if exclude_slugs:
+        low_disk.note_refused(runner, exclude_slugs)
     from apps.workspaces import role_cap
 
     runner_cap = role_cap.cap_from(acts_as)
@@ -512,6 +514,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                               "a caller's turn)")
             continue
         pinned_here = turn.pinned_runner_id == runner.id
+        # A follow-up to a turn running here: no other machine may have it (`low_disk.gives_way`).
+        turn._rides_here = turn.chat_session_id in ridable
         if not pinned_here:
             # A fleet member behind the deployed code leaves routed work to a current member
             # of its tree (`fleets.yields_to_current`), as placement does a new chat; never a
@@ -551,13 +555,15 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
                                       f"{turn.origin} turns, or a better-ranked or less busy runner is still available")
                     continue
             if is_repo_turn(turn) and not repo_order_allows(runner, turn, orders, now):
-                skips[turn.pk] = "the workspace's runner order does not offer this repo turn to this box"
+                skips[turn.pk] = ("the workspace's runner order does not offer this repo turn to this box, "
+                                  "or a better-ranked or less busy runner is still available")
                 continue
             # An unbound project chat: a box with its repo, that the workspace's
             # order shares or the chatting person administers.
             if is_project_session_turn(turn) and not project_session_allows(
                     runner, turn, orders, now, admins=admins):
-                skips[turn.pk] = "the workspace's runner order does not offer this project chat to this box"
+                skips[turn.pk] = ("the workspace's runner order does not offer this project chat to this box, "
+                                  "or a better-ranked or less busy runner is still available")
                 continue
             if turn.chat_session_id:
                 sess = turn.chat_session

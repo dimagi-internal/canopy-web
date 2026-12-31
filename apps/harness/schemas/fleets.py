@@ -132,9 +132,9 @@ class RunnerFleetMachineOut(Schema):
     due_at: dt.datetime | None = None
     #: How full its disk is, as it last reported; null when it has not.
     disk_pct: int | None = None
-    #: Under 10% of its disk is free (and 15% has not been since). "held": new work goes to
-    #: other machines; "only": no other machine of the fleet can take it now, so it still does.
-    low_disk: str = ""
+    #: Under 10% of its disk is free: another machine of the fleet that can take new work now
+    #: gets it, and this one only what none of them can.
+    low_disk: bool = False
     #: Its open replacement, and the machine whose sessions it is being given ("" for none).
     replacement_id: uuid.UUID | None = None
     taking_over_from: str = ""

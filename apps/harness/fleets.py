@@ -93,6 +93,7 @@ from . import (
     fleet_minutes,
     fleet_replacements,
     fleet_rsa,
+    low_disk,
     machine_names,
     mail_reading,
     runner_checks,
@@ -1758,11 +1759,10 @@ def in_service(members: list[Runner]) -> list[Runner]:
     lag = {m.pk: bool(fleet_replacements.behind(m)) for m in up}
     if not any(lag.values()):
         return up
-    # ... can: a full one, or one nearly out of disk, cannot, and canopy releases many times a day, so without this a
+    # ... can: a full one cannot, and canopy releases many times a day, so without this a
     # release sends every chat to whichever machine updated first.
     room = capacity.rooms(up)
-    current = {(m.fleet_tree_id, m.owner_id) for m in up if not lag[m.pk]
-               and not room[m.pk].full and not room[m.pk].low_disk}
+    current = {(m.fleet_tree_id, m.owner_id) for m in up if not lag[m.pk] and not room[m.pk].full}
     return [m for m in up if not lag[m.pk] or (m.fleet_tree_id, m.owner_id) not in current]
 
 
@@ -1782,8 +1782,7 @@ def yields_to_current(runner: Runner, mailbox: str = "") -> bool:
                     .exclude(status=Runner.RETIRED).exclude(pk=runner.pk))
     siblings = [m for m in siblings if not mail_reading.cannot_read(m, mailbox)]
     room = capacity.rooms(siblings)
-    return any(not fleet_replacements.behind(m) and not room[m.pk].full and not room[m.pk].low_disk
-               for m in in_service(siblings))
+    return any(not fleet_replacements.behind(m) and not room[m.pk].full for m in in_service(siblings))
 
 
 def loads(members: list[Runner]) -> dict:
@@ -1821,7 +1820,7 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
     targets = in_service([m for m in members if m.pk not in gone])
     if not targets:
         return []  # the grow step is already bringing one in for these turns
-    load, room = loads(targets), capacity.rooms(targets, now)
+    load = loads(targets)
     did = []
     for b in bindings:
         session = b.session
@@ -1831,7 +1830,7 @@ def fail_over(fleet: RunnerFleet, now: dt.datetime) -> list[str]:
                 and m.owner_id == b.runner.owner_id]
         if not mine:
             continue  # the grow step brings a member, with a runner for this tree
-        target = min(capacity.unless_low(mine, room), key=lambda m: load[m.pk])
+        target = low_disk.prefer(sorted(mine, key=lambda m: load[m.pk]), session)[0]
         owner = b.runner.owner
         if b.pk not in waiting:
             try:
@@ -1919,11 +1918,10 @@ def relieve_full(live: list[Runner], now: dt.datetime) -> list[str]:
         binding = getattr(session, "runner_binding", None)
         source = full[binding.runner_id if binding else t.pinned_runner_id]
         mine = [m for m in targets if m.fleet_tree_id == source.fleet_tree_id
-                and m.owner_id == source.owner_id]
-        mine = [m for m in capacity.unless_low(mine, room) if given[m.pk] < MOVES_PER_TARGET]
+                and m.owner_id == source.owner_id and given[m.pk] < MOVES_PER_TARGET]
         if not mine:
             continue
-        target = min(mine, key=lambda m: (given[m.pk], room[m.pk].order(m.name)))
+        target = low_disk.prefer(sorted(mine, key=lambda m: (given[m.pk], room[m.pk].order(m.name))), session)[0]
         try:
             moved = session_placement.move_queued_turns(
                 session=session, placement=str(target.id), user=source.owner, why="was full",

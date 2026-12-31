@@ -50,7 +50,7 @@ from django.utils import timezone
 
 from apps.events import activity
 
-from . import canopy_release, capacity, fleet_minutes
+from . import canopy_release, capacity, fleet_minutes, low_disk
 from .models import FleetHold, Runner, RunnerDeviceKey, RunnerFleet, RunnerFleetReplacement, RunnerLeave, Turn
 from .routing import EXECUTING
 from .runner_vault_diagnosis import proving_key
@@ -724,10 +724,9 @@ def why_none_spare(view: View) -> str:
         else:
             seen |= {view.rooms[i].short_of(mine) for i in view.in_service if i != iid and i in view.rooms}
     said = {capacity.PROCESSOR: "without one, the processors would be too busy",
-            capacity.DISK: "another's disk is nearly full",
             capacity.MEMORY: "without one, there would be no memory for a heavy turn",
             "": "another could take its work, but is not ready for it"}
-    first = next((x for x in ("", capacity.PROCESSOR, capacity.MEMORY, capacity.DISK) if x in seen), None)
+    first = next((x for x in ("", capacity.PROCESSOR, capacity.MEMORY) if x in seen), None)
     return said[first] if first is not None else min(seen, default="none is in service")
 
 
@@ -781,8 +780,7 @@ def _idle_target(view: View, iid: str) -> str:
         return ""
     if view.group["desired"] <= view.fleet.min_members or _held_work(rs):
         return ""
-    others = [i for i in view.in_service if i != iid and not (i in view.rooms and view.rooms[i].low_disk)
-              and not not_ready(rs, view.machines.get(i, []), lag=False)]
+    others = [i for i in view.in_service if i != iid and not not_ready(rs, view.machines.get(i, []), lag=False)]
 
     def key(i):
         fx = [view.facts[r.pk] for r in view.machines[i]]
@@ -1049,7 +1047,7 @@ def machines_out(fleet: RunnerFleet) -> list[dict]:
     by_machine: dict[str, list[Runner]] = {}
     for r in live:
         by_machine.setdefault(r.instance_id, []).append(r)
-    room, out_ = capacity.rooms(live), []
+    out_ = []
     for iid, rs in by_machine.items():
         since, row = (fleet.in_service_since or {}).get(iid), rows.get(iid)
         at = dt.datetime.fromisoformat(since) if since else None
@@ -1057,7 +1055,7 @@ def machines_out(fleet: RunnerFleet) -> list[dict]:
             "instance_id": iid, "state": _machine_state(rs, row), "in_service_since": at,
             "due_at": (at + dt.timedelta(hours=fleet.rotate_after_hours) if at and fleet.rotate_after_hours else None),
             "disk_pct": next((p for p in map(disk_pct, rs) if p is not None), None),
-            "low_disk": capacity.low_disk_said(rs, room),
+            "low_disk": any(map(low_disk.low, rs)),
             "replacement_id": row.pk if row is not None else None,
             "taking_over_from": next((x.instance_id for x in rows.values() if x.replacement_instance_id == iid), ""),
             "runners": [{"runner_id": r.pk, "name": r.name, "workspace": r.workspace_id,

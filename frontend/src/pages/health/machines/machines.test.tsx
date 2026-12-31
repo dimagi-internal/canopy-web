@@ -32,7 +32,7 @@ const point = (min: number, extra = {}) => ({
   oom_kills: 0, turns: 2, turn_cap: 10, blocked_minutes: 0, ...extra,
 })
 const machine = (extra: Partial<MachineOut> = {}): MachineOut => ({
-  key: 'i-1', state: 'running', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], low_disk: '', turns: 2, oom_kills: 0, lowest_available_mb: 9000,
+  key: 'i-1', state: 'running', name: 'fleet · machine 07fce6', cpus: 4, not_claiming: [], low_disk: false, turns: 2, oom_kills: 0, lowest_available_mb: 9000,
   recorded_minutes: 59, expected_minutes: 60, first_sample_at: iso(0), now: point(59), points: [point(0), point(1)], disk_largest: [],
   runners: [{ id: 'r1', name: 'box', workspace: 'dimagi', status: 'online', paused: false, last_heartbeat_at: iso(59) }],
   ...extra,
@@ -57,9 +57,8 @@ describe('the words', () => {
     expect(state('online')).toBe('taking work')
     expect(state('online', { not_claiming: ['memory'] })).toBe('full: low on memory')
     expect(state('stale', { not_claiming: ['memory'] })).toBe('not answering')
-    expect(state('online', { low_disk: 'held' })).toBe('disk nearly full: new chats go to other machines')
-    expect(state('online', { low_disk: 'only' })).toBe('disk nearly full: takes new chats, no other machine can')
-    expect(state('stale', { low_disk: 'held' })).toBe('not answering')
+    expect(state('online', { low_disk: true })).toBe('disk nearly full: another machine takes new chats when it can')
+    expect(state('stale', { low_disk: true })).toBe('not answering')
     expect(state('stale', { state: 'spare' })).toBe('spare, stopped')
     expect(state('stale', { state: 'silent' })).toBe('not answering')
     expect(state('retired')).toBe('gone')

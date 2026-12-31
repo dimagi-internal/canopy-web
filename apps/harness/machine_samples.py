@@ -18,7 +18,7 @@ from collections import defaultdict
 from django.db.models import Avg, Count, FloatField, Func, IntegerField, Max, Min, OuterRef, Q, Subquery, Sum
 from django.utils import timezone
 
-from . import capacity, fleet_replacements, machine_disk, machine_names, turn_access
+from . import fleet_replacements, low_disk, machine_disk, machine_names, turn_access
 from .models import MachineSample, Runner, Turn
 from .runner_requirements import is_sensitive_data_box
 from .turn_queries import visible_turns_qs
@@ -208,7 +208,7 @@ def _runner_row(r: Runner) -> dict:
             "last_heartbeat_at": r.last_heartbeat_at}
 
 
-def _machine(key, runners, states, series, newest, first, since, until, turns: int, room: dict) -> dict:
+def _machine(key, runners, states, series, newest, first, since, until, turns: int) -> dict:
     by_step: dict[int, list[dict]] = defaultdict(list)
     recorded = 0
     for r in runners:
@@ -237,7 +237,7 @@ def _machine(key, runners, states, series, newest, first, since, until, turns: i
         "runners": [_runner_row(r) for r in runners],
         "now": now_row, "cpus": _most(s.cpus for s in latest),
         "not_claiming": sorted({s.not_claiming for s in latest if s.not_claiming}),
-        "low_disk": capacity.low_disk_said(runners, room),
+        "low_disk": any(low_disk.low(r) for r in runners if r.status != Runner.RETIRED),
         "points": points, "turns": turns,
         "oom_kills": sum(p["oom_kills"] for p in points),
         "lowest_available_mb": _least(p["mem_available_min_mb"] for p in points),
@@ -312,12 +312,12 @@ def fleet(request, runners, since, until) -> dict:
         ran[t["claimed_by_id"]] += 1
     states = fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED])
     disks, seen = machine_disk.newest(ids), machine_disk.visible_agents(request)
-    machines, room = [], capacity.rooms(runners)
+    machines = []
     for key, members in group(runners).items():
         if all(r.status == Runner.RETIRED and r.pk not in series for r in members):
             continue
         row = _machine(key, members, states, series, newest, first, since, until,
-                       sum(ran[r.pk] for r in members), room)
+                       sum(ran[r.pk] for r in members))
         row["disk_largest"] = machine_disk.largest([disks[r.pk] for r in members if r.pk in disks], seen)
         machines.append(row)
     return {"since": since, "until": until, "step_seconds": step, "keep_days": KEEP_DAYS,
@@ -372,8 +372,7 @@ def detail(request, key: str, runners, since, until) -> dict:
         "since": since, "until": until, "step_seconds": step,
         "machine": _machine(key, runners,
                             fleet_replacements.machine_states([r for r in runners if r.status != Runner.RETIRED]),
-                            _series(ids, since, until, step), newest, _first(ids), since, until, total,
-                            capacity.rooms(runners)),
+                            _series(ids, since, until, step), newest, _first(ids), since, until, total),
         "disk": machine_disk.detail(request, ids, since, until, step),
         "turns": [_turn_row(t, lines) for t in turns], "turns_cut": total > len(turns),
         "outside_turns": [{"name": n, "mb": mb}

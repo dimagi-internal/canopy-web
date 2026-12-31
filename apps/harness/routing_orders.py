@@ -459,7 +459,7 @@ CASCADE_GRACE_SECONDS = 60
 #: does. How long the one that should take a turn has to do it before any of them may.
 PEER_GRACE_SECONDS = 10
 #: The longest a new turn is held off a machine badly short of processors (`capacity.Room.starved`)
-#: or nearly out of disk (`capacity.Room.low_disk`) for one that can take it. Past it this machine takes it, however busy.
+#: for a peer that has room or is starting. Past it this machine takes it, however busy.
 STARVED_HOLD_SECONDS = 180
 
 
@@ -474,8 +474,9 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
     the runners the work is offered to, best first, `runner` among them.
 
     A FULL runner holds nothing back: it would not take the turn, so waiting for it only
-    parks the turn while a machine with room stands idle."""
-    from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
+    parks the turn while a machine with room stands idle. One nearly out of disk leaves it to a
+    peer that can take this very turn now (`low_disk.gives_way`), inside the same ten seconds."""
+    from . import capacity, low_disk  # noqa: PLC0415 — both read this module
 
     waited = (now - turn.created_at).total_seconds()
     if waited >= CASCADE_GRACE_SECONDS:
@@ -488,33 +489,48 @@ def _held_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
         if not _comes_first(r) or _yields_to(r, runner):
             continue
         room = capacity.room_of(r)
-        if room.full or (room.low_disk and capacity.room_of(rows[mine]).taking_work):
+        if room.full or (peer and low_disk.gives_way(r, rows[mine], turn)):
             continue
         if not peer or room.order(r.name) < capacity.room_of(rows[mine]).order(runner.name):
             return r
-    return spared_for(runner, rows, turn, now)
+    if spared := spared_for(runner, rows, turn, now):
+        return spared
+    if waited >= PEER_GRACE_SECONDS or not low_disk.low(runner):
+        return None
+    # Only to a peer that is itself leaving it to nobody: else each would wait for another.
+    return next((r for r in rows if _peers(r, runner) and _comes_first(r) and low_disk.gives_way(runner, r, turn)
+                 and _held_for(r, rows, turn, now) is None), None)
+
+
+def unlisted_left(runner: Runner, turn: Turn, project: str, workspace_id, now, *, only=None) -> bool:
+    """Whether `runner`, nearly out of disk, leaves repo work that NO runner order routes to another
+    machine of its fleet for now: `_held_for`'s rule where there is no list, with the same ten
+    seconds. `only`: narrows those machines to the ones that may have it."""
+    from . import low_disk  # noqa: PLC0415 — it reads this module
+
+    if (now - turn.created_at).total_seconds() >= PEER_GRACE_SECONDS or not low_disk.low(runner):
+        return False
+    able = [p for p in low_disk.unlisted_peers(runner, turn, project, workspace_id)
+            if low_disk.gives_way(runner, p, turn)]
+    return bool(only(able) if only is not None and able else able)
 
 
 def spared_for(runner: Runner, rows: list, turn: Turn, now) -> Runner | None:
-    """The runner a new turn is held for because `runner`'s machine is nearly out of disk
-    (`capacity.Room.low_disk`: any in `rows` that says it takes work) or badly short of processors
-    (a peer that has room or is starting), or None: there is no such runner, or the turn has waited
-    STARVED_HOLD_SECONDS. So a turn no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
+    """The peer a new turn is held for because `runner`'s machine is badly short of processors, or
+    None: no peer has room or is starting, or the turn has waited STARVED_HOLD_SECONDS. So a turn
+    no other machine can take runs here. Only routed work: a chat that lives here, a pinned turn
     and a thread held here never ask."""
     from . import capacity  # noqa: PLC0415 — capacity reads this module's EXECUTING
 
     if runner.fleet_id is None or (now - turn.created_at).total_seconds() >= STARVED_HOLD_SECONDS:
         return None
-    mine = capacity.room_of(next(r for r in rows if r.pk == runner.pk))
-    if mine.low_disk:
-        return next((r for r in rows if r.pk != runner.pk and _comes_first(r) and capacity.room_of(r).taking_work), None)
     peers = [r for r in rows if _peers(r, runner)]
-    if not peers or not mine.starved:
+    if not peers or not capacity.room_of(next(r for r in rows if r.pk == runner.pk)).starved:
         return None
     for r in peers:
         if _comes_first(r) and not _yields_to(r, runner):
             room = capacity.room_of(r)
-            if room.known and room.has and not room.low_disk:
+            if room.known and room.has:
                 return r
     return next((r for r in peers if r.power == Runner.POWER_WAKING and r.wakeable), None)
 
@@ -736,7 +752,8 @@ def repo_order_allows(runner: Runner, turn: Turn, orders: dict, now) -> bool:
     over the workspace order instead of an agent's list, with the same grace."""
     rows = repo_order_for(turn, orders)
     if rows is None:
-        return runner.offers_project_in(turn.project, turn.workspace_id)
+        return (runner.offers_project_in(turn.project, turn.workspace_id)
+                and not unlisted_left(runner, turn, turn.project, turn.workspace_id, now))
     return _cascade_allows(runner, rows, turn, now)
 
 

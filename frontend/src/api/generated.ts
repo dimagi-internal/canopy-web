@@ -58032,9 +58032,9 @@ export interface components {
             readonly disk_pct?: number | null;
             /**
              * Low Disk
-             * @default
+             * @default false
              */
-            readonly low_disk: string;
+            readonly low_disk: boolean;
             /** Replacement Id */
             readonly replacement_id?: string | null;
             /**
@@ -63725,9 +63725,9 @@ export interface components {
             readonly not_claiming: readonly string[];
             /**
              * Low Disk
-             * @default
+             * @default false
              */
-            readonly low_disk: string;
+            readonly low_disk: boolean;
             /**
              * Points
              * @default []
