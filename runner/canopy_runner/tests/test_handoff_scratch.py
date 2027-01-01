@@ -189,6 +189,7 @@ def test_check_says_whether_a_session_could_be_packed_whole(session, origin, tmp
     c = clone(origin, pad / "repo")
     (c / "app.py").write_text("changed\n")
     git(c, "stash")
+    monkeypatch.setattr(handoff, "_only_here", lambda url: not url)     # `origin` stands for GitHub
     assert "1 git clone(s)" in handoff.check(wt, None) and str(pad) not in handoff.check(wt, None)
     git(c, "stash", "drop")
     (wt / "new.bin").write_bytes(os.urandom(50_000))

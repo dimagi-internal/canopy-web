@@ -164,7 +164,9 @@ and ignored files never travel.
   fetch nothing (`handoff._only_here`). In a clone of a folder, `origin/x` is that folder's own branch, pushed or not,
   also after its origin is pointed at GitHub: what counts as saved is what the folder got from GitHub, and only the rest
   travels (`handoff._pushed`). One that cannot be carried (over the size cap, a stash)
-  is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
+  is named in `clones_left`; the restore is then not `ok` and the source's task stays open. A test copy (in the
+  temporary folder, with nowhere to push to: `handoff._test_copy`) travels when it can, and is only named to the
+  agent when it cannot (`clones_tests`): it stops no run from being moved and keeps no machine. Remote URLs never
   travel, only the normalized repo name.
   On a box where an agent's turns run as its own user, the packing does too, through the turn broker
   (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the

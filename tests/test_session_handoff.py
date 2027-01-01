@@ -1072,7 +1072,10 @@ def test_the_session_s_clones_are_described_and_counted_as_its_work():
     assert "`.canopy-clones/canopy`" in text and "**LEFT BEHIND:** the clone `/tmp/s/huge`" in text
     assert "`/tmp/s/ref`" in text
     assert handoff.own_work({"clones": [CLONE]}) and handoff.own_work({"clones_left": [LEFT]})
-    assert not handoff.own_work({"clones": [], "clones_left": [], "clones_clean": [{"path": "x"}]})
+    assert not handoff.own_work({"clones": [], "clones_left": [], "clones_clean": [{"path": "x"}],
+                                 "clones_tests": [{"path": "x", "why": "too big"}]})
+    assert "go with the old machine: `/tmp/t/big`" in "\n".join(
+        handoff._describe_clones({"clones_tests": [{"path": "/tmp/t/big", "why": "too big"}]}))
 
 
 def _captured(ctx, **over):
