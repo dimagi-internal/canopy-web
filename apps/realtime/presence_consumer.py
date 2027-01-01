@@ -42,6 +42,7 @@ from apps.workspaces import services as workspace_services
 from apps.workspaces.models import Workspace
 
 from . import presence_keys, presence_store
+from .late_frames import DeafAfterClose
 from .models import show_presence_for
 
 logger = logging.getLogger(__name__)
@@ -55,7 +56,7 @@ APP_NAME = "canopy"
 GLOBAL_SENTINEL = presence_keys.GLOBAL_SENTINEL
 
 
-class PresenceConsumer(AsyncJsonWebsocketConsumer):
+class PresenceConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
     async def connect(self):
         # Set connection-scoped state before the auth check: Channels still
         # dispatches disconnect() to this consumer after an early close() (a

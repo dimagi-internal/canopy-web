@@ -16,6 +16,7 @@ from uvicorn.protocols.utils import ClientDisconnected
 from apps.harness import initiator as who
 from apps.harness import sensitivity
 from apps.realtime.groups import chat_user_group, session_group
+from apps.realtime.late_frames import DeafAfterClose
 
 from . import (
     access,
@@ -92,7 +93,7 @@ def _stripped_view_row(row: dict) -> dict:
 log = logging.getLogger(__name__)
 
 
-class SessionConsumer(AsyncJsonWebsocketConsumer):
+class SessionConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
     #: Set at connect from the query string. Not a header: a browser cannot set
     #: headers on a WebSocket handshake, and the subprotocol field is already
     #: how Channels' auth layers are configured here.

@@ -19,12 +19,14 @@ from channels.generic.websocket import AsyncWebsocketConsumer
 
 from apps.common.log_redact import path_template
 
+from .late_frames import DeafAfterClose
+
 log = logging.getLogger(__name__)
 
 NOT_FOUND = 4004
 
 
-class UnknownPathConsumer(AsyncWebsocketConsumer):
+class UnknownPathConsumer(DeafAfterClose, AsyncWebsocketConsumer):
     async def connect(self):
         log.info("websocket path matches no route: %s", path_template(self.scope.get("path"))[:200])
         await self.accept()
