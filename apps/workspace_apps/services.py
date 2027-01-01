@@ -1169,6 +1169,11 @@ def setting(m: dict, key: str):
     return s.get("value", s.get("default"))
 
 
+def placeholders(text: str) -> set[str]:
+    """The fields `fill` puts into `text`."""
+    return set(_PLACEHOLDER.findall(text or ""))
+
+
 def fill(text: str, data: dict) -> str:
     """`text` with each `{{field}}` as the record holds it, on one line."""
     out = _PLACEHOLDER.sub(lambda m: str(data.get(m.group(1), "")), text or "")
