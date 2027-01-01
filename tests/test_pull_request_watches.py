@@ -1049,6 +1049,17 @@ def test_a_time_starts_the_same_conversation_once_and_asks_github_nothing(w, git
     assert (PullRequestWatch.objects.get().outcome, github.asked) == ("time_up", [])
 
 
+def test_a_second_time_says_which_one_it_replaced(w, github):
+    """One reminder silently took the place of another, for something else."""
+    client = w.login(w.turn(w.editor))
+    first = _wake_in(client, 120)
+    assert "took the place" not in first["note"]
+    was = dt.datetime.fromisoformat(first["at"])
+    assert f"took the place of the time set before, {was:%Y-%m-%d %H:%M} UTC" in _wake_in(client, 15)["note"]
+    _wake_in(client, 0)
+    assert "took the place" not in _wake_in(client, 15)["note"]      # taken back: nothing was replaced
+
+
 def test_a_time_stands_beside_a_pull_request_and_is_taken_back_with_zero(w, github):
     turn = w.turn(w.editor)
     client = w.login(turn)

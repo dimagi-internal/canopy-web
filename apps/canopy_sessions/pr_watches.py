@@ -246,7 +246,8 @@ def wait_for_a_time(user, credential, *, minutes: int, now=None) -> PullRequestW
 
 
 def _keep(watch: PullRequestWatch) -> PullRequestWatch:
-    """Save it as its conversation's one live watch of what it waits for, in place of the one there is."""
+    """Save it as its conversation's one live watch of what it waits for, in place of the one there is, whose end is
+    then its `replaced`."""
     with transaction.atomic():
         Session.objects.select_for_update().get(pk=watch.session_id)
         live = PullRequestWatch.objects.filter(session=watch.session_id, ended_at__isnull=True)
@@ -254,6 +255,7 @@ def _keep(watch: PullRequestWatch) -> PullRequestWatch:
         going = live.filter(outcome="")     # not those that are over and only kept
         if (mine is None or mine.outcome) and going.count() >= MAX_LIVE:
             raise WatchRefused(409, f"this conversation already waits for {MAX_LIVE} things")
+        watch.replaced = mine.expires_at if mine is not None and not mine.outcome else None
         if mine is not None:
             watch.pk, watch.created_at = mine.pk, mine.created_at
             watch.save(force_update=True)
