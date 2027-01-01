@@ -29,6 +29,7 @@ from django.utils.text import slugify
 from apps.reviews.models import ReviewRequest
 from apps.runs.ddd import is_run_child_gate, narrative_slug_from_run_id
 from apps.storyboards import decisions as decision_rows
+from apps.storyboards import questions
 from apps.storyboards.models import Act, Entry, Storyboard, StoryboardDecision
 
 logger = logging.getLogger(__name__)
@@ -268,6 +269,32 @@ def _decision_ids(review: ReviewRequest) -> dict[str, str]:
         if isinstance(d, dict) and str(d.get("id") or "").strip():
             out[gate_key(review, str(d["id"]))] = str(d["id"])
     return out
+
+
+def open_question_rows(board: Storyboard) -> tuple[dict[str, list[dict]], list[dict]]:
+    """The open questions stored with the reviews whose gate rows the board holds, for its members only.
+
+    ``(asking, settled)``: by narrative slug, every pending review's, which an
+    approver must read before the gate row; and, for a narrative with nothing
+    pending, the newest decided review's, kept as the record of what was open."""
+    gates: dict[str, list[StoryboardDecision]] = {}
+    for row in board.decisions.filter(review__isnull=False).select_related("review"):
+        gates.setdefault(row.scope, []).append(row)
+    asking, settled = {}, []
+    for slug, rows in gates.items():
+        keys = {r.key for r in rows}
+        reviews = sorted({r.review for r in rows}, key=lambda r: (r.version, r.created_at), reverse=True)
+        pending = [r for r in reviews if r.status == ReviewRequest.STATUS_PENDING]
+        found = []
+        for review in pending or reviews[:1]:
+            carried = {decision_id for key, decision_id in _decision_ids(review).items() if key in keys}
+            found += questions.of_review(review.request_json, carried=carried)
+        question_rows = decision_rows.from_questions(found, slug, waiting=bool(pending))
+        if pending:
+            asking[slug] = question_rows
+        else:
+            settled += question_rows
+    return asking, settled
 
 
 def resolve_ruled(board: Storyboard) -> list[ReviewRequest]:
