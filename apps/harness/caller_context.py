@@ -414,6 +414,11 @@ def build(turn, *, reader_user=None, other_work: bool = True) -> dict:
             "session_id": str(cs.pk) if cs is not None else None,
             "thread_id": str(ref.get("thread_id") or "") or None,
             "subject": str(ref.get("subject") or "") or None,
+            # THE MAIL THREAD THIS WORK'S ANSWER GOES ON, when it was last asked for by email: also on a turn canopy
+            # started there itself (the end of a wait, an approval), whose own `thread_id` is null. null once somebody
+            # writes in the session, and when a trigger's mail started it. canopy's `email_reply_guard` reads it.
+            # Additive: no VERSION bump.
+            "mail_thread": _mail_thread(turn, cs, ref),
             # WHERE IN SLACK this conversation is, when its session holds a Slack
             # thread: {team_id, channel_id, channel_name, thread_ts, permalink,
             # is_dm}; null otherwise. Without it an agent asked to "post a clean
@@ -900,6 +905,15 @@ def _doc_comment(turn) -> dict | None:
 
     doc = doc_comment.of_turn(turn)
     return doc.envelope() if doc is not None else None
+
+
+def _mail_thread(turn, session, ref: dict) -> str | None:
+    from apps.canopy_sessions import mail_work  # noqa: PLC0415 — it imports this app's models
+
+    if session is not None:
+        return mail_work.thread_of(session) or None
+    asked = turn.origin == turn.ORIGIN_EMAIL and turn.initiator_kind != who.SYSTEM
+    return (str(ref.get("thread_id") or "") or None) if asked else None
 
 
 def _session_review(turn, agent) -> dict | None:
