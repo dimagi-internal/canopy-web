@@ -7,6 +7,7 @@ ever a link's own `href`. A refusal says where and why and never quotes the mess
 from __future__ import annotations
 
 import re
+from html import unescape
 from html.parser import HTMLParser
 
 MAX_CHARS = 50_000
@@ -23,8 +24,8 @@ _TAG_ATTRS = {"a": frozenset({"href", "target", "rel"}), "meta": frozenset({"cha
 _NAMED = frozenset("img picture svg video audio script style link base form input button select textarea iframe object "
                    "embed".split())
 
-_HREF = re.compile(r"(?:https://[^\s/]|mailto:[^\s])[^\s\x00-\x1f\x7f]*", re.IGNORECASE)
-_CALL = re.compile(r"([\w-]*)\s*\(")
+_HREF = re.compile(r"(?ai:https://|mailto:)[^\s/\x00-\x1f\x7f][^\s\x00-\x1f\x7f]*")
+_NOT_NAME = re.compile(r"[^\w-]")
 _CSS_CALLS = frozenset({"rgb", "rgba", "hsl", "hsla", "calc"})
 
 
@@ -35,8 +36,10 @@ class NotAllowed(ValueError):  # noqa: N818 - reads as the condition
 def _style_ok(css: str) -> bool:
     """Plain declarations. A function that may fetch (`url`, `image-set`, …) is refused by not being listed, and so are
     the escapes and comments that could hide one."""
-    return not any(s in css for s in ("\\", "/*", "@", "<")) and all(
-        name.lower() in _CSS_CALLS for name in _CALL.findall(css))
+    if any(s in css for s in ("\\", "/*", "@", "<")):
+        return False
+    # The word before each "(", found by splitting: a pattern that looks for it takes quadratic time on a long value.
+    return all(_NOT_NAME.split(before.rstrip())[-1].lower() in _CSS_CALLS for before in css.split("(")[:-1])
 
 
 class _Check(HTMLParser):
@@ -59,6 +62,8 @@ class _Check(HTMLParser):
                 self._no(f"an attribute of this <{tag}> is not allowed")
             if name == "href" and not _HREF.fullmatch(value or ""):
                 self._no("a link starts with https:// or mailto: and holds no space")
+            if name == "charset" and (value or "").lower() != "utf-8":
+                self._no("the charset is utf-8")
             if name == "style" and not _style_ok(value or ""):
                 self._no("a style holds plain declarations only: no url(), no @ rule, no comment, no backslash")
 
@@ -71,7 +76,16 @@ class _Check(HTMLParser):
         # A "<" the parser took for text is where another program could still read a tag.
         if "<" in data:
             self._no("write &lt; for a < that is text")
-        self.has_text = self.has_text or (not self._in_title and bool(data.strip()))
+        self._shows(data)
+
+    def handle_entityref(self, name):
+        self._shows(unescape(f"&{name};"))
+
+    def handle_charref(self, name):
+        self._shows(unescape(f"&#{name};"))
+
+    def _shows(self, text: str):
+        self.has_text = self.has_text or (not self._in_title and bool(text.strip()))
 
     def handle_comment(self, data):
         self._no("comments are not allowed")
@@ -90,9 +104,14 @@ class _Check(HTMLParser):
 def check(html: str) -> None:
     """Raises `NotAllowed` unless every part of `html` is on the list and it says something."""
     parser = _Check()
-    parser.feed(html)
-    unread = parser.rawdata
-    parser.close()
+    try:
+        parser.feed(html)
+        unread = parser.rawdata
+        parser.close()
+    except NotAllowed:
+        raise
+    except ValueError:  # Python reads no number of thousands of digits, as in `&#999…`
+        raise NotAllowed("a character reference is too long") from None
     if "<" in unread:
         raise NotAllowed("the last tag is not closed")
     if not parser.has_text:

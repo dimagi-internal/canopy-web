@@ -6,6 +6,7 @@ from __future__ import annotations
 import email
 import json
 import logging
+import time
 from datetime import timedelta
 from email import policy
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.mail import agent_mail, inbound, parse, product_mail, reputation, ses
+from apps.mail import agent_mail, inbound, parse, product_html, product_mail, reputation, ses
 from apps.mail.models import (
     MailDomain,
     MailInboundLog,
@@ -272,7 +273,8 @@ def test_the_html_is_part_of_what_the_key_stands_for(w):
     '<p style="background:url(https://x.example/p.png)">a</p>', '<p style="background:URL (x)">a</p>',
     '<p style="background:u\\72l(x)">a</p>', '<p style="background:u/**/rl(x)">a</p>', '<p style="background:&#117;rl(x)">a</p>',
     "<p style='background:image-set(\"https://x.example/p.png\" 1x)'>a</p>", '<p style="@import x">a</p>',
-    "1 < 2", "</img>", "<img src=x", "<p",
+    "1 < 2", "</img>", "<img src=x", "<p", '<a href="http\u017f://x.example">a</a>', '<meta charset="utf-7">',
+    f'<p title="&#{"9" * 4400}">a</p>', f"&#{'9' * 4400};", '<p style="background:calc(url(x))">a</p>',
 ])
 def test_html_that_fetches_runs_or_submits_is_refused_and_nothing_is_sent(w, part):
     turn_on(w)
@@ -284,6 +286,21 @@ def test_html_that_fetches_runs_or_submits_is_refused_and_nothing_is_sent(w, par
 def test_html_that_shows_nothing_is_refused(w, html):
     turn_on(w)
     assert refused(lambda: mail(w, html=html)) == (422, "bad_html")
+
+
+@pytest.mark.parametrize("html", ["&#72;&#105;", "<p>&copy;</p>", '<p style="color:RGB (1,2,3);width:calc(1px + 2px)">a</p>',
+                                  '<a href="HTTPS://x.example/?a=1&amp;b=2">a</a>', '<a href="mailto:pat@home.example">a</a>'])
+def test_ordinary_html_goes(w, html):
+    turn_on(w)
+    assert mail(w, html=html)["status"] == "sent"
+
+
+@pytest.mark.parametrize("style", ["a" * 49_000, " " * 49_000, "a" + " " * 49_000, "rgb(" * 12_000, "(" * 49_000])
+def test_a_long_style_is_judged_at_once(style):
+    """Quadratic, this took 20 seconds and held the whole worker."""
+    started = time.process_time()
+    product_html._style_ok(style)
+    assert time.process_time() - started < 1
 
 
 def test_a_refusal_says_where_and_never_quotes_the_message(w):
