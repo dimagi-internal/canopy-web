@@ -234,6 +234,10 @@ def _judge(tok: CallerToken | None) -> tuple[Grant | None, str]:
     user = current.initiator_user if current.initiator_user_id else None
     if user is not None and not user.is_active:
         return None, "its asker's canopy account is not active"
+    from . import turn_asker  # noqa: PLC0415 — cycle: turn_asker -> turn_agent_tokens -> services -> this
+
+    if user is not None and turn_asker.limit_of(current) is not None and turn_asker.is_person(user):
+        user = None     # held to one person: whoever moved it or asked for it again lends it no access of theirs
     if not current.capability:
         # Full profile: nothing to list, but still the asker's identity — never
         # the runner's — and only to read: an agent acting for someone else.

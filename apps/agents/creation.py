@@ -174,7 +174,7 @@ def _turn_asker(request, caller, agent):
     if (turn is None or turn.agent_id != agent.pk
             or turn.status not in (Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN)
             or turn.initiator_kind != who.USER or turn.initiator_user_id is None
-            or turn.initiator_assurance not in OWNER_ASSURANCES):
+            or turn.initiator_assurance not in OWNER_ASSURANCES or turn_asker.limit_of(turn) is not None):
         return None
     return turn.initiator_user
 

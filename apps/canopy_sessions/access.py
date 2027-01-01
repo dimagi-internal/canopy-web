@@ -177,8 +177,8 @@ def turn_reach(turn) -> Reach | None:
         return Reach(own | Q(pk=ask.session_id) if ask is not None else own, turn_id=turn_id)
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
 
-    if turn_asker.reads_for_of(turn) is not None:
-        return Reach(own, turn_id=turn_id)   # the rest is its agent's own login's to read (`reach_of`)
+    if turn_asker.limit_of(turn) is not None:
+        return Reach(own, turn_id=turn_id)     # held to one person, whom its agent's own login reads (`reach_of`)
     return Reach(own | Q(agent_id=agent.pk), agent_id=agent.pk, turn_id=turn_id)
 
 
@@ -190,7 +190,7 @@ def limit_reach(user, reach: Reach | None) -> None:
 
 def reach_of(user) -> Reach | None:
     """The reach this request is held to, or None when it is not. A caller token's, or for an
-    agent's login inside a turn scoped to one grantor (`turn_asker.READS_FOR`), that person's
+    agent's login inside a turn held to one person (`turn_asker.limit_of`), that person's
     own sessions, its own conversation and its own turn: not the agent's other work, nor a
     channel's or a chat it was let into, whichever text in that person's session asks."""
     reach = getattr(user, REACH_ATTR, None)
@@ -199,10 +199,10 @@ def reach_of(user) -> Reach | None:
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
 
     stand = turn_asker.standing(user)
-    if stand is None or stand.reads_for is None:
+    if stand is None or stand.limited_to is None:
         return None
     own = Q(pk=stand.conversation_id) if stand.conversation_id else Q(pk__in=[])
-    return Reach(own | sessions_of_q([stand.reads_for]), turn_id=stand.turn_id)
+    return Reach(own | sessions_of_q([stand.limited_to]), turn_id=stand.turn_id)
 
 
 def turn_in_reach(user, turn) -> bool:
@@ -626,6 +626,8 @@ def review_grantors(user):
         the server stamps `unattended_dispatch`) sees every opt-in in scope, which is what the coaching
         sweep needs, and reads none of their sessions (`_coach_q`) unless it was dispatched for one of
         them (`turn_asker.READS_FOR`), when both the roster and the reads are that one person;
+      - a turn that goes on with one of those (`turn_asker.LIMITED_TO`) reads what its own asker gives it by the
+        rules here, and of that only that one person's;
       - a turn asked by an administrator of the agent reads every opt-in in scope: they run it for all
         it serves (`Agent.is_admin`);
       - no turn at all (a stored token, a session, a socket, a finished, confined or unverified-asker
@@ -647,8 +649,8 @@ def review_grantors(user):
     stand = turn_asker.standing(user)
     if stand is None:
         return grants.none()
-    if stand.reads_for is not None:
-        return grants.filter(user_id=stand.reads_for)
+    if stand.limited_to is not None:
+        grants = grants.filter(user_id=stand.limited_to)     # and, below, only if whoever it answers to may read them
     if stand.unattended or stand.operator:
         return grants
     return grants.filter(user_id=stand.person_id)

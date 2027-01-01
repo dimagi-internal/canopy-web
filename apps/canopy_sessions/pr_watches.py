@@ -184,7 +184,7 @@ def _accountable(turn, login):
             return turn.initiator_user
         return person
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    if ref.get("on_behalf_of") or turn_asker.reads_for_of(turn) is not None:
+    if ref.get("on_behalf_of") or turn_asker.limit_of(turn) is not None:
         return None
     if turn.initiator_kind == who.AGENT or sent_to_fix.sent_by_an_agent(turn):
         return login

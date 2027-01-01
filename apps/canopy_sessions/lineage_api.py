@@ -156,7 +156,8 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         asker = report_person(child)
         if asker is None:
             return _record_unposted(child, agent, payload)
-        initiator, writer = who.system(via=REPORT_VIA, accountable=asker), who.by_agent(agent)
+        initiator = repeat.limited(who.system(via=REPORT_VIA, accountable=asker), child.parent_turn)
+        writer = who.by_agent(agent)
     elif own is not None:
         turn = Turn.objects.select_related("initiator_user").get(pk=payload.turn_id)
         asker = turn.initiator_user
@@ -580,10 +581,7 @@ def work_person(session: Session):
 
 
 def person_behind(turn):
-    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it, or
-    it is scoped to one person: whoever moved it is not who its children report to."""
-    if turn_asker.reads_for_of(turn) is not None:
-        return None
+    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it."""
     person = turn_asker.accountable_person(turn)
     if (person is None and turn.initiator_user_id
             and ownership.agent_of_login(turn.initiator_user) is None):
@@ -894,8 +892,9 @@ def _relay_closeout(turn) -> Turn | None:
     try:
         sent = report_back(child, asker=person, summary=summary, final=not answered, relayed=True,
                            agent=turn.acting_agent, client_id=f"{RELAY_VIA}-{turn.pk}",
-                           initiator=dataclasses.replace(who.system(via=RELAY_VIA, accountable=person),
-                                                         written_by=who.by_agent(turn.acting_agent)))
+                           initiator=repeat.limited(dataclasses.replace(
+                               who.system(via=RELAY_VIA, accountable=person),
+                               written_by=who.by_agent(turn.acting_agent)), child.parent_turn))
         return None if sent is KEPT else sent
     except ReportRefusedError:
         return None

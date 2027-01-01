@@ -47,7 +47,8 @@ def _no_wider(turn: Turn, holder: Turn) -> bool:
     the very asker the turn was started by, or else someone who runs the agent."""
     if any(t.initiator_kind not in _CANOPYS_OWN or not is_verified(t) for t in (turn, holder)):
         return False
-    if turn_asker.reads_for_of(turn) != turn_asker.reads_for_of(holder):
+    if any((turn.origin_ref or {}).get(k) != (holder.origin_ref or {}).get(k)
+           for k in (turn_asker.READS_FOR, turn_asker.LIMITED_TO)):
         return False
     if not _within_the_yes(turn, holder):
         return False

@@ -69,10 +69,16 @@ for a live grantor (`turn_gates.check_reads_for`). The stamp is the server's (`t
 * it writes mail only to that person's account address (`apps/mail/api.py::_check_scoped_recipients`);
 * it gets no GitHub identity (`delegations.github_refusal`, a 409 at the runner's route in `harness/api_runners_credentials.py`);
 * anything it starts carries the same scope (`dispatch_stamp`), and naming another person is refused.
-* a turn that goes on with it (carried on after a cut, moved, repeated, followed up) or has news of its children carries the same scope
-  (`repeat.limited`, written by `enqueue_turn`) and uses nobody else's access (`turn_asker._principal`). Moved or
-  repeated by someone who neither is that person nor runs the agent, or with a scope that cannot be read, it reads
-  and mails nobody (`turn_asker.NOBODY`).
+* it sets up, changes and starts no schedule or trigger (`schedule_services._check_may_set_up`), since what those start has no scope;
+* its caller token reads no session but its own conversation (`access.turn_reach`).
+
+A turn that goes on with it (carried on after a cut, moved, repeated, followed up, told news of its children or of an
+approval) is **held to the same person** by a key of its own, `turn_asker.LIMITED_TO`, which only ever refuses. What it
+reads is decided by whom it answers to, as for any turn, and of that it keeps only what is that person's: so one carried on under
+the agent's own login reads none of their sessions, and one moved by a person gives them nothing they could not read. It mails
+only that person, uses nobody's access or connections (`turn_asker._principal`), and passes the limit on. Whatever starts a
+turn out of another gets it from `repeat.limited`. Held by `tests/test_a_carried_on_turn_gains_nothing.py`, a table of every
+route against what it could do without the limit.
 
 The envelope's `reads_for` names the person to the turn, which is who its scripts treat as asking.
 

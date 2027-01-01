@@ -49,7 +49,7 @@ def _lent(person, agent, **fields) -> Connection:
 
 
 def _turn(user, kind=who.USER, via="chat", assurance=who.SESSION):
-    return SimpleNamespace(origin_ref={}, initiator_user_id=user.pk if user else None, initiator_kind=kind, initiator_via=via,
+    return SimpleNamespace(initiator_user_id=user.pk if user else None, initiator_kind=kind, initiator_via=via,
                            initiator_assurance=assurance)
 
 

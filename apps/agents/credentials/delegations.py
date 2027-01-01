@@ -575,7 +575,7 @@ def github_refusal(turn) -> str:
                 f"confined turn is never given its agent owner's GitHub identity")
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this package
 
-    if turn_asker.READS_FOR in (turn.origin_ref if isinstance(turn.origin_ref, dict) else {}):
+    if turn_asker.limit_of(turn) is not None:
         # A turn scoped to one grantor reads text they wrote, and does no repo work.
         return ("this turn reads one person's sessions for review, and a review is "
                 "never given its agent owner's GitHub identity")

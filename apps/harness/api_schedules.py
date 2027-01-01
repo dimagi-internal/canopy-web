@@ -61,6 +61,8 @@ def _forbidden(exc: ss.ScheduleForbidden) -> HttpError:
     a refusal a viewer cannot act on is a refusal they will report as a bug."""
     if exc.job:
         return HttpError(403, f"Only an admin of {exc.agent_slug} can change a job.")
+    if exc.required == ss.UNLIMITED:
+        return HttpError(403, "this turn is for one person's sessions, and may not set up, change or start a schedule")
     if exc.required == "agent admin":
         return HttpError(403, "this action requires the agent's owner or an admin")
     return HttpError(403, f"this action requires the {exc.required} or owner role")

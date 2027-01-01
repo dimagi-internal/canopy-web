@@ -78,7 +78,7 @@ class Initiator:
     contact: Any = None    # kind=contact
     agent_slug: str = ""   # kind=agent
     written_by: dict | None = None  # who wrote the words, when not `user` (`by_agent`, `BY_CANOPY`)
-    reads_for: int | None = None    # the one person the turn it goes on with was scoped to (`repeat.limited`)
+    limited_to: int | None = None   # the one person the turn it goes on with was held to (`repeat.limited`)
 
     def fields(self) -> dict:
         """The `Turn` columns this initiator writes."""

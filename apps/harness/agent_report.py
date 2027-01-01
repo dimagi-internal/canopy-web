@@ -27,7 +27,8 @@ from .models import Turn, TurnTranscript
 #: as the turn starts, and a close-out, whose words are the agent's, neither sets nor clears one.
 NOT_THE_REPORTS = frozenset({
     who.WRITTEN_BY, turn_mode.HELD_TO, act_as.NEWS_OF, dispatch_approval.KEY, turn_asker.UNATTENDED_DISPATCH,
-    turn_asker.READS_FOR, *repeat.CANOPY_CARRIED, "acts_as", "on_behalf_of", "agent_task", "agent_task_nudge",
+    turn_asker.READS_FOR, turn_asker.LIMITED_TO, *repeat.CANOPY_CARRIED, "acts_as", "on_behalf_of", "agent_task",
+    "agent_task_nudge",
     "trigger_id", "trigger_name", "trigger_kind", "schedule_id", "queued_for", "chat_session_id", "thread_key",
     "from", "to", "cc", "headers", "thread_id", "coalesced_messages", "coalesced_keys", "slack_identity", "doc_comment",
     "attachments", "host_context", "brain_run", "kept_for_approval",

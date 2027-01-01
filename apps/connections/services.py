@@ -1183,13 +1183,13 @@ _OWNER_TURN_SYSTEM_VIA = "agent-task"
 def started_by_owner(conn: Connection, turn) -> bool:
     """Whether `conn`'s owner asked for `turn`, for an `owner_turns_only` connection. A person
     only: `turn.initiator_user` on a schedule or a trigger is who set it up, so canopy's own
-    turns count only as a follow-up to the task they started, and no turn is no. Nor is one scoped to one person
-    (`turn_asker.READS_FOR`), which uses nobody's access, whoever moved it."""
+    turns count only as a follow-up to the task they started, and no turn is no. Nor is one held to one
+    person (`turn_asker.limit_of`), which uses nobody's access."""
     if turn is None or conn.user_id is None or turn.initiator_user_id != conn.user_id:
         return False
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports the connections
 
-    if turn_asker.reads_for_of(turn) is not None:
+    if turn_asker.limit_of(turn) is not None:
         return False
     if turn.initiator_kind == who.USER:
         return turn.initiator_assurance in _OWNER_TURN_ASSURANCE

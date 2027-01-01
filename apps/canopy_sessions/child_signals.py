@@ -54,7 +54,7 @@ from django.dispatch import receiver
 from django.utils import timezone
 
 from apps.harness import initiator as who
-from apps.harness import sensitivity
+from apps.harness import repeat, sensitivity
 from apps.harness.models import Turn
 from apps.harness.routing import EXECUTING
 from apps.harness.signals import session_menu_changed, sessions_closed, transcript_rows_streamed, turn_closed
@@ -116,7 +116,7 @@ def _tell(child: Session, *, via: str, key: str, text: str) -> Turn | None:
     parent, person = target
     _message, turn = send_paths.send_from(
         "canopy", session=parent, user=person, runner_requirements=(), chat_surface=False,
-        initiator=who.system(via=via, accountable=person), client_id=f"{via}-{key}",
+        initiator=repeat.limited(who.system(via=via, accountable=person), child.parent_turn), client_id=f"{via}-{key}",
         text=f"Automatic message from canopy about a session you are managing for this conversation "
              f"({_page(child)}): {text}" + (f" {far}" if (far := out_of_reach.note(child)) else ""))
     return turn

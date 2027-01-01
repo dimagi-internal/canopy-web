@@ -22,6 +22,7 @@ from apps.canopy_sessions import access, child_signals, mail_work, send_paths, s
 from apps.canopy_sessions.lineage_api import person_behind
 from apps.canopy_sessions.models import Session
 from apps.harness import initiator as who
+from apps.harness import repeat
 
 from . import cards, kinds
 from .kinds.agent_work_request import IN_CONVERSATION_VIA
@@ -121,7 +122,7 @@ def _say(req: ApprovalRequest, client_id: str, text: str):
         return None
     _message, turn = send_paths.send_from(
         "canopy", session=req.session, user=person, runner_requirements=(), chat_surface=False,
-        initiator=who.system(via=VIA, accountable=person), client_id=client_id,
+        initiator=repeat.limited(who.system(via=VIA, accountable=person), newest), client_id=client_id,
         text=text + mail_work.answer_on(req.session))
     return turn
 
