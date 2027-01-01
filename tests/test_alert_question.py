@@ -403,6 +403,23 @@ def test_an_investigations_question_is_not_shown_to_who_may_not_read_its_alert(w
     assert r.status_code == 200 and r.json()["question"] is None
 
 
+def test_an_investigations_page_tells_only_who_reads_the_alert_that_a_person_was_asked(w, inv):
+    """The page opens for whoever reads one of its sessions, who may not read the alert."""
+    a = Alert.objects.get()
+    failed = _chat(w, person=w.bob)
+    inv.turn_ids = [str(failed.turn.pk)]
+    inv.save()
+    assert _ask(_chat(w), a).status_code == 200
+
+    def kinds(user):
+        r = logged_in(user).get(f"{INV}{inv.pk}/view")
+        assert r.status_code == 200, r.content
+        return [e["kind"] for e in r.json()["alert"]["events"]]
+
+    assert logged_in(w.bob).get(f"/api/me/alerts/{a.pk}").status_code == 404
+    assert "asked" in kinds(w.owner) and "asked" not in kinds(w.bob) and "raised" in kinds(w.bob)
+
+
 def test_an_investigations_hand_off_goes_beside_another_chats_question(w, inv):
     """Never refused: its one turn would end with nobody having it. Both questions then stand on their own."""
     a = Alert.objects.get()
