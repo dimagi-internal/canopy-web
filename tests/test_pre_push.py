@@ -236,6 +236,24 @@ def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clo
     assert not pre_push.api_types(["apps/agents/api.py"])
 
 
+def test_a_bare_time_limit_in_a_changed_test_is_told_with_its_line(clone):
+    """A busy machine cut the guards off before this one, and the pull request failed in CI on it alone."""
+    work, git, _ = clone
+    bare = "import time\n\n\ndef test_a():\n    start = time.monotonic()\n    assert time.monotonic() - start < 1\n"
+    texts = {"tests/test_pre_push.py": bare, "runner/ec2/tests/test_turn_adoption.py": bare.replace("< 1", "< 20"),
+             "tests/test_guards_command.py": bare.replace("< 1", "< limit(1)"), "tests/test_ci_local.py": "def (", "scripts/guards.py": bare}
+    for path, text in texts.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text, encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    changed = [*texts, "tests/test_deleted.py", "tests/test_time_limits.py"]  # the last is gone from this commit
+    said = pre_push.tight_limits(changed, work)
+    assert len(said) == 1 and said[0].startswith("tests/test_pre_push.py:6") and "limit(3)" in said[0]
+    (work / "tests/test_pre_push.py").write_text("")  # what is pushed counts, not the file as it is now
+    assert pre_push.tight_limits(changed, work) == said
+
+
 def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeypatch, capfd):
     """The pull request's own check was the first to say so, after the push and everything else had passed."""
     monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
@@ -318,6 +336,12 @@ def test_a_file_over_its_limit_stops_the_push_without_waiting_or_running_the_gua
     monkeypatch.setattr(pre_push, "oversized", lambda *args: ["runners.md: 5 over"])
     code, said, guards_ran = push(CLEAN)
     assert code == pre_push.REFUSED and "runners.md: 5 over" in said and "WAITING" not in said and not guards_ran
+
+
+def test_a_bare_time_limit_stops_the_push_without_waiting_or_running_the_guards(push, held, monkeypatch):
+    monkeypatch.setattr(pre_push, "tight_limits", lambda *args: ["tests/test_a.py:6"])
+    code, said, guards_ran = push(CLEAN)
+    assert code == pre_push.REFUSED and "tests/test_a.py:6" in said and "WAITING" not in said and not guards_ran
 
 
 def test_with_the_lint_clean_the_guards_still_wait_their_turn(push, held, monkeypatch):

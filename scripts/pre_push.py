@@ -9,8 +9,8 @@ pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes pa
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
 frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
 changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
-are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the size limits, the access rules) does not
-wait for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
+are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the size limits, bare time limits in changed
+tests, the access rules) does not wait for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
 `allowed`: on a busy machine what has not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
@@ -151,6 +151,21 @@ def oversized(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
     return out
 
 
+def tight_limits(changed: list[str], root: Path = ROOT) -> list[str]:
+    """The changed tests that hold a busy machine to a few seconds. The rule is its guard's own, which a busy machine cuts off."""
+    from tests import test_time_limits as rule
+
+    covered = {path.relative_to(rule.ROOT).as_posix() for path in rule.FILES}
+    out = []
+    for path in sorted(covered.intersection(changed)):
+        try:
+            lines = rule.tight_limits(_git("show", f"HEAD:{path}", cwd=root, strip=False))
+        except (SyntaxError, ValueError):  # the lint has the word
+            continue
+        out += [f"{path}:{line}: {rule.INSTEAD}" for line in lines]
+    return out
+
+
 def late_answers(changed: list[str], root: Path = ROOT) -> dict[str, list[str]]:
     """The changed frontend test files with every mock answering 300 ms late, where the frontend is installed."""
     files = [f.removeprefix("frontend/") for f in changed
@@ -267,6 +282,9 @@ def main() -> int:
     if over := oversized(base, changed):
         failed.append("A file is over its size limit")
         print("\n== A file is over its size limit", *over, sep="\n  ", file=sys.stderr)
+    if tight := tight_limits(changed):
+        failed.append("A test has a bare time limit")
+        print("\n== A test has a bare time limit", *tight, sep="\n  ", file=sys.stderr)
     if review := review_needed(base):
         print(f"\n{review}\n", file=sys.stderr, flush=True)
     if not failed:
