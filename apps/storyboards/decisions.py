@@ -584,9 +584,9 @@ def from_questions(questions: list[dict], narrative_slug: str, *, waiting: bool)
     ``waiting``: the review is not decided yet, so they still ask."""
     rows, taken, seen = [], set(), set()
     for q in questions:
-        if (q["text"], q["recommended"]) in seen:
+        if tuple(q.values()) in seen:
             continue
-        seen.add((q["text"], q["recommended"]))
+        seen.add(tuple(q.values()))
         rows.append(
             {
                 "id": _key(f"{narrative_slug}--question", q["text"], taken),

@@ -62,6 +62,13 @@ describe('groupDecisions', () => {
       .toEqual([['Please confirm', true, ['open', 'gate']]])
   })
 
+  it('breaks a long web address instead of widening the page on a phone', () => {
+    const url = `https://example.org/${'a'.repeat(200)}`
+    const board = { slug: 'b', acts: [], decisions: [row({ id: 'a', plain_question: url })] } as unknown as Storyboard
+    render(<DecisionLog board={board} canEdit={false} />)
+    expect(screen.getAllByText(url)[0].closest('li')?.className).toContain('[overflow-wrap:anywhere]')
+  })
+
   it('omits empty groups', () => {
     expect(groupDecisions([row({ id: 'a', review_ask: '', needed_by: '' })]).map((g) => g.title))
       .toEqual(['What the agent assumed'])

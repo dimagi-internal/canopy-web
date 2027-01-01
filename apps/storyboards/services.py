@@ -147,7 +147,7 @@ def board_decisions(board: Storyboard, *, is_member: bool = False) -> list[dict]
 
     pending = rounds.pending_by_key(rounds.current(board))
     rows = list(board.decisions.all())
-    taken = {d.key: d.question for d in rows}
+    taken = {d.key: (d.question, d.recommended) for d in rows}
     asking, settled = review_gate.open_question_rows(board, is_member=is_member)
     # In this order: the same words again are the same question, shown where it was first.
     above = {slug: _read_only(board, raws, taken) for slug, raws in asking.items()}
@@ -161,7 +161,7 @@ def board_decisions(board: Storyboard, *, is_member: bool = False) -> list[dict]
     return out + caveats
 
 
-def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, str]) -> list[dict]:
+def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, tuple[str, str]]) -> list[dict]:
     from apps.storyboards.models import StoryboardDecision
 
     out = []
@@ -169,12 +169,12 @@ def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, str]) -> li
         # First wins: a narrative carried in two acts yields the same rows
         # twice, and a repeated id is a key collision on the page. An id is cut
         # short, so two questions that only begin alike both stay.
-        key, n = raw["id"], 2
-        while key in taken and taken[key] != raw["question"]:
+        key, n, said = raw["id"], 2, (raw["question"], raw.get("recommended") or "")
+        while key in taken and taken[key] != said:
             key, n = f"{raw['id']}-{n}", n + 1
         if key in taken:
             continue
-        taken[key] = raw["question"]
+        taken[key] = said
         raw = {**raw, "id": key}
         try:
             # Never stored, so the column checks do not apply (the id carries

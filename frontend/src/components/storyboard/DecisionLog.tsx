@@ -46,7 +46,7 @@ export function DecisionRow({ d, canEdit, needsName, onEdit, scopeTag, children 
     }
   }
   return (
-    <li id={`decision-${d.id}`} className="rounded-md border border-border bg-card p-4">
+    <li id={`decision-${d.id}`} className="rounded-md border border-border bg-card p-4 [overflow-wrap:anywhere]">
       {scopeTag && (
         <p className="mb-1 text-xs text-muted-foreground">{scopeTag}</p>
       )}

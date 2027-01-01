@@ -10,21 +10,39 @@ input: it never raises, and content it does not recognise is shown as text.
 """
 from __future__ import annotations
 
+import re
+
+#: The fields that have a place of their own on the page, best first. They only choose the place: the words
+#: of every other field are shown beside the question, so a name missing here loses nothing.
 _TEXT = ("plain_question", "question", "prompt", "text", "detail", "title", "body")
 _RECOMMENDED = ("recommended", "recommendation", "proposed_action", "default")
 _REASONING = ("reasoning", "why", "context")
+#: A gap's own labels in the story loop's brief, which say nothing to an approver.
+_GAP_LABELS = ("type", "claim_ref")
+#: How a `resolved` that says "not closed" begins. Anything else in it says what closed the gap.
+_STILL_OPEN = re.compile(r"(no|not|none|never|false|open|pending|unresolved)\b", re.IGNORECASE)
 #: Lists in lists past this are not questions anybody wrote.
 _MAX_DEPTH = 6
 
 
-def _word(v) -> str:
+def _words(v, depth=0) -> str:
+    """Any stored value as words."""
     if isinstance(v, str):
         return v.strip()
-    return str(v) if isinstance(v, (int, float)) and not isinstance(v, bool) else ""
+    if isinstance(v, bool):
+        return "yes" if v else "no"
+    if v is None or depth > _MAX_DEPTH:
+        return ""
+    if isinstance(v, dict):
+        return _named(v, depth + 1)
+    if isinstance(v, list):
+        return "; ".join(w for w in (_words(x, depth + 1) for x in v) if w)
+    return str(v)
 
 
-def _first(d: dict, names: tuple[str, ...]) -> str:
-    return next((w for w in (_word(d.get(n)) for n in names) if w), "")
+def _named(d: dict, depth=0) -> str:
+    pairs = ((k.replace("_", " "), _words(v, depth)) for k, v in sorted(d.items()))
+    return "; ".join(f"{k}: {w}" for k, w in pairs if w)
 
 
 def _question(text: str, recommended: str = "", reasoning: str = "") -> dict:
@@ -32,16 +50,24 @@ def _question(text: str, recommended: str = "", reasoning: str = "") -> dict:
 
 
 def _from_object(d: dict, depth: int) -> list[dict]:
-    text = _first(d, _TEXT)
-    if not text:
-        if any(isinstance(v, (dict, list)) or str(v).strip().endswith("?") for v in d.values()):
-            return normalise([v for k, v in d.items() if k != "id"], depth)  # a map of questions by id
-        text = "; ".join(f"{k}: {_word(v)}" for k, v in sorted(d.items()) if k != "id" and _word(v))
-    options = d.get("options")
-    options = [w for w in map(_word, options) if w] if isinstance(options, list) else []
-    if text and options:
-        text += f" Options: {'; '.join(options)}."
-    return [_question(text, _first(d, _RECOMMENDED), _first(d, _REASONING))] if text else []
+    """One question, unless every value is itself a list or an object: then questions by id or by group."""
+    left = {k: v for k, v in d.items() if k != "id" and _words(v)}
+    known = {*_TEXT, *_RECOMMENDED, *_REASONING, "options"}
+    if not known & set(left) and all(isinstance(v, (dict, list)) for v in left.values()):
+        return normalise(list(left.values()), depth)
+    asks = [k for k, v in left.items() if isinstance(v, str) and v.strip().endswith("?")]
+    text_key = next((k for k in _TEXT if k in left), asks[0] if len(asks) == 1 else None)
+    if text_key is None:
+        return [_question(_named(left))]
+    text = _words(left.pop(text_key))
+    recommended, reasoning = (
+        _words(left.pop(next((k for k in names if k in left), None), None)) for names in (_RECOMMENDED, _REASONING))
+    options = _words(left.pop("options", None))
+    if left:
+        text += f" ({_named(left)})"
+    if options:
+        text += f" Options: {options}."
+    return [_question(text, recommended, reasoning)]
 
 
 def normalise(items, depth: int = 0) -> list[dict]:
@@ -52,16 +78,22 @@ def normalise(items, depth: int = 0) -> list[dict]:
         return _from_object(items, depth + 1)
     if isinstance(items, list):
         return [q for item in items for q in normalise(item, depth + 1)]
-    return [_question(_word(items))] if _word(items) else []
+    return [_question(_words(items))] if _words(items) and not isinstance(items, bool) else []
 
 
 def _gaps(request_json: dict) -> list[dict]:
     brief = request_json.get("why_brief")
     gaps = brief.get("gaps") if isinstance(brief, dict) else None
     if isinstance(gaps, list):
-        # A gap with `resolved` is the record of a closed point, not a question.
-        gaps = [g for g in gaps if not (isinstance(g, dict) and _word(g.get("resolved")))]
+        gaps = [{k: v for k, v in g.items() if k not in _GAP_LABELS} if isinstance(g, dict) else g
+                for g in gaps if not _closed(g)]
     return normalise(gaps)
+
+
+def _closed(gap) -> bool:
+    """A gap whose `resolved` says what closed it is a record, not a question."""
+    said = _words(gap.get("resolved")) if isinstance(gap, dict) else ""
+    return bool(said) and not _STILL_OPEN.match(said)
 
 
 def _without_a_gate_row(request_json: dict, carried: set[str]) -> list[dict]:

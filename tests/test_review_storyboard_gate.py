@@ -431,8 +431,29 @@ def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
     ([{"prompt": "Which cut first?", "recommendation": "The long one"}], [("Which cut first?", "The long one")]),
     ([{"id": "q1", "text": "Which?", "options": ["Long", "Short"], "default": "Long"}],
      [("Which? Options: Long; Short.", "Long")]),
-    ({"q1": "Which cut first?", "q2": {"question": "Who films?", "proposed_action": "Us"}},
+    ({"q1": {"question": "Which cut first?"}, "q2": {"question": "Who films?", "proposed_action": "Us"}},
      [("Which cut first?", ""), ("Who films?", "Us")]),
+    ({"now": ["Which cut first?"], "later": []}, [("Which cut first?", "")]),
+    # Plain sentences by id may as well be one question's fields: together, and nothing lost.
+    ({"q1": "Which cut first?", "q2": "Who films?"}, [("q1: Which cut first?; q2: Who films?", "")]),
+    # Words of a field nobody told the page about stay beside their question.
+    ([{"question": "Which cut?", "my_recommendation": "Long"}], [("Which cut? (my recommendation: Long)", "")]),
+    ([{"question": "Which cut?", "suggested_answer": {"cut": "Long", "why": ["new", "clear"]}}],
+     [("Which cut? (suggested answer: cut: Long; why: new; clear)", "")]),
+    ({"q": "Which cut?", "suggestion": "Long"}, [("Which cut? (suggestion: Long)", "")]),
+    ([{"title": "Cuts", "question": "Which cut?", "default": "Short", "recommended": "Long", "blocking": False}],
+     [("Which cut? (blocking: no; default: Short; title: Cuts)", "Long")]),
+    # A recommendation in any shape.
+    ([{"question": "Which cut?", "recommended": ["Long", "Short"]}], [("Which cut?", "Long; Short")]),
+    ([{"question": "Which cut?", "recommended": {"value": "Long"}}], [("Which cut?", "value: Long")]),
+    ([{"question": "Film it?", "recommended": True}], [("Film it?", "yes")]),
+    ({"question": ["Which cut?"], "recommended": ["Long"]}, [("Which cut?", "Long")]),
+    ([{"recommended": "Long"}], [("recommended: Long", "")]),
+    ([{"question": "Which?", "options": [{"label": "Long"}, {"label": "Short"}]}],
+     [("Which? Options: label: Long; label: Short.", "")]),
+    # The same words with another recommendation are not a repeat.
+    ([{"question": "Same?", "recommended": "a"}, {"question": "Same?", "recommended": "b"}],
+     [("Same?", "a"), ("Same?", "b")]),
     ([{"topic": "Cuts", "note": "Two are old"}], [("note: Two are old; topic: Cuts", "")]),
     ([["Which cut first?"], 7, None, "", {}, True], [("Which cut first?", ""), ("7", "")]),
     (["Same?", "Same?"], [("Same?", "")]),
@@ -443,6 +464,26 @@ def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
 ])
 def test_every_shape_of_stored_question_is_shown(world, stored, shown):
     assert _above_the_gate(_ask(world, open_questions=stored)) == shown
+
+
+@pytest.mark.parametrize(("resolved", "open_"), [
+    ("no", True), ("No", True), ("not yet", True), ("false", True), (False, True), ("", True), (None, True),
+    (True, False), ("yes", False), ("2026-10-01", False), ("Kept the neutral name.", False),
+    ("Nothing left to do: the partner agreed.", False)])
+def test_a_gap_is_left_out_only_when_it_says_it_is_closed(world, resolved, open_):
+    gap = {"id": "G1", "type": "DECISION", "claim_ref": "c1", "detail": "Which name?", "resolved": resolved}
+    shown = _above_the_gate(_ask(world, why_brief={"gaps": [gap]}))
+    assert [q.startswith("Which name?") for q, _ in shown] == ([True] if open_ else [])
+    assert not any("DECISION" in q or "c1" in q for q, _ in shown)     # the loop's own labels
+
+
+def test_one_question_asked_by_two_reviews_keeps_both_recommendations(world):
+    _ask(world, open_questions=[{"question": "Which cut?", "recommended": "Long"}])
+    rj = {**_request_json(), "open_questions": [{"question": "Which cut?", "recommended": "Short"}], "decisions": [
+        {"id": "gap-export", "prompt": "Build the export now?", "options": ["build", "defer"], "recommended": "build"}]}
+    world["owner"].post("/api/w/connect/reviews/", {"request_json": rj, "visibility": "link"},
+                        content_type="application/json")
+    assert {("Which cut?", "Long"), ("Which cut?", "Short")} <= set(_above_the_gate(_decisions(world["owner"])))
 
 
 @pytest.mark.parametrize("why_brief", [None, [], "text", {"gaps": None}, {"gaps": "one"}, {"gaps": [None, 3, {}]}])
