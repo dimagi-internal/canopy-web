@@ -79,7 +79,7 @@ def test_writing_in_it_puts_the_work_in_first_then_runs_the_message(ctx):
     h.refresh_from_db()
     first = claim.claim_next_turn(ctx.new)
     assert first.pk == h.turn_id and first.origin_ref["handoff"]["id"] == str(h.pk)
-    assert "Your work came with it." in first.prompt and "someone has written in it" in first.prompt
+    assert "Your work came with it." in first.prompt and "a message has come in it" in first.prompt
     assert h.restore_status == SessionHandoff.PENDING
     close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
     assert claim.claim_next_turn(ctx.new).pk == msg.pk
@@ -93,7 +93,7 @@ def test_a_resumable_conversation_is_resumed_when_it_wakes(ctx):
     _write(s, ctx.user)
     h.refresh_from_db()
     assert h.resume_planned and h.turn.origin_ref["handoff"]["resume"]
-    assert "someone has written in it" in h.turn.origin_ref["handoff"]["cold_prompt"]
+    assert "a message has come in it" in h.turn.origin_ref["handoff"]["cold_prompt"]
     assert RunnerBinding.objects.get(session=s).transcript_id == "t-task-1"
 
 
@@ -239,6 +239,15 @@ def test_a_moved_chat_does_not_report_its_unfinished_work_ahead_of_the_message_t
     h.refresh_from_db()
     for prompt in (h.turn.prompt, h.turn.origin_ref["handoff"]["cold_prompt"]):
         assert handoff.MESSAGE_FIRST_NOTE in prompt and handoff.UNFINISHED_NOTE not in prompt
+
+
+def test_a_parked_chat_canopy_itself_wakes_is_not_told_that_somebody_wrote(ctx):
+    """It held a deploy back for a person's message that was canopy saying its wait was over."""
+    s, h = _parked(ctx)
+    newest = _write(s, ctx.user, text="Automatic message from canopy: the wait you set here is over.")
+    h.refresh_from_db()
+    assert newest.pk != h.turn.pk and handoff.WOKEN_NOTE in h.turn.prompt
+    assert "someone has written" not in h.turn.prompt and "or from canopy itself" in h.turn.prompt
 
 
 def test_a_moved_chat_no_message_waits_in_still_says_what_is_unfinished(ctx):

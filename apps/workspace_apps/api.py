@@ -910,7 +910,7 @@ def query_workspace_app(request: HttpRequest, response: HttpResponse, workspace:
 
     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field;
     an empty one matches nothing), or a range on a number, a date, `created_at` or `updated_at`:
-    `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+    `{"due": {"gte": "<date>", "lt": "<date>"}}`, each date as YYYY-MM-DD.
     An encrypted collection matches only on `id` and its own times. Needs the
     collection's `read` role. `as_public` reads as a visitor would (a maintainer
     previewing a public page in a draft)."""
