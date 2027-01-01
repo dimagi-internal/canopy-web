@@ -137,6 +137,7 @@ def test_past_the_deadline_a_run_is_stopped_then_moved_and_carries_on(
     assert "email or message sent" in turn.prompt and "from the beginning" in turn.prompt
     assert "Send the March report to the partner" in turn.prompt
     assert "do not start new work" not in turn.prompt and "and wait.\n" not in turn.prompt
+    assert carry_on.NOBODY_HERE not in turn.prompt, "a person is there to answer"
     # It works for the person the stopped run worked for, not whoever replaces the machine.
     assert (turn.initiator_user, turn.enqueued_by) == (asker, asker)
     assert turn.origin_ref["continues_turn"] == str(running.pk)
@@ -326,6 +327,9 @@ def test_a_scheduled_run_carries_on_once_and_is_not_another_occurrence(
     assert triggers.describe(turn)["kind"] == "cron" and turn.initiator_kind == who.SYSTEM
     assert Turn.objects.filter(origin_ref__schedule_id=sched.pk).count() == 1
     assert Turn.objects.filter(status=Turn.QUEUED).count() == 1
+    # Some of its work stayed behind, and it waited for an answer in a chat nobody reads.
+    assert carry_on.NOBODY_HERE in turn.prompt
+    assert carry_on.NOBODY_HERE in carry_on.brief(source="x", turn=turn, question=None), "moved again, still nobody"
 
 
 def test_an_agent_task_goes_on_with_the_turn_that_carries_on(
