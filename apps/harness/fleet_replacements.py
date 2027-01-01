@@ -23,7 +23,9 @@ works. Such a machine has nothing on it, goes first, and is counted as no help t
 * **draining**: every runner on the old machine is leaving for the new machine's runner of the
   same tree and owner (`canopy_sessions.runner_leave`, with the fleet's `drain_minutes`), as
   the owner of those runners. It ends only when every leave is `done`. A session that cannot
-  move keeps the machine, as a `problem`; asking again retries it.
+  move keeps the machine, as a `problem`; asking again retries it. When all that is left is work a
+  person must decide about, the machine is **set aside** after `GIVE_UP_AFTER`: kept as it is, while
+  the next one is replaced. It still counts among `max_members`, so enough of them stop it all.
 * **deleting**: `_take_out`. Then AWS terminates it with its disk, and the row is **done** once
   the instance has left the group.
 
@@ -205,8 +207,8 @@ def floor(fleet: RunnerFleet, lost: int = 0) -> int:
     than `min_members`, or AWS would refuse to go down to it when the old one is empty. The
     `lost` ones that never joined are not among the machines the fleet has."""
     extra = (fleet.replacements.filter(status__in=[Row.STARTING, Row.DRAINING])
-             .exclude(reason__in=[Row.IDLE, Row.UNJOINED]).exists())
-    return min(fleet.max_members, fleet.min_members + int(extra) + lost)
+             .exclude(reason__in=[Row.IDLE, Row.UNJOINED]).count())     # more than one only when some are set aside
+    return min(fleet.max_members, fleet.min_members + extra + lost)
 
 
 def never_joined(fleet: RunnerFleet, group: dict) -> list[str]:
@@ -267,10 +269,17 @@ def step(view: View) -> tuple[list[str], bool]:
                 pk=fleet.pk).exists():
             return [], True
         here = {i["id"] for i in view.group["instances"]}
-        row = fleet.replacements.select_for_update(of=("self",)).filter(status__in=Row.ACTIVE).first()
+        active = fleet.replacements.select_for_update(of=("self",)).filter(status__in=Row.ACTIVE)
+        row = active.filter(set_aside=False).first()
         if row is not None:
             row.fleet = fleet
             return _ACTIVE[row.status](view, row, here)
+        for row in active.order_by("created_at"):
+            # Settled since? Only between two others: deleting it changes the group's size.
+            row.fleet, row.set_aside = fleet, False
+            did = _draining(view, row, here)
+            if not row.set_aside:
+                return did
         if (lost := [i for i in never_joined(fleet, view.group) if i in view.in_service]) and not fleet.group_problem:
             row = (fleet.replacements.filter(instance_id=lost[0], status=Row.WAITING).first()
                    or Row(fleet=fleet, instance_id=lost[0]))
@@ -460,7 +469,9 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
     # Each runner's leave is done, and one of a held tree (which cannot move anything) is empty.
     done = all(rep["done"] for _r, rep in reports) and not _held_work(old) and all(
         r.pk in leaves or r.power == Runner.POWER_HELD for r in old)
-    if not done and (lost := _target_lost(view, row, old)):
+    moved = not done and _only_kept_work(old, reports) and all(r.pk in leaves for r in old)
+    # With nothing left to move it needs no machine to move to: that one may be replaced in its turn.
+    if not done and not moved and (lost := _target_lost(view, row, old)):
         return _look_for_another(view, row, lost)
     if not done:
         _say(row, now, **_standing(fleet, row, old, reports, now))
@@ -470,6 +481,8 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
             _cancel_leaves(row)
             _end(row, Row.CANCELLED, now)
             return [f"kept {row.instance_id}: something on it could not be moved"], False
+        row.set_aside = bool(moved and row.reason != Row.IDLE and row.problem
+                             and now - row.problem_since >= GIVE_UP_AFTER)
         row.save()
         return [], False
     if not view.settled():
@@ -477,6 +490,13 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
         row.save()
         return [], False
     return _take_out(view, row)
+
+
+def _only_kept_work(old: list[Runner], reports: list) -> bool:
+    """Everything on the machine has moved or ended but work that a person must decide about."""
+    return not _held_work(old) and not any(
+        rep[k] for _r, rep in reports
+        for k in ("remaining", "refused", "executing", "handoffs_owed", "pinned_turns", "closed_to_check"))
 
 
 def _target_lost(view: View, row: Row, old: list[Runner]) -> str:
@@ -645,7 +665,7 @@ def _scaled(fleet: RunnerFleet, was: int, to: int, **meta) -> None:
 
 # ── one the fleet no longer needs ───────────────────────────────────────────
 
-#: How long something that cannot move keeps an unneeded machine being emptied.
+#: How long something that cannot move keeps an unneeded machine being emptied, and the next one waiting.
 GIVE_UP_AFTER = dt.timedelta(minutes=10)
 #: A machine given up on is not tried again for this long.
 TRY_AGAIN_AFTER = dt.timedelta(hours=2)
@@ -745,7 +765,7 @@ def _remove_idle(view: View) -> tuple[list[str], bool]:
     if (view.starving or fleet.group_problem or not view.settled() or FleetHold.is_held()
             or view.group["desired"] <= fleet.min_members):
         return [], False
-    skip = _gave_up(view)
+    skip = _gave_up(view) | emptying(fleet)
     idle = [i for i in view.in_service if i not in skip and not _owes(view.machines.get(i, []))
             and _idle_target(view, i)]
     if not idle:
