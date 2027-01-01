@@ -74087,7 +74087,7 @@ export interface components {
             readonly same_as?: number | null;
             /**
              * Fix In
-             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of whoever looks after that, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
+             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of that thing, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
              * @default
              */
             readonly fix_in: string;
