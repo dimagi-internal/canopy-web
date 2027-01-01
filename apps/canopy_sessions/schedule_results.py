@@ -11,7 +11,7 @@ result to it (`post`, the tool `post_schedule_result`). Nothing below rests on w
   the person's own mail may be one, while every mail that started a turn in it is proven theirs: the result is on the
   chat's page, canopy mails it to nobody, and the envelope of a turn that answers a mail leaves it out (`_answers_mail`).
   An agent that was given it earlier knows it, as it knows the rest of the chat.
-* **Who posts** (`_run_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
+* **Who posts** (`other_runs.schedule_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
   schedule, while the turn runs, or on a laptop, where a turn is done once its session exists, while that session is
   held. A run that ended any other way posts nothing. The run must be as ordinary as the chat.
 * **Asked again at every post:** all of it, and that the person may still have the schedule (`triggers.refusal`).
@@ -36,6 +36,7 @@ from apps.common.redact import redact_text
 from apps.harness import initiator as who
 from apps.harness import mail_anchor, sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
+from apps.harness.other_runs import schedule_of
 from apps.harness.routing import EXECUTING
 from apps.harness.services import CONTINUES
 
@@ -94,22 +95,11 @@ def chat_of(agent, asked) -> Session:
 
 # -- posting -----------------------------------------------------------------------
 
-def _run_of(turn: Turn) -> int | None:
-    """The id of the schedule canopy started `turn` for (`schedule_turns`), or None. Both marks must agree: a repeat of a
-    run, or a turn that carries one on, holds only one of them."""
-    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    pk = ref.get("schedule_id")
-    if (turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER or turn.initiator_kind != who.SYSTEM or turn.job
-            or not isinstance(pk, int) or turn.initiator_via not in (f"schedule:{pk}", f"schedule:{pk}:manual")):
-        return None
-    return pk
-
-
 def _serving_run(user, credential: dict | None) -> Turn | None:
     """The scheduled run `user`'s login serves, while it may still post. A login held with a laptop's session outlives its
     turn however that ended, so there only a turn that is done counts."""
     turn = turn_asker.serving_turn(user, credential=credential, session_login_live=True)
-    if turn is None or turn.status not in (*EXECUTING, Turn.DONE) or _run_of(turn) is None:
+    if turn is None or turn.status not in (*EXECUTING, Turn.DONE) or schedule_of(turn) is None:
         return None
     return turn
 
@@ -160,7 +150,7 @@ def post(user, credential: dict | None, *, text: str) -> tuple[ScheduleResult, i
     with transaction.atomic():
         # The schedule's row: an edit that ends its right, or a second post of this run, waits or is waited for.
         schedule = (AgentSchedule.objects.select_for_update(of=("self",))
-                    .select_related("agent", "created_by").filter(pk=_run_of(turn)).first())
+                    .select_related("agent", "created_by").filter(pk=schedule_of(turn)).first())
         now = _serving_run(user, credential)    # it may have ended while this waited for the row
         if now is None or now.pk != turn.pk or now.home_session is None:
             raise NotPosted(403, _NOT_A_RUN)

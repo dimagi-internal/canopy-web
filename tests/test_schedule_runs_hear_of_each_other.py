@@ -18,10 +18,11 @@ from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions import carry_on
 from apps.canopy_sessions.models import Session
 from apps.canopy_sessions.participants import ensure_participant
-from apps.harness import caller_context, other_runs
+from apps.harness import caller_context, other_runs, same_work
 from apps.harness import initiator as who
-from apps.harness.models import AgentSchedule, Turn
+from apps.harness.models import AgentSchedule, CallerToken, Turn
 from apps.harness.schedule_turns import fire_schedule, run_schedule_now
+from apps.mcp.tools.caller import _envelope_for_caller_token
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.built_once import built_once
 
@@ -255,3 +256,65 @@ def test_many_other_runs_cost_no_more_lookups_than_one(w):
             other_runs.lines_for(asked)
         costs.append(len(q))
     assert costs[0] == costs[1], costs
+
+
+# ---- who is behind the turn that reads it ---------------------------------------------
+
+def _names_work(w, **kw):
+    """Is a turn in a stopped run's session told of the later run, and of other work on the pull request it names?"""
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    _starts(w, s, 2)
+    other = Session.objects.create(workspace=w["ws"], agent=w["hal"], origin="runner", title="other")
+    Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_API, idempotency_key="other", prompt="Land shop#41",
+                        status=Turn.RUNNING, canopy_session=other, initiator_user=w["owner"], initiator_kind="user")
+    turn = _wrote(early.canopy_session, w["login"], **kw)
+    Turn.objects.filter(pk=turn.pk).update(prompt="Go on with shop#41")
+    turn.refresh_from_db()
+    return bool(other_runs.lines_for(turn)), bool(same_work.line_for(turn))
+
+
+def test_the_agents_own_message_is_told(w):
+    assert _names_work(w) == (True, True)
+
+
+@pytest.mark.parametrize("whose, told", [("owner", True), ("other", False)])
+def test_an_agents_message_for_a_person_is_told_what_that_person_may_read(w, whose, told):
+    assert _names_work(w, origin_ref={"on_behalf_of": {"user_id": w[whose].pk}}) == (told, told)
+
+
+def test_a_turn_scoped_to_one_persons_sessions_is_told_nothing(w):
+    assert _names_work(w, origin_ref={"reads_for": {"user_id": w["owner"].pk}}) == (False, False)
+
+
+def test_a_turn_whose_asker_is_gone_is_told_nothing(w):
+    assert _names_work(w, initiator_user=None, initiator_kind="user") == (False, False)
+
+
+@pytest.mark.parametrize("whose, told", [("owner", True), ("other", False)])
+def test_a_session_reading_a_turn_somebody_else_asked_for_is_not_told(w, whose, told):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    late = _starts(w, s, 2)
+    asked = _wrote(early.canopy_session, w["owner"])
+    mine = _wrote(early.canopy_session, w[whose], status=Turn.DONE)
+    token = CallerToken.objects.create(token_hash=uuid.uuid4().hex, chat_session=early.canopy_session, turn=mine,
+                                       expires_at=NOW + dt.timedelta(hours=1))
+    env = _envelope_for_caller_token(str(asked.pk), {"token_id": token.pk, "all_tools": True})
+    assert (str(late.canopy_session_id) in str(env["situational_tools"])) is told
+
+
+# ---- only a run canopy itself started -----------------------------------------------
+
+@pytest.mark.parametrize("forged", [None, "1", True, [1], "real"])
+def test_a_schedule_id_a_client_sent_makes_no_run(w, forged):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    for n in range(2):
+        session = Session.objects.create(workspace=w["ws"], agent=w["hal"], origin="runner", title="x")
+        fake = Turn.objects.create(
+            agent=w["hal"], origin=Turn.ORIGIN_CANOPY_SCHEDULER, idempotency_key=f"x{n}", prompt="x",
+            status=Turn.RUNNING, claimed_at=NOW, canopy_session=session, initiator_user=w["owner"],
+            initiator_kind="user", origin_ref={"schedule_id": s.pk if forged == "real" else forged})
+    assert _told(fake) == ""
+    assert _told(_wrote(early.canopy_session, w["owner"])) == ""

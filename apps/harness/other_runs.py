@@ -8,10 +8,10 @@ left. Started again after that, both would push to the same branches. So:
 * any turn in the session of an **earlier** run is told of the later ones that started, closed ones too: they may
   have finished its work.
 
-`same_work` cannot see this: a schedule's prompt names no pull request. It reads turns alone
-(`origin_ref.schedule_id`), so a deleted schedule's runs count still, and a slot no runner took does not. A run in a
-conversation of an app (`schedule_hooks.owns`) and a job, which has no session, are left out. Only runs that whoever
-the turn answers to may read, turn and session both, are told.
+`same_work` cannot see this: a schedule's prompt names no pull request. It reads turns alone (`schedule_of`), so a
+deleted schedule's runs count still, and a slot no runner took does not. A run an app starts (`schedule_hooks.owns`) and
+a job, which has no session, are left out. Only runs that everybody in `same_work.readers_of` may read, turn and session
+both, are told.
 """
 from __future__ import annotations
 
@@ -19,6 +19,7 @@ from django.db.models import Q
 
 from apps.workspaces import links
 
+from . import initiator as who
 from . import same_work, sensitivity, turn_access
 from .models import Turn
 
@@ -26,18 +27,29 @@ from .models import Turn
 LOOKED_AT, SHOWN = 20, 240
 
 
-def _schedule_of(turn: Turn) -> int | None:
+def _vias(pk: int) -> tuple[str, str]:
+    """How `schedule_turns.schedule_initiator` marks a run: fired, or started by hand."""
+    return f"schedule:{pk}", f"schedule:{pk}:manual"
+
+
+def schedule_of(turn: Turn) -> int | None:
+    """The id of the schedule canopy started `turn` for (`schedule_turns`), or None. Both marks must agree: a repeat of a
+    run, or a turn that carries one on, holds only one of them, and a client's own `origin_ref` never the other."""
     pk = turn.origin_ref.get("schedule_id") if isinstance(turn.origin_ref, dict) else None
-    return pk if isinstance(pk, int) else None
+    if (turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER or turn.initiator_kind != who.SYSTEM or turn.job
+            or not isinstance(pk, int) or turn.initiator_via not in _vias(pk)):
+        return None
+    return pk
 
 
 def _run_of(turn: Turn) -> Turn | None:
     """The scheduled run whose session `turn` is in: itself, or the one that started the session."""
-    if _schedule_of(turn) is not None:
+    if schedule_of(turn) is not None:
         return turn
     if turn.home_session_id is None:
         return None
     return (Turn.objects.filter(canopy_session_id=turn.home_session_id, agent__isnull=False,
+                                initiator_kind=who.SYSTEM, initiator_via__startswith="schedule:",
                                 origin_ref__schedule_id__isnull=False).order_by("-created_at").first())
 
 
@@ -46,11 +58,13 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
     if turn.job or not (readers := same_work.readers_of(turn, reader)):
         return []
     run = _run_of(turn)
-    if run is None or run.agent_id is None:
+    pk = schedule_of(run) if run is not None else None
+    if pk is None:
         return []
     later = Q(created_at__gt=run.created_at) & (Q(claimed_at__isnull=False) | Q(canopy_session__isnull=False))
     earlier = Q(created_at__lt=run.created_at, canopy_session__status="active")
-    others = (Turn.objects.filter(later | earlier, agent_id=run.agent_id, origin_ref__schedule_id=_schedule_of(run))
+    others = (Turn.objects.filter(later | earlier, agent_id=run.agent_id, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                                  initiator_kind=who.SYSTEM, initiator_via__in=_vias(pk), origin_ref__schedule_id=pk)
               .exclude(pk=run.pk).select_related("agent", "canopy_session__runner_binding__runner", "claimed_by",
                                                  "raised_from_task__project").order_by("-created_at")[:LOOKED_AT])
     others = [o for o in _readable(others, readers) if o.canopy_session_id is None

@@ -68,14 +68,16 @@ def _envelope_for_caller_token(turn_id: str, claims: dict) -> dict:
     """The middleware has already pinned `turn_id` to the token's conversation."""
     from apps.harness import drills
     from apps.harness.caller_context import build
-    from apps.harness.models import Turn
+    from apps.harness.models import CallerToken, Turn
 
     turn = (Turn.objects.select_related("agent", "chat_session", "initiator_user",
                                         "initiator_contact").filter(pk=turn_id).first())
     if turn is None or not _may_tell(turn, claims):
         raise TurnNotFound("turn not found")
     # The turn's own box, re-reading what its claim handed it.
-    env = build(turn)
+    # Somebody else's turn in the same session: what it says of the agent's other work is for who asked for it.
+    token = CallerToken.objects.select_related("turn").filter(pk=claims.get("token_id")).first()
+    env = build(turn, other_work=token is not None and _asker(token.turn) == _asker(turn))
     if drills.is_sample(turn):
         # Served HERE and nowhere else: a right answer means the agent came through this door.
         env["readiness_check"] = drills.sample(turn)

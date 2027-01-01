@@ -27,7 +27,8 @@ from django.db.models import Q
 from django.db.models.functions import Upper
 from django.utils import timezone
 
-from . import sensitivity, turn_access
+from . import initiator as who
+from . import sensitivity, turn_access, turn_asker
 from .models import Turn
 
 #: How long after it started a finished turn's unarchived session still counts as open.
@@ -104,14 +105,24 @@ def also_open(turn: Turn, user) -> list[dict]:
 
 def readers_of(turn: Turn, reader=None) -> list:
     """Everybody who must be able to read a piece of work before `turn`'s envelope names it: the person the turn answers
-    to (the agent's own login when nobody asked), and `reader` when someone else reads the envelope. [] tells nothing."""
+    to (the agent's own login when nobody asked), the one an agent's dispatch is for, and `reader` when someone else
+    reads the envelope. [] tells nothing: also for a turn scoped to one person's sessions, and one whose asker is gone."""
     if turn.capability or turn.initiator_contact_id or sensitivity.is_sensitive(turn):
+        return []
+    if turn_asker.reads_for_of(turn) is not None or (turn.initiator_kind == who.USER and turn.initiator_user is None):
         return []
     asker = turn.initiator_user or (turn.acting_agent.user if turn.acting_agent is not None else None)
     if asker is None:
         return []
-    other = reader is not None and not turn_access.is_own_running_turn(reader, turn)
-    return [asker, reader] if other else [asker]
+    readers = [asker]
+    if isinstance(turn.origin_ref, dict) and turn.origin_ref.get("on_behalf_of"):
+        person = turn_asker.asking_person(turn)
+        if person is None:
+            return []
+        readers.append(person)
+    if reader is not None and not turn_access.is_own_running_turn(reader, turn):
+        readers.append(reader)
+    return readers
 
 
 def line_for(turn: Turn, reader=None) -> str:
