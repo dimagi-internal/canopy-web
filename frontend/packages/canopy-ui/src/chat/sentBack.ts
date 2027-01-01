@@ -193,11 +193,31 @@ function leftOf(a: Piece[], b: Piece[]): Set<Piece> {
  *  not read as it did there. */
 function shownAlone(pieces: Piece[], left: Set<Piece>): string | null {
   const wanted = new Set<Piece>();
+  // Not `wanted`: an item's first piece is wanted with the others before what it stands under is.
+  const climbed = new Set<Piece>();
   for (const piece of left) {
-    for (let p: Piece | null = piece; p && !wanted.has(p); p = p.under) {
+    for (let p: Piece | null = piece; p && !climbed.has(p); p = p.under) {
+      climbed.add(p);
       // An item is one thought: all of it, or none.
       for (const q of p.block.kind === "item" ? p.block.pieces : [p]) wanted.add(q);
     }
+  }
+  // A numbered list counts on from its first item: those between two wanted ones are shown too.
+  const lists: { key: string; number: number; items: Piece[] }[] = [];
+  for (const p of pieces) {
+    const number = p.block.kind === "item" && p.block.pieces[0] === p ? Number(ITEM.exec(p.text)?.[1] ?? NaN) : NaN;
+    if (Number.isNaN(number)) continue;
+    const key = `${p.under?.key ?? ""}\0${p.block.indent}`;
+    const list = lists.findLast((l) => l.key === key);
+    if (list && number === list.number + 1) {
+      list.number = number;
+      list.items.push(p);
+    } else lists.push({ key, number, items: [p] });
+  }
+  for (const { items } of lists) {
+    const from = items.findIndex((p) => wanted.has(p));
+    const to = items.findLastIndex((p) => wanted.has(p));
+    for (const p of from < 0 ? [] : items.slice(from, to)) for (const q of p.block.pieces) wanted.add(q);
   }
   const shown = pieces.filter((p) => wanted.has(p));
   const text = [...new Set(shown.map((p) => p.block))]
