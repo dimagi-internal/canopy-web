@@ -17416,6 +17416,8 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
     """Pack or close each transfer in `items` (`/handoffs` or `/sync`)."""
     if not items:
         return
+    if "code_clone" not in _HEALTH:     # a restart's clone is still the last release's, and canopy-web asks
+        return sync_again_in(5)         # each release once for a pack that failed (`repack_q`)
     if not _HANDOFF_LOCK.acquire(blocking=False):
         # Another thread is at it. What this one was told is old once that ends: ask again then.
         with _HANDOFF_LOCK:

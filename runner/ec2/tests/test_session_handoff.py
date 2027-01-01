@@ -38,6 +38,7 @@ def box(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "CLAUDE_PROJECTS_HOME", tmp_path / "projects")
     monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setattr(cloud_runner, "_handoff_core", lambda: handoff)
+    monkeypatch.setitem(cloud_runner._HEALTH, "code_clone", {"status": "ok"})
     calls: list = []
 
     def api(method, path, body=None, **kw):
@@ -778,3 +779,16 @@ def test_a_packer_that_died_says_how_it_ended(cloud_runner, monkeypatch, tmp_pat
     monkeypatch.setattr(cloud_runner, "_turn_broker", lambda *a, **k: {"attempt": str(out)})
     with pytest.raises(hc.SnapshotError, match=r"exit code 137: Traceback boom: no memory"):
         cloud_runner._capture_as_turn_user(hc, {"id": "h1", "project": "ada"}, tmp_path, None)
+
+
+def test_nothing_is_packed_before_a_restart_has_its_own_code(cloud_runner, box, monkeypatch):
+    """A release's one try at a pack that had failed ran with the packer of the release before it."""
+    tried, asked = [], []
+    monkeypatch.setattr(cloud_runner, "_capture_handoff", lambda _r, _hc, item: tried.append(item["id"]))
+    monkeypatch.setattr(cloud_runner, "sync_again_in", asked.append)
+    monkeypatch.delitem(cloud_runner._HEALTH, "code_clone")
+    cloud_runner._act_on_handoffs("r1", handoff, [{"id": "h1", "capture": True}])
+    assert not tried and asked == [5]
+    cloud_runner._set_check("code_clone", "warn", "could not sync")     # an older clone beats none
+    cloud_runner._act_on_handoffs("r1", handoff, [{"id": "h1", "capture": True}])
+    assert tried == ["h1"]
