@@ -271,8 +271,8 @@ def _decision_ids(review: ReviewRequest) -> dict[str, str]:
     return out
 
 
-def open_question_rows(board: Storyboard, *, is_member: bool) -> tuple[dict[str, list[dict]], list[dict]]:
-    """The open questions stored with the reviews whose gate rows the board holds.
+def open_question_rows(board: Storyboard) -> tuple[dict[str, list[dict]], list[dict]]:
+    """The open questions stored with the reviews whose gate rows the board holds, for its members only.
 
     ``(asking, settled)``: by narrative slug, every pending review's, which an
     approver must read before the gate row; and, for a narrative with nothing
@@ -288,7 +288,7 @@ def open_question_rows(board: Storyboard, *, is_member: bool) -> tuple[dict[str,
         found = []
         for review in pending or reviews[:1]:
             carried = {decision_id for key, decision_id in _decision_ids(review).items() if key in keys}
-            found += questions.of_review(review.request_json, carried=carried, is_member=is_member)
+            found += questions.of_review(review.request_json, carried=carried)
         question_rows = decision_rows.from_questions(found, slug, waiting=bool(pending))
         if pending:
             asking[slug] = question_rows

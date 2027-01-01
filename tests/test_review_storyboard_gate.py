@@ -17,7 +17,8 @@ from django.test import Client
 from apps.agents.models import Agent, AgentProject
 from apps.feedback.models import Feedback
 from apps.reviews.models import ReviewRequest
-from apps.storyboards import review_gate
+from apps.storyboards import decisions as decision_rows
+from apps.storyboards import review_gate, rounds, services
 from apps.storyboards.models import Act, Entry, Storyboard, StoryboardDecision
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.built_once import built_once
@@ -425,7 +426,7 @@ def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
     assert len(rows) == 4
 
 
-@pytest.mark.parametrize(("stored", "shown"), [
+SHAPES = [
     ("Which cut first?", [("Which cut first?", "")]),
     ({"question": "Which cut first?", "recommended": "The long one"}, [("Which cut first?", "The long one")]),
     ([{"prompt": "Which cut first?", "recommendation": "The long one"}], [("Which cut first?", "The long one")]),
@@ -461,7 +462,10 @@ def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
      [(f"Two questions that begin with the very same sixty characters and then differ: {x}?", "") for x in "ab"]),
     (json.loads("[" * 400 + '"deep?"' + "]" * 400), []),
     (None, []),
-])
+]
+
+
+@pytest.mark.parametrize(("stored", "shown"), SHAPES)
 def test_every_shape_of_stored_question_is_shown(world, stored, shown):
     assert _above_the_gate(_ask(world, open_questions=stored)) == shown
 
@@ -486,7 +490,9 @@ def test_one_question_asked_by_two_reviews_keeps_both_recommendations(world):
     assert {("Which cut?", "Long"), ("Which cut?", "Short")} <= set(_above_the_gate(_decisions(world["owner"])))
 
 
-@pytest.mark.parametrize("why_brief", [None, [], "text", {"gaps": None}, {"gaps": "one"}, {"gaps": [None, 3, {}]}])
+@pytest.mark.parametrize("why_brief", [
+    None, [], "text", "[1]", "[" * 99999, {"gaps": None}, {"gaps": "one"}, {"gaps": [None, 3, {}]},
+])
 def test_a_malformed_why_brief_never_breaks_the_page(world, why_brief):
     assert len(_ask(world, why_brief=why_brief)) in (1, 2)
 
@@ -499,14 +505,84 @@ def test_a_decision_the_gate_cannot_carry_is_shown_as_a_question(world):
     assert [q.split(" Options")[0] for q, _ in _above_the_gate(rows)] == ["Which name?", "No id here?"]
 
 
-def test_the_grounding_notes_stay_with_the_workspace(world):
-    """A board link goes to people outside; the why-brief was never on it."""
-    _ask(world, **GAPS, open_questions=["Which cut first?"])
+def _decisions_before(board, **_):
+    """`services.board_decisions` as it was before members were shown a review's open questions: what a link shows."""
+    pending = rounds.pending_by_key(rounds.current(board))
+    stored = [decision_rows.serialize(d, pending=pending.get(d.key)) for d in board.decisions.all()]
+    taken, read_only = {d["id"] for d in stored}, []
+    for raw in services._narrative_caveat_rows(board):
+        if raw["id"] not in taken:
+            taken.add(raw["id"])
+            clean = decision_rows.validate(raw, stored=False)
+            read_only.append(decision_rows.serialize(
+                StoryboardDecision(storyboard=board, key=clean.pop("id"), **clean), editable=False))
+    return stored + read_only
+
+
+_SAME = "Two questions that begin with the very same sixty characters and then differ: "
+
+
+@pytest.mark.parametrize("stored", [
+    *({"open_questions": questions} for questions, _ in SHAPES),
+    {**GAPS, "open_questions": ["Which cut first?"]},
+    {"open_questions": [{"question": "Which cut?", "recommended": "SECRET", "internal_note": "SECRET"}, "Who films?"]},
+    {"open_questions": [_SAME + "a?", _SAME + "b?"], "assumptions": ["Which cut first?"]},
+    {"decisions": [*_request_json()["decisions"],
+                   {"prompt": "No id?", "recommended": "SECRET", "reasoning": "SECRET"}]},
+    {"why_brief": {"open_questions": ["SECRET?"]}},
+    {"why_brief": json.dumps({"gaps": [{"detail": "SECRET?"}]})},
+    {"narration": [{**NARRATION[0], "open_questions": ["SECRET?"]}]},
+])
+@pytest.mark.parametrize("approved", [False, True])
+def test_someone_with_only_the_link_gets_the_very_answer_they_got_before(world, monkeypatch, stored, approved):
+    _ask(world, **stored)
     board = Storyboard.objects.get()
-    guest = _decisions(Client(), token=f"?t={board.ensure_share_token()}")
-    assert [d["question"] for d in guest] == [
-        "Which cut first?", "Approve this narrative as the build plan, or send it back to re-draft?"]
+    if approved:
+        ReviewRequest.objects.update(status=ReviewRequest.STATUS_RESOLVED)
+    url = f"/api/storyboards/{board.slug}?t={board.ensure_share_token()}"
+    now = [client.get(url).json() for client in (Client(), world["outsider"])]
+    monkeypatch.setattr(services, "board_decisions", _decisions_before)
+    assert now == [client.get(url).json() for client in (Client(), world["outsider"])]
+    assert "SECRET" not in json.dumps(now)
+
+
+def test_every_member_sees_them(world):
+    _ask(world, **GAPS, open_questions=["Which cut first?"])
     assert len(_decisions(world["viewer"])) == 4
+
+
+@pytest.mark.parametrize("where", ["open_questions", "gaps", "decisions"])
+@pytest.mark.parametrize(("says", "open_"), [
+    ({"resolved": True}, False), ({"resolved": "yes"}, False), ({"resolved": "2026-10-01"}, False),
+    ({"status": "closed"}, False), ({"status": "Resolved"}, False), ({"status": "done"}, False),
+    ({"closed": True}, False), ({"resolved_at": "2026-10-01T09:00:00Z"}, False),
+    ({"resolved_at": "2026-10-01", "resolved_by": "Lily"}, False),
+    ({"resolved": False}, True), ({"closed": False}, True), ({"resolved_at": None}, True), ({"resolved_at": ""}, True),
+    ({"status": "open"}, True), ({"status": "in progress"}, True), ({"status": "almost done"}, True),
+    ({"status": ["done"]}, True), ({"resolved": True, "status": "reopened"}, True),
+    ({"resolved": False, "status": "closed"}, True), ({}, True),
+])
+def test_a_point_that_says_it_is_closed_is_not_asked(world, where, says, open_):
+    point = {"question": "Which cut?", **says}
+    stored = {"open_questions": {"open_questions": [point]}, "gaps": {"why_brief": {"gaps": [point]}},
+              "decisions": {"decisions": [*_request_json()["decisions"], point]}}[where]
+    shown = [q.startswith("Which cut?") for q, _ in _above_the_gate(_ask(world, **stored))]
+    assert shown == ([True] if open_ else [])
+
+
+def test_a_question_whose_answer_is_unclear_stays_with_the_words(world):
+    point = {"question": "Which cut?", "resolved": "Partly: the partner has not answered"}
+    assert _above_the_gate(_ask(world, open_questions=[point])) == [
+        ("Which cut? (resolved: Partly: the partner has not answered)", "")]
+
+
+@pytest.mark.parametrize("stored", [
+    {"why_brief": {"open_questions": ["Which cut?"]}},
+    {"why_brief": json.dumps({"gaps": [{"detail": "Which cut?"}]})},
+    {"narration": [{**NARRATION[0], "open_questions": [{"question": "Which cut?"}]}, NARRATION[1]]},
+])
+def test_questions_kept_in_the_brief_or_in_a_scene_are_asked_too(world, stored):
+    assert _above_the_gate(_ask(world, **stored)) == [("Which cut?", "")]
 
 
 def test_each_waiting_review_brings_its_own_questions(world):

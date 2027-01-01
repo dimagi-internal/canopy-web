@@ -141,17 +141,18 @@ def _narrative_caveat_rows(board: Storyboard) -> list[dict]:
 def board_decisions(board: Storyboard, *, is_member: bool = False) -> list[dict]:
     """Stored rows, then each narrative's read-time caveats (unsaved, read-only).
 
-    What a story review left open stands ABOVE the row that approves it, so
-    nobody reaches the approve button without passing its questions."""
+    A member also gets what a story review left open, ABOVE the row that
+    approves it, so nobody reaches the approve button without passing its
+    questions. Anyone else gets no word of it: a board link goes outside."""
     from apps.storyboards import review_gate, rounds  # both import this module's siblings
 
     pending = rounds.pending_by_key(rounds.current(board))
     rows = list(board.decisions.all())
     taken = {d.key: (d.question, d.recommended) for d in rows}
-    asking, settled = review_gate.open_question_rows(board, is_member=is_member)
+    asking, settled = review_gate.open_question_rows(board) if is_member else ({}, [])
     # In this order: the same words again are the same question, shown where it was first.
-    above = {slug: _read_only(board, raws, taken) for slug, raws in asking.items()}
-    caveats = _read_only(board, [*_narrative_caveat_rows(board), *settled], taken)
+    above = {slug: _read_only(board, raws, taken, both=True) for slug, raws in asking.items()}
+    caveats = _read_only(board, [*_narrative_caveat_rows(board), *settled], taken, both=is_member)
 
     out = []
     for d in rows:
@@ -161,16 +162,17 @@ def board_decisions(board: Storyboard, *, is_member: bool = False) -> list[dict]
     return out + caveats
 
 
-def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, tuple[str, str]]) -> list[dict]:
+def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, tuple[str, str]], *, both: bool) -> list[dict]:
+    """``both``: of two rows whose ids collide but whose words differ, keep both."""
     from apps.storyboards.models import StoryboardDecision
 
     out = []
     for raw in raws:
         # First wins: a narrative carried in two acts yields the same rows
         # twice, and a repeated id is a key collision on the page. An id is cut
-        # short, so two questions that only begin alike both stay.
+        # short, so for a member two questions that only begin alike both stay.
         key, n, said = raw["id"], 2, (raw["question"], raw.get("recommended") or "")
-        while key in taken and taken[key] != said:
+        while both and key in taken and taken[key] != said:
             key, n = f"{raw['id']}-{n}", n + 1
         if key in taken:
             continue
