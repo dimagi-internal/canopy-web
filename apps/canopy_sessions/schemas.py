@@ -180,7 +180,8 @@ class HandoffOut(Schema):
 
 
 class HandoffLatencyOut(Schema):
-    """Seconds from a transfer's start (`created_at`), over the transfers that got that far."""
+    """Seconds from a transfer's start (`created_at`), over the transfers that got that far. An idle
+    session is packed at once and put back when somebody writes: the time between is not counted."""
     count: int
     median_seconds: float | None = None
     p90_seconds: float | None = None

@@ -218,10 +218,13 @@ def build(handoffs, *, now=None, problem_limit: int = 100) -> dict:
         else:
             close[{SessionHandoff.CLOSED: "closed", SessionHandoff.KEPT: "kept"}.get(cs, "none")] += 1
 
+        # An idle session is parked once packed, and settles a second time when somebody writes: how long
+        # nobody wrote is no part of a transfer.
         if h.settled_at is not None and not is_superseded(h):
-            to_settled.append((h.settled_at - h.created_at).total_seconds())
+            to_settled.append(((h.parked_at or h.settled_at) - h.created_at).total_seconds())
         if rs == SessionHandoff.RESTORED and h.restored_at is not None:
-            to_restored.append((h.restored_at - h.created_at).total_seconds())
+            began = h.settled_at if h.parked_at and h.settled_at else h.created_at
+            to_restored.append((h.restored_at - began).total_seconds())
 
         kinds = problems_of(h, now)
         stopped.append((kinds, h))

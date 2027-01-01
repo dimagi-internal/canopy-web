@@ -70412,7 +70412,8 @@ export interface components {
         };
         /**
          * HandoffLatencyOut
-         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far.
+         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far. An idle
+         *     session is packed at once and put back when somebody writes: the time between is not counted.
          */
         readonly HandoffLatencyOut: {
             /** Count */
