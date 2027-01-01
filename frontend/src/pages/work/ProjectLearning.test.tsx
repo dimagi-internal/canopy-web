@@ -56,7 +56,7 @@ function show(at = '/w/dimagi/projects/talk/learning', detail = DETAIL) {
 function found(over: DeepPartial<BrainOutput>): BrainOutput {
   return partial<BrainOutput>({
     id: 1, workspace: 'dimagi', kind: 'task', needs: 'do', title: 'Send the outline', status: 'open', body: { next_steps: ['Write it', 'Send it'], done_when: 'They have it' },
-    subject_type: 'project', learner: 'project-learning', created_at: '2026-12-20T00:00:00Z', rank: 1, may_set_status: true, may_add_task: true,
+    subject_type: 'project', subject: '7', learner: 'project-learning', created_at: '2026-12-20T00:00:00Z', rank: 1, may_set_status: true, may_add_task: true,
     evidence: [], task: null, ...over,
   } as DeepPartial<BrainOutput>)
 }

@@ -296,7 +296,7 @@ describe('ProductPage', () => {
   describe('what was learned about it', () => {
     const list = { object: 'product:shop', workspace: 'acme', name: 'Shop', url: '/w/acme/products/shop' }
     const finding = (id: number, title: string, over: DeepPartial<BrainApi.BrainOutput> = {}) => partial<BrainApi.BrainOutput>({
-      id, title, kind: 'task', needs: 'do', status: 'open', workspace: 'acme', body: {}, created_at: '2026-12-20T00:00:00Z', rank: 1, concerns: [],
+      id, title, subject_type: 'project', subject: '3', may_set_status: true, kind: 'task', needs: 'do', status: 'open', workspace: 'acme', body: {}, created_at: '2026-12-20T00:00:00Z', rank: 1, concerns: [],
       fix_in: { type: 'area', object: 'area:shop/reports', name: 'Shop: Reports', url: '', said: false, list }, ...over,
     } as DeepPartial<BrainApi.BrainOutput>)
 
@@ -314,6 +314,7 @@ describe('ProductPage', () => {
       expect(screen.getByTestId('product-owner').textContent).toContain('Nobody')
       fireEvent.click(tab(/^Handled elsewhere/))
       expect((await screen.findByRole('link', { name: 'Water' })).getAttribute('href')).toBe('/w/acme/projects/water/learning?finding=4')
+      expect(screen.queryByRole('button', { name: /^Decide it here/ })).toBeNull()
     })
 
     it('can be given an owner', async () => {

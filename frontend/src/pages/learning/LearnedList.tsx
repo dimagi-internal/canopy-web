@@ -40,6 +40,10 @@ const groupIn = (o: BrainOutput, here: string): Group => {
   return status === 'accepted' ? 'taken' : isUnsure(o) ? 'unsure' : 'open'
 }
 
+/** Whether `here` is what the finding was seen on, so that taking it back puts it on this list. */
+const isAbout = (o: BrainOutput, here: string) =>
+  `${o.subject_type}:${o.subject}` === here || (o.subject_type === 'group' && here.startsWith('project:'))
+
 export function LearnedList({ here, it, live, loadClosed, reload, hideWhenEmpty = false, openMeans, updateAction, onTask, partOf }: {
   /** The thing, as a finding names it: `project:<id>`, `product:<slug>`, `agent:<slug>`. */
   here: string
@@ -118,7 +122,7 @@ export function LearnedList({ here, it, live, loadClosed, reload, hideWhenEmpty 
       return (
         <span className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
           <Link to={`${other.url}/learning?finding=${o.id}`} className="underline">{other.name}</Link>
-          {o.may_set_status && (
+          {o.may_set_status && isAbout(o, here) && (
             <Button size="sm" variant="ghost" disabled={busy === o.id} aria-label={`Decide it here: ${o.title}`}
                     onClick={() => void act(o.id, () => setOutputHome(o.workspace, o.id, ''))}>
               Decide it here
