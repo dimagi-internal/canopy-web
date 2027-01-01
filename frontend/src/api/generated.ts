@@ -22907,6 +22907,28 @@ export interface paths {
         readonly patch?: never;
         readonly trace?: never;
     };
+    readonly "/api/canopy-sessions/pull-request-watches/seen": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say that you have seen a pull request merged or deployed
+         * @description Takes back the wait that would only start this conversation again to tell it the same. `merged` leaves a wait for
+         *     the deploy as it is; `deployed` takes back both. `canopy wait` calls it for you. For an agent, from inside its running
+         *     turn. `stopped: false` when there was no such wait.
+         */
+        readonly post: operations["saw_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
     readonly "/api/canopy-sessions/workflow-run-watches": {
         readonly parameters: {
             readonly query?: never;
@@ -69022,6 +69044,28 @@ export interface components {
             /** Number */
             readonly number: number;
         };
+        /** PullRequestSeenIn */
+        readonly PullRequestSeenIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /** Number */
+            readonly number: number;
+            /**
+             * Until
+             * @description What you read: it is merged, or a deploy of it went well
+             * @enum {string}
+             */
+            readonly until: "merged" | "deployed";
+            /**
+             * Workflow
+             * @description The deploy workflow's file name, for `deployed`
+             * @default deploy-labs.yml
+             */
+            readonly workflow: string;
+        };
         /**
          * WorkflowRunWatchOut
          * @description `watching: true`: end your turn, and canopy starts this conversation's next one. `false`: the run is over, and
@@ -109580,6 +109624,30 @@ export interface operations {
         readonly requestBody: {
             readonly content: {
                 readonly "application/json": components["schemas"]["PullRequestIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
+    readonly saw_pull_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PullRequestSeenIn"];
             };
         };
         readonly responses: {

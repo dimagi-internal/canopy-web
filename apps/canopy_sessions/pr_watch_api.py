@@ -12,6 +12,7 @@ from apps.api.route_gates import gate
 from . import pr_watches
 from .schemas import (
     PullRequestIn,
+    PullRequestSeenIn,
     PullRequestWatchIn,
     PullRequestWatchOut,
     PullRequestWatchStoppedOut,
@@ -68,6 +69,21 @@ def stop_watching_pull_request(request: HttpRequest, payload: PullRequestIn):
     try:
         stopped = pr_watches.stop(request.user, getattr(request, "auth_credential", None), repo=payload.repo,
                                   number=payload.number)
+    except pr_watches.WatchRefused as exc:
+        raise HttpError(exc.status, str(exc)) from None
+    return {"stopped": stopped}
+
+
+@router.post("/pull-request-watches/seen", response=PullRequestWatchStoppedOut,
+             summary="Say that you have seen a pull request merged or deployed")
+@gate("agent-login", kind="conversation")
+def saw_pull_request(request: HttpRequest, payload: PullRequestSeenIn):
+    """Takes back the wait that would only start this conversation again to tell it the same. `merged` leaves a wait for
+    the deploy as it is; `deployed` takes back both. `canopy wait` calls it for you. For an agent, from inside its running
+    turn. `stopped: false` when there was no such wait."""
+    try:
+        stopped = pr_watches.seen(request.user, getattr(request, "auth_credential", None), repo=payload.repo,
+                                  number=payload.number, until=payload.until, workflow=payload.workflow)
     except pr_watches.WatchRefused as exc:
         raise HttpError(exc.status, str(exc)) from None
     return {"stopped": stopped}

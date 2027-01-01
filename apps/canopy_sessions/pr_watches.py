@@ -33,6 +33,12 @@ conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
 thread's anchor, which holds none. Whoever asked reads their mail, not that session, so the message names the thread to
 answer on (`_answer_on`). canopy itself mails nobody.
 
+**What the conversation has seen already** starts no turn. A wait that ends while the conversation has a turn running or
+queued is kept (`_must_wait`: `outcome` set, `ended_at` not) until that is over, and the agent may take it back meanwhile,
+by itself (`stop`) or because `canopy wait` read the merge or the deploy (`seen`). Only a turn that takes messages as it runs
+is told at once. Past `KEPT_PAST` its limit a wait is told whatever runs, behind it in the queue. One that ends while another's message is not read yet
+joins that message (`_join`).
+
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
 """
@@ -48,18 +54,20 @@ from urllib.parse import quote
 
 from django.core.cache import cache
 from django.db import transaction
+from django.db.models import Q
 from django.utils import timezone
 from django.utils.dateparse import parse_datetime
 
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import mail_anchor, sensitivity, sent_to_fix, triggers, turn_asker
+from apps.harness import mail_anchor, routing, sensitivity, sent_to_fix, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
-from apps.harness.models import AgentSchedule, Turn
+from apps.harness.models import AgentSchedule, SentToFix, Turn
+from apps.harness.services import capped_before
 
-from . import access, caller_conversation, mail_work, ownership, send_paths
-from .models import PullRequestWatch, Session
+from . import access, caller_conversation, mail_work, ownership, send, send_paths
+from .models import PullRequestWatch, Session, SessionHandoff
 
 logger = logging.getLogger(__name__)
 
@@ -84,6 +92,8 @@ QUEUE_GRACE = dt.timedelta(seconds=90)
 DEPLOY_GRACE = dt.timedelta(minutes=15)
 #: A wake that keeps failing on canopy's side is given up this long after the watch ran out.
 GIVE_UP_AFTER = dt.timedelta(hours=1)
+#: A conversation that is never free is told this long after the watch ran out, behind what runs there.
+KEPT_PAST = dt.timedelta(minutes=30)
 
 EVENTS_EVERY_S, RUNS_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 5 * 60, 12 * 60
 RUN_EVERY_S = 6 * 60
@@ -223,7 +233,7 @@ def wait_for_a_time(user, credential, *, minutes: int, now=None) -> PullRequestW
     now = now or timezone.now()
     if minutes == 0:
         _turn, session = _serving(user, credential)
-        _end_live(session, "", 0, STOPPED)
+        _end_live(session.pull_request_watches, "", 0, STOPPED)
         return None
     turn, session, person = _may_wait(user, credential)
     if session.pull_request_watches.filter(outcome=TIME_UP, ended_at__gt=now - dt.timedelta(days=1)).count() >= MAX_TIMES:
@@ -274,7 +284,7 @@ def register_run(user, credential, *, repo: str, run_id: int, hours: int = 6,
     else:
         _mark_read(f"run:{repo}#{run_id}", now)
     if end is not None:
-        _end_live(session, repo, run_id, STOPPED)
+        _end_live(session.pull_request_watches, repo, run_id, STOPPED)
         return None, end
     return _keep(watch), None
 
@@ -304,7 +314,7 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
     if page is not None:
         watch.base = str((page.get("base") or {}).get("ref") or "")[:255]
         if (end := _by_page(watch, page)) is not None:
-            _end_live(session, repo, number, STOPPED)
+            _end_live(session.pull_request_watches, repo, number, STOPPED)
             return None, end
         _mark_read(f"page:{repo}#{number}", now)
         try:
@@ -314,7 +324,7 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
         else:
             _mark_read(f"checks:{repo}#{number}", now)
         if end is not None:
-            _end_live(session, repo, number, STOPPED)
+            _end_live(session.pull_request_watches, repo, number, STOPPED)
             return None, end
     return _keep(watch), None
 
@@ -322,11 +332,21 @@ def register(user, credential, *, repo: str, number: int, until: str = PullReque
 def stop(user, credential, *, repo: str, number: int) -> bool:
     """Take the caller's conversation's watch back. False when there was none."""
     _turn, session = _serving(user, credential)
-    return _end_live(session, (repo or "").strip().lower(), number, STOPPED)
+    return _end_live(session.pull_request_watches, (repo or "").strip().lower(), number, STOPPED)
 
 
-def _end_live(session, repo: str, number: int, outcome: str) -> bool:
-    return bool(PullRequestWatch.objects.filter(session=session, repo=repo, number=number, ended_at__isnull=True)
+def seen(user, credential, *, repo: str, number: int, until: str, workflow: str = "") -> bool:
+    """The caller's conversation has read that the pull request is merged, or that a deploy of it by `workflow` went well:
+    take back what would only tell it that. A wait for the deploy outlives the merge. False when there was none."""
+    _turn, session = _serving(user, credential)
+    told = Q(until=PullRequestWatch.MERGED)
+    if until == PullRequestWatch.DEPLOYED:
+        told |= Q(until=PullRequestWatch.DEPLOYED, workflow=workflow)
+    return _end_live(session.pull_request_watches.filter(told), (repo or "").strip().lower(), number, STOPPED)
+
+
+def _end_live(watches, repo: str, number: int, outcome: str) -> bool:
+    return bool(watches.filter(repo=repo, number=number, ended_at__isnull=True)
                 .update(ended_at=timezone.now(), outcome=outcome))
 
 
@@ -464,7 +484,9 @@ def tick(now=None) -> list[PullRequestWatch]:
             logger.exception("could not end pull request watch %s", watch.pk)
 
     for watch in list(live):
-        if watch.session.status == Session.ARCHIVED or watch.expires_at <= now:
+        if watch.outcome and watch.session.status != Session.ARCHIVED:
+            over(watch, None)
+        elif watch.session.status == Session.ARCHIVED or watch.expires_at <= now:
             over(watch, End(SESSION_CLOSED if watch.session.status == Session.ARCHIVED
                             else TIME_UP if watch.until == PullRequestWatch.TIME else TIMED_OUT))
     live = [w for w in live if w.until != PullRequestWatch.TIME]
@@ -661,37 +683,54 @@ def message(watch: PullRequestWatch, end: End) -> str:
         return ("Automatic message from canopy: the time you set here has come. Look first at what you were waiting for, "
                 "then go on. Nobody has approved anything by this message. It comes once: set a time again if you still "
                 "need one.")
-    flag = f"canopy wait pr {watch.number} --repo {watch.repo} --merged --seconds 0"
-    if watch.until == PullRequestWatch.RUN:
-        flag = f"canopy wait run {watch.number} --repo {watch.repo} --seconds 0"
-    if watch.merged_at is not None:
-        flag = f"canopy wait deploy {watch.number} --repo {watch.repo} --workflow {watch.workflow} --seconds 0"
-    return (f"Automatic message from canopy: the wait you set here is over. {link(watch)} {_SAYS[end.outcome]}"
-            + (f" {end.link}" if end.link else "")
-            + f" Look for yourself first (`{flag}`), then go on with what was waiting for it. Nobody has approved "
+    says, look = _says(watch, end)
+    return (f"Automatic message from canopy: the wait you set here is over. {says}"
+            f" Look for yourself first (`{look}`), then go on with what was waiting for it. Nobody has approved "
             "anything by this message. It comes once: set the wait again if you still need one.")
 
 
-def _end(watch_id: int, end: End, *, now) -> bool:
-    """End a live watch and start its conversation's next turn, together or not at all. False when it had ended.
+def _also(watch: PullRequestWatch, end: End) -> str:
+    """What is added to a message that nobody has read yet."""
+    if watch.until == PullRequestWatch.TIME:
+        return "\n\nThe time you set here has come too."
+    says, look = _says(watch, end)
+    return f"\n\nAnother wait you set here is over too. {says} Look for yourself first (`{look}`)."
+
+
+def _says(watch: PullRequestWatch, end: End) -> tuple[str, str]:
+    """(how it ended, the command that shows it)."""
+    look = f"canopy wait pr {watch.number} --repo {watch.repo} --merged --seconds 0"
+    if watch.until == PullRequestWatch.RUN:
+        look = f"canopy wait run {watch.number} --repo {watch.repo} --seconds 0"
+    if watch.merged_at is not None:
+        look = f"canopy wait deploy {watch.number} --repo {watch.repo} --workflow {watch.workflow} --seconds 0"
+    return f"{link(watch)} {_SAYS[end.outcome]}" + (f" {end.link}" if end.link else ""), look
+
+
+def _end(watch_id: int, end: End | None, *, now) -> bool:
+    """End a live watch and start its conversation's next turn, together or not at all. `end` is None for one that was over
+    before and is kept. False when it had ended, or is kept (`_must_wait`).
 
     The conversation's row is held throughout: a send into a closed conversation would open it again, so it must not
     close between the look and the send."""
     with transaction.atomic():
         watch = PullRequestWatch.objects.select_for_update().filter(pk=watch_id, ended_at__isnull=True).first()
-        if watch is None or (end.outcome in (TIME_UP, TIMED_OUT) and watch.expires_at > now):   # moved meanwhile
+        if watch is None or (end.outcome in (TIME_UP, TIMED_OUT) and watch.expires_at > now if end is not None
+                             else not watch.outcome):   # moved meanwhile, or set again
             return False
+        end = end or End(watch.outcome, watch.end_link)
         session = Session.objects.select_for_update().get(pk=watch.session_id)
-        watch.ended_at, watch.outcome = now, end.outcome
         why = refusal(session, watch.accountable)
+        if why is None and now < watch.expires_at + KEPT_PAST and _must_wait(session, watch):
+            watch.outcome, watch.end_link = end.outcome, end.link[:500]
+            watch.save(update_fields=["outcome", "end_link"])
+            return False
+        watch.ended_at, watch.outcome = now, end.outcome
         if why is None:
             try:
                 with transaction.atomic():
-                    _message, watch.woke = send_paths.send_from(
-                        "canopy", session=session, user=watch.accountable, runner_requirements=(),
-                        chat_surface=False, initiator=who.system(via=VIA, accountable=watch.accountable),
-                        client_id=f"{VIA}-{watch.pk}", text=message(watch, end) + mail_work.answer_on(session))
-                    sent_to_fix.carry_on(watch.turn, watch.woke)
+                    watch.woke = _join(session, watch, _also(watch, end)) or _send(
+                        session, watch, message(watch, end) + mail_work.answer_on(session))
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)
             except Exception:
@@ -707,6 +746,47 @@ def _end(watch_id: int, end: End, *, now) -> bool:
     if why is not None and (watch.outcome != SESSION_CLOSED or mail_work.thread_of(session)):
         _record_not_woken(session, watch)
     return True
+
+
+def _send(session: Session, watch: PullRequestWatch, text: str) -> Turn:
+    _message, woke = send_paths.send_from(
+        "canopy", session=session, user=watch.accountable, runner_requirements=(), chat_surface=False,
+        initiator=who.system(via=VIA, accountable=watch.accountable), client_id=f"{VIA}-{watch.pk}", text=text)
+    sent_to_fix.carry_on(watch.turn, woke)
+    return woke
+
+
+def _must_wait(session: Session, watch: PullRequestWatch) -> bool:
+    """A message sent now would only wait behind a turn of this conversation, which may see the end of the wait itself.
+    Asked as the claim will (`routing.blocking_turn`), so a turn that takes messages as it runs is given it. Not when a
+    message that it can join waits there, nor for a parked session, which only a message brings back."""
+    binding = getattr(session, "runner_binding", None)
+    would_be = Turn(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, status=Turn.QUEUED,
+                    origin_ref={"thread_key": (binding and binding.thread_key) or str(session.pk)},
+                    **who.system(via=VIA, accountable=watch.accountable).fields())
+    if (routing.blocking_turn(would_be) is not None
+            or SessionHandoff.objects.filter(session=session, settled_at__isnull=True).exists()):
+        return True
+    return _unread(session, watch) is None and Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists()
+
+
+def _unread(session: Session, watch: PullRequestWatch) -> Turn | None:
+    """The message of another wait that no machine has taken yet and `watch` may join: for the same person, and sent to
+    fix the same record, if any."""
+    waiting = Turn.objects.filter(chat_session=session, status=Turn.QUEUED, initiator_via=VIA,
+                                  initiator_user=watch.accountable).order_by("created_at")
+    for turn in waiting:
+        set_in = set(PullRequestWatch.objects.filter(woke=turn).values_list("turn_id", flat=True)) | {watch.turn_id}
+        one_errand = len(set_in) == 1 or not SentToFix.objects.filter(turn__in=[pk for pk in set_in if pk]).exists()
+        if one_errand and not capped_before(turn):      # that one was read, and its run was cut off
+            return turn
+    return None
+
+
+def _join(session: Session, watch: PullRequestWatch, text: str) -> Turn | None:
+    """Add `text` to that message. None when there is none, or a machine has taken it since."""
+    turn = _unread(session, watch)
+    return turn if turn is not None and send.add_to_queued(turn, text) else None
 
 
 def _record_not_woken(session: Session, watch: PullRequestWatch) -> None:
