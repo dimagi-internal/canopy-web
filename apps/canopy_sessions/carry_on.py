@@ -79,6 +79,14 @@ NOT_A_REFUSAL = (
     "If the conversation says the user did not want to proceed with the last step, or interrupted "
     "it, that was this stop. No person refused anything.")
 REFUSED = "doesn't want to proceed with this tool use"
+#: For a run a schedule or a rule started. Everything above it was written for a chat with a person in it.
+NOBODY_HERE = (
+    "A schedule or a rule started this run, not a person, so do not count on an answer here. Where a note above "
+    "says to stop, to ask or to wait because part of the work did not come across, first see what the rest of "
+    "this run needs. If what is missing is already pushed, or nothing left to do needs it, go on without it, "
+    "leave the old copy alone, and name it in your closing message. If something left does need it, or you cannot "
+    "tell whether an outside step happened, do not make it again and do not guess: finish what does not depend on "
+    "it, then end, and say what is missing.")
 #: How much of what was under way is named, and of each.
 MAX_UNDER_WAY, MAX_STEP = 12, 200
 MOVED = "move to this machine"
@@ -125,6 +133,8 @@ def brief(*, source: str, turn: Turn | None, question: str | None, moved: bool =
         text += ("\n\nThis was under way when it stopped, and none of it goes on by itself. What you "
                  "started in the background may have ended before; check, and start again only what is "
                  "still needed:\n\n" + "\n".join(f"- {x}" for x in going))
+    if turn is not None and triggers.describe(turn):
+        text += "\n\n" + NOBODY_HERE
     return _with_request(text, turn)
 
 
