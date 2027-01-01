@@ -244,9 +244,9 @@ event that names what changed and not the words.
 ## Whether a person has looked (`apps/brain/opened.py`)
 
 Agents write findings, set their status and ask about them, so a finding can look busy that no person ever saw. Each one
-says how many people opened it on a page (`opened`, from `POST /api/brain/outputs/{id}/opened`, which the page sends and
-an agent's call does not count for) and when a person last set its status themselves (`person_said_at`). Counts and
-times, never who; nothing for a finding about a person. With neither, its question is an agent's idea nobody has shown
+says whether a person opened it on a page (`opened`, from `POST /api/brain/outputs/{id}/opened`, which the page sends and
+an agent's call does not count for) and when a person last set its status themselves (`person_said_at`). A yes or
+no, never who, how many or when they looked; neither is sent for a finding about a person, nor to an agent sent to fix one. With neither, its question is an agent's idea nobody has shown
 interest in: an agent settles it or leaves it, and does not take it to a person.
 
 ## What a finding needs next (`apps/brain/needs.py`)

@@ -26344,7 +26344,7 @@ export interface paths {
         /**
          * Record that you opened a finding
          * @description Sent by the page when you open one, so that agents can tell a finding people look at from one nobody has seen
-         *     (`opened`). Others see how many people opened it, never who. From an agent or any other tool it records nothing.
+         *     (`opened`). Others see that somebody opened it, never who or when. From an agent or any other tool it records nothing.
          */
         readonly post: operations["record_output_opened"];
         readonly delete?: never;
@@ -56182,19 +56182,14 @@ export interface components {
         /** BrainOutputOpened */
         readonly BrainOutputOpened: {
             /**
-             * People
-             * @description How many people have opened it on a page. Agents never count.
+             * By A Person
+             * @description Whether any person has opened it on a page. Agents never count.
              */
-            readonly people: number;
-            /**
-             * Last At
-             * @description When one last did.
-             */
-            readonly last_at?: string | null;
+            readonly by_a_person: boolean;
             /**
              * Since
              * Format: date-time
-             * @description Counted from here on: what happened before is not known.
+             * @description Kept from here on: what happened before is not known.
              */
             readonly since: string;
         };
@@ -56281,10 +56276,10 @@ export interface components {
             readonly checked_at?: string | null;
             /**
              * Person Said At
-             * @description When a person last set its status themselves. Null: only agents and learning runs have ever acted on it.
+             * @description When a person last set its status themselves. Null: only agents and learning runs have ever acted on it, or it is about a person.
              */
             readonly person_said_at?: string | null;
-            /** @description Whether people look at it. With `people` 0 and no `person_said_at`, nobody has shown any interest in it: an agent does not take its question to a person, it settles it or leaves it. Null for one about a person. */
+            /** @description Whether people look at it. With `by_a_person` false and no `person_said_at`, nobody has shown any interest in it: an agent does not take its question to a person, it settles it or leaves it. Null for one about a person. */
             readonly opened?: components["schemas"]["BrainOutputOpened"] | null;
             /**
              * Recheck Due

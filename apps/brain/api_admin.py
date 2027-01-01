@@ -400,7 +400,7 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
 @gate("authenticated", kind="telemetry")
 def record_output_opened(request: HttpRequest, output_id: int) -> Status:
     """Sent by the page when you open one, so that agents can tell a finding people look at from one nobody has seen
-    (`opened`). Others see how many people opened it, never who. From an agent or any other tool it records nothing."""
+    (`opened`). Others see that somebody opened it, never who or when. From an agent or any other tool it records nothing."""
     as_person = manager_leg_open(request)
     acting = None if as_person else actor_mod.resolve(request)[0]
     out = (outputs.visible_to(request.user, as_person=as_person,
@@ -607,7 +607,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "body": concerns.without_facts(o.body), "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
-             "person_said_at": o.person_said_at, "opened": looked[o.pk],
+             "person_said_at": None if opened.about_a_person(o) else o.person_said_at, "opened": looked[o.pk],
              "checked_at": o.checked_at, "recheck_due": recheck.due(o, happened_at.get(o.pk), now),
              "faded": faded[o.pk], "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,

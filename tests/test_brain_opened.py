@@ -8,7 +8,7 @@ from types import SimpleNamespace
 import pytest
 from django.utils import timezone
 
-from apps.brain import findings, opened
+from apps.brain import findings, fixer, opened
 from apps.brain.models import BrainOutput, OutputOpened
 from tests.fixtures.accounts import logged_in as _as
 from tests.fixtures.brain_findings import finding_world, start_run
@@ -39,12 +39,12 @@ def _url(o, rest=""):
 def test_nobody_has_looked_until_a_person_opens_it(w, out):
     owner = _as(w["owner"])
     row = owner.get(_url(out)).json()
-    assert row["opened"]["people"] == 0 and row["opened"]["last_at"] is None and row["person_said_at"] is None
+    assert row["opened"]["by_a_person"] is False and row["person_said_at"] is None
     for _ in range(2):                                         # opening it again is the same person
         assert owner.post(_url(out, "/opened")).status_code == 204
     row = owner.get(_url(out)).json()
-    assert row["opened"]["people"] == 1 and row["opened"]["last_at"]
-    assert w["owner"].email not in str(row["opened"])
+    assert set(row["opened"]) == {"by_a_person", "since"} and row["opened"]["by_a_person"] is True      # not who or when
+    assert OutputOpened.objects.count() == 1
     [listed] = [r for r in owner.get("/api/w/acme/brain/outputs/").json() if r["id"] == out.pk]
     assert listed["opened"] == row["opened"]
 
@@ -74,3 +74,8 @@ def test_it_says_from_when_it_counted_and_nothing_about_a_person(out):
     assert opened.shown([out])[out.pk]["since"] == opened.KEPT_FROM
     theirs = SimpleNamespace(pk=7, subject_user_id=3, created_at=timezone.now(), capability=out.capability)
     assert opened.shown([theirs]) == {7: None}
+
+
+def test_an_agent_sent_to_fix_one_is_not_told_who_looked_or_decided():
+    row = fixer.shown({"status_by": "x", "body": {}, "judgment": {}, "source_sessions": [], "person_said_at": timezone.now(), "opened": {"by_a_person": True}})
+    assert row["person_said_at"] is None and row["opened"] is None

@@ -169,7 +169,7 @@ def shown(row: dict) -> dict:
     mine = {s["source"] for s in row["source_sessions"]}      # the sessions its login may read
     evidence = [e for e in body.get("evidence") or [] if isinstance(e, dict)]
     kept = [e for e in evidence if e.get("source") in mine]
-    return {**row, "sent_to_fix": True, "status_by": "", "record": None,
+    return {**row, "sent_to_fix": True, "status_by": "", "record": None, "person_said_at": None, "opened": None,
             "body": {**{k: body[k] for k in WORDS if k in body}, "evidence": kept,
                      "evidence_withheld": len(evidence) - len(kept)},
             "judgment": {k: v for k, v in (row["judgment"] or {}).items() if k in JUDGED}}
