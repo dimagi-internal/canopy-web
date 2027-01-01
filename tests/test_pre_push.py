@@ -180,9 +180,19 @@ def test_a_published_package_changed_without_a_new_version_is_told_before_the_pu
     assert not pre_push.unbumped(base, changed, work)
 
 
+RULES = ("test_time_limits.py", "test_claude_md_budget.py", "test_runner_size.py")
+
+
+def _with_the_rules(work):
+    (work / "tests").mkdir(exist_ok=True)
+    for name in RULES:
+        (work / "tests" / name).write_bytes((pre_push.ROOT / "tests" / name).read_bytes())
+
+
 def test_a_file_over_its_size_limit_is_told_with_how_much_has_to_go(clone):
     """One push was refused three times for it, after more than a minute each."""
     work, git, _ = clone
+    _with_the_rules(work)
     doc, runner = "docs/architecture/runners.md", "runner/ec2/cloud_runner.py"
 
     def commit(**files):
@@ -239,6 +249,7 @@ def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clo
 def test_a_bare_time_limit_in_a_changed_test_is_told_with_its_line(clone):
     """A busy machine cut the guards off before this one, and the pull request failed in CI on it alone."""
     work, git, _ = clone
+    _with_the_rules(work)
     bare = "import time\n\n\ndef test_a():\n    start = time.monotonic()\n    assert time.monotonic() - start < 1\n"
     texts = {"tests/test_pre_push.py": bare, "runner/ec2/tests/test_turn_adoption.py": bare.replace("< 1", "< 20"),
              "tests/test_guards_command.py": bare.replace("< 1", "< limit(1)"), "tests/test_ci_local.py": "def (", "scripts/guards.py": bare}
@@ -247,7 +258,7 @@ def test_a_bare_time_limit_in_a_changed_test_is_told_with_its_line(clone):
         (work / path).write_text(text, encoding="utf-8")
     git("add", "-A")
     git("commit", "-qm", "x")
-    changed = [*texts, "tests/test_deleted.py", "tests/test_time_limits.py"]  # the last is gone from this commit
+    changed = [*texts, "tests/test_deleted.py"]
     said = pre_push.tight_limits(changed, work)
     assert len(said) == 1 and said[0].startswith("tests/test_pre_push.py:6") and "limit(3)" in said[0]
     (work / "tests/test_pre_push.py").write_text("")  # what is pushed counts, not the file as it is now
@@ -274,12 +285,14 @@ def real(clone, tmp_path, monkeypatch):
     (tmp_path / "bin/uv").write_text(
         f'#!/bin/sh\nwhile [ "$1" != scripts/pre_push.py ]; do shift; done; shift\nexec "{sys.executable}" "{tmp_path}/main.py" "$@"\n')
     (tmp_path / "bin/uv").chmod(0o755)
+    _with_the_rules(work)
+    git("add", "-A")
+    git("commit", "-qm", "the rules")
     git("branch", "-M", "main")
     git("push", "-q", "origin", "main")
     git("fetch", "-q", "origin")
     for name, path, text in (("good", "a.py", ""), ("bare", "tests/test_\u00e9 quick.py", BARE)):
         git("checkout", "-qb", name, "main")
-        (work / path).parent.mkdir(exist_ok=True)
         (work / path).write_text(text, encoding="utf-8")
         git("add", "-A")
         git("commit", "-qm", name)
@@ -303,12 +316,47 @@ def test_a_branch_with_a_bare_limit_checked_out_stops_no_other_push(real):
     _, git = real
     said = git("push", "origin", "good")
     assert said.returncode == 0 and "RAN" not in said.stderr, "the lint and the guards read this folder, which is not pushed"
-    assert "not checked out" in said.stderr
+    assert "Not checked out here, so the lint and the guards are left to CI: good." in said.stderr
     git("tag", "released", "main")
     git("tag", "kept")
     for args in (["--delete", "good"], ["released"], ["kept"], ["main:refs/heads/again"], ["main"]):
         said = git("push", "origin", *args)
         assert said.returncode == 0 and "canopy-web" not in said.stderr, args
+
+
+@pytest.mark.parametrize("rule, old, new, path, text", [
+    ("test_claude_md_budget.py", "\nCEILING = 60_000", "\nCEILING = 70_000", "CLAUDE.md", "x" * 60_005),
+    ("test_time_limits.py", "\nLOOSE = 15", "\nLOOSE = 0", "tests/test_quick.py", BARE),
+])
+def test_a_branch_that_changes_a_rule_with_its_file_is_not_held_to_the_folders_rule(real, rule, old, new, path, text):
+    """CI takes the limit from the commit too. The commit's own rule is code, which is not run here."""
+    work, git = real
+    git("checkout", "-qb", "raised", "main")
+    guard = work / "tests" / rule
+    assert old in guard.read_text()
+    guard.write_text(guard.read_text().replace(old, new))
+    (work / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-qm", "raised")
+    for folder in ("good", "raised"):  # the rule is the one of the script that runs, whatever is checked out
+        git("checkout", "-q", folder)
+        said = git("push", "origin", f"raised:from-{folder}")
+        assert said.returncode == 0 and path in said.stderr and f"tests/{rule}" in said.stderr and "left to CI" in said.stderr
+
+
+def test_the_branches_that_got_no_lint_and_no_guards_are_named(real):
+    _, git = real
+    git("checkout", "-q", "good")
+    git("branch", "second", "main")
+    git("checkout", "-q", "second")
+    git("commit", "-q", "--allow-empty", "-m", "nothing changed")
+    git("checkout", "-qb", "third")
+    (real[0] / "b.py").write_text("")
+    git("add", "-A")
+    git("commit", "-qm", "third")
+    said = git("push", "origin", "good", "second", "third", "good:copy")
+    assert said.returncode == 0 and "RAN guards" in said.stderr
+    assert "Not checked out here, so the lint and the guards are left to CI: good, copy." in said.stderr
 
 
 def test_by_hand_the_branch_checked_out_is_checked_and_nothing_is_waited_for(real, tmp_path):
