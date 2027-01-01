@@ -36,7 +36,7 @@ function SiteFacts({ app }: { app: HostSite }): JSX.Element {
   )
 }
 
-/** One connected site: what canopy holds, the agents it may offer, and the settings only some sites need, folded. */
+/** One host site: what canopy holds, the agents it may offer, and the settings only some sites need, folded. */
 export function SiteCard({ slug, app, agents, isOwner, canTest, highlighted, reload }: {
   slug: string
   app: HostSite

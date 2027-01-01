@@ -1,6 +1,7 @@
 import uuid
 
 from django.apps import AppConfig
+from django.db.models.signals import post_save, pre_delete
 
 from apps.common import ticks
 
@@ -42,7 +43,6 @@ class MailConfig(AppConfig):
 
         # Every agent gets <slug>@<domain> where a domain says so: kept in sync as agents
         # are created and moved and workspaces re-parented (auto_addresses.py).
-        from django.db.models.signals import post_save, pre_delete
 
         from apps.agents.models import Agent
         from apps.workspaces.models import Workspace

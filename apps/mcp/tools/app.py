@@ -120,7 +120,7 @@ async def app_query(collection: str = "", where: dict | None = None, order: str 
     `records` they may read, at most `limit` (200 at most); `more` says whether others match, and then `next`,
     given back as `after` with the same `where` and `order`, reads the next page. Never say "all" or "none" from a
     page that has `more`. `count=true` adds the total. `where` matches a field or `id` on a value, a list (any of,
-    at most 200) or a range on a number or date (`{"due": {"gte": "2026-01-01"}}`; `created_at` and `updated_at`
+    at most 200) or a range on a number or date (`{"due": {"gte": "<date>"}}`, as YYYY-MM-DD; `created_at` and `updated_at`
     too); `order` is a field or `created_at`, newest first with a leading `-`.
     """
     def call(at):

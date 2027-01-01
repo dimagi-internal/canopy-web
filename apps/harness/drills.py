@@ -16,12 +16,14 @@ import shlex
 import uuid
 
 from django.conf import settings
+from django.core import signing
 from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 from django.utils.crypto import salted_hmac
 
 from apps.common import redact
+from . import initiator as who
 
 from .models import (
     Runner,
@@ -29,6 +31,8 @@ from .models import (
     RunnerLeave,
     Turn,
 )
+from .models import HEARTBEAT_ONLINE_WINDOW
+from .routing import agents_following_runner
 from .runner_requirements import DATA_MODE_KEY
 from .session_ownership import own
 
@@ -117,14 +121,12 @@ _DRILL_REPORT_MAX_AGE = 2 * 24 * 3600
 
 
 def drill_report_token(drill: RunnerDrill) -> str:
-    from django.core import signing
 
     return signing.dumps({"d": drill.pk, "s": drill.started_at.isoformat()},
                          salt=_DRILL_REPORT_SALT)
 
 
 def drill_report_token_ok(drill: RunnerDrill, token: str) -> bool:
-    from django.core import signing
 
     if not token or drill.started_at is None:
         return False
@@ -140,7 +142,6 @@ DRILL_VIA = "drill"
 
 
 def _drill_initiator(runner, started_by=None):
-    from . import initiator as who
     return who.system(via=DRILL_VIA, accountable=started_by or runner.owner)
 
 
@@ -162,7 +163,6 @@ def hold_back_drills(runner: Runner, candidates: list[Turn]) -> list[Turn]:
 
 def _is_drill(turn: Turn) -> bool:
     """`drill_turn_q`, for a turn already read."""
-    from . import initiator as who
 
     return (turn.initiator_kind == who.SYSTEM and turn.initiator_via == DRILL_VIA
             and turn.idempotency_key.startswith(DRILL_KEY_PREFIX))
@@ -173,7 +173,6 @@ def drill_turn_q() -> Q:
     (`initiator.system`), AND the key prefix — never the prefix alone: keys are
     unique only per workspace and the poster picks them, so anyone could key a
     turn `drill:…` and have it expired and cancelled as a stale readiness check."""
-    from . import initiator as who
 
     return Q(initiator_kind=who.SYSTEM, initiator_via=DRILL_VIA,
              idempotency_key__startswith=DRILL_KEY_PREFIX)
@@ -203,7 +202,7 @@ def start_drill(runner: Runner, agents: list, *, started_by=None) -> list[Runner
     if (runner.capabilities or {}).get(DATA_MODE_KEY):
         return _start_samples(runner, agents, started_by=started_by)
     drills: list[RunnerDrill] = []
-    from apps.agents.facts import facts_of  # noqa: PLC0415
+    from apps.agents.facts import facts_of  # noqa: PLC0415 — agents imports harness
     from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
 
     for agent in agents:
@@ -349,7 +348,6 @@ def checkable_agents(runner: Runner):
     before enabling), dedicated to it, or following a workspace order that lists it."""
     from apps.agents.models import Agent  # noqa: PLC0415 — agents imports harness
 
-    from .routing import agents_following_runner
 
     return Agent.objects.filter(
         Q(runner_assignments__runner=runner) | Q(id__in=runner.only_agents.values("id"))
@@ -385,7 +383,6 @@ def check_after_update(runner: Runner) -> list[RunnerDrill]:
 
 def check_updated_runners() -> None:
     """`check_after_update` for every sensitive-data machine that is up (`sweeps.register`)."""
-    from .models import HEARTBEAT_ONLINE_WINDOW
 
     for runner in Runner.objects.exclude(status=Runner.RETIRED).filter(
             last_heartbeat_at__gte=timezone.now() - HEARTBEAT_ONLINE_WINDOW, capabilities__has_key=DATA_MODE_KEY):

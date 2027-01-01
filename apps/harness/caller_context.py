@@ -25,11 +25,13 @@ DMARC is still forged.
 """
 from __future__ import annotations
 
+from importlib import import_module
 import logging
 import re
 import uuid
 
 from django.contrib.auth import get_user_model
+from django.db import transaction
 from django.utils import timezone
 
 from apps.agents import rolecatalog, roles
@@ -659,7 +661,6 @@ def _specialties(turn, agent) -> list[dict]:
 
 
 def _same_work(turn, reader_user) -> list[dict]:
-    from django.db import transaction
 
     from . import same_work  # noqa: PLC0415 — as its neighbours
 
@@ -673,7 +674,6 @@ def _same_work(turn, reader_user) -> list[dict]:
 
 
 def _other_runs(turn, reader_user) -> list[dict]:
-    from django.db import transaction
 
     from . import other_runs  # noqa: PLC0415 — as its neighbours
 
@@ -688,9 +688,7 @@ def _other_runs(turn, reader_user) -> list[dict]:
 
 def _left_here(turn, reader_user, what: str) -> dict | None:
     """The block of `what` (a module of `canopy_sessions`) waiting for this turn's agent in its chat."""
-    from importlib import import_module
 
-    from django.db import transaction
 
     try:
         with transaction.atomic():      # as `_same_work`

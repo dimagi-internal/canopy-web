@@ -1,6 +1,6 @@
 """What an agent already has open on the thing a new turn is about.
 
-Two dispatches of one pull request used to become two sessions that never heard of each
+Without this, two dispatches of one pull request are two sessions that never hear of each
 other. `POST /api/harness/turns/` answers with the agent's open work naming the same
 pull request, issue or board task (`TurnEnqueuedOut.also_open`), so whoever dispatched can join
 that session or cancel this turn. It tells; it never refuses.

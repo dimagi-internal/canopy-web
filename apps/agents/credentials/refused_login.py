@@ -51,9 +51,9 @@ def login_to_cancel(agent, request, runner=None) -> dict:
     (`runner`), whose software uses its owner's login: cancelling that would stop the computer."""
     from apps.harness.models import Runner  # noqa: PLC0415 — agents→harness only here
     from apps.tokens.models import PersonalToken  # noqa: PLC0415 — loads before the app registry
-    from apps.workspaces import services as wsvc  # noqa: PLC0415
+    from apps.workspaces import services as wsvc  # noqa: PLC0415 — loads before the app registry
 
-    from . import login_test_key  # noqa: PLC0415
+    from . import login_test_key  # noqa: PLC0415 — loads before the app registry
 
     user = getattr(request, "user", None)
     cred = getattr(request, "auth_credential", None) or {}

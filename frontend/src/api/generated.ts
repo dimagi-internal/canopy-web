@@ -58399,7 +58399,7 @@ export interface components {
         };
         /**
          * RunnerFleetAddedOut
-         * @description Machines removed because they were no longer needed.
+         * @description Machines removed because there was no work for them.
          */
         readonly RunnerFleetAddedOut: {
             /** Removed */

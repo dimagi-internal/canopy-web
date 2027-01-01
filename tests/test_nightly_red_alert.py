@@ -130,6 +130,40 @@ def test_the_weekly_checks_are_the_ones_whose_schedule_is_weekly():
         assert all(s["cron"].split()[4] != "*" for s in on["schedule"]), workflow
 
 
+def test_the_repos_beside_it_are_watched_with_no_list_of_their_workflows(github, keeper, monkeypatch):
+    """Three red runs, or one of a workflow too seldom to have three; a green one in between is not a pattern."""
+    def run(file, conclusion):
+        return {"path": f".github/workflows/{file}", "conclusion": conclusion, "name": file.partition(".")[0],
+                "html_url": f"https://github.com/run/{file}"}
+
+    answers = {"dimagi-internal/ace-web": [run("drift.yml", "failure")] * 3 + [run("fine.yml", "success")] * 3,
+               "dimagi-internal/connect-labs": [run("weekly.yml", "failure"), run("weekly.yml", "success"),
+                                                run("often.yml", "failure"), run("often.yml", "success"),
+                                                run("often.yml", "failure")]}
+
+    class _Runs:
+        def __init__(self, repo):
+            self.repo = repo
+
+        def raise_for_status(self):
+            pass
+
+        def json(self):
+            return {"workflow_runs": answers.get(self.repo, [])}
+
+    monkeypatch.setattr(src, "_raw_recent", _Runs)
+    _later()
+    drift, weekly = Alert.objects.order_by("subject_key")
+    assert drift.subject_key == "nightly_red:ace-web/drift.yml" and weekly.subject_key == "nightly_red:connect-labs/weekly.yml"
+    assert drift.title == "drift: its last 3 scheduled runs failed" and weekly.title == "weekly: its last run failed"
+    assert "dimagi-internal/ace-web, .github/workflows/drift.yml" in drift.details
+    assert src.actions(drift, keeper.user)[0].href == "https://github.com/dimagi-internal/ace-web/actions/workflows/drift.yml"
+
+    answers.clear()
+    _later(hours=4)
+    assert not Alert.objects.filter(status=Alert.OPEN).exists()
+
+
 def test_a_workflow_with_fewer_runs_than_that_is_left_alone(github, keeper):
     github["runs"][NIGHTLY] = ["failure", "failure"]
     assert src.reconcile(timezone.now()) == []

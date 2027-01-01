@@ -25,6 +25,7 @@ from apps.harness import clis
 from apps.harness import initiator as who
 from apps.harness.models import Turn
 from apps.workspaces import services as wsvc
+from .models import Attachment
 
 #: The oldest `profile_guard` (canopy `PROFILE_ENFORCEMENT_VERSION`, reported as `profiles`) given the search line.
 GUARD_VERSION = 5
@@ -52,7 +53,7 @@ def _guard_reads_the_line(turn) -> bool:
 def may_open_files(turn, agent) -> bool:
     """Whether `turn`, if it runs in read mode, may open and search its chat's files (this module's docstring)."""
     from apps.agents import published_profiles  # noqa: PLC0415 — it imports the sessions app
-    from apps.harness import sensitivity  # noqa: PLC0415
+    from apps.harness import sensitivity  # noqa: PLC0415 — it imports the sessions app
 
     session = turn.chat_session
     if session is None or agent is None or not read_mode.is_read_mode(turn.capability):
@@ -82,7 +83,6 @@ def may_open(turn) -> list[dict]:
     the newest `EARLIER_FILES` the same person sent in earlier messages of this chat."""
     from apps.harness.caller_context import turn_context_of  # noqa: PLC0415 — it imports the sessions app
 
-    from .models import Attachment
 
     if not read_mode.is_read_mode(turn.capability):
         return []                          # nearly every claim: nothing more to ask

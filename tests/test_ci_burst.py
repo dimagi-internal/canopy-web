@@ -166,7 +166,7 @@ def test_the_cost_counts_the_machines_that_were_up_not_the_ones_just_started():
     w.go(120)
     before, w.web_jobs = w.b["machine_minutes"], 50
     w.go(60)
-    assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up until now; 16 would be 5 or more
+    assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up before this; 16 would be 5 or more
 
 
 def test_a_machine_is_set_up_as_githubs_are_before_it_takes_a_job():

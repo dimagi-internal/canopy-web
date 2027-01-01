@@ -214,7 +214,7 @@ def _late_starts(ran, rows: list[RunnerFleetMinute], reader=None) -> dict:
 
 
 def _added(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
-    """The machines removed because the fleet no longer needed them, and how many of those never
+    """The machines removed because the fleet had no work for them, and how many of those never
     ran anything: they were started for work that had passed by the time they were up."""
     gone = set(fleet.replacements.filter(
         reason=RunnerFleetReplacement.IDLE, status=RunnerFleetReplacement.DONE,
