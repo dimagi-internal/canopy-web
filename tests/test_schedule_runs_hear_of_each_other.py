@@ -298,9 +298,9 @@ def test_a_session_reading_a_turn_somebody_else_asked_for_is_not_told(w, whose, 
     late = _starts(w, s, 2)
     asked = _wrote(early.canopy_session, w["owner"])
     mine = _wrote(early.canopy_session, w[whose], status=Turn.DONE)
-    token = CallerToken.objects.create(token_hash=uuid.uuid4().hex, chat_session=early.canopy_session, turn=mine,
-                                       expires_at=NOW + dt.timedelta(hours=1))
-    env = _envelope_for_caller_token(str(asked.pk), {"token_id": token.pk, "all_tools": True})
+    token = CallerToken.objects.create(token_hash=uuid.uuid4().hex, chat_session=early.canopy_session, turn=asked,
+                                       expires_at=NOW + dt.timedelta(hours=1))      # made on it, serving `mine` now
+    env = _envelope_for_caller_token(str(asked.pk), {"token_id": token.pk, "turn_id": str(mine.pk), "all_tools": True})
     assert (str(late.canopy_session_id) in str(env["situational_tools"])) is told
 
 
