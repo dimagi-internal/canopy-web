@@ -75,7 +75,11 @@ def _envelope_for_caller_token(turn_id: str, claims: dict) -> dict:
     if turn is None or not _may_tell(turn, claims):
         raise TurnNotFound("turn not found")
     # The turn's own box, re-reading what its claim handed it.
-    env = build(turn)
+    # Somebody else's turn in the same session: what it says of the agent's other work is for who asked for it.
+    # The token works as whoever asked for the turn it serves now, not the one it was made on.
+    serves = (turn if str(turn.pk) == str(claims.get("turn_id") or "")
+              else Turn.objects.filter(pk=claims.get("turn_id") or None).first())
+    env = build(turn, other_work=serves is not None and _asker(serves) == _asker(turn))
     if drills.is_sample(turn):
         # Served HERE and nowhere else: a right answer means the agent came through this door.
         env["readiness_check"] = drills.sample(turn)
