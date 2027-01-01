@@ -247,6 +247,7 @@ def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeyp
     assert pre_push.main() == 0  # the text is not written yet: said, never refused
     said = capfd.readouterr().err
     assert "apps/agents/access.py may_read" in said and "scripts/access_review.py" in said
+    assert "don't queue it" in said  # a version queued before its review had a gap the review then found
     monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
     assert pre_push.main() == 0 and "access_review" not in capfd.readouterr().err
 
