@@ -121,6 +121,16 @@ def test_an_areas_items_are_sent_as_a_list_and_only_when_given():
         {"key": "cart", "metrics": {"requests": 1}}]
 
 
+def test_mail_carries_html_only_when_given():
+    sent = []
+    client = products.ProductClient("shop", canopy_url=CANOPY, key="cprk_x",
+                                    send=lambda _m, _u, body, _h: sent.append(json.loads(body)) or (200, b"{}"))
+    client.send_mail("pat@home.example", "s", "t", idempotency_key="k-0000001")
+    client.send_mail("pat@home.example", "s", "t", idempotency_key="k-0000002", html="<p>t</p>")
+    assert set(sent[0]) == {"to", "subject", "text", "idempotency_key"}
+    assert sent[1]["html"] == "<p>t</p>" and sent[1]["text"] == "t"
+
+
 def test_the_client_sends_a_product_key_and_names_canopys_refusal():
     def send(method, url, body, headers):
         assert headers["Authorization"] == "Bearer cprk_x"

@@ -6,6 +6,7 @@ from __future__ import annotations
 import email
 import json
 import logging
+import time
 from datetime import timedelta
 from email import policy
 from urllib.parse import urlsplit
@@ -20,7 +21,7 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent
-from apps.mail import agent_mail, inbound, parse, product_mail, reputation, ses
+from apps.mail import agent_mail, inbound, parse, product_html, product_mail, reputation, ses
 from apps.mail.models import (
     MailDomain,
     MailInboundLog,
@@ -32,6 +33,7 @@ from apps.mail.models import (
 )
 from apps.products.models import Product, ProductKey
 from apps.tokens.models import AppCredential
+from tests._speed import limit
 from tests.fixtures.accounts import logged_in, member_named, owned_workspace, user_named
 from tests.fixtures.http_calls import send_json
 
@@ -41,6 +43,9 @@ TOKEN = "Zx81sPq7LmN4vTb2"
 SECRET = f"https://games.example.org/reset?token={TOKEN}"
 CODE = "zebrafinch"                                               # a secret that is a plain word, not a link
 TEXT = f"Set a new password:\n\n{SECRET}\nor say {CODE}\n"
+HTML = (f'<!DOCTYPE html><html><head><meta charset="utf-8"><title>Password</title></head><body><p>Or say {CODE} &amp; go</p>'
+        f'<p><a href="{SECRET}" style="background:#1a56db;color:rgb(255,255,255);padding:12px 20px">Set a password</a></p>'
+        '</body></html>')
 
 
 @pytest.fixture
@@ -76,8 +81,8 @@ def games(w, send=_http):
     return wire.ProductClient("games", canopy_url=BASE, site_name="games-site", signing_key=w.key, workspace="marsh", send=send)
 
 
-def mail(w, to="pat@home.example", key="reset-0001", subject="Your new password", text=TEXT, **kw):
-    return games(w, **kw).send_mail(to, subject, text, idempotency_key=key)
+def mail(w, to="pat@home.example", key="reset-0001", subject="Your new password", text=TEXT, html=None, **kw):
+    return games(w, **kw).send_mail(to, subject, text, idempotency_key=key, html=html)
 
 
 def refused(call):
@@ -184,7 +189,7 @@ def test_two_products_never_share_an_address_and_one_never_has_two(w):
 
 def test_the_caller_cannot_name_a_sender_or_anything_else(w):
     turn_on(w)
-    for extra in ("from", "from_address", "sender", "html", "cc", "reply_to"):
+    for extra in ("from", "from_address", "sender", "cc", "reply_to"):
         status, raw = _signed(w, {"to": "pat@home.example", "subject": "s", "text": TEXT,
                                   "idempotency_key": "k-0000001", extra: "ceo@marsh.org"})
         assert status == 422 and TOKEN.encode() not in raw
@@ -201,6 +206,7 @@ def _signed(w, payload):
     {"to": ["a@home.example", "b@home.example"]}, {"to": "a@home.example, b@home.example"}, {"to": "pat"},
     {"to": "pat@home.example\nBcc: x@y.example"}, {"subject": "two\nlines"}, {"subject": "s" * 201}, {"subject": "  "},
     {"text": ""}, {"text": "t" * 10_001}, {"idempotency_key": "short"},
+    {"html": ""}, {"html": "h" * 50_001}, {"text": None, "html": HTML},
 ])
 def test_one_person_one_line_and_a_bounded_text(w, change):
     turn_on(w)
@@ -219,6 +225,98 @@ def test_a_product_key_works_too_and_a_person_does_not(w):
     client = wire.ProductClient("games", canopy_url=BASE, key=key, send=_http)
     assert client.send_mail("pat@home.example", "s", TEXT, idempotency_key="k-0000001")["status"] == "sent"
     assert logged_in(w.owner).post("/api/product/v1/mail", data="{}", content_type="application/json").status_code == 401
+
+
+# ---- HTML beside the text ----------------------------------------------------------------------------------------
+
+def test_html_goes_beside_the_text(w):
+    turn_on(w)
+    assert mail(w, html=HTML)["status"] == "sent"
+    msg = email.message_from_bytes(w.sent[0]["raw"], policy=policy.default)
+    assert msg.get_content_type() == "multipart/alternative"
+    plain, rich = msg.iter_parts()                                # the last part is the one a mail program prefers
+    assert (plain.get_content_type(), plain.get_content()) == ("text/plain", TEXT)
+    assert (rich.get_content_type(), rich.get_content().strip()) == ("text/html", HTML)
+
+
+def test_no_html_and_null_are_the_same_message(w):
+    turn_on(w)
+    mail(w)
+    status, raw = _signed(w, {"to": "pat@home.example", "subject": "Your new password", "text": TEXT, "html": None,
+                              "idempotency_key": "reset-0001"})
+    assert status == 200 and json.loads(raw)["duplicate"] is True
+
+
+def test_a_text_only_message_keeps_the_hash_stored_before_there_was_html():
+    """Keys live for 30 days, so a retry across the release that added HTML must still match."""
+    assert product_mail._message("a@b.example", "s", "text", None) == "11:a@b.example1:s4:text"
+
+
+def test_the_html_is_part_of_what_the_key_stands_for(w):
+    turn_on(w)
+    mail(w, html=HTML)
+    assert mail(w, html=HTML)["duplicate"] is True
+    assert refused(lambda: mail(w, html=HTML.replace("Or", "And"))) == (409, "key_reused")
+    assert refused(lambda: mail(w)) == (409, "key_reused")
+    mail(w, key="reset-0002")
+    assert refused(lambda: mail(w, key="reset-0002", html=HTML)) == (409, "key_reused")
+    assert len(w.sent) == 2
+
+
+@pytest.mark.parametrize("part", [
+    '<img src="https://x.example/p.png">', '<IMG SRC=x>', '<img src="data:image/png;base64,AA">', "<script>x()</script>",
+    "<form action='https://x.example'></form>", "<button>Go</button>", "<input name=a>", "<iframe src='https://x.example'></iframe>",
+    "<style>p{color:red}</style>", '<link rel="stylesheet" href="https://x.example/a.css">', '<base href="https://x.example">',
+    "<svg></svg>", "<!-- hidden -->", "<!--[if mso]><p>x</p><![endif]-->", "<![CDATA[x]]>", "<?xml version='1.0'?>",
+    '<!DOCTYPE html SYSTEM "https://x.example/a.dtd">', '<p onclick="x()">a</p>', '<table background="https://x.example/p.png"></table>',
+    '<meta http-equiv="refresh" content="0;url=https://x.example">', '<a href="javascript:x()">a</a>', '<a href="http://x.example">a</a>',
+    '<a href="&#106;avascript:x()">a</a>', '<a href="/reset">a</a>', "<a href>a</a>", '<a href="https://x.example/a b">a</a>',
+    '<p style="background:url(https://x.example/p.png)">a</p>', '<p style="background:URL (x)">a</p>',
+    '<p style="background:u\\72l(x)">a</p>', '<p style="background:u/**/rl(x)">a</p>', '<p style="background:&#117;rl(x)">a</p>',
+    "<p style='background:image-set(\"https://x.example/p.png\" 1x)'>a</p>", '<p style="@import x">a</p>',
+    "1 < 2", "</img>", "<img src=x", "<p", '<a href="http\u017f://x.example">a</a>', '<meta charset="utf-7">',
+    f'<p title="&#{"9" * 4400}">a</p>', f"&#{'9' * 4400};", '<p style="background:calc(url(x))">a</p>',
+])
+def test_html_that_fetches_runs_or_submits_is_refused_and_nothing_is_sent(w, part):
+    turn_on(w)
+    assert refused(lambda: mail(w, html=f"<p>Hello</p>{part}")) == (422, "bad_html")
+    assert not w.sent and not MailProductSend.objects.exists()
+
+
+@pytest.mark.parametrize("html", ["   ", "<p>&nbsp;</p>", "<title>Only a title</title>", "<p></p>"])
+def test_html_that_shows_nothing_is_refused(w, html):
+    turn_on(w)
+    assert refused(lambda: mail(w, html=html)) == (422, "bad_html")
+
+
+@pytest.mark.parametrize("html", ["&#72;&#105;", "<p>&copy;</p>", '<p style="color:RGB (1,2,3);width:calc(1px + 2px)">a</p>',
+                                  '<a href="HTTPS://x.example/?a=1&amp;b=2">a</a>', '<a href="mailto:pat@home.example">a</a>'])
+def test_ordinary_html_goes(w, html):
+    turn_on(w)
+    assert mail(w, html=html)["status"] == "sent"
+
+
+@pytest.mark.parametrize("style", ["a" * 49_000, " " * 49_000, "a" + " " * 49_000, "rgb(" * 12_000, "(" * 49_000])
+def test_a_long_style_is_judged_at_once(style):
+    """Quadratic, this took 20 seconds and held the whole worker."""
+    started = time.process_time()
+    product_html._style_ok(style)
+    assert time.process_time() - started < limit(1)
+
+
+def test_a_refusal_says_where_and_never_quotes_the_message(w):
+    turn_on(w)
+    with pytest.raises(wire.ProductError) as e:
+        mail(w, html=f"<p>Hello</p>\n<{CODE} {TOKEN}>")
+    assert "line 2, column 1" in str(e.value) and CODE not in str(e.value) and TOKEN not in str(e.value)
+    status, raw = _signed(w, {"to": "pat@home.example", "subject": "s", "text": TEXT, "idempotency_key": "k-0000001",
+                              "html": SECRET * 2000})
+    assert status == 422 and TOKEN.encode() not in raw
+
+
+def test_the_longest_html_goes(w):
+    turn_on(w)
+    assert mail(w, html="<p>" + "h" * 49_997)["status"] == "sent"
 
 
 # ---- never twice -------------------------------------------------------------------------------------------------
@@ -463,8 +561,9 @@ def test_a_changed_secret_key_forgets_neither_a_bounce_nor_a_key(w, settings):
 def test_nothing_it_said_nor_the_address_is_stored_or_logged(w, caplog):
     turn_on(w)
     with caplog.at_level(logging.DEBUG):
-        mail(w)
+        mail(w, html=HTML)
         refused(lambda: mail(w, text=TEXT + "x"))
+        refused(lambda: mail(w, key="reset-0002", html=f"{HTML}<{TOKEN}>"))
         bounce()
     stored = everything_stored()
     assert "p***@home.example" in stored                          # the search sees these tables
@@ -525,6 +624,18 @@ def test_a_reply_reaches_the_agent_without_what_it_quotes(w, replies_to_bailey, 
     msg = MailMessage.objects.get()
     assert "This was not me!" in msg.text and "canopy left out what this message quoted" in msg.text
     assert (msg.html, msg.raw_key, msg.attachments.count(), msg.subject) == ("", "", 0, "Re: Your new password")
+    assert TOKEN not in everything_stored() and CODE not in everything_stored()
+
+
+def test_a_reply_written_only_in_html_keeps_nothing_of_the_button_it_quotes(w, replies_to_bailey, monkeypatch):
+    msg = email.message.EmailMessage()
+    msg["From"], msg["To"], msg["Subject"] = "Pat <pat@home.example>", "games@marsh.org", "Re: Your new password"
+    msg["Message-ID"] = "<reply-2@home.example>"
+    msg.set_content(f"<p>This was not me!</p><div>On Sat, Marsh Games &lt;games@marsh.org&gt; wrote:</div>"
+                    f"<blockquote>{HTML}</blockquote>", subtype="html")
+    monkeypatch.setattr(ses, "get_object", lambda key: msg.as_bytes())
+    inbound.handle(_receive(None, "games@marsh.org"))
+    assert "This was not me!" in MailMessage.objects.get().text
     assert TOKEN not in everything_stored() and CODE not in everything_stored()
 
 

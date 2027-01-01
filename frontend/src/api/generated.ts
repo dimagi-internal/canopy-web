@@ -1964,10 +1964,10 @@ export interface paths {
         readonly put?: never;
         /**
          * Send one automatic message to one person
-         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
-         *     person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. One person,
+         *     plain text, and if you like `html` beside it for mail programs that show it. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
          *     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
-         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `bad_html`, `daily_limit`,
          *     `domain_limit`, `provider_refused` or `mail_off`.
          */
         readonly post: operations["product_send_mail"];
@@ -32655,6 +32655,11 @@ export interface components {
              * @description Plain text. Canopy keeps no copy.
              */
             readonly text: string;
+            /**
+             * Html
+             * @description The same message as HTML, sent beside `text`. Laid-out text and https links only: an image, script, form, style sheet or comment refuses it (`bad_html`). Canopy keeps no copy.
+             */
+            readonly html?: string | null;
             /**
              * Idempotency Key
              * @description Yours, one per message: the same key never sends twice for 30 days, however often you retry.
