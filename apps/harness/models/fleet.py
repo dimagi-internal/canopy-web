@@ -281,8 +281,8 @@ class RunnerFleetReplacement(models.Model):
     asked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                  null=True, blank=True, related_name="+")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=WAITING)
-    #: DRAINING, with nothing left to move but work that a person must decide about: it is kept, takes
-    #: nothing new, and the next machine's replacement does not wait for it.
+    #: DRAINING, with nothing left but work that a person must decide about, or runs that canopy does
+    #: not stop and that move when they end: it is kept, takes nothing new, and the next machine's replacement does not wait for it.
     set_aside = models.BooleanField(default=False, db_default=False)
     #: What it waits for now, in one sentence; and, when a person should look, what is wrong.
     note = models.CharField(max_length=500, blank=True, default="")

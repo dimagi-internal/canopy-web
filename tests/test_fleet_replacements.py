@@ -757,6 +757,39 @@ def test_a_machine_kept_for_work_lets_the_next_be_replaced_and_goes_once_that_is
     assert not RunnerLeave.objects.filter(runner__in=third).exists()
 
 
+def test_a_run_that_is_never_stopped_holds_only_its_own_machine_and_follows_the_fleet(w, aws, monkeypatch):
+    """A run whose files cannot be packed whole goes on past the limit. The next machine is replaced
+    meanwhile, the one it was to move to included, and it moves to what has taken over by then."""
+    monkeypatch.setattr(runner_leave.pack_checks, "hold", lambda *_a: "its files cannot be moved whole")
+    chat, run = w.session(w.old[0], "long", running=True)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.ask(NEW)
+    late = fleet_replacements.DRAIN_GRACE + dt.timedelta(minutes=31)
+    w.tick(late)
+    assert "well past its time limit" in w.row().problem and not w.row().set_aside
+    w.tick(late + dt.timedelta(minutes=11))
+    assert w.row().set_aside and w.row().problem
+    w.tick(late + dt.timedelta(minutes=12))
+    assert w.row(NEW).status == Row.STARTING
+
+    third = w.machine(THIRD)
+    w.tick(late + dt.timedelta(minutes=13))
+    assert w.row(NEW).status == Row.DRAINING
+    assert {x.to_runner_id for x in RunnerLeave.objects.filter(runner__in=w.old)} == {t.pk for t in third}
+
+    from apps.harness import services
+    services.finish_turn(run, status=Turn.DONE, result_note="ok")
+    w.tick(late + dt.timedelta(minutes=14))
+    assert RunnerBinding.objects.get(session=chat).runner_id == third[0].pk, "never the machine that is leaving"
+    w.hand_over()
+    for m in (15, 16, 17, 18):
+        w.tick(late + dt.timedelta(minutes=m))
+        aws.settle()
+    assert (w.row().status, w.row(NEW).status) == (Row.DONE, Row.DONE)
+
+
 def test_a_machine_whose_sessions_cannot_move_still_holds_up_the_next(w, aws, monkeypatch):
     """It is not only work to decide about: its sessions live there, and go on needing a place."""
     new, _h = _old_keeps_work(w)

@@ -24,8 +24,10 @@ works. Such a machine has nothing on it, goes first, and is counted as no help t
   same tree and owner (`canopy_sessions.runner_leave`, with the fleet's `drain_minutes`), as
   the owner of those runners. It ends only when every leave is `done`. A session that cannot
   move keeps the machine, as a `problem`; asking again retries it. When all that is left is work a
-  person must decide about, the machine is **set aside** after `GIVE_UP_AFTER`: kept as it is, while
-  the next one is replaced. It still counts among `max_members`, so enough of them stop it all.
+  person must decide about, or runs that canopy does not stop (`_only_long_runs`), the machine is
+  **set aside** after `GIVE_UP_AFTER`: kept as it is, while the next one is replaced. What still
+  runs on it moves when it ends, to whichever machine has taken over by then (`_follow`). It still
+  counts among `max_members`, so enough of them stop it all.
 * **deleting**: `_take_out`. Then AWS terminates it with its disk, and the row is **done** once
   the instance has left the group.
 
@@ -394,10 +396,27 @@ def _starting(view: View, row: Row, here: set) -> tuple[list[str], bool]:
 def _drain_to(view: View, row: Row, to: str) -> tuple[list[str], bool]:
     """Empty `row`'s machine onto `to`."""
     row.status, row.replacement_instance_id, row.started_at = Row.DRAINING, to, row.started_at or view.now
+    _follow(view, row.instance_id, to)
     _start_leaves(row)
     _say(row, view.now, note="moving its sessions")
     row.save()
     return [f"emptying {row.instance_id} onto {to}"], False
+
+
+def _follow(view: View, leaving: str, to: str) -> None:
+    """Point what a machine set aside still has to move at `to`, when the machine it was moving to is
+    itself `leaving`. Before that one's leaves start, and holding these: a session whose run ended in
+    between would be refused, once and for good, because its target is leaving too."""
+    there = view.machines.get(to, [])
+    for row in view.fleet.replacements.filter(status=Row.DRAINING, set_aside=True, replacement_instance_id=leaving):
+        for leave in (RunnerLeave.objects.select_for_update(of=("self",)).select_related("runner")
+                      .filter(runner__in=view.machines.get(row.instance_id, []))):
+            target = _counterpart(leave.runner, there)
+            if target is not None:
+                leave.to_runner = target
+                leave.save(update_fields=["to_runner"])
+        row.replacement_instance_id = to
+        row.save(update_fields=["replacement_instance_id"])
 
 
 def _start_leaves(row: Row, *, again: bool = False) -> None:
@@ -481,7 +500,7 @@ def _draining(view: View, row: Row, here: set) -> tuple[list[str], bool]:
             _cancel_leaves(row)
             _end(row, Row.CANCELLED, now)
             return [f"kept {row.instance_id}: something on it could not be moved"], False
-        row.set_aside = bool(moved and row.reason != Row.IDLE and row.problem
+        row.set_aside = bool((moved or _only_long_runs(old, reports, now)) and row.reason != Row.IDLE and row.problem
                              and now - row.problem_since >= GIVE_UP_AFTER)
         row.save()
         return [], False
@@ -497,6 +516,16 @@ def _only_kept_work(old: list[Runner], reports: list) -> bool:
     return not _held_work(old) and not any(
         rep[k] for _r, rep in reports
         for k in ("remaining", "refused", "executing", "handoffs_owed", "pinned_turns", "closed_to_check"))
+
+
+def _only_long_runs(old: list[Runner], reports: list, now: dt.datetime) -> bool:
+    """All that is still to move is being run, well past the time limit: canopy does not stop it
+    (`runner_leave._cut_off`), so it may go on for hours, and moves by itself when it ends."""
+    reps = [rep for _r, rep in reports]
+    running, left = (sum(rep[k] for rep in reps) for k in ("executing", "remaining"))
+    return (running > 0 and left <= running and not _held_work(old)
+            and not any(rep["refused"] or rep["handoffs_owed"] for rep in reps)
+            and all(rep["deadline"] and now >= rep["deadline"] + DRAIN_GRACE for rep in reps))
 
 
 def _target_lost(view: View, row: Row, old: list[Runner]) -> str:
