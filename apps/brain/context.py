@@ -71,10 +71,10 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         accountable = getattr(first, "initiator_user", None)      # a system turn's accountable person
     lim, left = budget.limits(t), (budget.run_left(run) if run.state == BrainRun.OPEN else {"sources": 0, "outputs": 0})
     each, many = lanes.of(run), lanes.asks_many(run)
-    total, known = _of_each(each, many, findings.open_for)
-    gone_total, gone = _of_each(each, many, findings.dismissed_for)
-    _, others = _of_each(each, many, _others)
-    _, marks = _of_each(each, many, _predictions) if run.state == BrainRun.OPEN else (0, [])
+    total, known = _of_each(each, many, findings.open_for, findings.MAX_OPEN_IN_CONTEXT)
+    gone_total, gone = _of_each(each, many, findings.dismissed_for, findings.MAX_DISMISSED_IN_CONTEXT)
+    _, others = _of_each(each, many, _others, alike.MAX_TOLD)
+    _, marks = _of_each(each, many, _predictions, judgment.MAX_DUE_IN_CONTEXT) if run.state == BrainRun.OPEN else (0, [])
     return {
         "version": VERSION,
         "run": run.pk, "state": run.state, "learner": cap.slug, "learner_name": cap.name,
@@ -133,23 +133,31 @@ MANY = ("This run asks several learners' questions in one reading, listed in `la
         "rest of this says `this run's subject`, read: the lane's. Each session's `touched` names what it worked with. ")
 
 
-def _of_each(each, many: bool, ask) -> tuple[int, list[dict]]:
-    """What `ask` answers for each lane, together, each row naming its lane when there are several."""
+#: The most findings of one lane looked through for those the run may be told of.
+LOOKED_THROUGH = 1000
+
+
+def _of_each(each, many: bool, ask, most: int) -> tuple[int, list[dict]]:
+    """What `ask` answers for the run, at most `most`. For a run with lanes: for each lane, each row naming it, and only
+    of findings it may be told of (`alike.tellable`), counted after the rest are left out."""
+    if not many:
+        return ask(each[0], workspace=each[0].scope or None, limit=most)
     total, rows = 0, []
     for lane in each:
-        n, got = ask(lane, workspace=lane.scope or None)
-        total += n
-        rows += [{**r, "lane": lanes.name(lane)} for r in got] if many else got
+        _, got = ask(lane, workspace=lane.scope or None, limit=LOOKED_THROUGH)
+        may = alike.tellable(lane, [r["id"] for r in got])
+        got = [{**r, "lane": lanes.name(lane)} for r in got if r["id"] in may]
+        total, rows = total + len(got), rows + got[:most]
     return total, rows
 
 
-def _others(lane, *, workspace) -> tuple[int, list[dict]]:
+def _others(lane, *, workspace, limit) -> tuple[int, list[dict]]:
     got = alike.for_run(lane, workspace=workspace)
     return len(got), got
 
 
-def _predictions(lane, *, workspace) -> tuple[int, list[dict]]:
-    got = judgment.due_for(lane)
+def _predictions(lane, *, workspace, limit) -> tuple[int, list[dict]]:
+    got = judgment.due_for(lane, limit=limit)
     return len(got), got
 
 

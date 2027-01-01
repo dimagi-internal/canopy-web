@@ -6,6 +6,7 @@ from __future__ import annotations
 import datetime as dt
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
@@ -17,7 +18,8 @@ from apps.brain.models import (
 )
 from apps.canopy_sessions.models import Message, Session
 from apps.harness.models import AgentSchedule
-from tests.fixtures.brain_world import agree, aim, brain_world, member, read_page, user
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.brain_world import agree, aim, brain_world, member, read_page, reads, said, user
 
 pytestmark = pytest.mark.django_db
 
@@ -328,6 +330,117 @@ def test_consent_withdrawn_while_it_runs_stops_the_emit(reading_both):
     consent.revoke(w["alice"])
     with pytest.raises(emit.EmitRefusedError, match="no longer open"):
         _finding(w["run"], w["p"], w["src"])
+
+
+# ---- nobody reaches further through it ---------------------------------------------------------------------------------
+
+def _below(w, role):
+    """A workspace under the world's, with a project in it, where alice has `role`; the system learner reads the top."""
+    ws = Workspace.objects.create(slug="acme-team", display_name="Team", parent=w["ws"], created_by=w["owner"])
+    reads(ws)
+    member(w["alice"], ws, role)
+    aim(w["system-learning"], w["ws"])
+    w["three"] = AgentProject.objects.create(agent=w["operator"], ext_id="three", name="Three", handle="three", workspace=ws,
+                                             status=AgentProject.ACTIVE)
+    return ws
+
+
+def test_a_run_files_in_a_list_above_only_for_someone_who_manages_learning_there(w):
+    below = _below(w, WorkspaceMembership.OWNER)
+    p = f"project-learning:{w['three'].pk}"
+    s = Session.objects.create(workspace=below, created_by=w["alice"], agent=w["operator"], title="t", status=Session.ARCHIVED)
+    said(s, w["alice"])
+    associate.put(sources.for_session(s), w["three"], how="declared", tier="core")
+    target = aim(w["general-learning"], below, w["three"], by=w["alice"])       # she manages the team, not what is above it
+    assert _names(_done(_start(target))) == [p]
+    probe = targets._probe(aim(w["general-learning"], below, by=w["alice"]))    # nor does a whole workspace get a second list
+    assert "system-learning" not in _names(probe)
+    target.created_by = w["owner"]
+    target.save()
+    assert [lanes.name(x) for x in lanes.possible(targets._probe(target))] == ["system-learning", p]
+    WorkspaceMembership.objects.filter(user=w["owner"]).update(role=WorkspaceMembership.EDITOR)     # asked again each time
+    target = type(target).objects.get(pk=target.pk)
+    assert [lanes.name(x) for x in lanes.possible(targets._probe(target))] == [p]
+
+
+def test_a_run_s_agent_files_only_for_learners_it_operates(w):
+    aim(w["system-learning"], w["ws"])
+    target = aim(w["general-learning"], w["ws"], w["one"])
+    other = Agent.objects.create(slug="eve", name="Eve", owner=w["owner"], workspace=w["ws"], user=user("eve_login"))
+    registry.update(w["system-learning"], operators=[other], by=w["root"])
+    assert [lanes.name(x) for x in lanes.possible(targets._probe(target))] == [f"project-learning:{w['one'].pk}"]
+
+
+def _told(run):
+    b = context.block(run)
+    return {f["id"] for k in ("open_findings", "dismissed_findings", "others_findings", "predictions_due") for f in b[k]}
+
+
+def test_a_run_is_told_only_of_what_rests_on_sessions_all_its_lanes_may_read(w):
+    """Bob agreed to project learning and not system learning: a finding from his session is not put beside a system
+    question, nor Carol's the other way round."""
+    made = {}
+    for slug, who, project in (("project-learning", "bob", w["one"]), ("system-learning", "carol", None)):
+        src = _chat(w, w[who], f"{who} says", project=project)
+        old = _start(aim(w[slug], w["ws"], project))
+        read_page(old)
+        kind = "idea" if project else "finding"
+        made[who] = [emit.emit(old, kind=kind, title=f"{who} {n}", body={"what": n}, source_ids=[src.pk], key=f"k:{n}")
+                     for n in ("open", "gone")]
+        BrainOutput.objects.filter(pk=made[who][1].pk).update(status="dismissed", status_at=timezone.now())
+        _done(old)
+    target = aim(w["general-learning"], w["ws"], w["one"])
+    _chat(w, w["alice"], "both", project=w["one"])
+    run = _start(target)
+    if len(_names(run)) == 1:                                                    # Bob's own session, read by a run of its own
+        read_page(run)
+        _done(run)
+        run = _start(target)
+    assert len(_names(run)) == 2 and _told(run) == set()
+    words = "\n".join(context.prompt_lines(run))
+    assert "bob" not in words and "carol" not in words
+    block = context.block(run)
+    assert (block["open_findings_total"], block["dismissed_findings_total"]) == (0, 0)
+    agree(w["bob"], "project", "system")                                         # now he agreed to both
+    assert _told(run) == {o.pk for o in made["bob"]}
+
+
+def test_a_rule_against_the_general_learner_covers_what_it_is_told(w):
+    src = _chat(w, w["bob"], "his", project=w["one"])
+    old = _start(aim(w["project-learning"], w["ws"], w["one"]))
+    read_page(old)
+    found = emit.emit(old, kind="idea", title="t", body={"what": "x"}, source_ids=[src.pk], key="a:b")
+    _done(old)
+    target = aim(w["general-learning"], w["ws"], w["one"])
+    _chat(w, w["alice"], "both", project=w["one"])
+    run = _start(target)
+    assert _names(run) == [f"project-learning:{w['one'].pk}"]
+    assert _told(run) == {found.pk}
+    LearningConsent.objects.filter(user=w["bob"]).update(standing_rules=[{"capability": "general-learning"}])
+    assert _told(run) == set()
+
+
+def test_a_rule_reaches_a_reader_with_no_purposes_and_the_page_that_explains_it(w):
+    src = _chat(w, w["alice"], "both", project=w["one"])
+    run = _start(aim(w["general-learning"], w["ws"], w["one"]))
+    lane = lanes.named(run, f"project-learning:{w['one'].pk}")
+    BrainCapability.objects.filter(pk=w["general-learning"].pk).update(purposes=[])
+    url = f"/api/w/acme/brain/why/{src.session_id}?learner=general-learning"
+    client = Client()
+    client.force_login(w["alice"])
+    assert reading.eligible_for(lane).exists() and client.get(url).json()["eligible"]
+    LearningConsent.objects.filter(user=w["alice"]).update(standing_rules=[{"capability": "general-learning"}])
+    assert not reading.eligible_for(lane).exists()
+    got = client.get(url).json()
+    assert not got["eligible"] and got["reason"].startswith("standing_rule")
+
+
+def test_what_a_lane_made_keeps_the_purpose_it_was_made_for(reading_both):
+    w = reading_both
+    idea = _finding(w["run"], w["p"], w["src"])
+    was = lanes.named(w["run"], w["p"]).purpose
+    registry.update(w["project-learning"], purposes=["another", was])
+    assert lanes.purpose_of(BrainOutput.objects.get(pk=idea.pk)) == was
 
 
 # ---- starting as sessions finish -------------------------------------------------------------------------------------

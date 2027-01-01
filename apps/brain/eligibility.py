@@ -132,11 +132,12 @@ def _facts(source) -> _Facts | None:
                   tuple(source.participants.all()), frozenset(source.exclusions.values_list("user_id", flat=True)))
 
 
-def explain(source=None, capability=None, purpose: str = "", subject=None, *, cls: str = "") -> Eligibility:
+def explain(source=None, capability=None, purpose: str = "", subject=None, *, cls: str = "",
+            reader: tuple[str, str] | None = None) -> Eligibility:
     """THE judgement, with its reason: may `capability` learn from this source for `purpose`, about `subject`?
     `eligible` is this. With no `capability`, the same question for a purpose CLASS (`cls`): what
     `everyone_agreed` asks; only a standing rule naming nothing but the class or workspace counts
-    then. Fails closed."""
+    then. `reader`: as in `eligible_sources`. Fails closed."""
     facts = _facts(source)
     if facts is None:
         return _no("no_source")
@@ -182,9 +183,10 @@ def explain(source=None, capability=None, purpose: str = "", subject=None, *, cl
             return _no("no_human_participant")
     consents = {c.user_id: c for c in LearningConsent.objects.filter(user_id__in=needed, revoked_at__isnull=True)}
     for uid in needed:
-        why = _consent_denial(uid, consents.get(uid), facts.workspace, cls, capability=slug, purpose=purpose)
-        if why:
-            return _no(why)
+        for by, for_ in ((slug, purpose), *([reader] if reader else [])):
+            why = _consent_denial(uid, consents.get(uid), facts.workspace, cls, capability=by, purpose=for_)
+            if why:
+                return _no(why)
         member = _user(uid)
         if member is None or not wsvc.is_member(member, facts.workspace):
             return _no(f"not_a_member:{uid}")
@@ -238,21 +240,21 @@ def _user(user_id):
 
 # ---- the same question for many sources at once -------------------------------------------------------
 
-def eligible_sources(capability, purpose: str, subject=None, among: Q | None = None, reader=None):
+def eligible_sources(capability, purpose: str, subject=None, among: Q | None = None,
+                     reader: tuple[str, str] | None = None):
     """The `BrainSource`s `eligible` says yes to, as ONE queryset, for a read that lists (the project
     leg, a feature's reach). The structure is SQL; what is not (a consent's classes and workspaces, a
     standing rule, who is a member where) is judged in Python over the people who consented, once, and
     handed to the query as sets: still nothing cached, and `tests/test_brain_eligible_sources.py` holds it
     to `eligible` over a whole world. A subject is a user (or id) for `individual`/`memory`. `among` narrows it to the
     sources the caller is asking about: pass it when they are few, since each session started by email is asked about
-    in Python (`_live_people_agree`). `reader`: the learner that does the reading when it asks `capability`'s questions for
-    it (`lanes`): a person's rule stopping either one counts."""
+    in Python (`_live_people_agree`). `reader`: the learner that does the reading, and its purpose, when it asks
+    `capability`'s questions for it (`lanes.reading_for`): a person's rule stopping either one counts."""
     cap = _capability(capability)
     if (cap is None or not cap.enabled or cap.purpose_class not in CLASSES
             or purpose not in (cap.purposes or [])):
         return BrainSource.objects.none()
-    used_by = [(cap.slug, purpose), *((reader.slug, p) for p in (reader.purposes or [] if reader is not None else []))]
-    return _sources(cap.purpose_class, used_by=used_by, kinds=cap.source_kinds or [], subject=subject, among=among)
+    return _sources(cap.purpose_class, used_by=[(cap.slug, purpose), *([reader] if reader else [])], kinds=cap.source_kinds or [], subject=subject, among=among)
 
 
 def _sources(cls: str, *, used_by: list[tuple[str, str]], kinds, subject=None, among: Q | None = None):

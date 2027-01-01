@@ -67,16 +67,25 @@ def _others(run: BrainRun, workspace: str | None):
     return (qs.filter(workspace_id=workspace) if workspace else qs).exclude(kind__in=needs.READING)
 
 
-def _open_to(run: BrainRun, outs) -> list[BrainOutput]:
-    """Those of `outs` whose every source the run's learner may read now."""
+def tellable(run: BrainRun, ids) -> set[int]:
+    """Those of the outputs `ids` that rest only on sources the run may read now, for what every one of its lanes asks
+    (`lanes`; `run` may be one of them): what a run may be told of. One conversation holds all a run is told, so a title
+    taken from a session agreed to for one question is not put beside another's. One resting on nothing is not among them."""
     rests = defaultdict(set)
-    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(o.pk) for o in outs]
+    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(i) for i in ids]
                                                  ).values_list("output_id", "source_id"):
         rests[int(oid)].add(src)
     every = {s for srcs in rests.values() for s in srcs}
-    ok = set(eligibility.eligible_sources(run.capability, run.purpose, among=Q(pk__in=every))
-             .values_list("pk", flat=True)) if every else set()
-    return [o for o in outs if rests[o.pk] and rests[o.pk] <= ok]
+    ok = every
+    for lane in lanes.of(lanes.reader_of(run)):
+        ok = ok & set(eligibility.eligible_sources(lane.capability, lane.purpose, lane.subject_user_id, among=Q(pk__in=ok),
+                                                   reader=lanes.reading_for(lane)).values_list("pk", flat=True)) if ok else ok
+    return {oid for oid, srcs in rests.items() if srcs <= ok}
+
+
+def _open_to(run: BrainRun, outs) -> list[BrainOutput]:
+    may = tellable(run, [o.pk for o in outs])
+    return [o for o in outs if o.pk in may]
 
 
 def for_run(run: BrainRun, *, workspace: str | None) -> list[dict]:

@@ -12,7 +12,10 @@ that may ALL be asked ALL of its lanes' questions (`reading.eligible_for`), and 
 on it (`BrainRun.lanes`). Sessions people agreed to differently, or of other projects, are another run's.
 
 A project gets a lane only when it already has project learning on, or is what the run is aimed at; aimed at one
-project, a run files for no other."""
+project, a run files for no other. **No lane gives a run a list its own people could not aim the learner at**: the run's
+agent must be one of that learner's operators placed there, and a workspace's system list also needs whoever aimed the
+run to manage learning in that workspace now (`_system_at`). And a run is told only of findings that rest on sessions
+every one of its lanes may read (`alike.tellable`)."""
 from __future__ import annotations
 
 import copy
@@ -67,13 +70,19 @@ def of(run: BrainRun) -> list[BrainRun]:
             for s in run.lanes or [] if s["learner"] in caps]
 
 
+def _operates(run: BrainRun, cap: BrainCapability, at: str) -> bool:
+    """May the agent that runs `run` operate `cap` at the workspace `at`: one of its operators, placed there or above?"""
+    return run.target is not None and not registry.placement_refusal(cap, run.target.operator, at)
+
+
 def possible(run: BrainRun) -> list[BrainRun]:
     """Every lane a run of this learner, subject and scope could have, whatever its sessions agreed to."""
     caps = {c.slug: c for c in BrainCapability.objects.filter(slug__in=modes.mode_of(run.capability).asks, enabled=True)}
     out = []
     for cap in (caps[s] for s in modes.mode_of(run.capability).asks if s in caps):
         if cap.purpose_class == PROJECT:
-            out += [_lane(run, cap, "project", str(p.pk), p.workspace_id) for p in _projects(run, cap)]
+            out += [_lane(run, cap, "project", str(p.pk), p.workspace_id) for p in _projects(run, cap)
+                    if _operates(run, cap, p.workspace_id)]
         elif at := _system_at(run, cap):
             out.append(_lane(run, cap, "system", at, at))
     return out
@@ -82,11 +91,15 @@ def possible(run: BrainRun) -> list[BrainRun]:
 def _system_at(run: BrainRun, cap: BrainCapability) -> str:
     """The workspace a system finding goes to: the nearest one at or above the run's that `cap` is already aimed at, so
     there is one list, not two. With none, the run's own when it is aimed at the whole workspace; a run about one project
-    then asks no system question."""
+    then asks no system question. That list is read by the people who manage learning there, and the run is told of it
+    and adds to it, so whoever aimed the run must be one of them today, and its agent an operator of `cap` there."""
+    from . import actor  # noqa: PLC0415 — cycle: actor -> lineage -> lanes
+
     aimed = set(BrainTarget.objects.filter(capability=cap, project=None, group=None, agent=None, person=None)
                 .values_list("workspace_id", flat=True))
     near = next((ws for ws in registry.chain(run.scope) if ws in aimed), "") if run.scope else ""
-    return near or (run.scope if run.subject_type == "system" else "")
+    at = near or (run.scope if run.subject_type == "system" else "")
+    return at if at and _operates(run, cap, at) and actor.may_manage(run.target.created_by, at) else ""
 
 
 def _projects(run: BrainRun, cap: BrainCapability) -> list[AgentProject]:
@@ -143,6 +156,12 @@ def named(run: BrainRun, lane: str) -> BrainRun:
     return found[lane]
 
 
+def reading_for(lane: BrainRun) -> tuple[str, str] | None:
+    """The learner that does a lane's reading and its purpose, for a person's rule that stops that one
+    (`eligibility.eligible_sources`); None for a run that is no lane."""
+    return (reader_of(lane).capability.slug, reader_of(lane).purpose) if is_lane(lane) else None
+
+
 def holding(run: BrainRun, output_id: int) -> BrainRun:
     """The lane an existing output belongs to (the run itself, when it is no lane's: what follows then refuses it)."""
     out = BrainOutput.objects.filter(pk=output_id).first()
@@ -153,7 +172,11 @@ def holding(run: BrainRun, output_id: int) -> BrainRun:
 
 
 def purpose_of(out: BrainOutput) -> str:
-    """The purpose `out`'s own learner made it for: its run's, unless that run filed it for another learner."""
-    if out.run_id and out.run.capability_id == out.capability_id:
+    """The purpose `out`'s own learner made it for: its run's, or its lane's in a run that filed it for that learner."""
+    if not out.run_id:
+        return ""
+    if out.run.capability_id == out.capability_id:
         return out.run.purpose
-    return (out.capability.purposes or [""])[0] if out.run_id else ""
+    mine = (out.capability.slug, out.subject_type, out.subject)
+    return next((s["purpose"] for s in out.run.lanes or [] if (s["learner"], s["subject_type"], s["subject"]) == mine),
+                (out.capability.purposes or [""])[0])

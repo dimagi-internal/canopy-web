@@ -169,7 +169,7 @@ def eligible_for(run: BrainRun, within: Q | None = None):
     place = in_place(run) if within is None else in_place(run) & within
     if not lanes.asks_many(run):
         return eligible_sources(run.capability, run.purpose, run.subject_user_id, among=place,
-                                reader=lanes.reader_of(run).capability if lanes.is_lane(run) else None)
+                                reader=lanes.reading_for(run))
     each = lanes.of(run)
     qs = BrainSource.objects.filter(place) if each else BrainSource.objects.none()
     for lane in each:

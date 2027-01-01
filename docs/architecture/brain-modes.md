@@ -14,7 +14,11 @@ read for another, so two can be compared on the same sessions.
   sessions that may all be asked all of its lanes' questions, and none that could be asked one more: that one is another
   run's. The lanes are chosen as the run starts, for the sessions most worth reading, and kept on it (`BrainRun.lanes`).
 - **Whose lanes.** A project has one when project learning is already on for it, or when the run is aimed at it. Aimed at
-  one project, a run files for no other. The system lane is the nearest list already kept, at the workspace or above.
+  one project, a run files for no other. The system lane is the nearest list already kept, at the workspace or above, and
+  only when whoever aimed the run manages learning there now. The run's agent must operate each lane's learner there.
+- **What a run is told.** Of findings already held, only those resting on sessions that every one of its lanes may read
+  (`alike.tellable`), so a title never crosses from one question's sessions to another's. It is told fewer than the
+  learners' own runs are, and may file again what it was not told of; a repeat by key still folds.
 - **Finished.** A mode may wait for the session to be over: `canopy_sessions.staleness.finished_q`, canopy's own rule
   (closed, or nothing holds it any more). An agent's `finished` handback is not it, since its person may still answer.
   `targets.start_finished` asks every two minutes and starts a target's run when one is due and none is open; the target's
