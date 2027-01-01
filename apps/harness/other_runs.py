@@ -3,10 +3,11 @@
 A run that was stopped (a machine move, say) keeps its open session, and the schedule's next run may take over what it
 left. Started again after that, both would push to the same branches. So:
 
-* a run that **starts** is told of the earlier ones whose session is not closed. A later turn in it is told only of
-  one that is working again;
-* any turn in the session of an **earlier** run is told of the later ones that started, closed ones too: they may
-  have finished its work.
+* a run that **starts** is told of the earlier ones left unfinished, whose session is not closed: one that is working,
+  or one that stopped part way, until a later run that started after the stop has ended well. One that ended well is never
+  told: it is open mostly because it waits for a person. A later turn in the run is told only of one working again;
+* any turn in the session of an **earlier** run, in a fork of it or in a child of the same agent it manages, is told of
+  the later ones that started, closed ones too: they may have finished its work.
 
 `same_work` cannot see this: a schedule's prompt names no pull request. It reads turns alone (`schedule_of`), so a
 deleted schedule's runs count still, and a slot no runner took does not. A run an app starts (`schedule_hooks.owns`) and
@@ -15,7 +16,7 @@ both, are told.
 """
 from __future__ import annotations
 
-from django.db.models import Q
+from django.db.models import OuterRef, Q, Subquery
 
 from apps.workspaces import links
 
@@ -24,7 +25,7 @@ from . import same_work, sensitivity, turn_access
 from .models import Turn
 
 #: The other runs looked through, newest first, and how much of a line the canopy plugin prints.
-LOOKED_AT, SHOWN = 20, 240
+LOOKED_AT, SHOWN = 50, 240
 
 
 def _vias(pk: int) -> tuple[str, str]:
@@ -43,12 +44,19 @@ def schedule_of(turn: Turn) -> int | None:
 
 
 def _run_of(turn: Turn) -> Turn | None:
-    """The scheduled run whose session `turn` is in: itself, or the one that started the session."""
+    """The scheduled run whose session `turn` is in: itself, or the one that started the session, or the one of the same
+    agent that the session is a fork or a managed child of (another agent may not read it, whoever asked). One indexed
+    lookup; a child's own run is newer than its parent's."""
+    from apps.canopy_sessions import lineage, ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+
     if schedule_of(turn) is not None:
         return turn
-    if turn.home_session_id is None:
+    born = turn.home_session or turn       # a child's first turn has no session yet
+    from_parent = born.ownership == ownership.MANAGED or getattr(born, "relation", "") == lineage.FORK
+    sessions = [pk for pk in (turn.home_session_id, born.parent_session_id if from_parent else None) if pk]
+    if not sessions:
         return None
-    return (Turn.objects.filter(canopy_session_id=turn.home_session_id, agent__isnull=False,
+    return (Turn.objects.filter(canopy_session_id__in=sessions, agent__isnull=False, agent=turn.acting_agent,
                                 initiator_kind=who.SYSTEM, initiator_via__startswith="schedule:",
                                 origin_ref__schedule_id__isnull=False).order_by("-created_at").first())
 
@@ -62,22 +70,26 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
     if pk is None:
         return []
     later = Q(created_at__gt=run.created_at) & (Q(claimed_at__isnull=False) | Q(canopy_session__isnull=False))
-    earlier = Q(created_at__lt=run.created_at, canopy_session__status="active")
-    others = (Turn.objects.filter(later | earlier, agent_id=run.agent_id, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
-                                  initiator_kind=who.SYSTEM, initiator_via__in=_vias(pk), origin_ref__schedule_id=pk)
+    earlier = Q(created_at__lt=run.created_at, canopy_session__isnull=False)
+    if run.pk != turn.pk:
+        earlier &= Q(canopy_session__status="active")
+    others = (_with_last_turn(Turn.objects)
+              .filter(later | earlier, agent_id=run.agent_id, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                      initiator_kind=who.SYSTEM, initiator_via__in=_vias(pk), origin_ref__schedule_id=pk)
               .exclude(pk=run.pk).select_related("agent", "canopy_session__runner_binding__runner", "claimed_by",
                                                  "raised_from_task__project").order_by("-created_at")[:LOOKED_AT])
     others = [o for o in _readable(others, readers) if o.canopy_session_id is None
-              or o.canopy_session_id != turn.home_session_id]
+              or o.canopy_session_id not in (turn.home_session_id, run.canopy_session_id)]
     if not others:
         return []
     from apps.canopy_sessions import session_state  # noqa: PLC0415 — as `_readable`
 
     session_state.prime_working_runners(session_state.prime_state([o.canopy_session for o in others if o.canopy_session]))
     after = [(o, _working(o)) for o in others if o.created_at > run.created_at]
-    before = [(o, _working(o)) for o in others if o.created_at < run.created_at]
-    if run.pk != turn.pk:
-        before = [(o, working) for o, working in before if working]
+    earlier_runs = [(o, _working(o)) for o in others if o.created_at < run.created_at]
+    well = max((o.created_at for o, working in earlier_runs if not working and _ended_well(o)), default=None)
+    before = [(o, working) for o, working in earlier_runs if o.canopy_session.status == "active" and (
+        working or run.pk == turn.pk and not _ended_well(o) and (well is None or o.last_at > well))]
     out = []
     if after:
         last, working = next((x for x in after if x[1]), after[0])
@@ -86,7 +98,7 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
                          ". Check what it took over before you do anything"))
     if before:
         last, working = next((x for x in before if x[1]), before[0])
-        state = "is running now" if working else "is still open" if _ended_well(last) else "stopped part way"
+        state = "is running now" if working else "stopped part way"
         out.append(_line(last, len(before), f"you start: an earlier run of this schedule {state}: ",
                          ". See what it left unfinished, and settle who does it before you push"))
     return out
@@ -113,12 +125,25 @@ def _working(run: Turn) -> bool:
     return session_state.turn_open(run.canopy_session) or session_state.is_running(run.canopy_session)
 
 
-def _ended_well(run: Turn) -> bool:
-    """Did the last turn in the run's session end by itself?"""
+def _with_last_turn(turns):
+    """Each run with how the last turn in its session ended, and when that turn was made."""
     from apps.canopy_sessions import staleness  # noqa: PLC0415 — as `_readable`
 
-    last = staleness.driving_turns_of(run.canopy_session).order_by("-created_at").values_list("status", flat=True).first()
-    return last == Turn.DONE
+    newest = Turn.objects.filter(staleness.driving_q(
+        OuterRef("canopy_session"), OuterRef("canopy_session__agent"),
+        OuterRef("canopy_session__runner_binding__session_key"))).order_by("-created_at")
+    return turns.annotate(last_status=Subquery(newest.values("status")[:1]),
+                          last_at=Subquery(newest.values("created_at")[:1]))
+
+
+def _ended_well(run: Turn) -> bool:
+    """Did the last turn in the session of `run`, which is not working, end by itself? A laptop's turn is done once its
+    session exists, so there the engine's last word counts too: still "working" on a box gone quiet is a run cut off."""
+    from apps.canopy_sessions import transcript_read  # noqa: PLC0415 — as `_readable`
+
+    binding = getattr(run.canopy_session, "runner_binding", None)
+    return run.last_status == Turn.DONE and (
+        binding is None or binding.agent_status not in transcript_read.WORKING_STATUSES)
 
 
 def _line(run: Turn, count: int, before: str, after: str) -> str:

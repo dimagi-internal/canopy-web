@@ -16,11 +16,11 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions import carry_on
-from apps.canopy_sessions.models import Session
+from apps.canopy_sessions.models import RunnerBinding, Session
 from apps.canopy_sessions.participants import ensure_participant
 from apps.harness import caller_context, other_runs, same_work
 from apps.harness import initiator as who
-from apps.harness.models import AgentSchedule, CallerToken, Turn
+from apps.harness.models import AgentSchedule, CallerToken, Runner, Turn
 from apps.harness.schedule_turns import fire_schedule, run_schedule_now
 from apps.mcp.tools.caller import _envelope_for_caller_token
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -140,11 +140,96 @@ def test_an_earlier_run_that_is_closed_is_not_told(w):
     assert _told(_starts(w, s, 2)) == ""
 
 
-def test_an_earlier_run_that_ended_well_and_is_still_open_is_said_to_be_open(w):
+def test_an_earlier_run_that_ended_well_is_not_told_though_it_is_open(w):
     s = _schedule(w)
     _starts(w, s, 4, Turn.DONE)
+    assert _told(_starts(w, s, 2)) == ""
+
+
+@pytest.mark.parametrize("state, said", [(Turn.CANCELLED, "stopped part way"), (Turn.FAILED, "stopped part way"),
+                                         (Turn.LOST, "stopped part way"), (Turn.RUNNING, "is running now"),
+                                         (Turn.QUEUED, "is running now")])
+def test_an_unfinished_run_is_named_and_one_that_ended_well_is_not(w, state, said):
+    """The last turn in its session decides, whatever the run's own turn did."""
+    s = _schedule(w)
+    well, early = _starts(w, s, 6, Turn.DONE), _starts(w, s, 4, Turn.DONE)
+    _wrote(early.canopy_session, w["owner"], status=state)
     told = _told(_starts(w, s, 2))
-    assert "is still open" in told and "stopped" not in told
+    assert str(early.canopy_session_id) in told and said in told
+    assert str(well.canopy_session_id) not in told and "more" not in told
+
+
+def test_a_running_run_is_named_before_a_newer_stopped_one(w):
+    s = _schedule(w)
+    at_work, _ = _starts(w, s, 6, Turn.DONE), _starts(w, s, 4, Turn.CANCELLED)
+    _wrote(at_work.canopy_session, w["owner"])
+    told = _told(_starts(w, s, 2))
+    assert str(at_work.canopy_session_id) in told and "is running now" in told and "and 1 more" in told
+
+
+@pytest.mark.parametrize("closed", [False, True])
+def test_a_stopped_run_is_named_until_a_later_one_that_was_told_ended_well(w, closed):
+    s = _schedule(w)
+    early = _starts(w, s, 8, Turn.CANCELLED)
+    told_of_it = _starts(w, s, 6, Turn.FAILED)
+    _archive(told_of_it)                                      # it heard of the stopped one, but did not finish either
+    after = _starts(w, s, 4)
+    assert str(early.canopy_session_id) in _told(after)
+    Turn.objects.filter(pk=after.pk).update(status=Turn.DONE)
+    if closed:
+        _archive(after)
+    assert _told(_starts(w, s, 2)) == ""
+
+
+def test_a_run_stopped_again_since_the_last_one_ended_well_is_named_again(w):
+    s = _schedule(w)
+    early, _ = _starts(w, s, 6, Turn.CANCELLED), _starts(w, s, 4, Turn.DONE)
+    _wrote(early.canopy_session, w["owner"], status=Turn.CANCELLED)
+    assert str(early.canopy_session_id) in _told(_starts(w, s, 0))
+
+
+@pytest.mark.parametrize("engine, told", [("working", True), ("completed", False), ("", False)])
+def test_a_laptop_run_cut_off_at_work_is_told_apart_by_its_engines_last_word(w, engine, told):
+    """A laptop's turn is done once its session exists; its box then went quiet."""
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.DONE)
+    long_ago = NOW - dt.timedelta(hours=3)
+    laptop = Runner.objects.create(name="mac", kind=Runner.EMDASH, owner=w["owner"], last_heartbeat_at=long_ago)
+    RunnerBinding.objects.create(session=early.canopy_session, runner=laptop, session_key="fixes", agent_status=engine,
+                                 live_seen_at=long_ago)
+    assert ("stopped part way" in _told(_starts(w, s, 2))) is told
+
+
+@pytest.mark.parametrize("born, told", [({"relation": "fork"}, True), ({"ownership": "managed"}, True),
+                                        ({"relation": "branch"}, False), ({"ownership": "handoff"}, False)])
+def test_a_fork_or_managed_child_of_a_stopped_run_is_told_of_the_later_one(w, born, told):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    child = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["owner"],
+                                   parent_session=early.canopy_session, **born)
+    turn = Turn.objects.get(pk=_wrote(child, w["owner"]).pk)
+    said = _told(turn)
+    assert (str(late.canopy_session_id) in said) is told and str(early.canopy_session_id) not in said
+
+
+def test_a_managed_child_that_is_another_agent_is_not_told(w):
+    """The person may read the later run; the other agent, which would be handed its name, need not."""
+    s = _schedule(w)
+    early, _ = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    eva = Agent.objects.create(slug="eva", name="Eva", workspace=w["ws"], owner=w["owner"])
+    child = Session.objects.create(workspace=w["ws"], agent=eva, created_by=w["owner"],
+                                   parent_session=early.canopy_session, ownership="managed")
+    assert _told(_wrote(child, w["owner"])) == ""
+
+
+def test_a_managed_child_is_told_as_it_starts_before_it_has_a_session(w):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    first = Turn.objects.create(agent=w["hal"], origin=Turn.ORIGIN_API, prompt="Finish it", idempotency_key="child",
+                                status=Turn.CLAIMED, claimed_at=NOW, ownership="managed",
+                                parent_session=early.canopy_session, **who.for_user(
+                                    w["login"], via="api", assurance=who.SESSION).fields())
+    assert str(late.canopy_session_id) in _told(first)
 
 
 def test_of_several_earlier_runs_the_newest_open_one_is_named_and_the_rest_counted(w):
@@ -234,8 +319,11 @@ def test_only_a_run_the_person_asking_may_read_is_told(w):
     assert _told(asked) == ""
 
 
-def test_a_turn_in_no_schedules_session_pays_one_lookup(w):
+@pytest.mark.parametrize("managed", [False, True])
+def test_a_turn_in_no_schedules_session_pays_one_lookup(w, managed):
     chat = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["owner"])
+    if managed:
+        chat = Session.objects.create(workspace=w["ws"], agent=w["hal"], parent_session=chat, ownership="managed")
     turn = Turn.objects.get(pk=_wrote(chat, w["owner"]).pk)
     other_runs.lines_for(turn)                                # loads what the envelope has loaded by then
     with CaptureQueriesContext(connection) as q:
