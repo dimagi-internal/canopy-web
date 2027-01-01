@@ -394,3 +394,17 @@ def test_what_became_of_what_was_raised_is_told_by_kind_and_only_of_what_the_rea
         return sum(x["raised"] for f in c.get("/api/w/acme/brain/progress").json()["found"] for x in f["weeks"])
     BrainOutput.objects.update(created_at=dt.datetime.now(dt.UTC))
     assert raised("owner") > 0 and raised("alice") == 0
+
+
+def test_the_right_place_is_counted_over_both_kinds_and_only_where_it_was_asked(w):
+    me = {"by": w["ada"].user, "verdict": "right", "cause": "right", "fix": "right"}
+    drawn = lambda out: _audit(w, kind="finding", output=out)  # noqa: E731
+    audits.label(drawn(_finding(w, 1)), **me, place="right")
+    audits.label(drawn(_improvement(w, 2)), **me, place="none")
+    audits.label(drawn(_finding(w, 3)), **me, place="unsure")
+    assert audits.label(drawn(_finding(w, 4)), **me).answers == {"cause": "right", "fix": "right"}
+    assert _parts()["place"]["now"] == {"count": 1, "of": 2} and _parts()["place"]["about"] == "all"
+    with pytest.raises(audits.AuditError):
+        audits.label(drawn(_finding(w, 5)), **me, place="nearly")
+    with pytest.raises(audits.AuditError):
+        audits.label(_audit(w, source=_session(w)), by=w["ada"].user, verdict="none", place="right")

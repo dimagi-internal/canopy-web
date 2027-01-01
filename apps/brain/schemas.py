@@ -1572,6 +1572,7 @@ class BrainAuditsOut(StrictModel):
     pending: list[BrainAuditOut]
     types: list[str] = Field(description="The problem types a session audit may name.")
     causes: list[str] = Field(description="What a real finding's cause may be said to be.")
+    places: list[str] = Field(description="What the place a real finding names for the fix may be said to be.")
     fixes: list[str] = Field(description="What a real finding's fix may be said to be.")
 
 
@@ -1584,6 +1585,7 @@ class BrainAuditLabelIn(StrictModel):
     fix: str = Field(default="", description="A real finding: would its fix stop the problem (`fixes`).")
     issues: int = Field(default=0, ge=0, description="A session with issues: how many separate problems.")
     issue_types: list[str] = Field(default_factory=list, description="A session with issues: each kind there was.")
+    place: str = Field(default="", description="A real finding: does it name the right place to change (`places`). Left out: not looked at.")
     improvements: int | None = Field(None, ge=0, description="A session: how many clear improvements it showed a need for, "
                                      "though nothing broke. Left out: not looked for.")
 
@@ -1618,7 +1620,7 @@ class BrainProgressWeek(BrainProgressShare):
 
 
 class BrainProgressPart(StrictModel):
-    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "imp_caught", "imp_real", "imp_fix",
+    key: Literal["problems", "read", "place", "caught", "real", "cause", "fix", "held", "imp_caught", "imp_real", "imp_fix",
                  "imp_helped", "runs"]
     about: Literal["problems", "improvements", "all"] = Field(
         description="Whether it is counted over findings of a problem, of an improvement to something that works, or neither.")

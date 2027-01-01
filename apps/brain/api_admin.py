@@ -492,7 +492,7 @@ def my_audits(request: HttpRequest, limit: int = 200) -> dict:
     me = _auditor(request)
     rows = [] if me is None else [a for a in audits.pending(me)[:max(1, min(limit, 500))]
                                   if a.output_id or a.source.session_id]
-    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES),
+    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES), "places": list(audits.PLACES),
             "fixes": list(audits.FIXES)}
 
 
@@ -509,15 +509,15 @@ def _my_audit(request: HttpRequest, audit_id: int) -> BrainAudit:
              summary="Judge an audit drawn for you")
 @gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
 def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
-    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-    `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix` and
+    whether it names the right `place`; or how many `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
     for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
     among them (`match_audit`). It changes no finding: it is how Brain is measured."""
     a = _my_audit(request, audit_id)
     try:
         a = audits.label(a, by=a.labeller, verdict=payload.verdict, issue_types=payload.issue_types,
                          issues=payload.issues, cause=payload.cause, fix=payload.fix,
-                         improvements=payload.improvements)
+                         improvements=payload.improvements, place=payload.place)
     except audits.AuditError as e:
         raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
     wait = audits.waits_for_match(a)

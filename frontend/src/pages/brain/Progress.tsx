@@ -15,6 +15,7 @@ type Share = Part['now']
 const PARTS: Record<Part['key'], [string, string]> = {
   problems: ['Sessions with a problem', 'What Brain is for: fewer is better'],
   read: ['Sessions Brain read', 'Of all the sessions it may read'],
+  place: ['Findings that name the right place to fix', 'Of the real ones'],
   caught: ['Problems it caught', 'Of the problems in sessions it read'],
   real: ['Findings that are real', 'Something really went wrong'],
   cause: ['Causes that are right', 'Of the real ones'],
