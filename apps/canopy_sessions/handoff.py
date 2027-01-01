@@ -151,10 +151,13 @@ def _initiator_from(fields: dict | None, user):
 
 def _last_run(h: SessionHandoff) -> Turn | None:
     """The run `h`'s session goes on from: the one cut off to move it, else the newest that ran there. The move took the
-    source's key off the binding, and the handoff kept it. One that never started tells nothing."""
+    source's key off the binding, and each move of the session kept the one it took. One that never started says
+    nothing."""
     if h.carries_on_from_id:
         return h.carries_on_from
-    ran = staleness.driving_q(h.session_id, h.session.agent_id, h.source_session_key)
+    ran = Q()
+    for key in {h.source_session_key, *h.session.handoffs.values_list("source_session_key", flat=True)}:
+        ran |= staleness.driving_q(h.session_id, h.session.agent_id, key)
     started = Q(claimed_at__isnull=False) | Q(claimed_by__isnull=False)     # its runner may be gone since
     return Turn.objects.filter(ran & started).order_by("-created_at").first()
 

@@ -11,9 +11,22 @@ from django.utils import timezone
 from apps.agent_tasks import services as agent_tasks
 from apps.agent_tasks.models import AgentTask
 from apps.agents.credentials import delegations
-from apps.canopy_sessions import access, carry_on, handoff, person_wrote, placement, pr_watches
+from apps.canopy_sessions import (
+    access,
+    carry_on,
+    child_failed,
+    child_signals,
+    handoff,
+    lineage_api,
+    ownership,
+    person_wrote,
+    placement,
+    pr_watches,
+)
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, Session, SessionHandoff, SessionParticipant
 from apps.harness import initiator as who
+from apps.connections.models import Connection
+from apps.connections.services import started_by_owner
 from apps.harness import agent_state, repeat, services, turn_agent_tokens, turn_asker
 from apps.harness.models import Runner, RunnerLeave, Turn
 from apps.slack import services as slack
@@ -62,7 +75,7 @@ def _holds(x, turn) -> dict:
     stand = turn_asker.standing(login)
     return {
         "reads_for": turn_asker.reads_for_of(turn),
-        "stands": stand and (stand.unattended, stand.person_id, stand.operator, stand.reads_for),
+        "stands": stand and (stand.unattended, stand.operator, stand.reads_for),
         "roster": sorted(access.review_grantors(login).values_list("user__email", flat=True)),
         "reads": [n for n in ("lilis", "bos", "channel", "other_work") if _reads(bearer, x[n])],
         "may_mail": turn_asker.scoped_recipient(login),
@@ -240,8 +253,59 @@ def test_two_limits_that_differ_leave_nobody(x):
     assert turn_asker.carried_scope(one, other)[turn_asker.READS_FOR] == {"user_id": turn_asker.NOBODY}
 
 
-def test_a_caller_token_on_it_reads_no_further(x):
+def test_a_caller_token_on_it_reads_its_own_conversation(x):
     Turn.objects.filter(pk=x["run"].pk).update(status=Turn.DONE, finished_at=timezone.now())
     turn = _moved(_move(x, via="transfer"))
     within = set(Session.objects.filter(access.turn_reach(turn).q).values_list("pk", flat=True))
-    assert within == {x["s"].pk, x["lilis"].pk}
+    assert within == {x["s"].pk}
+
+
+def _idle_moved_by(x, by):
+    Turn.objects.filter(pk=x["run"].pk).update(status=Turn.DONE, finished_at=timezone.now())
+    return _moved(_move(x, via="transfer", by=by))
+
+
+def test_moved_by_that_person_it_reads_theirs_and_not_the_agents_notes(x):
+    held = _holds(x, _idle_moved_by(x, x["lili"]))
+    assert (held["reads"], held["may_mail"], held["agents_notes"]) == (["lilis"], x["lili"].email, False)
+
+
+def test_moved_by_an_admin_in_a_lower_role_it_reaches_nobody(x):
+    turn = _idle_moved_by(x, x["owner"])
+    Turn.objects.filter(pk=turn.pk).update(origin_ref={**turn.origin_ref, "acts_as": "editor"})
+    _reaches_nobody(x, turn)
+
+
+def test_its_childrens_news_lends_it_nothing(x):
+    """A child's report or notice would start a turn for whoever moved it."""
+    turn = _idle_moved_by(x, x["owner"])
+    child = Session.objects.create(workspace=x["ws"], agent=x["trellis"], origin=Session.ORIGIN_RUNNER,
+                                   ownership=ownership.MANAGED, parent_session=x["s"], parent_turn=turn)
+    assert lineage_api.report_person(child) is None and child_signals._target(child) is None
+    failed = Turn.objects.create(agent=x["trellis"], origin=Turn.ORIGIN_API, idempotency_key="c", status=Turn.FAILED,
+                                 canopy_session=child)
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.DONE)
+    told = child_failed._tell_parent(failed.pk)
+    held = _holds(x, told)
+    assert (held["reads_for"], held["reads"], held["may_mail"]) == (x["lili"].pk, ["lilis"], x["lili"].email)
+
+
+def test_moved_again_before_the_first_move_started(x):
+    """The run is tied to its session by the key alone, which the first move took off the binding."""
+    Turn.objects.filter(pk=x["run"].pk).update(canopy_session=None)
+    first = _idle_moved_by(x, x["owner"])
+    Turn.objects.filter(pk=first.pk).update(status=Turn.CANCELLED, finished_at=timezone.now())
+    SessionHandoff.objects.filter(session=x["s"]).update(source_runner=None)
+    placement.transfer_session(
+        session=Session.objects.get(pk=x["s"].pk), placement=str(x["box"].pk), brief="go on", user=x["owner"],
+        initiator=who.for_user(x["owner"], via="transfer", assurance="session"))
+    again = _moved(SessionHandoff.objects.filter(session=x["s"]).order_by("-created_at").first())
+    assert again.pk != first.pk and turn_asker.reads_for_of(again) == x["lili"].pk
+
+
+def test_it_uses_no_connection_of_whoever_moved_it(x):
+    conn, turn = Connection(user=x["owner"]), _idle_moved_by(x, x["owner"])
+    assert not started_by_owner(conn, turn)
+    Turn.objects.filter(pk=turn.pk).update(origin_ref={})
+    turn.refresh_from_db()
+    assert started_by_owner(conn, turn)

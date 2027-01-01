@@ -580,7 +580,10 @@ def work_person(session: Session):
 
 
 def person_behind(turn):
-    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it."""
+    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it, or
+    it is scoped to one person: whoever moved it is not who its children report to."""
+    if turn_asker.reads_for_of(turn) is not None:
+        return None
     person = turn_asker.accountable_person(turn)
     if (person is None and turn.initiator_user_id
             and ownership.agent_of_login(turn.initiator_user) is None):
