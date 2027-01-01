@@ -11,7 +11,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject
 from apps.brain import (
-    associate, cascade, consent, context, emit, lanes, lineage, modes, outputs, reading, registry, runs, sources, targets,
+    api_run, associate, cascade, consent, context, emit, lanes, lineage, modes, outputs, reading, registry, runs, sources, targets,
 )
 from apps.brain.models import (
     BrainCapability, BrainOutput, BrainRun, BrainRunArtifact, LearningConsent, OutputLineage,
@@ -355,7 +355,7 @@ def test_a_run_files_in_a_list_above_only_for_someone_who_manages_learning_there
     assert _names(_done(_start(target))) == [p]
     probe = targets._probe(aim(w["general-learning"], below, by=w["alice"]))    # nor does a whole workspace get a second list
     assert "system-learning" not in _names(probe)
-    target.created_by = w["owner"]
+    target.created_by = target.created_for = w["owner"]
     target.save()
     assert [lanes.name(x) for x in lanes.possible(targets._probe(target))] == ["system-learning", p]
     WorkspaceMembership.objects.filter(user=w["owner"]).update(role=WorkspaceMembership.EDITOR)     # asked again each time
@@ -384,7 +384,7 @@ def test_a_target_an_agent_aimed_reaches_no_further_than_the_person_it_did_it_fo
 
 def test_losing_the_role_closes_the_lane_of_a_run_under_way(reading_both):
     w = reading_both
-    type(w["target"]).objects.update(created_by=w["owner"])
+    type(w["target"]).objects.update(created_by=w["owner"], created_for=w["owner"])
     run = BrainRun.objects.get(pk=w["run"].pk)
     assert [x["lane"] for x in context.block(run)["lanes"]] == ["system-learning", w["p"]]
     made = _finding(run, "system-learning", w["src"])
@@ -394,6 +394,7 @@ def test_losing_the_role_closes_the_lane_of_a_run_under_way(reading_both):
     with pytest.raises(lanes.NoSuchLaneError):
         lanes.named(run, "system-learning")
     assert _finding(run, w["p"], w["src"]).state == BrainOutput.ACTIVE
+    assert api_run._for_places(run) is run                                      # nor are places looked for beyond its own
 
 
 def test_a_run_is_told_only_what_everyone_who_reads_its_lanes_reads(w):

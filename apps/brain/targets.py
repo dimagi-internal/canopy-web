@@ -35,7 +35,7 @@ from apps.harness.models import AgentSchedule
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import budget, groups, lanes, modes, readers, reading, registry, runs
+from . import budget, groups, lanes, modes, participants, readers, reading, registry, runs
 from .models import BrainCapability, BrainRun, BrainRunRead, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
@@ -151,7 +151,7 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
             return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project, group=group,
                                               agent=agent, person=person, schedule=schedule, created_by=by,
-                                              created_for=answers,
+                                              created_for=answers or (None if participants.is_agent_login(by) else by),
                                               **({"max_runs_per_day": a_day} if a_day else {}))
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e

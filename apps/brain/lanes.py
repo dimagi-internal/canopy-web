@@ -77,17 +77,16 @@ def _operates(run: BrainRun, cap: BrainCapability, at: str) -> bool:
 
 def may_file(run: BrainRun, cap: BrainCapability, subject_type: str, at: str) -> bool:
     """May `run` file for `cap` at the workspace `at`, asked now: its agent is one of `cap`'s operators there, and for a
-    workspace's own list whoever aimed it manages learning there, and where an agent did, the person it did it for too."""
-    from . import actor, participants  # noqa: PLC0415 — cycle: actor -> lineage -> lanes
+    workspace's own list both who aimed it and the person who answers for that manage learning there. With either of them
+    gone, nobody does."""
+    from . import actor  # noqa: PLC0415 — cycle: actor -> lineage -> lanes
 
     if not _operates(run, cap, at):
         return False
     if subject_type != "system":
         return True
-    by, answers = run.target.created_by, run.target.created_for
-    if answers is None and participants.is_agent_login(by):
-        return False
-    return all(u is not None and u.is_active and actor.may_manage(u, at) for u in [by, *([answers] if answers else [])])
+    return all(u is not None and u.is_active and actor.may_manage(u, at)
+               for u in (run.target.created_by, run.target.created_for))
 
 
 def now(run: BrainRun) -> list[BrainRun]:

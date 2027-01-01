@@ -580,8 +580,8 @@ class BrainTarget(models.Model):
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
-    #: The person who answers for it when an agent aimed it (`actor.Actor.person`); null when a person did. A list above
-    #: it is opened only by what both may do (`lanes.may_file`).
+    #: The person who answers for it: whoever aimed it, or the person an agent did it for (`actor.Actor.person`). A
+    #: workspace's own list is opened only by what both may do (`lanes.may_file`). Null on one aimed before this was kept.
     created_for = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                     related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)

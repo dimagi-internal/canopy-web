@@ -121,7 +121,7 @@ def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
 
 def _for_places(run: BrainRun) -> BrainRun:
     """Where a fix may belong is looked for as the run's system lane does, in its whole workspace, when it has one."""
-    return next((x for x in lanes.of(run) if x.subject_type == "system"), run)
+    return next((x for x in lanes.now(run) if x.subject_type == "system"), run)
 
 
 @router.post("/brain/run/places", response={200: BrainPlacesOut, **refusals(403, 404)},

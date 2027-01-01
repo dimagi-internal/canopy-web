@@ -455,7 +455,7 @@ def add_learning_target(request: HttpRequest, payload: BrainTargetIn) -> dict:
     try:
         actor_mod.note(request, actor)
         t = targets.add(cap, workspace=workspace, project=project, by=actor.user, operator=payload.operator,
-                        answers=actor.person if actor.is_agent else None,
+                        answers=actor.person,
                         cron=payload.cron or targets.DEFAULT_CRON, tz=payload.timezone or targets.DEFAULT_TZ, group=group,
                         agent=agent, person=person)
     except targets.TargetRefusedError as e:
