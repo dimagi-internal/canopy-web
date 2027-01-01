@@ -329,6 +329,9 @@ def _describe_clones(manifest: dict) -> list[str]:
     for c in manifest.get("clones_left") or []:
         lines.append(f"- **LEFT BEHIND:** the clone `{c.get('path')}` ({c.get('repo') or 'no origin'}): {c.get('why')}. "
                      "Its work is only on the old machine.")
+    if tests := manifest.get("clones_tests"):
+        lines.append("- Test copies of repos, in the temporary folder and with nowhere to push to, that could not be packed "
+                     f"stayed behind and go with the old machine: {_names(c.get('path') for c in tests)}.")
     if clean := manifest.get("clones_clean"):
         lines.append(f"- Clones with nothing unpushed did not travel; clone them again if you need them: "
                      f"{_names(c.get('path') for c in clean)}.")

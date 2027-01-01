@@ -36,7 +36,8 @@ The git CLONES a session made outside its checkout (`clones.py`) travel too: the
 holding work that is on no remote (commits on any branch, changes, untracked files) are
 packed the same way and restored under CLONES_DIR in the session's folder. One that could
 not be carried is named (`clones_left`), and then the restore is not `ok`: the box it left
-still holds the only copy. The loose files of its scratch folder travel as well, under
+still holds the only copy. Not so a test copy (`_test_copy`), which travels when it can and is only
+named when it cannot (`clones_tests`). The loose files of its scratch folder travel as well, under
 SCRATCH_DIR: they are working files, so one that stays is named (`scratch.left`) and the
 restore is `ok` without it. No remote URL is ever packed or reported, only the normalized repo.
 
@@ -286,16 +287,42 @@ def _borrows_from(clone: Path) -> Path | None:
     return said.parent.parent if said.parent.name == ".git" else said.parent
 
 
+def _came_from(clone: Path) -> tuple[str, str, Path | None]:
+    """(the remote that counts as its origin, its url, the folder here it was made from)."""
+    names = _out(clone, "remote").split()
+    name = "origin" if "origin" in names or len(names) != 1 else names[0]
+    url = _out(clone, "remote", "get-url", name, check=False)
+    return name, url, _folder_origin(clone, url) or (None if url else _borrows_from(clone))
+
+
+def _temp_roots() -> list[Path]:
+    return [Path(os.path.realpath(p)) for p in {tempfile.gettempdir(), "/tmp"}]
+
+
+def _test_copy(clone: Path) -> bool:
+    """Is `clone` something to try things on: in the temporary folder, and with nowhere to push to, not even
+    through the folder it was made from? Agents make dozens to test a fix, broken or huge ones on purpose,
+    and each kept its machine. What it cannot tell is False."""
+    try:
+        if not any(Path(os.path.realpath(clone)).is_relative_to(r) for r in _temp_roots()):
+            return False
+        if any(not _only_here(_out(clone, "remote", "get-url", n, check=False)) for n in _out(clone, "remote").split()):
+            return False
+        folder = _came_from(clone)[2]
+        return (folder is None or folder.is_dir()) and _only_here(_pushed(clone)[0])
+    except (SnapshotError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
     """(origin as another machine can reach it, what of `clone` is on it, its default branch), the last
     two as `git rev-list` names them. In a clone of a folder here, `origin/x` is that folder's own
     branch, pushed or not: what counts there is what the folder itself got from the real remote. So too
     with its remote taken away, when it still borrows that folder's objects: its whole history cannot
     travel where the folder was cloned without the files of old commits (`--filter=blob:none`)."""
-    names = _out(clone, "remote").split()
-    name = "origin" if "origin" in names or len(names) != 1 else names[0]
-    url = _out(clone, "remote", "get-url", name, check=False)
-    folder = _folder_origin(clone, url) or (None if url else _borrows_from(clone))
+    name, url, folder = _came_from(clone)
+    if folder is None and not url:
+        return "", [], ""       # it may still list a remote's branches, but nobody can fetch them
     if folder is None:
         return url, ["--remotes" if name == "origin" else f"--remotes={name}"], _default_branch_ref(clone)
     real = "" if _only_here(url) else url
@@ -690,7 +717,7 @@ def clones_with_work(folder: Path, session_log: Path | None, session_id: str = "
     folder of the session left to pack: there may still be something to lose."""
     carried, left, _ = _capture_clones(clones.find(folder, session_log, session_id), MAX_ARCHIVE_BYTES,
                                        _scratch_roots(folder))
-    return ([row["path"] for _, row in carried] + [row["path"] for row in left]
+    return ([row["path"] for _, row in carried] + [row["path"] for row in left if not row["test"]]
             + [str(p) for p in clones.held(session_log)[0]])
 
 
@@ -737,6 +764,8 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             carried.append((archive, row))
         elif not stashes:
             clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
+    for row in left:
+        row["test"] = _test_copy(Path(row["path"]))
     return carried, left, clean
 
 
@@ -765,7 +794,8 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
             taken.add(name)
             rows.append({**row, "name": name, "member": f"clones/{n}.tar.gz"})
             packed.append((f"clones/{n}.tar.gz", data))
-        manifest.update(clones=rows, clones_left=left, clones_clean=clean)
+        manifest.update(clones=rows, clones_clean=clean, clones_left=[x for x in left if not x.get("test")],
+                        clones_tests=[x for x in left if x.get("test")])
         out = _repack(archive, members, manifest, packed)
         if len(out) <= max_bytes:
             break
@@ -775,7 +805,7 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
         elif carried:
             big = max(carried, key=lambda c: len(c[0]))
             carried.remove(big)
-            left.append({"path": big[1]["path"], "repo": big[1]["repo"],
+            left.append({"path": big[1]["path"], "repo": big[1]["repo"], "test": _test_copy(Path(big[1]["path"])),
                          "why": f"its work is {len(big[0]) / 1048576:.1f} MB packed and does not fit under the "
                                 f"{max_bytes / 1048576:.1f} MB cap"})
         else:
@@ -927,6 +957,9 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         # repo's whole history and went over the cap.
         local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
         carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
+
+    if carried and clone and not remote and _is_shallow(worktree):
+        raise SnapshotError("its history is cut short, and it has no remote to get the rest from")
 
     staged = _git(worktree, "diff", "--cached", "--binary", text=False).stdout
     unstaged = _git(worktree, "diff", "--binary", text=False).stdout
