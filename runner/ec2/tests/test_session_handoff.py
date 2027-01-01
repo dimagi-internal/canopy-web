@@ -763,3 +763,18 @@ def test_a_closed_chat_the_runner_itself_ran(cloud_runner, box, state):
         _dirty(wt)
     said = _closed_check(cloud_runner, box, "chat-1", project="")
     assert said["ok"] and said["work"] is (state == "work"), said
+
+
+def test_a_packer_that_died_says_how_it_ended(cloud_runner, monkeypatch, tmp_path):
+    """Nothing but a missing answer file was said of it, so nobody could tell why a machine was kept."""
+    from canopy_runner import handoff as hc
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path))
+    out = tmp_path / (cloud_runner.RUNNER_INSTANCE or "default") / "turns" / "h1" / "attempt-1"
+    out.mkdir(parents=True)
+    (out / "exit.json").write_text('{"code": 137}')
+    (out / "stderr.log").write_text("Traceback\n  boom: no memory\n")
+    monkeypatch.setattr(cloud_runner, "_ask_turn_broker", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_runner, "_adopt_folders", lambda *a: None)
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda *a, **k: {"attempt": str(out)})
+    with pytest.raises(hc.SnapshotError, match=r"exit code 137: Traceback boom: no memory"):
+        cloud_runner._capture_as_turn_user(hc, {"id": "h1", "project": "ada"}, tmp_path, None)

@@ -17480,10 +17480,13 @@ def _handoff_as_agent(hc, hid: str, slug: str, wt: pathlib.Path, do: str, args: 
         if reply.get("attempt") != str(out):
             raise OSError("the turn broker put it somewhere else")
         until = time.monotonic() + seconds
-        while _Attempt(out).exit_code() is None:
+        while (code := _Attempt(out).exit_code()) is None:
             if time.monotonic() > until:
                 raise OSError("it took too long")
             time.sleep(0.2)
+        if code:    # it died, so there is no answer to read: what it said last, or only how it ended
+            last = hc.redact(" ".join(_Attempt(out).tail("stderr.log").split()))[-200:]
+            raise OSError(f"it ended with exit code {code}{': ' + last if last else ''}")
         yield out, _Attempt(out).uid()
     finally:
         with contextlib.suppress(OSError):
