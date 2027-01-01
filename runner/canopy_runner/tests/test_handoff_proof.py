@@ -90,6 +90,7 @@ def test_what_cannot_be_tried_is_not_proven_and_the_pack_still_goes(dirty_source
     else:
         proof = handoff.proof_of(dirty_source, b"not a tar")
     assert not proof["ok"] and proof["why"]
+    assert how != "slow" or "too long" in proof["why"]
     handoff.pack_into(str(tmp_path), str(dirty_source), "", False, "", True)
     assert "proof" in json.loads((tmp_path / "pack.json").read_text())["manifest"]
 

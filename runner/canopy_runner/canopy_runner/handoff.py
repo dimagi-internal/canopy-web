@@ -563,7 +563,7 @@ def proof_of(worktree: Path, archive: bytes) -> dict:
     those this machine knows to be on the remote: a commit that is neither there nor in the snapshot
     fails here, while the work still exists, and not on the day someone opens the chat. The remote is
     not asked. What cannot be tried is not proven. Never raises."""
-    _LIMIT.until = time.monotonic() + PROVE_SECONDS
+    _LIMIT.until = until = time.monotonic() + PROVE_SECONDS
     wrong = []
     try:
         members = _members(archive)
@@ -572,6 +572,8 @@ def proof_of(worktree: Path, archive: bytes) -> dict:
         pieces = [(Path(manifest.get("cwd") or worktree), archive, "its own folder", False),
                   *((Path(r["path"]), members[r["member"]], f"the clone {r['path']}", True) for r in rows)]
         for source, data, what, clone in pieces:
+            if time.monotonic() > until:
+                raise SnapshotError("trying it out took too long")
             with tempfile.TemporaryDirectory(prefix="canopy-proof-") as tmp:
                 to = Path(tmp) / "work"
                 _give_bases(to, source, data, clone)
