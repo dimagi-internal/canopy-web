@@ -19,6 +19,14 @@ usermod -aG docker runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 install -d -o runner -g runner /opt/hostedtoolcache /home/runner/work
 
+# GitHub's own limits (actions/runner-images, configure-limits.sh and configure-environment.sh). With Ubuntu's 1,024
+# open files Chromium drops requests (ERR_INSUFFICIENT_RESOURCES) and browser tests hang on a blank page.
+printf '* %s\n' 'soft nofile 65536' 'hard nofile 65536' 'soft stack 16384' 'hard stack 16384' > /etc/security/limits.d/90-runner.conf
+printf '%s\n' fs.inotify.max_user_watches=655360 fs.inotify.max_user_instances=1280 > /etc/sysctl.d/99-runner.conf
+sysctl -q -p /etc/sysctl.d/99-runner.conf
+ulimit -s 16384 && ulimit -n 65536   # what sudo passes on if its PAM setup does not read limits.d
+[ "$(sudo -u runner -H bash -c 'ulimit -n')" = 65536 ]   # no jobs on a machine that did not take them
+
 cd /home/runner
 curl -fsSL --retry 5 -o /tmp/runner.tgz "https://github.com/actions/runner/releases/download/v@VERSION@/actions-runner-linux-x64-@VERSION@.tar.gz"
 echo "@SHA256@  /tmp/runner.tgz" | sha256sum -c -
