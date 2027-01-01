@@ -4,7 +4,7 @@ import { Button, StatusBadge } from 'canopy-ui/ui'
 import type { StatusTone } from 'canopy-ui/lib'
 
 import {
-  addOutputTask, askFix, getFixPlan, keepOutputsApart, mergeOutputs, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
+  addOutputTask, askFix, getFixPlan, keepOutputsApart, mergeOutputs, recordOutputOpened, setOutputStatus, type BrainFixPlan, type BrainOutput, type BrainOutputStatus,
 } from '@/api/brain'
 import { AgentPicker } from '@/components/agents/AgentPicker'
 import { Ago } from '@/components/Ago'
@@ -194,7 +194,7 @@ export function FindingRow({ ws, o, open, facts, choosing, onToggle, onChange, o
         <div id={detailId} className="grid gap-5 border-t border-border bg-background/40 px-4 py-4 md:grid-cols-[minmax(0,1fr)_17rem]">
           <div className="min-w-0 space-y-4">
             <LooksLike ws={ws} o={o} onChange={onChange} onError={onError} />
-            <FindingDetail o={o} />
+            <FindingDetail ws={ws} o={o} />
           </div>
           <Decide ws={ws} o={o} onChange={onChange} onError={onError} />
         </div>
@@ -280,7 +280,10 @@ function LooksLike({ ws, o, onChange, onError }: {
   )
 }
 
-function FindingDetail({ o }: { o: BrainOutput }): JSX.Element {
+function FindingDetail({ ws, o }: { ws: string; o: BrainOutput }): JSX.Element {
+  useEffect(() => {
+    void recordOutputOpened(ws, o.id).catch(() => undefined)
+  }, [ws, o.id])
   const body = (o.body ?? {}) as Record<string, unknown>
   const bySource = new Map<number, Session>((o.source_sessions ?? []).map((s) => [s.source, s]))
   const evidence = Array.isArray(body.evidence) ? body.evidence : []

@@ -388,6 +388,17 @@ class BrainOutput(models.Model):
                                                name="brain_output_once_per_run")]
 
 
+class OutputOpened(models.Model):
+    """A person opened an output on a page (`opened.record`, the only writer): one row for each person, never an agent."""
+
+    output = models.ForeignKey(BrainOutput, on_delete=models.CASCADE, related_name="opened")
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="+")
+    last_at = models.DateTimeField()
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["output", "user"], name="brain_output_opened_once_each")]
+
+
 class OutputLineage(models.Model):
     """One output's one source: written by `brain_emit` from the turn's ACTUAL reads, so the cascade
     knows what to withdraw. `output_kind` names the store (`brain.output` now; an existing store later

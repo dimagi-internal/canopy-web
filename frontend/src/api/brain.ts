@@ -93,6 +93,11 @@ export async function getBrainOutput(ws: string, id: number): Promise<BrainOutpu
   return unwrap(res, 'Could not load that finding') as BrainOutput
 }
 
+/** Say that you opened a finding, so agents can tell one people look at from one nobody has seen. Never breaks the page. */
+export async function recordOutputOpened(ws: string, id: number): Promise<void> {
+  await apiV2.POST('/api/brain/outputs/{output_id}/opened', { params: { path: { output_id: id } }, headers: pin(ws) })
+}
+
 export type BrainAutonomy = components['schemas']['BrainAutonomyOut']
 
 /** What learning may fix with nobody asked, and how many of its fixes held (`GET /api/brain/autonomy`). */
