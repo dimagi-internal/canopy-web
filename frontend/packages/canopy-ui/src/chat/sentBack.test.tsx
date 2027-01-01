@@ -118,6 +118,21 @@ describe("what only the earlier version says", () => {
     expect(folds()[0].contains(screen.getByTestId("sent-back-only"))).toBe(false);
   });
 
+  it.each([
+    ["numbered item under a bold heading", "**What happens next:**\n\n1. The pump is ordered, and the shop calls when it arrives. ", "\n2. Sam fits it on the same day.", /What happens next:.*The pump is ordered.*I will then run it once\./s],
+    ["bullet under a # heading", "## What happens next\n\n- The pump is ordered, and the shop calls when it arrives. ", "\n- Sam fits it on the same day.", /What happens next.*The pump is ordered.*I will then run it once\./s],
+    ["item inside an item", "**What happens next:**\n\n- The pump is ordered from the shop.\n  - The shop calls when it arrives. ", "\n- Sam fits it on the same day.", /What happens next:.*The pump is ordered.*The shop calls.*I will then run it once\./s],
+    ["item under a line that leads in", "These steps are left, in this order:\n\n1. The pump is ordered, and the shop calls when it arrives. ", "\n2. Sam fits it on the same day.", /These steps are left.*The pump is ordered.*I will then run it once\./s],
+  ])("folds when only a later sentence differs, and shows what it stands under: %s", (_, before, after, shown) => {
+    const report = (first: string, second: string) =>
+      `The garden export is not finished. ${first}\n\n**What is done**\n\n${BODY}\n\n${before}${second}${after}`;
+    show([ask(), sentBack(report("It waits for a part.", "I will then run it once.")), say(report("It waits for the pump.", "I will then run it twice."))]);
+    expect(folds()).toHaveLength(1);
+    expect(only()).toContain("It waits for a part.");
+    expect(only()).toMatch(shown);
+    expect(only()).not.toContain("Sam fits it");
+  });
+
   it("is nothing when every piece is said again, however its lines are spaced", () => {
     show([ask(), sentBack(BODY), say(`${BODY.replaceAll("\n", "  \n\n")}\n\nPriya can fill them in.`)]);
     expect(folds()).toHaveLength(1);
