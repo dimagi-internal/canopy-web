@@ -14,7 +14,7 @@ from apps.agents.credentials import delegations
 from apps.canopy_sessions import access, carry_on, handoff, person_wrote, placement, pr_watches
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, Session, SessionHandoff, SessionParticipant
 from apps.harness import initiator as who
-from apps.harness import repeat, services, turn_agent_tokens, turn_asker
+from apps.harness import agent_state, repeat, services, turn_agent_tokens, turn_asker
 from apps.harness.models import Runner, RunnerLeave, Turn
 from apps.slack import services as slack
 from apps.tokens.models import PersonalToken
@@ -49,7 +49,8 @@ def _login_of(x, turn):
     """The agent's login as a request inside `turn` carries it."""
     turn_agent_tokens.issue(turn, x["box"])
     login = type(x["login"]).objects.get(pk=x["login"].pk)
-    turn_asker.remember(login, {"type": "pat", "id": PersonalToken.objects.filter(user=login).order_by("-pk").first().pk})
+    row = PersonalToken.objects.filter(user=login).order_by("-pk").first()
+    turn_asker.remember(login, {"type": "pat", "id": row.pk})
     return login
 
 
@@ -66,6 +67,7 @@ def _holds(x, turn) -> dict:
         "reads": [n for n in ("lilis", "bos", "channel", "other_work") if _reads(bearer, x[n])],
         "may_mail": turn_asker.scoped_recipient(login),
         "github": delegations.github_refusal(turn),
+        "agents_notes": agent_state.may_read(login, x["trellis"]),
     }
 
 
@@ -117,7 +119,7 @@ def test_carried_on_on_another_machine(x, via):
 
 def _reaches_nobody(x, turn):
     held = _holds(x, turn)
-    assert (held["roster"], held["reads"], held["may_mail"]) == ([], [], "")
+    assert (held["roster"], held["reads"], held["may_mail"], held["agents_notes"]) == ([], [], "", False)
     assert held["github"] == delegations.github_refusal(x["run"])
 
 
