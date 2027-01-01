@@ -45,4 +45,7 @@ AGENT_TOOLSDIRECTORY=/opt/hostedtoolcache
 ENV
 chown -R runner:runner /home/runner
 { set +x; } 2>/dev/null   # keep the runner config out of the console log
-sudo -u runner -H ./run.sh --jitconfig '@JITCONFIG@'
+# Not on the command line: every job's `ps` and `pgrep -f` would see a long random text, and a test that looks for a short
+# name finds it there on some machines. The runner clears this variable before it takes a job.
+install -m 600 -o runner -g runner /dev/null .setup && printf %s '@JITCONFIG@' > .setup
+sudo -u runner -H bash -c 'export ACTIONS_RUNNER_INPUT_JITCONFIG="$(cat .setup)" && rm .setup && exec ./run.sh'
