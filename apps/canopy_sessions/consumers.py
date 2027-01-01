@@ -15,6 +15,7 @@ from uvicorn.protocols.utils import ClientDisconnected
 
 from apps.harness import initiator as who
 from apps.harness import sensitivity
+from apps.realtime.channels_auth import still_signed_in
 from apps.realtime.groups import chat_user_group, session_group
 from apps.realtime.late_frames import DeafAfterClose
 
@@ -307,6 +308,12 @@ class SessionConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
             # letting a contact reach one that happens not to dereference
             # `self.user` today.
             await self._error("read_only", "this connection can listen, not act.")
+            return
+        # Every frame, the page's heartbeat too: a sign-in taken away since the handshake
+        # sends nothing more, and hears nothing more from the next beat on. 4001 is not a refusal
+        # to the page (`REFUSAL_CLOSE_CODES`): one signed in again meanwhile comes straight back.
+        if not await still_signed_in(self.scope):
+            await self.close(code=4001)
             return
         if action == "presence.heartbeat":
             await database_sync_to_async(presence.touch)(self.session.id, self.user.id)

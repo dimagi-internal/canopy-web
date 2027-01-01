@@ -172,6 +172,10 @@ async def still_signed_in(scope) -> bool:
 
     A scope the middleware never saw (no `auth_method`) has no credential to
     re-check, and keeps the user it was given.
+
+    A site's delegated token lives for minutes, less than a chat does, and its page
+    replaces it without a word to the socket it opened. That it ran out says nothing;
+    that the site was disconnected or the person deactivated does.
     """
     user = scope.get("user")
     if not getattr(user, "is_authenticated", False):
@@ -179,11 +183,21 @@ async def still_signed_in(scope) -> bool:
     method = scope.get("auth_method")
     if method is None:
         return True
+    if (app := scope.get("delegated_app")) is not None:
+        return await _site_still_vouches(app.pk, user.pk)
     if method in ("session", MINTED):
         again = await _user_from_session(scope)
     else:
         again = await _recheck_user(scope)
     return again is not None and again.pk == user.pk
+
+
+@database_sync_to_async
+def _site_still_vouches(app_id, user_id) -> bool:
+    from apps.tokens.models import AppCredential  # noqa: PLC0415 — loads the token models
+
+    return (AppCredential.objects.filter(pk=app_id, revoked_at__isnull=True).exists()
+            and get_user_model().objects.filter(pk=user_id, is_active=True).exists())
 
 
 @database_sync_to_async
