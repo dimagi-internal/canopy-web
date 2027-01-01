@@ -389,7 +389,7 @@ def _fake_adapter(tmp_path: pathlib.Path, gate: pathlib.Path) -> list[str]:
         def send(o):
             sys.stdout.write(json.dumps(o) + "\\n"); sys.stdout.flush()
         def say(text):
-            send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": "s1",
+            send({{"jsonrpc": "2.0", "method": "session/update", "params": {{"sessionId": "adoption-test-session",
                   "update": {{"sessionUpdate": "agent_message_chunk",
                              "content": {{"type": "text", "text": text}}}}}}}})
         for line in sys.stdin:
@@ -399,7 +399,7 @@ def _fake_adapter(tmp_path: pathlib.Path, gate: pathlib.Path) -> list[str]:
                 send({{"jsonrpc": "2.0", "id": i, "result": {{"protocolVersion": 1,
                       "_meta": {{"steering": {{"supported": True}}}}}}}})
             elif m == "session/new":
-                send({{"jsonrpc": "2.0", "id": i, "result": {{"sessionId": "s1"}}}})
+                send({{"jsonrpc": "2.0", "id": i, "result": {{"sessionId": "adoption-test-session"}}}})
             elif m == "session/prompt":
                 say("hello ")
                 while not os.path.exists({str(gate)!r}):
@@ -431,7 +431,7 @@ def test_an_acp_turn_survives_its_daemon_and_is_finished_by_the_next(cr, tmp_pat
     gate.write_text("go")
     ok, text, sid = cr._adopt_acp(TURN, cr.RelayProc.attach(attempt), emitted.extend, tmp_path,
                                   {"turn": {"id": TURN}, "started_at": time.time()})
-    assert (ok, text, sid) == (True, "hello world", "s1")
+    assert (ok, text, sid) == (True, "hello world", "adoption-test-session")
     assert cr._ACP_STEERING is True  # a message can still be sent into the turn it took over
     assert [e["payload"]["text"] for e in emitted if e["kind"] == "assistant"] == ["hello world"]
 
@@ -470,7 +470,7 @@ cr._adopt_acp({TURN!r}, cr.RelayProc.attach(pathlib.Path({str(attempt)!r})), lam
     gate.write_text("go")
     ok, text, sid = cr._adopt_acp(TURN, cr.RelayProc.attach(attempt), lambda ev: None, tmp_path,
                                   {"turn": {"id": TURN}, "started_at": time.time()})
-    assert (ok, text, sid) == (True, "hello world", "s1")
+    assert (ok, text, sid) == (True, "hello world", "adoption-test-session")
 
 
 def test_an_acp_turn_run_as_its_agents_own_user_is_adopted_from_the_brokers_folder(cr, tmp_path, monkeypatch):
@@ -493,7 +493,7 @@ def test_an_acp_turn_run_as_its_agents_own_user_is_adopted_from_the_brokers_fold
     attempt = brokers / TURN / "attempt-1"
     assert _wait(lambda: "hello" in (attempt / "wire.log").read_text())
     monkeypatch.setattr(cr, "TURN_STATE_ROOT", ours)
-    _state(cr, tmp_path, executor="acp", cli_session_id="s1", attempt_dir=str(attempt))
+    _state(cr, tmp_path, executor="acp", cli_session_id="adoption-test-session", attempt_dir=str(attempt))
 
     summary = cr.adopt_turns("rid")
     assert summary["adopted"] == [f"{TURN[:8]} (acp)"]
@@ -515,7 +515,7 @@ def test_an_acp_turn_cut_off_before_its_prompt_is_reported_without_a_session(cr,
     agent.start()
     agent.new_session(timeout=10)
     attempt = cr.TURN_STATE_ROOT / TURN / "attempt-1"
-    _state(cr, tmp_path, executor="acp", cli_session_id="s1")
+    _state(cr, tmp_path, executor="acp", cli_session_id="adoption-test-session")
 
     summary = cr.adopt_turns("rid")
     assert summary["adopted"] == [] and summary["reported"] == [f"{TURN[:8]} (never prompted)"]

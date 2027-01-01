@@ -75,9 +75,10 @@ The image is the Ubuntu release behind `ubuntu-latest`, with GitHub's paths, bec
 in `stack.cfn.yaml` and `ImageOS` in `boot.sh` when GitHub moves.
 
 A job that passes on GitHub's machines and fails on ours means the two differ. `boot.sh` sets what has mattered so far: the
-user, the paths, the packages, `/tmp` on disk, and the limits on open files, stack and watched files. GitHub's own set-up is in
-`actions/runner-images`, under `images/ubuntu/scripts/build`. To find a new difference, run the failing test on both with one
-setting changed at a time: `strace -f -Z` names the system call that is refused.
+user, the paths, the packages, `/tmp` on disk, no setup code in the process list, and the limits on open files, stack and
+watched files. GitHub's own set-up is in `actions/runner-images`, under `images/ubuntu/scripts/build`. To find a new
+difference, run the failing test on both with one setting changed at a time: `strace -f -Z` names the system call that is
+refused.
 
 ## Changing the app
 

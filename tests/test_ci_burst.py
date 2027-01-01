@@ -174,6 +174,7 @@ def test_a_machine_is_set_up_as_githubs_are_before_it_takes_a_job():
     boot = (ROOT / "deploy/ci-burst/boot.sh").read_text()
     for step in ("mask tmp.mount", "umount -l /tmp", "!= tmpfs ]", "hard nofile 65536", "ulimit -n 65536", "max_user_watches=655360", "= 65536 ]"):
         assert boot.index(step) < boot.index("run.sh")
+    assert "--jitconfig" not in boot and "ACTIONS_RUNNER_INPUT_JITCONFIG" in boot   # a job's own `pgrep -f` would match it
     assert boot.index("!= tmpfs ]") < boot.index("apt-get")   # Docker and the downloads use the /tmp the jobs get
 
 
