@@ -179,6 +179,8 @@ describe("what only the earlier version says", () => {
     ["items that changed places", "Failed:\n- the night check\n\nPassed:\n- the day check",
       "Failed:\n- the day check\n\nPassed:\n- the night check",
       "Failed:\n\n- the night check\n\nPassed:\n\n- the day check"],
+    ["a step in each of two lists", "## Now\n\n1. Open it\n2. Turn it\n\n---\n\n1. Close it\n2. Lock it", "## Now\n\n2. Turn it\n\n---\n\n1. Close it",
+      "## Now\n\n1. Open it\n\n2. Lock it"],
     ["steps left with a gap between them", "Do this:\n1. Open it\n2. Turn it\n3. Close it", "Do this:\n2. Turn it",
       "Do this:\n\n1. Open it\n\n2. Turn it\n\n3. Close it"],
     ["a numbered step", "Do this:\n1. Open the gate\n2. Turn the pump off\n3. Close it", "Do this:\n1. Open the gate\n3. Close it",

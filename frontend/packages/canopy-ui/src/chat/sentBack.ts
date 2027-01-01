@@ -203,16 +203,21 @@ function shownAlone(pieces: Piece[], left: Set<Piece>): string | null {
     }
   }
   // A numbered list counts on from its first item: those between two wanted ones are shown too.
-  const numbered = new Map<string, Piece[]>();
+  const lists: { key: string; number: number; items: Piece[] }[] = [];
   for (const p of pieces) {
-    if (p.block.pieces[0] !== p || p.block.kind !== "item" || !ITEM.exec(p.text)?.[1]) continue;
-    const list = `${p.under?.key ?? ""}\0${p.block.indent}`;
-    numbered.set(list, [...(numbered.get(list) ?? []), p]);
+    const number = p.block.kind === "item" && p.block.pieces[0] === p ? Number(ITEM.exec(p.text)?.[1] ?? NaN) : NaN;
+    if (Number.isNaN(number)) continue;
+    const key = `${p.under?.key ?? ""}\0${p.block.indent}`;
+    const list = lists.findLast((l) => l.key === key);
+    if (list && number === list.number + 1) {
+      list.number = number;
+      list.items.push(p);
+    } else lists.push({ key, number, items: [p] });
   }
-  for (const list of numbered.values()) {
-    const from = list.findIndex((p) => wanted.has(p));
-    const to = list.findLastIndex((p) => wanted.has(p));
-    for (const p of from < 0 ? [] : list.slice(from, to)) for (const q of p.block.pieces) wanted.add(q);
+  for (const { items } of lists) {
+    const from = items.findIndex((p) => wanted.has(p));
+    const to = items.findLastIndex((p) => wanted.has(p));
+    for (const p of from < 0 ? [] : items.slice(from, to)) for (const q of p.block.pieces) wanted.add(q);
   }
   const shown = pieces.filter((p) => wanted.has(p));
   const text = [...new Set(shown.map((p) => p.block))]
