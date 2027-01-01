@@ -496,12 +496,13 @@ class Controller:
             self.canopy.act("report", message=str(e)[:400])
             return STEP_S
         wrong = f"{wrong} {unseen}".strip()
-        stuck, since = self.stuck(waiting, runners), b.get("stuck_since") or ""
-        if stuck and since and self.now() - ts(since) > max(stuck.values()):
-            return self.end("failed", f"No machine of ours took the jobs waiting in {', '.join(stuck)}, so new jobs went "
+        limits, before = self.stuck(waiting, runners), dict(re.findall(r"(\S+)=([^\s,]+)", b.get("stuck_since") or ""))
+        since = {repo: before.get(repo) or iso(self.now()) for repo in limits}   # each repo's own wait
+        if late := [repo for repo, most in limits.items() if self.now() - ts(since[repo]) > most]:
+            return self.end("failed", f"No machine of ours took the jobs waiting in {', '.join(late)}, so new jobs went "
                             f"back to GitHub's. Cancel and re-run any job still queued. {wrong}")
         self.report(b, up, runners, waiting=sum(waiting.values()), message=wrong[:400],
-                    stuck_since=(since or iso(self.now())) if stuck else "")
+                    stuck_since=", ".join(f"{repo}={at}" for repo, at in since.items()))
         return STEP_S
 
     @staticmethod
