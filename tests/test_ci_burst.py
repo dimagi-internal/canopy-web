@@ -186,6 +186,28 @@ def test_a_finished_machine_is_replaced():
     assert len(w.of("labs")) == len(w.of("web")) == 1
 
 
+def test_short_waits_that_move_between_repos_do_not_end_a_burst_that_works():
+    """One timer for all repos added their waits up, and ended a burst in which no repo waited long."""
+    w = World()
+    w.go(60)
+    for _ in range(4):      # one of the two always waits, neither for longer than two minutes
+        w.jobs, w.web_jobs = 1, 0
+        w.go(120)
+        w.jobs, w.web_jobs = 0, 1
+        w.go(120)
+    assert w.b["status"] == "running" and w.routed
+
+
+def test_one_repo_that_waits_too_long_ends_the_burst_whatever_the_others_do():
+    w = World()
+    w.go(60)
+    w.jobs = 1
+    for i in range(6):
+        w.web_jobs = i % 2
+        w.go(60)
+    assert w.b["status"] == "failed" and "waiting in labs," in w.b["message"] and w.gone()
+
+
 def test_winding_down_takes_no_new_jobs_and_waits_for_the_ones_it_has():
     w = World()
     w.go(60)
