@@ -9,8 +9,11 @@ pre-push hook already or `core.hooksPath` is set. `git push --no-verify` goes pa
 It runs the lint, the guards that take seconds, the docs' own checks, the version of a published package, the
 frontend's API types after a backend change and the changed frontend tests with late answers, all as CI does. A
 changed access rule is named, since its pull request needs a review in its text, but stops nothing. The slow guards
-are left to scripts/guards.py and CI. What takes a second (the lint, the package version, the size limits, the access rules) does not
-wait for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
+are left to scripts/guards.py and CI. Git names the commits it pushes, and the version, the size limits, the time limits and the access
+rules are read from those; by hand, from the branch checked out. A commit that holds another version of a limit's guard file than the
+folder is left to CI for that limit. The rest reads the files in the folder, so it runs only
+when the commit checked out is among those pushed. What takes a second (the lint, the package version, the size limits, bare time limits in changed
+tests, the access rules) does not wait for other test runs on the machine, and an error there stops the push at once. A push never waits longer than `TURN` and
 `allowed`: on a busy machine what has not finished by then is named and the push goes on. The guards about the changed files go first, but for those with a database, which pytest puts before all others.
 """
 from __future__ import annotations
@@ -41,6 +44,8 @@ TURN = 30
 QUICK = 3
 #: Takes a second, so it runs before the wait.
 LINT = {"Lint": [sys.executable, "-m", "ruff", "check", ".", "--quiet", "--select", "F", "--ignore", "F403,F405"]}
+#: In the hook as it was put there before. Each checkout's first test run replaced a hook that has it with its own, and
+#: older checkouts still do, for all worktrees at once. So HOOK is without it, and they leave it alone.
 MARKER = "canopy-web: scripts/pre_push.py"
 #: Published to npm: a change to their source needs a new version (ci.yml, "Published packages need a version bump").
 PUBLISHED = ("canopy-ui", "canopy-client")
@@ -48,11 +53,11 @@ PUBLISHED = ("canopy-ui", "canopy-client")
 LATE = 10
 #: What it ends with to stop the push. Any other end lets it go: a rule broke, not uv or the network.
 REFUSED = 9
-#: A branch from before this script has nothing to run. `</dev/null`: git gives the hook the pushed refs.
+#: A branch from before this script has nothing to run. `--pushed`: git gives the hook the pushed refs on its stdin.
 HOOK = f"""#!/bin/sh
-# {MARKER}
+# Put here by canopy-web's first test run (`install` in scripts/pre_push.py).
 [ -f scripts/pre_push.py ] && command -v uv >/dev/null || exit 0
-uv run --quiet --extra dev python scripts/pre_push.py </dev/null
+uv run --quiet --extra dev python scripts/pre_push.py --pushed
 [ $? -ne {REFUSED} ]
 """
 
@@ -60,7 +65,8 @@ uv run --quiet --extra dev python scripts/pre_push.py </dev/null
 def _git(*args: str, cwd: Path = ROOT, strip: bool = True) -> str:
     # In a hook, git names its own repository in the environment; what runs here finds it from the folder.
     env = {k: v for k, v in os.environ.items() if not k.startswith("GIT_")}
-    said = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8", check=False).stdout
+    said = subprocess.run(["git", *args], cwd=cwd, env=env, capture_output=True, text=True, encoding="utf-8",
+                          errors="surrogateescape", check=False).stdout
     return said.strip() if strip else said
 
 
@@ -76,7 +82,7 @@ def install(root: Path = ROOT) -> bool:
     if not where or not (root / ".git").exists():
         return False
     hook = root / where
-    if hook.exists() and (MARKER not in hook.read_text(errors="replace") or hook.read_text() == HOOK):
+    if hook.exists() and MARKER not in hook.read_text(errors="replace"):
         return False
     try:
         hook.parent.mkdir(parents=True, exist_ok=True)
@@ -111,7 +117,7 @@ def quick_guards(root: Path = ROOT, changed: list[str] = ()) -> list[str]:
                   key=lambda f: (not about(f), -weights.get(f, QUICK)))
 
 
-def unbumped(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
+def unbumped(base: str, changed: list[str], root: Path = ROOT, head: str = "HEAD") -> list[str]:
     """The published packages whose source changed while their version did not."""
     def version(at: str, path: str) -> str:
         text = _git("show", f"{at}:{path}", cwd=root)
@@ -121,13 +127,24 @@ def unbumped(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
     for package in PUBLISHED:
         folder = f"frontend/packages/{package}"
         if any(f.startswith(f"{folder}/src/") for f in changed):
-            now = version("HEAD", f"{folder}/package.json")
+            now = version(head, f"{folder}/package.json")
             if now and now == version(base, f"{folder}/package.json"):
                 out.append(f"{folder}/package.json: src changed but the version is still {now}. Raise it.")
     return out
 
 
-def oversized(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
+def _other_rule(rule, files: list[str], root: Path, head: str) -> bool:
+    """Whether `head` holds another version of this guard file than the folder, and then says that CI checks `files`.
+
+    The folder's limits would be the wrong ones for it, and its own are code, which is not run here."""
+    path = Path(rule.__file__)
+    if not files or _git("show", f"{head}:tests/{path.name}", cwd=root, strip=False) == path.read_text(encoding="utf-8"):
+        return False
+    print(f"{', '.join(files)}: left to CI, as tests/{path.name} in the commit pushed is not the one in this folder.", file=sys.stderr)
+    return True
+
+
+def oversized(base: str, changed: list[str], root: Path = ROOT, head: str = "HEAD") -> list[str]:
     """The changed files over their size limit and longer than in `base`, with how much has to go. The limits are the
     tests' own, which say it too, but only after a minute."""
     from tests import test_claude_md_budget as docs
@@ -136,18 +153,34 @@ def oversized(base: str, changed: list[str], root: Path = ROOT) -> list[str]:
     out = []
     for path in changed:
         if path == "CLAUDE.md":
-            most, unit = docs.CEILING, "characters"
+            rule, most, unit = docs, docs.CEILING, "characters"
         elif re.fullmatch(r"docs/architecture/[^/]+\.md", path) and Path(path).name not in docs.TOPIC_DOC_ALLOWLIST:
-            most, unit = docs.TOPIC_DOC_CEILING, "characters"
+            rule, most, unit = docs, docs.TOPIC_DOC_CEILING, "characters"
         elif path == runner.RUNNER.relative_to(ROOT).as_posix():
-            most, unit = runner.MAX_LINES, "lines"
+            rule, most, unit = runner, runner.MAX_LINES, "lines"
         else:
             continue
+        if _other_rule(rule, [path], root, head):
+            continue
         size = len if unit == "characters" else lambda text: len(text.splitlines())
-        now = size(_git("show", f"HEAD:{path}", cwd=root, strip=False))
+        now = size(_git("show", f"{head}:{path}", cwd=root, strip=False))
         if now > most and now > size(_git("show", f"{base}:{path}", cwd=root, strip=False)):
             out.append(f"{path}: {now:,} {unit}, {now - most:,} over its limit of {most:,}. Move a subject to a file of its own "
                        "rather than cutting words.")
+    return out
+
+
+def tight_limits(changed: list[str], root: Path = ROOT, head: str = "HEAD") -> list[str]:
+    """The changed tests that hold a busy machine to a few seconds. The rule is its guard's own, which a busy machine cuts off."""
+    from tests import test_time_limits as rule
+
+    out, files = [], list(filter(rule.COVERED.fullmatch, changed))
+    for path in [] if _other_rule(rule, files, root, head) else files:
+        try:
+            lines = rule.tight_limits(_git("show", f"{head}:{path}", cwd=root, strip=False))
+        except (SyntaxError, ValueError):  # the lint has the word
+            continue
+        out += [f"{path}:{line}: {rule.INSTEAD}" for line in lines]
     return out
 
 
@@ -196,10 +229,10 @@ def checks(base: str, changed: list[str], cores: int) -> dict[str, list[str]]:
     }
 
 
-def review_needed(base: str) -> str:
+def review_needed(base: str, head: str = "HEAD") -> str:
     """What to say when the push changes an access rule: its pull request fails without a review in its text."""
     try:
-        rules = access_review.compare(base, "HEAD")
+        rules = access_review.compare(base, head)
     except (SystemExit, SyntaxError, ValueError) as exc:  # CI has the word
         return f"Could not tell whether an access rule changes ({type(exc).__name__}): run scripts/access_review.py."
     if not rules:
@@ -252,29 +285,52 @@ def run(commands: dict[str, list[str]], limit: float | None = None, root: Path =
     return failed, unfinished
 
 
+def pushed() -> dict[str, list[str]]:
+    """The commits to check, each with its branches: those git says it pushes, or by hand the one checked out. A branch deleted (all
+    zeros) and a tag are nothing CI would refuse."""
+    if "--pushed" not in sys.argv[1:] or sys.stdin.isatty():
+        return {"HEAD": []}
+    here, out = _git("rev-parse", "HEAD"), {}
+    for line in sys.stdin:
+        _, commit, ref, _ = line.rsplit(maxsplit=3)  # the first may hold spaces: HEAD@{1 day ago}
+        if ref.startswith("refs/heads/") and commit.strip("0"):
+            out.setdefault("HEAD" if commit == here else commit, []).append(ref.removeprefix("refs/heads/"))
+    return out
+
+
 def main() -> int:
-    base = _git("merge-base", "origin/main", "HEAD")
-    changed = _git("diff", "--name-only", "--no-renames", f"{base}...HEAD").splitlines() if base else []
-    if not changed:
+    pushes, elsewhere = {}, []  # commit -> where it left main, and the files changed since; branches not checked out
+    for head, branches in pushed().items():
+        base = _git("merge-base", "origin/main", head)
+        # -z: git puts a name that is not ASCII in quotes otherwise.
+        names = _git("diff", "--name-only", "--no-renames", "-z", f"{base}...{head}") if base else ""
+        if names:
+            pushes[head] = base, [name for name in names.split("\0") if name]
+            elsewhere += branches if head != "HEAD" else []
+    if not pushes:
         return 0
     signal.signal(signal.SIGTERM, lambda *_: sys.exit(1))  # so that `run` ends what it started
     print("canopy-web: the quick rules, before the push (git push --no-verify goes past them)", file=sys.stderr, flush=True)
+    if elsewhere:
+        print(f"Not checked out here, so the lint and the guards are left to CI: {', '.join(elsewhere)}.", file=sys.stderr)
     began = started = time.monotonic()
-    failed, unfinished = run(LINT, TURN)
-    if same := unbumped(base, changed):
-        failed.append("Published packages need a new version")
-        print("\n== Published packages need a new version", *same, sep="\n  ", file=sys.stderr)
-    if over := oversized(base, changed):
-        failed.append("A file is over its size limit")
-        print("\n== A file is over its size limit", *over, sep="\n  ", file=sys.stderr)
-    if review := review_needed(base):
+    failed, unfinished = run(LINT, TURN) if "HEAD" in pushes else ([], [])
+    for what, rule in (("Published packages need a new version", lambda head, base, changed: unbumped(base, changed, ROOT, head)),
+                       ("A file is over its size limit", lambda head, base, changed: oversized(base, changed, ROOT, head)),
+                       ("A test has a bare time limit", lambda head, base, changed: tight_limits(changed, ROOT, head))):
+        if said := dict.fromkeys(line for head, push in pushes.items() for line in rule(head, *push)):
+            failed.append(what)
+            print(f"\n== {what}", *said, sep="\n  ", file=sys.stderr)
+    for review in dict.fromkeys(filter(None, (review_needed(base, head) for head, (base, _) in pushes.items()))):
         print(f"\n{review}\n", file=sys.stderr, flush=True)
+    if not failed and "HEAD" not in pushes:
+        return 0
     if not failed:
         again = LINT if unfinished else {}  # cut off on a machine too busy for it: once more, beside the guards
         with guards.machine_turn("the push's check", most=max(0, TURN - (time.monotonic() - began))):
             started = time.monotonic()
             left = began + TURN + allowed() - started
-            failed, unfinished = run({**again, **checks(base, changed, os.cpu_count() or 1)}, min(allowed(), max(1, left)))
+            failed, unfinished = run({**again, **checks(*pushes["HEAD"], os.cpu_count() or 1)}, min(allowed(), max(1, left)))
     took = f"{time.monotonic() - started:.0f}s"
     if unfinished:
         print(f"Not finished in {took}: {', '.join(unfinished)}. Run scripts/guards.py, or wait for CI.",
