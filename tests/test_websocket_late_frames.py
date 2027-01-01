@@ -10,11 +10,35 @@ import pytest
 import uvicorn
 import websockets
 from channels.generic.websocket import AsyncJsonWebsocketConsumer
+from uvicorn.protocols.utils import ClientDisconnected
 
-from apps.realtime.late_frames import DropLateFrames
+from apps.realtime.late_frames import DeafAfterClose, DropLateFrames
 
 # Channels looks over the open database connections before every handler.
 pytestmark = pytest.mark.django_db(transaction=True)
+
+
+def _run(app, talk, caplog, servers=None):
+    """Serve `app` on the real server for one client, until the server closes it."""
+    server = uvicorn.Server(uvicorn.Config(
+        app, host="127.0.0.1", port=0, lifespan="off", ws="websockets-sansio", log_config=None))
+    if servers is not None:
+        servers.append(server)
+
+    async def go():
+        running = asyncio.create_task(server.serve())
+        while not server.started:
+            await asyncio.sleep(0.01)
+        port = server.servers[0].sockets[0].getsockname()[1]
+        async with websockets.connect(f"ws://127.0.0.1:{port}/") as ws:
+            await talk(ws)
+            with pytest.raises(websockets.ConnectionClosed):
+                await asyncio.wait_for(ws.recv(), 5)
+        server.should_exit = True
+        await asyncio.wait_for(running, 10)
+
+    with caplog.at_level(logging.INFO):
+        asyncio.run(go())
 
 
 def _serve(wrap, *, server_closes, caplog):
@@ -28,7 +52,7 @@ def _serve(wrap, *, server_closes, caplog):
 
         async def receive_json(self, content, **kwargs):
             if server_closes:
-                protocol = next(iter(server.server_state.connections))
+                protocol = next(iter(servers[0].server_state.connections))
                 protocol.keepalive_timeout()
             else:
                 await self.close(code=4003)
@@ -38,25 +62,65 @@ def _serve(wrap, *, server_closes, caplog):
         async def disconnect(self, code):
             left.append(code)
 
-    server = uvicorn.Server(uvicorn.Config(
-        wrap(Consumer.as_asgi()), host="127.0.0.1", port=0, lifespan="off",
-        ws="websockets-sansio", log_config=None))
+    async def one(ws):
+        await ws.send("{}")
 
-    async def go():
-        running = asyncio.create_task(server.serve())
-        while not server.started:
-            await asyncio.sleep(0.01)
-        port = server.servers[0].sockets[0].getsockname()[1]
-        async with websockets.connect(f"ws://127.0.0.1:{port}/") as ws:
-            await ws.send("{}")
-            with pytest.raises(websockets.ConnectionClosed):
-                await asyncio.wait_for(ws.recv(), 5)
-        server.should_exit = True
-        await asyncio.wait_for(running, 10)
-
-    with caplog.at_level(logging.INFO):
-        asyncio.run(go())
+    servers = []
+    _run(wrap(Consumer.as_asgi()), one, caplog, servers)
     return bool(left)
+
+
+def test_a_consumer_that_closed_its_socket_handles_only_the_disconnect(caplog):
+    """Frames sent before the cut, and group messages already queued, are not acted on."""
+    handled, left = [], []
+
+    class Consumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
+        async def receive_json(self, content, **kwargs):
+            handled.append(content["n"])
+            await self.channel_layer.send(self.channel_name, {"type": "group.frame"})
+            await asyncio.sleep(0.2)  # the rest of the burst, and the group message, are waiting
+            await self.close(code=4003)
+
+        async def group_frame(self, message):
+            handled.append("group")
+
+        async def disconnect(self, code):
+            left.append(code)
+
+    async def burst(ws):
+        for n in range(12):
+            await ws.send(f'{{"n": {n}}}')
+
+    _run(DropLateFrames(Consumer.as_asgi()), burst, caplog)
+    assert handled == [0]
+    assert left == [4003]
+    assert not _errors(caplog)
+
+
+@pytest.mark.parametrize("close_first", [True, False])
+def test_a_frame_for_a_connection_that_is_gone_still_lets_the_consumer_disconnect(close_first, caplog):
+    async def app(scope, receive, send):
+        await send({"type": "websocket.accept"})
+        if close_first:
+            await send({"type": "websocket.close"})
+        await send({"type": "websocket.send", "text": "x"})
+        done.append(True)
+
+    async def send(message):
+        if message["type"] != "websocket.accept":
+            raise ClientDisconnected
+
+    done = []
+    asyncio.run(DropLateFrames(app)({"type": "websocket"}, None, send))
+    assert done
+
+
+def test_every_routed_consumer_stops_acting_once_it_closed():
+    from config.asgi import _websocket_urlpatterns
+
+    routed = [p.callback.consumer_class for p in _websocket_urlpatterns]
+    assert routed
+    assert [c.__name__ for c in routed if not issubclass(c, DeafAfterClose)] == []
 
 
 def _errors(caplog):

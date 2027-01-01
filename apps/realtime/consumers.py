@@ -22,9 +22,10 @@ from apps.workspaces.services import user_workspace_slugs
 
 from . import groups
 from .channels_auth import still_signed_in
+from .late_frames import DeafAfterClose
 
 
-class TurnConsumer(AsyncJsonWebsocketConsumer):
+class TurnConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
     REPLAY_PAGE = 500
 
     async def connect(self):
@@ -98,7 +99,7 @@ class TurnConsumer(AsyncJsonWebsocketConsumer):
         return 0
 
 
-class SupervisorConsumer(AsyncJsonWebsocketConsumer):
+class SupervisorConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
     """Live /supervisor: a per-user group receives runner-status and
     waiting-count deltas; a snapshot is sent on connect. The socket spans all the
     user's workspaces (the fleet is cross-tenant, like /activity)."""
@@ -134,7 +135,7 @@ class SupervisorConsumer(AsyncJsonWebsocketConsumer):
         return supervisor_snapshot(user)
 
 
-class RunnerConsumer(AsyncJsonWebsocketConsumer):
+class RunnerConsumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
     """A runner's persistent control channel (RC1).
 
     PAT-authed via the handshake (channels_auth sets scope["user"]); the runner may
