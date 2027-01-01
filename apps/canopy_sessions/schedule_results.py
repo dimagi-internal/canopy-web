@@ -36,7 +36,7 @@ from apps.common.redact import redact_text
 from apps.harness import initiator as who
 from apps.harness import mail_anchor, sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
-from apps.harness.other_runs import schedule_of
+from apps.harness.other_runs import schedule_of as _run_of
 from apps.harness.routing import EXECUTING
 from apps.harness.services import CONTINUES
 
@@ -99,7 +99,7 @@ def _serving_run(user, credential: dict | None) -> Turn | None:
     """The scheduled run `user`'s login serves, while it may still post. A login held with a laptop's session outlives its
     turn however that ended, so there only a turn that is done counts."""
     turn = turn_asker.serving_turn(user, credential=credential, session_login_live=True)
-    if turn is None or turn.status not in (*EXECUTING, Turn.DONE) or schedule_of(turn) is None:
+    if turn is None or turn.status not in (*EXECUTING, Turn.DONE) or _run_of(turn) is None:
         return None
     return turn
 
@@ -150,7 +150,7 @@ def post(user, credential: dict | None, *, text: str) -> tuple[ScheduleResult, i
     with transaction.atomic():
         # The schedule's row: an edit that ends its right, or a second post of this run, waits or is waited for.
         schedule = (AgentSchedule.objects.select_for_update(of=("self",))
-                    .select_related("agent", "created_by").filter(pk=schedule_of(turn)).first())
+                    .select_related("agent", "created_by").filter(pk=_run_of(turn)).first())
         now = _serving_run(user, credential)    # it may have ended while this waited for the row
         if now is None or now.pk != turn.pk or now.home_session is None:
             raise NotPosted(403, _NOT_A_RUN)
