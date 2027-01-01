@@ -62,6 +62,13 @@ ALLOW: dict[tuple[str, str], str] = {
     ("runner/canopy_runner/canopy_runner/inbox_rules.py", "canopy#679"): "same vendored file",
     ("tests/test_slack_window.py", "2026-11-01"): "the DST date the test asserts through its fixture",
     ("sdk/python/src/canopy_sdk/resources.py", "2025-06-18"): "an MCP protocol revision id",
+    ("apps/harness/same_work.py", "repo#123"): "how a prompt names a pull request: what the code beside it reads",
+    ("apps/harness/schemas/turns.py", "repo#123"): "the same form, as the API returns it",
+    ("apps/workspace_apps/services.py", "2026-11-04"): "an example of a line the code parses",
+    ("frontend/src/dynamicViews/frame/dates.ts", "2026-01-31"): "an example date the function takes",
+    ("frontend/src/dynamicViews/frame/dates.ts", "2026-02-28"): "the date that example gives",
+    ("frontend/src/dynamicViews/frame/dates.ts", "2026-03-05"): "the form a date is written in",
+    ("sdk/python/src/canopy_sdk/host/usage.py", "2026-12-01"): "an example argument",
     ("frontend/src/api/tokenStatus.test.ts", "2027-03-01"): "the fixture date the test uses",
     ("frontend/src/components/ddd/DddLeftNav.tsx", "2026-06-02"): "an example run-id format the regex beside it parses",
 }

@@ -456,7 +456,7 @@ def test_the_opening_and_last_message_are_not_asked_of_every_ranked_row(world, p
 
 def test_a_guests_app_conversation_is_listed_once_however_many_organisations_they_are_in(world):
     """A guest's app conversations pass the tenant gate whatever organisation is read
-    (`access._guest_app_q`), so each one used to be a row per organisation."""
+    (`access._guest_app_q`), so a plain join would list each one once per organisation."""
     from apps.agents import app_entries
 
     guest = get_user_model().objects.create_user(username="g", email="g@dimagi.com")

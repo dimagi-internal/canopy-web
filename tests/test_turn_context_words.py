@@ -92,6 +92,8 @@ EXISTING_FIELDS = frozenset({
     "AgentTaskOut.ask_closed_at", "AgentTaskOut.ask_kind", "AgentTaskOut.ask_open", "TaskCreateIn.ask_body",
     "TaskCreateIn.ask_kind", "TaskDetailOut.ask_body", "TaskDetailOut.ask_closed_at", "TaskDetailOut.ask_kind",
     "TaskDetailOut.ask_open", "TriageOut.ask_kind",
+    # `ask` as the verb: when somebody asked for the computer, and the question a finding puts to a person
+    "TaskComputerOut.ask_at", "BrainRunContextFinding.asks",
 })
 
 

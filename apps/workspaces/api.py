@@ -14,6 +14,7 @@ from collections import Counter
 from uuid import UUID
 
 from django.contrib.auth import get_user_model
+from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.db.models import ProtectedError
 from django.http import HttpRequest
@@ -23,6 +24,7 @@ from ninja.errors import HttpError
 from apps.api.auth import session_auth
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
+from apps.events import metering
 from apps.events.schemas import UsageRecordsOut, UsageSummaryOut
 from apps.workspaces import permissions as perms
 
@@ -306,8 +308,6 @@ def set_workspace_parent(request: HttpRequest, slug: str, payload: WorkspacePare
         if ws.parent_id and payload.parent and payload.parent != ws.parent_id
         and getattr(m, "inherited", False) else None
     )
-    from django.core.exceptions import ValidationError
-    from django.db import transaction
 
     try:
         with transaction.atomic():
@@ -905,7 +905,6 @@ def workspace_usage(request: HttpRequest, slug: str, since: dt.date | None = Non
     site's id for its visitor), `user_id`, `model` or `conversation`. Counted from what each
     machine reports, so it covers work on a subscription too; `list_price_microusd` is millionths
     of a dollar at Anthropic's list price, not what the subscription cost. Admin and above."""
-    from apps.events import metering
 
     _, slugs = tree_slugs(request, slug, tree=tree)
     rows = _usage_rows(slugs, agent=agent, site=site, sub=sub, user_id=user_id, model=model, conversation=conversation)
@@ -926,7 +925,6 @@ def workspace_usage_records(request: HttpRequest, slug: str, after: str = "", li
     filters of `/usage`. Pass `next_cursor` back as `after`, and keep the newest copy of each `id`: a
     record grows while its turn runs, and one that no longer holds comes back with zeros. Admin
     and above."""
-    from apps.events import metering
 
     _, slugs = tree_slugs(request, slug, tree=tree)
     rows = _usage_rows(slugs, agent=agent, site=site, sub=sub, user_id=user_id, model=model, conversation=conversation)

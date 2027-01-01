@@ -216,8 +216,8 @@ def _socket_tests_wait_for_a_slow_machine():
     """A websocket test waits this long for a frame that is due, whatever it asked for.
 
     The test client gives up after one second by default (most tests say two), and on a busy
-    CI machine one consumer's queries can take longer: the merge queue ejected unrelated
-    changes for it (#3414). The wait ends when the frame arrives or the consumer does, so
+    CI machine one consumer's queries can take longer, which would eject unrelated changes
+    from the merge queue. The wait ends when the frame arrives or the consumer does, so
     a passing test is no slower. `receive_nothing` and `disconnect` keep their own short
     waits: those can run to their end in a passing test.
     """
@@ -390,7 +390,7 @@ def _no_live_public_github(_for_the_whole_run):
 
 @pytest.fixture(autouse=True, scope="session")
 def _no_live_scheduled_runs(_for_the_whole_run):
-    """No test reaches GitHub for how canopy-web's scheduled workflows went
+    """No test reaches GitHub for how the scheduled workflows went
     (apps/harness/alerts/nightly_red.py), which the alert clock asks. Here none has run."""
     try:
         from apps.harness.alerts import nightly_red
@@ -405,6 +405,7 @@ def _no_live_scheduled_runs(_for_the_whole_run):
             return {"workflow_runs": []}
 
     _for_the_whole_run.setattr(nightly_red, "_raw_get", lambda workflow: _NoRuns())
+    _for_the_whole_run.setattr(nightly_red, "_raw_recent", lambda repo: _NoRuns())
 
 
 @pytest.fixture(autouse=True, scope="session")

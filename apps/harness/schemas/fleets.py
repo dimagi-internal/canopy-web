@@ -264,7 +264,7 @@ class RunnerFleetLateStartsOut(Schema):
 
 
 class RunnerFleetAddedOut(Schema):
-    """Machines removed because they were no longer needed."""
+    """Machines removed because there was no work for them."""
 
     removed: int
     never_used: int  # of those, the ones that never ran anything

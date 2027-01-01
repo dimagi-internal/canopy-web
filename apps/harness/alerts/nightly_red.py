@@ -1,4 +1,4 @@
-"""Alert source `nightly_red`: a scheduled check of canopy-web's own code keeps failing on main.
+"""Alert source `nightly_red`: a scheduled workflow of canopy-web, or of a repo beside it, keeps failing on main.
 
 A scheduled run blocks nobody's merge, so a red one is only an issue or a line in GitHub until someone
 looks. This puts one that has not passed in its last `RED_RUNS` runs (one, for a check in `WEEKLY`) in front of the agent that keeps
@@ -10,6 +10,10 @@ login, as the repository is public, at most once per `EVERY`. A run that was can
 time proved nothing, so it counts as red. Only a scheduled run counts, so the alert closes with the next one
 that passes. For a check in `WEEKLY` a run started by hand on main counts too: a fix is shown to work the same
 day, not left open for a week.
+
+`OTHER_REPOS` are read whole, one request each: every workflow with a scheduled run among the repo's newest
+`PAGE`, so a new one needs no line here. One that runs too seldom to have `RED_RUNS` there (a weekly one) counts
+at its first red run.
 
 GitHub not answering says nothing about main: the last reading stands, and with none `reconcile` raises,
 which leaves every alert as it is (`alerts.tick`).
@@ -40,6 +44,10 @@ WORKFLOWS = (
     "dependency-caps.yml", "hcp-spec-probe.yml", "job-broker-systemd.yml", "live-dialog.yml",
     "nightly-walks.yml", "runner-release-retry.yml", "runner-windows.yml", "turn-broker-systemd.yml",
 )
+#: The public repos beside it that have scheduled workflows.
+OTHER_REPOS = ("dimagi-internal/ace-web", "dimagi-internal/canopy", "dimagi-internal/connect-labs")
+#: About ten days of them, so a weekly one is among them. 100 take GitHub up to five seconds.
+PAGE = 60
 RED_RUNS = 3
 #: A week between runs is long enough to wait: the first red one counts.
 WEEKLY = frozenset({"contract-nightly.yml"})
@@ -48,6 +56,7 @@ EVERY = timedelta(hours=3)
 RETRY_AFTER = timedelta(minutes=30)
 KEEP = timedelta(days=7)
 TIMEOUT = 3.0
+PAGE_TIMEOUT = 10.0
 READING, ASKED = "harness:nightly_red:reading", "harness:nightly_red:asked"
 
 
@@ -67,8 +76,30 @@ def _raw_get(workflow: str):
         params={**only, "branch": "main", "status": "completed", "per_page": RED_RUNS}, timeout=TIMEOUT)
 
 
+def _raw_recent(repo: str):
+    """The newest finished scheduled runs on a repo's main, of every workflow. A seam, as `_raw_get` is."""
+    return requests.get(f"https://api.github.com/repos/{repo}/actions/runs", timeout=PAGE_TIMEOUT,
+                        params={"event": "schedule", "branch": "main", "status": "completed", "per_page": PAGE})
+
+
+def _read_other(repo: str) -> dict[str, dict]:
+    """`repo/file` -> the same, for the workflows of a repo beside canopy-web."""
+    resp = _raw_recent(repo)
+    resp.raise_for_status()
+    by_file: dict[str, list[dict]] = {}
+    for run in resp.json()["workflow_runs"]:
+        by_file.setdefault(run["path"].partition("@")[0].rpartition("/")[2], []).append(run)
+    red = {}
+    for workflow, runs in by_file.items():
+        needed = RED_RUNS if len(runs) >= RED_RUNS else 1
+        if all(r["conclusion"] != "success" for r in runs[:needed]):
+            red[f"{repo.partition('/')[2]}/{workflow}"] = {
+                "name": runs[0]["name"], "url": runs[0]["html_url"], "repo": repo, "needed": needed}
+    return red
+
+
 def _read() -> dict[str, dict]:
-    """The workflows that are red: file -> its name and its newest run's page."""
+    """The workflows that are red: file (`repo/file` outside canopy-web) -> its name and its newest run's page."""
     red = {}
     for workflow in WORKFLOWS:
         resp = _raw_get(workflow)
@@ -77,11 +108,12 @@ def _read() -> dict[str, dict]:
         runs = resp.json()["workflow_runs"][:needed]
         if len(runs) == needed and all(r["conclusion"] != "success" for r in runs):
             red[workflow] = {"name": runs[0]["name"], "url": runs[0]["html_url"]}
+    for repo in OTHER_REPOS:
+        red |= _read_other(repo)
     return red
 
 
-def _said(workflow: str) -> str:
-    needed = _runs_needed(workflow)
+def _said(needed: int) -> str:
     return "run" if needed == 1 else f"{needed} scheduled runs"
 
 
@@ -109,9 +141,9 @@ def reconcile(now) -> list[Raise]:
         return []
     return [Raise(
         subject_key=f"{KIND}:{workflow}", workspace=keeper.workspace_id,
-        title=f"{run['name']}: its last {_said(workflow)} failed", url="",
+        title=f"{run['name']}: its last {_said(run.get('needed') or _runs_needed(workflow))} failed", url="",
         body="Canopy checks its own code on a schedule, and this check keeps failing. Nothing you use has stopped.",
-        details=(f"{REPO}, .github/workflows/{workflow}, on main. Newest run: {run['url']} "
+        details=(f"{run.get('repo', REPO)}, .github/workflows/{workflow.rpartition('/')[2]}, on main. Newest run: {run['url']} "
                  "(`gh run view <id> --log-failed`). Fix the cause; it closes with the next "
                  f"{'run' if workflow in WEEKLY else 'scheduled run'} on main that passes."),
         scopes=(f"agent:{keeper.slug}", f"workspace:{keeper.workspace_id}"), fingerprint=workflow,
@@ -121,8 +153,9 @@ def reconcile(now) -> list[Raise]:
 def actions(alert, user) -> list[Action]:
     if not auto_debug.can_handle(user, alert.workspace_id):
         return []
-    workflow = alert.subject_key.partition(":")[2]
-    return [Action("open", "Open its runs", False, href=f"https://github.com/{REPO}/actions/workflows/{workflow}"),
+    repo, _, workflow = alert.subject_key.partition(":")[2].rpartition("/")
+    repo = f"{REPO.partition('/')[0]}/{repo}" if repo else REPO
+    return [Action("open", "Open its runs", False, href=f"https://github.com/{repo}/actions/workflows/{workflow}"),
             DISMISS]
 
 

@@ -10511,7 +10511,7 @@ def _repos_root() -> pathlib.Path:
 
 
 def _move_clone_under_its_owner(clones: pathlib.Path, name: str, url: str, clone: pathlib.Path) -> None:
-    """Clones used to be named by the bare name alone. One that is `url`'s becomes `clone`, with the
+    """An older machine has clones named by the bare name alone. One that is `url`'s becomes `clone`, with the
     worktrees that hang off it (conversations' unfinished work); any other repo's is left."""
     old = clones / f"{name}.git"
     if clone.exists() or not old.is_dir() \

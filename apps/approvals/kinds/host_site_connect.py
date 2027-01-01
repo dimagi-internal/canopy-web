@@ -2,7 +2,7 @@
 
 Stands in for `POST /api/workspaces/{slug}/host-sites` followed by `PATCH /api/products/{slug}` with `site`: an agent
 that set a site's side up fills everything in, and an owner reads it and signs. The route needs an owner of the
-workspace and a passkey from a browser, because a connected site's key can vouch for who its visitors are; this kind
+workspace and a passkey from a browser, because a host site's key can vouch for who its visitors are; this kind
 asks for the same, so it carries `step_up`.
 
 The agent reads the values with `discover_site` before it files, which a workspace admin's login may: values the site
@@ -98,7 +98,7 @@ class HostSiteConnect(Kind):
                     else f"{SITE_URLS}: none. It may not show the agent panel anywhere")
         if p.agents:
             plan.append(f"{AGENTS}: {', '.join(p.agents)}")
-        plan.append("A connected site may also tell canopy who its visitors are, members of this workspace included. "
+        plan.append("A host site may also tell canopy who its visitors are, members of this workspace included. "
                     "Disconnect it at any time in Settings › Host sites")
         return Described(
             workspace=ws.slug,

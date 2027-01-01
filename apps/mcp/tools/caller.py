@@ -17,6 +17,7 @@ import uuid
 
 from asgiref.sync import sync_to_async
 from django.contrib.auth import get_user_model
+from apps.harness import drills
 
 from apps.mcp.audit import current_user_id, write_audit
 from apps.mcp.server import mcp
@@ -66,7 +67,6 @@ def _may_tell(turn, claims: dict) -> bool:
 
 def _envelope_for_caller_token(turn_id: str, claims: dict) -> dict:
     """The middleware has already pinned `turn_id` to the token's conversation."""
-    from apps.harness import drills
     from apps.harness.caller_context import build
     from apps.harness.models import Turn
 
