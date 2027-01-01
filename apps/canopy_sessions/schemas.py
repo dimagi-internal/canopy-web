@@ -1079,6 +1079,12 @@ class PullRequestWatchIn(PullRequestIn):
                                                            "happened")
 
 
+class PullRequestSeenIn(PullRequestIn):
+    until: Literal["merged", "deployed"] = Field(description="What you read: it is merged, or a deploy of it went well")
+    workflow: str = Field(default="deploy-labs.yml", max_length=100,
+                          description="The deploy workflow's file name, for `deployed`")
+
+
 class PullRequestWatchOut(Schema):
     """`watching: true`: end your turn, and canopy starts this conversation's next one. `false`: there is nothing to
     wait for, and `outcome` says how it stands (merged | closed | conflict | check_failed)."""

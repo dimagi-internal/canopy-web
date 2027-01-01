@@ -10,7 +10,8 @@ import uuid
 
 from django.conf import settings
 from django.db import IntegrityError, transaction
-from django.db.models import Q
+from django.db.models import F, Q, Value
+from django.db.models.functions import Concat
 from django.utils import timezone
 
 from apps.harness import sensitivity
@@ -579,6 +580,19 @@ def unqueue_send(session: Session, turn_id, user, *, by: str = "") -> bool:
 
     sid = session.pk
     transaction.on_commit(lambda: publish_queued(sid))
+    return True
+
+
+def add_to_queued(turn: Turn, text: str) -> bool:
+    """Add `text` to a message canopy itself sent into a conversation that is not sensitive, which no machine has taken
+    yet. False when one has: the write is guarded on QUEUED, as a withdrawal's is."""
+    if not Turn.objects.filter(pk=turn.pk, status=Turn.QUEUED).update(prompt=Concat(F("prompt"), Value(text))):
+        return False
+    # The ledger path's own row; a transcript-sourced conversation has none yet.
+    for line in Message.objects.filter(session_id=turn.chat_session_id, source_turn_id=turn.pk, role=Message.USER):
+        line.plaintext += text
+        line.content = {**line.content, "text": line.plaintext}
+        line.save(update_fields=["plaintext", "content"])
     return True
 
 

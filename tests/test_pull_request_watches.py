@@ -18,10 +18,17 @@ from django.utils import timezone
 from apps.agents.models import Agent
 from apps.attention import plain
 from apps.canopy_sessions import child_signals, close_policy, control, housekeeping, judging, pr_watches, reaper
-from apps.canopy_sessions.models import Message, PullRequestWatch, RunnerBinding, Session, SessionParticipant
+from apps.canopy_sessions.models import (
+    Message,
+    PullRequestWatch,
+    RunnerBinding,
+    Session,
+    SessionHandoff,
+    SessionParticipant,
+)
 from apps.common import github_public
 from apps.events.models import Event
-from apps.harness import session_sync, turn_mode
+from apps.harness import riders, routing, session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -155,8 +162,10 @@ def _wakes(turn):
     return list(Turn.objects.filter(chat_session=turn.chat_session, initiator_via=pr_watches.VIA))
 
 
-def _tick(minutes=0):
-    """The clock, `minutes` from now."""
+def _tick(minutes=0, *, still_at_work=False):
+    """The clock, `minutes` from now, the agent having ended its turn after it set the wait."""
+    if not still_at_work:
+        Turn.objects.filter(status=Turn.RUNNING).update(status=Turn.DONE, finished_at=timezone.now())
     return pr_watches.tick(now=timezone.now() + dt.timedelta(minutes=minutes))
 
 
@@ -490,6 +499,23 @@ def test_a_conversation_waits_for_no_more_than_ten(w, github):
     _watch(agent, status=409, number=pr_watches.MAX_LIVE + 1)
 
 
+def test_waits_that_are_over_and_only_kept_do_not_count_among_the_ten(w, github):
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    for number in range(1, 21):
+        github.page(number)
+    for number in range(1, 11):
+        _watch(client, number=number)
+    github.events(*(("merged", timezone.now(), number) for number in range(1, 11)))
+    _tick(5, still_at_work=True)
+    assert PullRequestWatch.objects.filter(ended_at=None, outcome="merged").count() == 10
+    for number in range(11, 21):
+        _watch(client, number=number)
+    _watch(client, number=20)               # one that still goes may be set again
+    github.page(1)
+    _watch(client, status=409, number=1)    # and one that is over would be the eleventh
+
+
 def test_nothing_left_to_wait_for_is_answered_at_once(w, github):
     github.page(state="closed", merged=True, merged_at=timezone.now().isoformat())
     said = _watch(w.login(w.turn(w.owner)))
@@ -512,6 +538,319 @@ def test_a_wake_that_fails_is_tried_again_and_still_comes_once(w, github, monkey
     monkeypatch.setattr(pr_watches.send_paths, "send_from", real)
     _tick(10)
     assert len(_wakes(turn)) == 1
+
+
+# -- what the conversation has seen already ------------------------------------------------
+
+def _post(client, what, status=200, **body):
+    r = client.post(f"{URL}/{what}", json.dumps({"repo": REPO, "number": 7} | body), content_type="application/json")
+    assert r.status_code == status, r.content
+    return r.json().get("stopped")
+
+
+def _merged_while_at_work(w, github, *, until="merged", **turn):
+    """The wait ends while the turn that set it still runs: `(the turn, its login)`."""
+    turn = w.turn(w.owner, **turn)
+    client = w.login(turn)
+    _watch(client, until=until)
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    return turn, client
+
+
+@pytest.mark.parametrize("how, body", [("stop", {}), ("seen", {"until": "merged"}), ("seen", {"until": "deployed"})])
+def test_a_merge_the_agent_saw_in_the_turn_that_waited_starts_no_other(w, github, how, body):
+    """canopy read the merge first, so its message stood in the queue when the agent took the wait back."""
+    turn, client = _merged_while_at_work(w, github)
+    assert _post(client, how, **body) is True
+    _tick(8)
+    _tick(60 * 24)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == "stopped"
+
+
+def test_a_merge_the_agent_did_not_see_is_told_when_its_turn_ends(w, github):
+    turn, _client = _merged_while_at_work(w, github)
+    chat = Session.objects.filter(housekeeping.candidates_q(), pk=turn.chat_session_id)
+    assert _wakes(turn) == [] and not chat.exists()
+    github.events()                     # a busy repository: GitHub lists the newest hundred only
+    asked = len(github.asked)
+    _tick(6)
+    [woken] = _wakes(turn)
+    assert "is merged" in woken.prompt and len(github.asked) == asked
+    _tick(7)
+    assert len(_wakes(turn)) == 1
+
+
+def test_what_it_ended_with_is_kept_too(w, github):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    github.fails(_check())
+    _tick(5, still_at_work=True)
+    github.checks()
+    _tick(6)
+    assert "https://x/t" in _wakes(turn)[0].prompt
+
+
+def test_a_merge_seen_leaves_the_wait_for_the_deploy(w, github):
+    turn, client = _merged_while_at_work(w, github, until="deployed")
+    assert _post(client, "seen", until="merged") is False
+    assert _post(client, "seen", until="deployed", workflow="other.yml") is False
+    github.deploys(_run(3, timezone.now() + dt.timedelta(minutes=6)))
+    _tick(20)
+    assert "https://github.com/run/3" in _wakes(turn)[0].prompt
+    _post(client, "seen", status=422)
+    _post(client, "seen", status=422, until="closed")
+
+
+def test_a_deploy_seen_takes_back_the_wait_for_it(w, github):
+    turn, client = _merged_while_at_work(w, github, until="deployed")
+    github.deploys(_run(3, timezone.now() + dt.timedelta(minutes=6)))
+    _tick(20, still_at_work=True)
+    assert PullRequestWatch.objects.get().outcome == "deployed"
+    assert _post(client, "seen", until="deployed") is True
+    _tick(21)
+    assert _wakes(turn) == []
+
+
+def test_only_the_agents_running_turn_says_what_it_saw(w, github):
+    turn, client = _merged_while_at_work(w, github)
+    person = bearer_client(PersonalToken.create_for_user(user=w.owner, label="mine")[0])
+    _post(person, "seen", status=403, until="merged")
+    assert _post(w.login(w.turn(w.owner)), "seen", until="merged") is False         # another conversation's
+    _done(turn)
+    _post(client, "seen", status=403, until="merged")
+    _tick(6)
+    assert len(_wakes(turn)) == 1
+
+
+def test_setting_a_wait_again_that_is_over_starts_it_anew(w, github):
+    """The agent takes the conflict away while it still works, and waits again: the old end is no news."""
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    _watch(client)
+    github.page(mergeable_state="dirty")
+    _tick(13, still_at_work=True)
+    assert PullRequestWatch.objects.get().outcome == "conflict"
+    github.page()
+    assert _watch(client)["watching"] is True
+    _tick(14)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == ""
+
+
+def test_an_end_kept_when_it_is_set_again_as_the_clock_ticks_is_not_told(w, github, monkeypatch):
+    turn, client = _merged_while_at_work(w, github)
+    end = pr_watches._end
+
+    def late(watch_id, how, *, now):
+        monkeypatch.setattr(pr_watches, "_end", end)
+        github.events()
+        _watch(client)
+        return end(watch_id, how, now=now)
+    monkeypatch.setattr(pr_watches, "_end", late)
+    _tick(6, still_at_work=True)
+    _tick(7)
+    assert _wakes(turn) == [] and PullRequestWatch.objects.get().outcome == ""
+
+
+@pytest.mark.parametrize("ahead", ["a person's message", "the move to another machine"])
+def test_what_runs_first_in_the_conversation_may_see_it_too(w, github, ahead):
+    turn = w.turn(w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    if ahead == "a person's message":
+        first = w.turn(w.owner, chat=turn.chat_session)
+        Turn.objects.filter(pk=first.pk).update(status=Turn.QUEUED, claimed_by=None)
+    else:
+        move = SessionHandoff.objects.create(session=turn.chat_session, deadline=timezone.now())
+    github.events(("merged", timezone.now()))
+    _tick(5)
+    assert _wakes(turn) == []
+    if ahead == "a person's message":
+        Turn.objects.filter(pk=first.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+        assert _post(w.login(first), "seen", until="merged") is True
+        _tick(6)
+        assert _wakes(turn) == []
+    else:
+        SessionHandoff.objects.filter(pk=move.pk).update(settled_at=timezone.now(), quiet=True, parked_at=timezone.now())
+        _tick(6)                        # parked: nothing but a message brings it back
+        assert len(_wakes(turn)) == 1
+
+
+@pytest.mark.parametrize("dispatched, by, told", [
+    (False, "owner", 1), (False, "editor", 1), (False, "nobody", 0),
+    (True, "owner", 1), (True, "editor", 0), (True, "nobody", 0)])
+def test_a_turn_that_takes_messages_as_it_runs_is_told_at_once(w, github, dispatched, by, told):
+    """Exactly when the claim would let the message into that turn (`routing.may_ride`), not a rule of its own."""
+    Runner.objects.filter(pk=w.box.pk).update(capabilities={"midturn": 1})
+    turn = w.turn(None if by == "nobody" else getattr(w, by))
+    _watch(w.login(turn))
+    if by == "nobody":                  # its box left a dialog open there
+        RunnerBinding.objects.create(session=turn.chat_session, runner=w.box, session_key="k",
+                                     pending_question={"options": [{"label": "Yes"}]})
+    if dispatched:
+        Turn.objects.filter(pk=turn.pk).update(agent=w.hal, chat_session=None, canopy_session=turn.chat_session)
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    wakes = _wakes(turn)
+    assert len(wakes) == told and all(routing.blocking_turn(t) is None for t in wakes)
+
+
+@pytest.mark.parametrize("ahead", ["a message nobody can take", "a move that never ends"])
+def test_what_is_only_queued_there_holds_a_wait_for_minutes(w, github, ahead):
+    """It may never run: a message pinned to a machine that is off held the wait until its limit, a day later."""
+    turn, _client = _merged_while_at_work(w, github)
+    if ahead == "a message nobody can take":
+        off = Runner.objects.create(name="off", kind=Runner.CLOUD, owner=w.owner, workspace=w.ws)
+        stuck = w.turn(w.owner, chat=Session.objects.create(agent=w.hal, workspace=w.ws, created_by=w.owner))
+        Turn.objects.filter(pk=stuck.pk).update(status=Turn.QUEUED, claimed_by=None, pinned_runner=off,
+                                                chat_session=turn.chat_session)
+    else:
+        SessionHandoff.objects.create(session=turn.chat_session, deadline=timezone.now())
+    _tick(9)
+    assert _wakes(turn) == []
+    _tick(11)
+    assert "is merged" in _wakes(turn)[0].prompt
+
+
+def test_a_turn_that_outlasts_the_waits_limit_still_takes_it_back(w, github):
+    turn, client = _merged_while_at_work(w, github)             # the limit is six hours
+    _tick(6 * 60 + 31, still_at_work=True)
+    assert _wakes(turn) == [] and _post(client, "seen", until="merged") is True
+    _tick(6 * 60 + 32)
+    assert _wakes(turn) == []
+
+
+def test_a_wake_that_fails_after_such_a_turn_is_tried_again(w, github, monkeypatch):
+    turn, _client = _merged_while_at_work(w, github)
+    send = pr_watches._send
+    monkeypatch.setattr(pr_watches, "_send", lambda *a: 1 / 0)
+    _tick(8 * 60)
+    assert PullRequestWatch.objects.get().ended_at is None
+    monkeypatch.setattr(pr_watches, "_send", send)
+    _tick(8 * 60 + 1)
+    assert len(_wakes(turn)) == 1
+
+
+def test_a_conversation_where_one_turn_follows_the_other_is_told_all_the_same(w, github):
+    turn, _client = _merged_while_at_work(w, github)
+    _done(turn)
+    w.turn(w.owner, chat=turn.chat_session, claimed_at=timezone.now() + dt.timedelta(hours=5))
+    _tick(6 * 60 + 29, still_at_work=True)
+    assert _wakes(turn) == []
+    _tick(6 * 60 + 31, still_at_work=True)
+    assert "is merged" in _wakes(turn)[0].prompt
+
+
+@pytest.mark.parametrize("at_work", [True, False])
+def test_waits_that_end_close_together_come_as_one_message(w, github, at_work):
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    github.page(8)
+    _watch(client)
+    _watch(client, number=8)
+    _wake_in(client, 10)
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=at_work)
+    github.events(("merged", timezone.now()), ("closed", timezone.now(), 8))
+    _tick(9, still_at_work=at_work)
+    _tick(11)
+    [woken] = _wakes(turn)
+    assert woken.prompt.count("Automatic message from canopy") == 1
+    for words in (f"{LINK} is merged", "pull/8 was closed without", "canopy wait pr 8", "time you set here has come"):
+        assert words in woken.prompt
+    assert Message.objects.get(source_turn_id=woken.pk).plaintext == woken.prompt
+    assert {(x.woke_id, x.ended_at is None) for x in PullRequestWatch.objects.all()} == {(woken.pk, False)}
+
+
+def test_one_of_several_taken_back_leaves_the_others(w, github):
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    github.page(8)
+    _watch(client)
+    _watch(client, number=8)
+    github.events(("merged", timezone.now()), ("merged", timezone.now(), 8))
+    _tick(5, still_at_work=True)
+    assert _post(client, "stop") is True
+    _tick(6)
+    [woken] = _wakes(turn)
+    assert "pull/8 is merged" in woken.prompt and "pull/7" not in woken.prompt
+
+
+def test_a_message_a_machine_has_taken_is_not_added_to(w, github, monkeypatch):
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    github.page(8)
+    _watch(client)
+    _watch(client, number=8)
+    github.events(("merged", timezone.now()))
+    _tick(5)
+    [first] = _wakes(turn)
+    unread = pr_watches._unread
+
+    def taken_since(*a):
+        found = unread(*a)
+        Turn.objects.filter(pk=first.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+        return found
+    monkeypatch.setattr(pr_watches, "_unread", taken_since)
+    github.events(("merged", timezone.now(), 8))
+    _tick(9)                            # taken between the look and the write: still told, on its own
+    monkeypatch.setattr(pr_watches, "_unread", unread)
+    _tick(13)
+    first.refresh_from_db()
+    assert "pull/8" not in first.prompt
+    assert ["pull/8" in t.prompt for t in _wakes(turn) if t.pk != first.pk] == [True]
+
+
+def test_a_message_its_machine_may_yet_say_it_delivered_is_not_added_to(w, github):
+    """Queued again because the machine never reported it: the report can still come, and ends that message as read."""
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    github.page(8)
+    _watch(client)
+    _watch(client, number=8)
+    github.events(("merged", timezone.now()))
+    _tick(5)
+    [first] = _wakes(turn)
+    Turn.objects.filter(pk=first.pk).update(origin_ref={**first.origin_ref, riders.UNREPORTED: {"rode": str(turn.pk)}})
+    github.events(("merged", timezone.now(), 8))
+    _tick(9)
+    _tick(15)
+    first.refresh_from_db()
+    assert "pull/8" not in first.prompt
+    assert ["pull/8" in t.prompt for t in _wakes(turn) if t.pk != first.pk] == [True]
+
+
+def test_what_another_persons_turn_read_leaves_the_wait_of_the_first(w, github):
+    chat = Session.objects.create(agent=w.hal, workspace=w.ws, title="Ship it", created_by=w.owner)
+    SessionParticipant.objects.create(session=chat, user=w.editor, role=SessionParticipant.EDITOR)
+    turn = w.turn(w.owner, chat=chat)
+    _watch(w.login(turn))
+    _done(turn)
+    theirs = w.login(w.turn(w.editor, chat=chat))
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    assert _post(theirs, "seen", until="merged") is False
+    _tick(6)
+    assert [t.initiator_user for t in _wakes(turn)] == [w.owner]
+
+
+def test_waits_for_different_people_are_told_apart(w, github):
+    """Each message's turn has its own person's authority."""
+    chat = Session.objects.create(agent=w.hal, workspace=w.ws, title="Ship it", created_by=w.owner)
+    SessionParticipant.objects.create(session=chat, user=w.editor, role=SessionParticipant.EDITOR)
+    github.page(8)
+    turn = w.turn(w.owner, chat=chat)
+    _watch(w.login(turn))
+    _done(turn)
+    _watch(w.login(w.turn(w.editor, chat=chat)), number=8)
+    github.events(("merged", timezone.now()), ("merged", timezone.now(), 8))
+    _tick(5)
+    [first] = _wakes(turn)
+    _done(first)
+    _tick(6)
+    told = {t.initiator_user: t.prompt for t in _wakes(turn)}
+    assert "pull/7" in told[w.owner] and "pull/8" in told[w.editor]
+    assert "pull/8" not in told[w.owner] and "pull/7" not in told[w.editor]
 
 
 # -- who may, and for whom -------------------------------------------------------------
@@ -649,7 +988,7 @@ def test_one_request_answers_for_every_watched_pull_request_and_the_hour_is_boun
     assert github.asked == [f"/repos/{REPO}/issues/events"]
     assert not PullRequestWatch.objects.filter(ended_at=None).exists()
 
-    PullRequestWatch.objects.update(ended_at=None)
+    PullRequestWatch.objects.update(ended_at=None, outcome="")
     github.events()
     github.asked.clear()
     for minute in range(5, 65):
@@ -905,6 +1244,24 @@ def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, g
     assert woken.origin_ref["thread_key"] == MAIL           # the box resumes the conversation it kept for the thread
     assert (woken.initiator_user, MAIL in woken.prompt) == (w.owner, True)
     assert "reply on that thread" in woken.prompt
+
+
+@pytest.mark.parametrize("status", [Turn.QUEUED, Turn.RUNNING])
+def test_a_second_mail_on_the_thread_may_see_the_end_of_the_wait_first(w, github, status):
+    """Its turn is the thread's own record's, and works in the session that waits."""
+    turn = _mailed(w, w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    second = _mailed(w, w.owner, linked=False)
+    Turn.objects.filter(pk=second.pk).update(status=status, **({"claimed_by": None} if status == Turn.QUEUED else {}))
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()
+    Turn.objects.filter(pk=second.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=second)
+    assert _post(w.login(second), "seen", until="merged") is True
+    _tick(6)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()
 
 
 def test_the_next_wait_of_that_work_still_answers_by_email_until_the_person_writes_in_it(w, github):
