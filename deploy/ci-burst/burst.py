@@ -493,7 +493,8 @@ class Controller:
             self.send_jobs_here(runners)
         except Exception as e:  # noqa: BLE001 -- said on the page; the burst still ends on time
             print("run:", e)
-            self.canopy.act("report", message=str(e)[:400])
+            self.canopy.act("report", online=sum(r["status"] == "online" for r in runners),   # what we did see
+                            busy=sum(r["busy"] for r in runners), waiting=sum(waiting.values()), message=str(e)[:400])
             return STEP_S
         wrong = f"{wrong} {unseen}".strip()
         limits, before = self.stuck(waiting, runners), dict(re.findall(r"(\S+)=([^\s,]+)", b.get("stuck_since") or ""))

@@ -54,6 +54,7 @@ class WorkspaceAppsConfig(AppConfig):
         from apps.attention import alerts  # noqa: PLC0415 — models: registry not ready at load
 
         alerts.register("apps.workspace_apps.alerts_failing")
+        alerts.register("apps.workspace_apps.alerts_job")
         ticks.register("workspace_apps.jobs", _jobs, 15)
 
 

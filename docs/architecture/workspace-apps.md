@@ -390,6 +390,8 @@ adds or changes a job is an admin's to publish.
 - **`tick` keeps it going.** While the record says the work is on and no turn is on it, the job is started again, with a
   growing wait if it keeps ending quickly. If no start ever collected its access, it is given up after 20 minutes
   (`NEVER_OPENED`) and the reason goes in `note_field`. So **a job must be safe to start twice** and find its own work again.
+- **One that failed raises an alert** (`alerts_job.py`: what counts as failed, when it closes). The workspace's steward agent
+  has it first and may hand it to whoever started the job; with no steward nobody is mailed.
 - A **test copy** of the app asks for nothing.
 
 ## The overlay (`overlay.py`)

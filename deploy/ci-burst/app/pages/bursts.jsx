@@ -79,6 +79,9 @@ function Tokens({ repos, vault, canopy }) {
 
 function Now({ b, act, busy, may }) {
   const quietFor = (Date.now() - new Date(b.seen_at || b.requested_at).getTime()) / 60000
+  const up = b.online || 0 // GitHub sees it ready for a job. b.machines_up also counts those still starting
+  const starting = Math.max(0, (b.machines_up || 0) - up)
+  const short = b.status === 'running' && b.waiting > 0 && up < b.machines
   const line = {
     requested: 'Machines are starting. Jobs move over once every repo has one ready, usually within 2 minutes.',
     running: `Heavy test jobs are going to our machines until ${clock(b.ends_at)}.`,
@@ -90,10 +93,11 @@ function Now({ b, act, busy, may }) {
         <Button tone="destructive" disabled={busy} confirm="Wind down now? Running jobs finish first." onClick={() => act('wind_down', { record: b.id })}>Wind down</Button>)}>
       <Stack gap={3}>
         <p>{line}{b.repos ? ` Repos: ${b.repos}.` : ''}</p>
+        {short && <p role="status">Fewer machines are up than asked for ({up} of {b.machines}), and {b.waiting} {b.waiting === 1 ? 'job is' : 'jobs are'} waiting. {starting ? `${starting} more ${starting === 1 ? 'is' : 'are'} starting.` : 'No more are starting yet.'}</p>}
         {b.message && <p>{b.message}</p>}
         {quietFor > 5 && <p role="alert">No update for {Math.round(quietFor)} minutes. canopy starts the burst's job again by itself. If this stays, machines still shut themselves off at their time limit, but jobs could be left waiting; ask Hal to check.</p>}
         <Grid cols={4}>
-          <Stat label="Machines ready" value={b.online || 0} hint={`${b.machines_up || 0} on, ${b.machines} at most`} />
+          <Stat label="Machines up" value={`${up} of ${b.machines}`} hint={starting ? `${starting} starting` : 'they follow the jobs'} />
           <Stat label="Running a job" value={b.busy || 0} />
           <Stat label="Jobs waiting for one" value={b.waiting || 0} />
           <Stat label="Spent so far" value={dollars(spent(b))} hint="estimate" />

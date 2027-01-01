@@ -473,6 +473,21 @@ def test_an_aws_error_mid_burst_is_shown_and_does_not_stop_the_burst():
     assert w.b["message"] == "" and w.b["status"] == "running"
 
 
+def test_an_aws_error_does_not_leave_the_page_with_an_old_count_of_machines():
+    w = World(hours=3)
+    w.go(120)
+    assert w.b["online"] > 0
+    w.registered.clear()     # every machine was lost, and AWS will not say so or start others
+    w.jobs, w.aws_error = 5, "AWS is not answering"
+    w.go(90)
+    assert w.b["status"] == "running" and (w.b["online"], w.b["busy"]) == (0, 0) and w.b["waiting"] > 0
+
+
+def test_the_page_shows_the_machines_that_are_up_beside_those_asked_for():
+    page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
+    assert '<Stat label="Machines up" value={`${up} of ${b.machines}`}' in page and "const up = b.online || 0" in page
+
+
 def test_a_repo_open_to_strangers_gets_no_machines():
     w = World()
     w.strangers = ["web"]
