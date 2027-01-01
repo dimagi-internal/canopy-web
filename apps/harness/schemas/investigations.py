@@ -8,6 +8,8 @@ from typing import Literal
 from ninja import Schema
 from pydantic import Field
 
+from apps.attention.schemas import AlertQuestionOut
+
 InvestigationStatus = Literal["open", "held", "debugger_failed", "resolved", "pending_deploy", "escalated"]
 
 
@@ -84,6 +86,8 @@ class FailureInvestigationDetailOut(FailureInvestigationOut):
     """One investigation, with each of its recent failed turns' metadata."""
 
     failed_turns: list[FailedTurnOut] = Field(default_factory=list)
+    # Set: a person has already been asked about its alert (`AlertOut.question`, for who may read that alert).
+    question: AlertQuestionOut | None = None
 
 
 class InvestigationSessionOut(Schema):

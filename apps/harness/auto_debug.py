@@ -1245,22 +1245,25 @@ def resolve_from_alert(inv: FailureInvestigation, *, by=None,
     return resolve(inv, note=note, by=by, close_alert=close_alert)
 
 
-def hand_off(inv: FailureInvestigation, *, ask: str, found: str = "", to=None, by=None) -> FailureInvestigation:
+def hand_off(inv: FailureInvestigation, *, ask: str, found: str = "", to=None, by=None, session=None) -> FailureInvestigation:
     """It needs a person: reassign its alert to `to` (default: the debugger
     agent's owner) with a one-line `ask` and what was `found`, keeping it open. That person is told
-    once (the alert framework's hand-off); repeats after this only count. Refused
+    once (the alert framework's hand-off), and an agent's ask is the alert's open question, asked in `session`; repeats after this only count. Refused
     on a resolved row — there is nothing open to hand over."""
     if inv.status == FailureInvestigation.RESOLVED:
         raise ValueError(f"investigation {inv.pk} is resolved; nothing to hand off")
     person = to or default_person(inv)
     if person is None:
         raise ValueError("there is no one to hand it to: name `to`")
-    if by is not None and Agent.objects.filter(user=by).exists():
+    agent = Agent.objects.filter(user=by).first() if by is not None else None
+    if agent is not None:
         plain.refuse_jargon(f"{ask}\n{found}")  # an agent wrote it: for the person, not for whoever builds canopy
         plain.refuse_relay(ask, investigator(inv))
     with_person(inv, person, ask, found)
     inv.save()
-    sync_alert(inv, by=by)
+    alert = sync_alert(inv, by=by)
+    if agent is not None and alert is not None:
+        alerts.note_handed(alert, words=ask, agent=agent, session=session)
     return inv
 
 

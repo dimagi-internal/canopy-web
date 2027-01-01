@@ -100,6 +100,23 @@ class Alert(models.Model):
         indexes = [models.Index(fields=["status", "workspace"], name="attention_alert_status_ws")]
 
 
+class AlertQuestion(models.Model):
+    """What a person was asked about an alert (`alerts.open_questions` says which still stand): at most one by handing
+    it to them (`to`), and what a conversation asked beside that. `session`: the conversation that asked, whose
+    readers alone may read the words, unless they are a hand-off's, which are in the history already."""
+
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="questions")
+    at = models.DateTimeField()
+    words = models.CharField(max_length=300, blank=True, default="")
+    agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    session = models.ForeignKey(
+        "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
+
 class AlertEvent(models.Model):
     """One row of an alert's audit trail — written in the same transaction as the change.
 
@@ -119,8 +136,11 @@ class AlertEvent(models.Model):
     #: The handler changed (`Alert.handler_agent` / `handler_user`). Payload:
     #: `{"agent": slug|None, "user": id|None, "ask": str}`.
     ASSIGNED = "assigned"
+    #: A conversation put a question about it to its person (`alerts.ask`). Payload empty: everyone who
+    #: sees the alert reads this trail, and the words and the agent's name are not for all of them.
+    ASKED = "asked"
     KIND_CHOICES = [(k, k) for k in (RAISED, CHANGED, ACTED, NOTIFIED, DISMISSED, UNDISMISSED, RESOLVED, REOPENED,
-                                     ASSIGNED)]
+                                     ASSIGNED, ASKED)]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")
     at = models.DateTimeField()

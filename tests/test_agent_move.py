@@ -286,6 +286,7 @@ _NOT_THE_AGENTS = {
                                  "the agent-task gate once one moves away",
     "attention.Alert": "`handler_agent` is who is WORKING the alert, not whose it is; it lives in its "
                        "subject's workspace, and its source re-raises it there",
+    "attention.AlertQuestion": "who asked a person about an alert; it stays with the alert",
     "canopy_sessions.CoachingRole": "the workspace OWNER's designation of a coach for that workspace; it stays "
                                     "where they made it. A moved agent loses the membership the session ACL's "
                                     "tenant gate needs there, so it reads nothing until its new home's owner "

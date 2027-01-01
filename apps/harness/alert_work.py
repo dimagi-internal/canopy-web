@@ -22,6 +22,7 @@ from django.db import transaction
 from django.utils import timezone
 
 from apps.agents.models import Agent
+from apps.attention.alerts import open_question
 from apps.attention.models import Alert
 from apps.workspaces import services as wsvc
 
@@ -105,8 +106,14 @@ def _start(agent, waiting, now):
     return turn
 
 
+def _asked(alert) -> str:
+    q = open_question(alert)
+    return (f" [a person was asked about it at {q.asked_at:%Y-%m-%d %H:%M} UTC and "
+            f"{'has yet to answer: do not ask again' if q.live else 'has not answered yet'}]") if q is not None else ""
+
+
 def prompt(rows) -> str:
-    lines = "\n".join(f"- alert {a.pk} ({a.kind}, {a.workspace_id}): {a.title}" for a in rows)
+    lines = "\n".join(f"- alert {a.pk} ({a.kind}, {a.workspace_id}): {a.title}{_asked(a)}" for a in rows)
     return f"""canopy gave you {len(rows)} open alert(s). Nobody else has been told about them: they are yours until each is closed or handed to a person.
 
 {lines}

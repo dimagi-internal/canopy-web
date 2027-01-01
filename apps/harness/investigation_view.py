@@ -169,6 +169,7 @@ def view(user, inv: FailureInvestigation) -> dict | None:
 _EVENT_WORDS = {
     "raised": "Found", "changed": "Updated", "dismissed": "Dismissed{by}",
     "undismissed": "Put back{by}", "resolved": "Resolved{by}", "reopened": "Reopened: it came back",
+    "asked": "A person was asked about it",
 }
 
 
@@ -213,6 +214,8 @@ def alert_of(user, inv: FailureInvestigation) -> dict | None:
     offered = [a for a in alerts.visible_actions(alert, user) if a.href != page]   # not a link to this page
     named = bool(turn_failure.actions(alert, user))
     events = list(AlertEvent.objects.filter(alert=alert).select_related("actor").order_by("at", "pk"))
+    if not named:   # that a person was asked is for who may read the alert
+        events = [e for e in events if e.kind != AlertEvent.ASKED]
     ids = {pk for e in events for pk in [*((e.payload or {}).get("to") or []), (e.payload or {}).get("user")] if pk}
     names = {u.pk: _name(u) for u in get_user_model().objects.filter(pk__in=ids)} if named else {}
     slugs = {(e.payload or {}).get("agent") for e in events} - {None, ""}
