@@ -127,7 +127,8 @@ def why_kept(h) -> str:
     commit ids, are this alert's `details`."""
     if _only_code(h):
         return f"some code it had been working on did not copy across.{_at_stake(h)}"
-    return h.close_error or "left open: it holds the only copy of its work"
+    # `handoff` says what happened, then the runner's words in brackets.
+    return h.close_error.partition(" (")[0] or "left open: it holds the only copy of its work"
 
 
 def reconcile(now) -> list[Raise]:
