@@ -134,6 +134,8 @@ MAX_LEFT_NAMED = 40
 #: asks whether a session could be packed whole now, while its run goes on. 2: on a cloud box, also
 #: whether a closed session holds work that is nowhere else (`cloud_runner._check_closed`).
 PACK_CHECK_VERSION = 2
+#: How many recent commits `_find_record` compares a folder with, of main and of all branches.
+RECORD_LOOK = 200
 
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
@@ -784,6 +786,64 @@ def _landed(clone: Path, rev: str) -> bool:
         return False
 
 
+def _record(worktree: Path) -> Path | None:
+    """Where the clone that `worktree` hangs off keeps its record of it; None for what is no worktree."""
+    try:
+        record = Path((worktree / ".git").read_text().partition("gitdir:")[2].strip())
+    except (OSError, UnicodeDecodeError):
+        return None
+    return record if record.is_absolute() and record.parent.name == "worktrees" else None
+
+
+def _nearest(worktree: Path, clone: Path, main: str) -> str:
+    """The recent commit of `clone` that the files of `worktree` differ least from, "" for none. What
+    it has to write goes to a folder of its own, not to the clone."""
+    # The default branch first: of two that differ as little, the pushed one is right.
+    recent = [*(_out(clone, "rev-list", f"--max-count={RECORD_LOOK}", main).split() if main else []),
+              *_out(clone, "rev-list", f"--max-count={RECORD_LOOK}", "--branches", "--remotes").split()]
+    best, least = "", None
+    with tempfile.TemporaryDirectory(prefix="canopy-record-") as tmp:
+        (Path(tmp) / "objects").mkdir()
+        env = {**os.environ, "GIT_DIR": str(clone), "GIT_WORK_TREE": str(worktree),
+               "GIT_INDEX_FILE": str(Path(tmp) / "index"), "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(clone / "objects")}
+        _git(worktree, "add", "--all", env=env)
+        tree = _out(worktree, "write-tree", env=env)
+        for sha in dict.fromkeys(recent):
+            differs = len(_out(worktree, "diff-tree", "-r", "--name-only", sha, tree, env=env).splitlines())
+            if least is None or differs < least:
+                best, least = sha, differs
+            if not differs:
+                break
+    return best
+
+
+def _find_record(worktree: Path) -> None:
+    """Make `worktree` a worktree of its clone again when git's record of it was pruned, its files as
+    they are. The commit it was on went with the record: the recent one its files differ least from is
+    taken, so a folder nobody changed shows no change, and what was changed is packed as a change.
+    Staged files come back unstaged. A record that is there, or whose clone is gone, is left alone."""
+    record = _record(worktree)
+    if not record or record.exists() or not record.parent.parent.is_dir():
+        return
+    clone = record.parent.parent
+    main = _out(clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD", check=False) or _out(
+        clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main", check=False)
+    try:
+        best = _nearest(worktree, clone, main) or main
+    except (SnapshotError, subprocess.TimeoutExpired):
+        best = main     # what differs from it shows as changed, and is packed
+    if not best:
+        return
+    spare = worktree / f".canopy-{os.getpid()}"
+    _git(clone, "worktree", "add", "--quiet", "--no-checkout", "--detach", str(spare), best)
+    made = Path(_out(spare, "rev-parse", "--absolute-git-dir"))
+    os.replace(spare / ".git", worktree / ".git")
+    spare.rmdir()
+    (made / "gitdir").write_text(f"{worktree / '.git'}\n")
+    _git(worktree, "reset", "--quiet")
+
+
 def _capture_one(worktree: Path, *, transcript: Path | None = None,
                  max_bytes: int = MAX_ARCHIVE_BYTES, clone: bool = False) -> tuple[bytes, dict]:
     """Pack ONE checkout's (or plain folder's) work. `clone`: a clone the session made, whose
@@ -801,8 +861,11 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         # that repo would carry someone else's tree): its files are the work.
         return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)
     try:
+        _find_record(worktree)
         top = _out(worktree, "rev-parse", "--show-toplevel")
     except (SnapshotError, OSError) as exc:
+        if not clone and _record(worktree) and not _record(worktree).exists():
+            return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)   # its clone is gone too
         raise SnapshotError(f"{worktree} is not a git worktree ({exc})") from exc
     worktree = Path(top)
     head = _out(worktree, "rev-parse", "HEAD")
@@ -972,7 +1035,7 @@ def _folder_files(folder: Path) -> tuple[list[str], list[dict]]:
         for name in sorted(names):
             rel = (rel_dir / name).as_posix()
             path = here / name
-            if rel == FOLDER_MARKER:
+            if rel in (FOLDER_MARKER, ".git"):
                 continue
             if is_secret_name(rel):
                 skipped.append({"path": rel, "why": "its name says it holds a secret"})

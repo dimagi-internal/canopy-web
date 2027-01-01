@@ -111,17 +111,29 @@ def _reattach(source: pathlib.Path, clone: pathlib.Path, folder: pathlib.Path) -
     _git("-C", str(folder), "reset", "--quiet")
 
 
+def _keep_record(folder: pathlib.Path) -> None:
+    """Lock git's record of `folder`. A turn sees its own conversation's folder and no other
+    (`turn_folders.mirror_binds`), so a `git worktree prune` in one turn took every other
+    conversation's folder for deleted, and its record with the commit it was on went."""
+    record = pathlib.Path(_git("-C", str(folder), "rev-parse", "--absolute-git-dir").strip())
+    if record.parent.name == "worktrees" and not (record / "locked").exists():
+        (record / "locked").write_text("a conversation's folder: other conversations cannot see it\n")
+
+
 def ready(source: pathlib.Path, clone: pathlib.Path, folder: pathlib.Path) -> str:
     """What `folder` is now: "made" (a new worktree), "moved" (to the newest commit), "kept" (its
     changes, or its branch, are left alone) or "plain" (a folder with files and no repo)."""
     if not (folder / ".git").exists():
         if folder.is_dir() and any(folder.iterdir()):
             return "plain"
-        # -f: the folder may have been a worktree of this clone before, tidied away since.
-        _git("-C", str(clone), "worktree", "add", "--quiet", "-f", "--detach", str(folder), _tip(clone))
+        # -f: the folder may have been a worktree of this clone before, tidied away since; twice
+        # for one that was locked (`_keep_record`).
+        _git("-C", str(clone), "worktree", "add", "--quiet", "-f", "-f", "--detach", str(folder), _tip(clone))
+        _keep_record(folder)
         return "made"
     if (folder / ".git").is_file():
         _reattach(source, clone, folder)
+        _keep_record(folder)
     status = _git("-C", str(folder), "status", "--porcelain")
     if status.strip() or _try("-C", str(folder), "symbolic-ref", "-q", "HEAD") is not None:
         return "kept"
