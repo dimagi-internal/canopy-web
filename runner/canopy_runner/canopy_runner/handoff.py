@@ -274,14 +274,30 @@ def _folder_origin(clone: Path, url: str) -> Path | None:
     return Path(os.path.join(clone, re.sub(r"^file://", "", said.strip(), flags=re.I)))
 
 
+def _borrows_from(clone: Path) -> Path | None:
+    """The folder whose objects `clone` uses (`git clone --shared`), which git notes apart from any remote."""
+    note = Path(os.path.join(clone, _out(clone, "rev-parse", "--git-path", "objects/info/alternates", check=False)))
+    try:
+        said = Path(note.read_text(errors="replace").split("\n", 1)[0]) if note.is_file() else None
+    except OSError:
+        return None
+    if said is None or said.name != "objects" or not said.is_absolute():
+        return None
+    return said.parent.parent if said.parent.name == ".git" else said.parent
+
+
 def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
     """(origin as another machine can reach it, what of `clone` is on it, its default branch), the last
     two as `git rev-list` names them. In a clone of a folder here, `origin/x` is that folder's own
-    branch, pushed or not: what counts there is what the folder itself got from the real remote."""
-    url = _out(clone, "remote", "get-url", "origin", check=False)
-    folder = _folder_origin(clone, url)
+    branch, pushed or not: what counts there is what the folder itself got from the real remote. So too
+    with its remote taken away, when it still borrows that folder's objects: its whole history cannot
+    travel where the folder was cloned without the files of old commits (`--filter=blob:none`)."""
+    names = _out(clone, "remote").split()
+    name = "origin" if "origin" in names or len(names) != 1 else names[0]
+    url = _out(clone, "remote", "get-url", name, check=False)
+    folder = _folder_origin(clone, url) or (None if url else _borrows_from(clone))
     if folder is None:
-        return url, ["--remotes"], _default_branch_ref(clone)
+        return url, ["--remotes" if name == "origin" else f"--remotes={name}"], _default_branch_ref(clone)
     real = "" if _only_here(url) else url
     known: set[str] = set()
     if real:   # fetched or pushed since it was pointed there: only those refs have a log of their own
@@ -301,6 +317,11 @@ def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
                 if met and _has_commit(clone, met):
                     known.add(met)
                     base = met
+            # Its own HEAD may be a commit the folder never saw: then the folder's main, where the clone has it.
+            at = main and not base and _out(folder, "rev-parse", main)
+            if at and _has_commit(clone, at):
+                known.add(at)
+                base = at
     if not base and (main := _default_branch_ref(clone)) and _out(clone, "rev-parse", main) in known:
         base = main
     return real, sorted(known), base
