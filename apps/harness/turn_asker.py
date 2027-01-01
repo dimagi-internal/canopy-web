@@ -514,23 +514,23 @@ def standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
     return _standing_of(turn, agent)
 
 
-def _scope_it_reads(turn: Turn, agent: Agent, scope: int) -> tuple[int, int | None]:
-    """(what it reads, the person who moved or repeated it, if one did). The first is `scope`, or `NOBODY` when a person stands behind `turn` who may not have it: a scoped turn can be moved or
+def _scope_it_reads(turn: Turn, agent: Agent, scope: int) -> tuple[int, int | None, bool]:
+    """(what it reads, the person who moved or repeated it, if one did, whether they run the agent). The first is `scope`, or `NOBODY` when a person stands behind `turn` who may not have it: a scoped turn can be moved or
     repeated by somebody, and gives them no one else's sessions unless they run the agent."""
     try:
         person = _person_of(turn)
     except Refused:
-        return NOBODY, turn.initiator_user_id  # canopy cannot vouch for them
+        return NOBODY, turn.initiator_user_id, False  # canopy cannot vouch for them
     if person is None and not (turn.initiator_kind in (who.SYSTEM, who.AGENT)
                                or turn.initiator_kind == who.USER and _agent_login(turn.initiator_user)):
-        return NOBODY, None  # a contact, or nobody established
+        return NOBODY, None, False  # a contact, or nobody established
     if person is None and turn.initiator_kind == who.SYSTEM and turn.initiator_user_id:
         person = None if _agent_login(turn.initiator_user) else turn.initiator_user
     if person is None:
-        return scope, None
-    acting_cap(turn)
-    may = person.is_active and (person.pk == scope or agent.is_admin(person))
-    return scope if may else NOBODY, person.pk
+        return scope, None, False
+    acting_cap(turn)  # lowers `person` for `is_admin`, as on their own turn
+    runs_it = person.is_active and agent.is_admin(person)
+    return scope if runs_it or person.is_active and person.pk == scope else NOBODY, person.pk, runs_it
 
 
 def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
@@ -538,9 +538,9 @@ def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
     conversation_id = str(turn.chat_session_id or ref.get("chat_session_id") or "")
     if (scope := reads_for_of(turn)) is not None:
         # Before anything else: whoever started, moved or repeated it, a scoped turn stays one.
-        reads, person_id = _scope_it_reads(turn, agent, scope)
-        return AnsweringTo(str(turn.pk), person_id=person_id, unattended=True, reads_for=reads,
-                           conversation_id=conversation_id)
+        reads, person_id, runs_it = _scope_it_reads(turn, agent, scope)
+        return AnsweringTo(str(turn.pk), person_id=person_id, unattended=True, operator=runs_it,
+                           reads_for=reads, conversation_id=conversation_id)
     try:
         person = _principal(turn)
     except Refused:

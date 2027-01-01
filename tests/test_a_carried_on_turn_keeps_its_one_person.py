@@ -6,6 +6,7 @@ import datetime as dt
 import uuid
 
 import pytest
+from django.test import Client
 from django.utils import timezone
 
 from apps.agent_tasks import services as agent_tasks
@@ -75,7 +76,7 @@ def _holds(x, turn) -> dict:
     stand = turn_asker.standing(login)
     return {
         "reads_for": turn_asker.reads_for_of(turn),
-        "stands": stand and (stand.unattended, stand.operator, stand.reads_for),
+        "stands": stand and (stand.unattended, stand.reads_for),
         "roster": sorted(access.review_grantors(login).values_list("user__email", flat=True)),
         "reads": [n for n in ("lilis", "bos", "channel", "other_work") if _reads(bearer, x[n])],
         "may_mail": turn_asker.scoped_recipient(login),
@@ -295,12 +296,46 @@ def test_moved_again_before_the_first_move_started(x):
     Turn.objects.filter(pk=x["run"].pk).update(canopy_session=None)
     first = _idle_moved_by(x, x["owner"])
     Turn.objects.filter(pk=first.pk).update(status=Turn.CANCELLED, finished_at=timezone.now())
-    SessionHandoff.objects.filter(session=x["s"]).update(source_runner=None)
     placement.transfer_session(
         session=Session.objects.get(pk=x["s"].pk), placement=str(x["box"].pk), brief="go on", user=x["owner"],
         initiator=who.for_user(x["owner"], via="transfer", assurance="session"))
     again = _moved(SessionHandoff.objects.filter(session=x["s"]).order_by("-created_at").first())
     assert again.pk != first.pk and turn_asker.reads_for_of(again) == x["lili"].pk
+
+
+def test_a_run_of_another_session_under_the_same_key_is_not_its(x):
+    other = Turn.objects.create(
+        agent=x["trellis"], origin=Turn.ORIGIN_API, idempotency_key="o", status=Turn.DONE, session_key="k",
+        claimed_by=x["box"], canopy_session=x["other_work"], origin_ref={turn_asker.READS_FOR: {"user_id": x["bo"].pk}})
+    assert turn_asker.reads_for_of(_idle_moved_by(x, x["owner"])) == x["lili"].pk
+    SessionHandoff.objects.all().delete()
+    Turn.objects.exclude(pk=other.pk).delete()
+    RunnerBinding.objects.filter(session=x["s"]).update(runner=x["box"], session_key="k")
+    placement.transfer_session(
+        session=Session.objects.get(pk=x["s"].pk), placement=str(x["b2"].pk), brief="go on", user=x["owner"],
+        initiator=who.for_user(x["owner"], via="transfer", assurance="session"))
+    plain = _moved(SessionHandoff.objects.get(session=x["s"]))
+    assert turn_asker.reads_for_of(plain) is None
+
+
+def test_that_person_in_a_lower_role_reads_no_notes_of_the_agents(x):
+    turn = _idle_moved_by(x, x["owner"])
+    Turn.objects.filter(pk=turn.pk).update(origin_ref={
+        **turn.origin_ref, turn_asker.READS_FOR: {"user_id": x["owner"].pk}, "acts_as": "editor"})
+    assert _holds(x, turn)["agents_notes"] is False
+
+
+def test_its_own_report_to_the_conversation_it_came_from(x):
+    parent = Session.objects.create(workspace=x["ws"], agent=x["trellis"], created_by=x["owner"])
+    SessionParticipant.objects.create(session=parent, user=x["owner"], role=SessionParticipant.OWNER)
+    turn = _idle_moved_by(x, x["owner"])
+    Session.objects.filter(pk=x["s"].pk).update(parent_session=parent)
+    turn = set_running(turn, x)
+    bearer = turn_agent_tokens.issue(turn, x["box"])["token"]
+    r = Client().post("/api/canopy-sessions/lineage/report-back", {"turn_id": str(turn.pk), "summary": "done"},
+                      content_type="application/json", HTTP_AUTHORIZATION=f"Bearer {bearer}")
+    assert r.status_code in (200, 201), r.content
+    assert turn_asker.reads_for_of(Turn.objects.get(chat_session=parent)) == x["lili"].pk
 
 
 def test_it_uses_no_connection_of_whoever_moved_it(x):

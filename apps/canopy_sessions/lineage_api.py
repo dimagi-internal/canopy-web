@@ -23,7 +23,7 @@ from apps.api.errors import refusals as declared_refusals
 from apps.api.route_gates import gate
 from apps.attention import alerts, alerts_api
 from apps.harness import initiator as who
-from apps.harness import acting_person, provenance, sensitivity, turn_asker
+from apps.harness import acting_person, provenance, repeat, sensitivity, turn_asker
 from apps.harness.models import Turn
 from apps.workspaces import links
 
@@ -163,8 +163,8 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         if asker is None:
             raise HttpError(409, "reporting back is a person's call, and this turn has no person behind it")
         child = own
-        initiator = who.for_user(asker, via=REPORT_VIA,
-                                 assurance=turn.initiator_assurance or who.INTERNAL)
+        initiator = repeat.limited(who.for_user(asker, via=REPORT_VIA,
+                                                assurance=turn.initiator_assurance or who.INTERNAL), turn)
         writer = who.by_agent(turn.acting_agent)
     else:
         child = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)

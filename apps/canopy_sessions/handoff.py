@@ -55,7 +55,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, staleness, transcript_ingest
+from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -151,13 +151,15 @@ def _initiator_from(fields: dict | None, user):
 
 def _last_run(h: SessionHandoff) -> Turn | None:
     """The run `h`'s session goes on from: the one cut off to move it, else the newest that ran there. The move took the
-    source's key off the binding, and each move of the session kept the one it took. One that never started says
-    nothing."""
+    source's key off the binding, and each move of the session kept the one it took; a key is used again, so it counts
+    only on that machine, before that move, for a run of no other session. One that never started says nothing."""
     if h.carries_on_from_id:
         return h.carries_on_from
-    ran = Q()
-    for key in {h.source_session_key, *h.session.handoffs.values_list("source_session_key", flat=True)}:
-        ran |= staleness.driving_q(h.session_id, h.session.agent_id, key)
+    ran = Q(chat_session=h.session_id) | Q(canopy_session=h.session_id)
+    if h.session.agent_id is not None:
+        for move in h.session.handoffs.exclude(source_session_key=""):
+            ran |= Q(agent=h.session.agent_id, session_key=move.source_session_key, claimed_by=move.source_runner_id,
+                     created_at__lte=move.created_at, canopy_session__isnull=True)
     started = Q(claimed_at__isnull=False) | Q(claimed_by__isnull=False)     # its runner may be gone since
     return Turn.objects.filter(ran & started).order_by("-created_at").first()
 

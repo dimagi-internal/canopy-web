@@ -17,7 +17,6 @@ from __future__ import annotations
 
 import json
 
-from django.contrib.auth import get_user_model
 from django.db import IntegrityError, transaction
 
 from . import turn_asker
@@ -60,8 +59,7 @@ def may_read(user, agent) -> bool:
         if stand is None or stand.reads_for == turn_asker.NOBODY:
             return False
         if stand.reads_for is not None and stand.person_id is not None:
-            # Moved or repeated by a person: only one who may read the document themselves.
-            return agent.is_admin(get_user_model().objects.get(pk=stand.person_id))
+            return stand.operator   # moved or repeated by a person: only one who may read it themselves
         return stand.unattended or stand.operator
     return agent.is_admin(user)
 
