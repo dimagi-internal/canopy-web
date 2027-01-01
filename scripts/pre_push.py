@@ -206,7 +206,8 @@ def review_needed(base: str) -> str:
         return ""
     return "\n  ".join((
         "This changes an access rule, so the pull request's text needs a review section, or CI fails it:", *rules,
-        "What it must say: uv run --extra dev python scripts/access_review.py (with --body <file> it checks the text)."))
+        "What it must say: uv run --extra dev python scripts/access_review.py (with --body <file> it checks the text).",
+        "Until that review is back and in the text, don't queue it (`gh pr merge --auto`)."))
 
 
 def _ended(how: str, said: str) -> set[str]:
