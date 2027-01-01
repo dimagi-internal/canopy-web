@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
-import hashlib
 import logging
 from pathlib import PurePosixPath
 
@@ -56,7 +55,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, lifecycle, person_wrote, services, transcript_ingest
+from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -1107,16 +1106,13 @@ def receive_part(h: SessionHandoff, *, part: int, parts: int, data: bytes) -> in
         h = SessionHandoff.objects.select_for_update().get(pk=h.pk)
         if h.capture_status == SessionHandoff.CAPTURED:
             raise ValueError("this snapshot was already received")
-        archive, _ = HandoffArchive.objects.select_for_update().get_or_create(handoff=h)
         if part == 0:
-            archive.data, h.parts_received = b"", 0
+            handoff_store.start(h.pk)
         elif part != h.parts_received:
             raise ValueError(f"expected part {h.parts_received}, got {part}")
-        body = bytes(archive.data) + data
-        if len(body) > MAX_ARCHIVE_BYTES:
+        if handoff_store.size(h.pk) + len(data) > MAX_ARCHIVE_BYTES:
             raise ValueError(f"snapshot over the {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB cap")
-        archive.data = body
-        archive.save(update_fields=["data"])
+        handoff_store.append(h.pk, data)
         h.parts_received = part + 1
         h.save(update_fields=["parts_received"])
         return h.parts_received
@@ -1135,10 +1131,8 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
             return h
         now = timezone.now()
         if ok:
-            archive = HandoffArchive.objects.filter(handoff=h).first()
-            data = bytes(archive.data) if archive else b""
             want = (manifest or {}).get("sha256") or ""
-            if not data or hashlib.sha256(data).hexdigest() != want:
+            if not want or handoff_store.sha256(h.pk) != want:
                 ok, error = False, "the uploaded snapshot did not match its checksum"
         late = h.settled_at is not None
         if not ok and nothing:
