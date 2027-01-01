@@ -123,8 +123,10 @@ Declared in `pyproject.toml`:
 
 ### Running locally
 
-pytest is in the `dev` extra, so each command names it: a plain `uv run pytest` in a fresh clone
-fails with `Failed to spawn: pytest`. The same command, from the top of the repo or from the part's own folder, runs a test
+The test tools are the `dev` extra. At the top of the repo uv installs it by default (the `dev` group in
+`pyproject.toml` names the extra), so a plain `uv run pytest` works in a fresh clone too; in a part's own folder only
+`--extra dev` does, so the commands here say it. The image leaves it out: the `Dockerfile` passes `--no-default-groups`
+(`tests/test_image_installs_the_lock.py`). The same command, from the top of the repo or from the part's own folder, runs a test
 in any part of it (`runner/`, `packages/`, `sdk/`), one part in each run: each has a `dev` extra (`tests/test_first_test_run.py`). A Python without the
 packages is told so, with the command.
 

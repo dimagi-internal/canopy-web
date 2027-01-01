@@ -585,6 +585,11 @@ dev = [
     { name = "ruff" },
 ]
 
+[package.dev-dependencies]
+dev = [
+    { name = "canopy-web", extra = ["dev"] },
+]
+
 [package.metadata]
 requires-dist = [
     { name = "ag-ui-protocol", specifier = ">=1.0,<2.0" },
@@ -635,6 +640,9 @@ requires-dist = [
     { name = "whitenoise", specifier = ">=6.6,<7.0" },
 ]
 provides-extras = ["dev"]
+
+[package.metadata.requires-dev]
+dev = [{ name = "canopy-web", extras = ["dev"] }]
 
 [[package]]
 name = "cbor2"
