@@ -28,7 +28,7 @@ from apps.canopy_sessions.models import (
 )
 from apps.common import github_public
 from apps.events.models import Event
-from apps.harness import routing, session_sync, turn_mode
+from apps.harness import riders, routing, session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -799,6 +799,39 @@ def test_a_message_a_machine_has_taken_is_not_added_to(w, github, monkeypatch):
     first.refresh_from_db()
     assert "pull/8" not in first.prompt
     assert ["pull/8" in t.prompt for t in _wakes(turn) if t.pk != first.pk] == [True]
+
+
+def test_a_message_its_machine_may_yet_say_it_delivered_is_not_added_to(w, github):
+    """Queued again because the machine never reported it: the report can still come, and ends that message as read."""
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    github.page(8)
+    _watch(client)
+    _watch(client, number=8)
+    github.events(("merged", timezone.now()))
+    _tick(5)
+    [first] = _wakes(turn)
+    Turn.objects.filter(pk=first.pk).update(origin_ref={**first.origin_ref, riders.UNREPORTED: {"rode": str(turn.pk)}})
+    github.events(("merged", timezone.now(), 8))
+    _tick(9)
+    _tick(15)
+    first.refresh_from_db()
+    assert "pull/8" not in first.prompt
+    assert ["pull/8" in t.prompt for t in _wakes(turn) if t.pk != first.pk] == [True]
+
+
+def test_what_another_persons_turn_read_leaves_the_wait_of_the_first(w, github):
+    chat = Session.objects.create(agent=w.hal, workspace=w.ws, title="Ship it", created_by=w.owner)
+    SessionParticipant.objects.create(session=chat, user=w.editor, role=SessionParticipant.EDITOR)
+    turn = w.turn(w.owner, chat=chat)
+    _watch(w.login(turn))
+    _done(turn)
+    theirs = w.login(w.turn(w.editor, chat=chat))
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    assert _post(theirs, "seen", until="merged") is False
+    _tick(6)
+    assert [t.initiator_user for t in _wakes(turn)] == [w.owner]
 
 
 def test_waits_for_different_people_are_told_apart(w, github):

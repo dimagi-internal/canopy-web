@@ -61,7 +61,7 @@ from django.utils.dateparse import parse_datetime
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import mail_anchor, routing, sensitivity, sent_to_fix, shared_lane, triggers, turn_asker
+from apps.harness import mail_anchor, riders, routing, sensitivity, sent_to_fix, shared_lane, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
 from apps.harness.models import AgentSchedule, SentToFix, Turn
 from apps.harness.services import capped_before
@@ -340,12 +340,14 @@ def stop(user, credential, *, repo: str, number: int) -> bool:
 
 def seen(user, credential, *, repo: str, number: int, until: str, workflow: str = "") -> bool:
     """The caller's conversation has read that the pull request is merged, or that a deploy of it by `workflow` went well:
-    take back what would only tell it that. A wait for the deploy outlives the merge. False when there was none."""
-    _turn, session = _serving(user, credential)
+    take back what would only tell it that. A wait for the deploy outlives the merge, and one set for another person stays
+    theirs: this turn does not go on with their work. False when there was none."""
+    turn, session = _serving(user, credential)
     told = Q(until=PullRequestWatch.MERGED)
     if until == PullRequestWatch.DEPLOYED:
         told |= Q(until=PullRequestWatch.DEPLOYED, workflow=workflow)
-    return _end_live(session.pull_request_watches.filter(told), (repo or "").strip().lower(), number, STOPPED)
+    mine = session.pull_request_watches.filter(told, accountable=_accountable(turn, user))
+    return _end_live(mine, (repo or "").strip().lower(), number, STOPPED)
 
 
 def _end_live(watches, repo: str, number: int, outcome: str) -> bool:
@@ -790,13 +792,14 @@ def _queued_ahead(turn: Turn) -> bool:
 
 def _unread(session: Session, watch: PullRequestWatch) -> Turn | None:
     """The message of another wait that no machine has taken yet and `watch` may join: for the same person, and sent to
-    fix the same record, if any."""
+    fix the same record, if any. Not one whose machine may still say that it was read (`riders.delivered_late`)."""
     waiting = Turn.objects.filter(chat_session=session, status=Turn.QUEUED, initiator_via=VIA,
                                   initiator_user=watch.accountable).order_by("created_at")
     for turn in waiting:
         set_in = set(PullRequestWatch.objects.filter(woke=turn).values_list("turn_id", flat=True)) | {watch.turn_id}
         one_errand = len(set_in) == 1 or not SentToFix.objects.filter(turn__in=[pk for pk in set_in if pk]).exists()
-        if one_errand and not capped_before(turn):      # that one was read, and its run was cut off
+        late = riders.UNREPORTED in (turn.origin_ref or {})
+        if one_errand and not late and not capped_before(turn):      # that one was read, and its run was cut off
             return turn
     return None
 
