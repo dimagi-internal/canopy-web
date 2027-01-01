@@ -7,6 +7,7 @@ idempotency."""
 from __future__ import annotations
 
 import io
+import json
 
 import pytest
 from django.contrib.auth.models import User
@@ -378,3 +379,125 @@ def test_gate_key_is_a_valid_row_id():
     review = ReviewRequest(run_id="r", gate="concept_change", request_json={})
     key = review_gate.gate_key(review, "narrative_verdict")
     assert key.startswith("gate-") and "_" not in key
+
+
+# ------------------------------------------------- the review's open questions
+
+
+def _ask(world, **stored):
+    """A story review stored with ``stored`` beside the story; its board's decisions as the owner reads them."""
+    rj = {**_request_json(), "narrative": "Amina orders supplies.", **stored}
+    resp = world["owner"].post("/api/w/connect/reviews/", {"request_json": rj, "visibility": "link"},
+                               content_type="application/json")
+    assert resp.status_code == 201, resp.content
+    return _decisions(world["owner"])
+
+
+def _decisions(client, token=""):
+    resp = client.get(f"/api/storyboards/supply-phones-every-adult{token}", {"ws": "connect"} if not token else {})
+    assert resp.status_code == 200, resp.content
+    return resp.json()["decisions"]
+
+
+def _above_the_gate(rows):
+    at = next(i for i, d in enumerate(rows) if d["question"].startswith("Approve this narrative"))
+    return [(d["plain_question"], d["value"]) for d in rows[:at]]
+
+
+GAPS = {"why_brief": {"problem": "Ordering is slow.", "spine": [], "gaps": [
+    {"id": "G1", "type": "DECISION", "detail": "Should the ledger carry the partner's name?",
+     "proposed_action": "Keep the neutral name until the partner agrees to be named on screen in this story."},
+    {"id": "G2", "type": "RESEARCH", "detail": "Nobody has confirmed the wording.", "proposed_action": ""},
+    {"id": "G3", "detail": "Settled last week.", "proposed_action": "None.", "resolved": "2026-10-01"},
+]}}
+
+
+def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
+    rows = _ask(world, **GAPS, open_questions=["Which cut first?"])
+    assert _above_the_gate(rows) == [
+        ("Which cut first?", ""),
+        ("Should the ledger carry the partner's name?",
+         "Keep the neutral name until the partner agrees to be named on screen in this story."),
+        ("Nobody has confirmed the wording.", ""),
+    ]
+    # They ask, so they sit in the same open group as the gate; they are not rows a person rules.
+    assert all(d["review_ask"] and not d["editable"] for d in rows[:3])
+    assert len(rows) == 4
+
+
+@pytest.mark.parametrize(("stored", "shown"), [
+    ("Which cut first?", [("Which cut first?", "")]),
+    ({"question": "Which cut first?", "recommended": "The long one"}, [("Which cut first?", "The long one")]),
+    ([{"prompt": "Which cut first?", "recommendation": "The long one"}], [("Which cut first?", "The long one")]),
+    ([{"id": "q1", "text": "Which?", "options": ["Long", "Short"], "default": "Long"}],
+     [("Which? Options: Long; Short.", "Long")]),
+    ({"q1": "Which cut first?", "q2": {"question": "Who films?", "proposed_action": "Us"}},
+     [("Which cut first?", ""), ("Who films?", "Us")]),
+    ([{"topic": "Cuts", "note": "Two are old"}], [("topic: Cuts; note: Two are old", "")]),
+    ([["Which cut first?"], 7, None, "", {}, True], [("Which cut first?", ""), ("7", "")]),
+    (["Same?", "Same?"], [("Same?", "")]),
+    ([f"Two questions that begin with the very same sixty characters and then differ: {x}?" for x in "ab"],
+     [(f"Two questions that begin with the very same sixty characters and then differ: {x}?", "") for x in "ab"]),
+    (json.loads("[" * 400 + '"deep?"' + "]" * 400), []),
+    (None, []),
+])
+def test_every_shape_of_stored_question_is_shown(world, stored, shown):
+    assert _above_the_gate(_ask(world, open_questions=stored)) == shown
+
+
+@pytest.mark.parametrize("why_brief", [None, [], "text", {"gaps": None}, {"gaps": "one"}, {"gaps": [None, 3, {}]}])
+def test_a_malformed_why_brief_never_breaks_the_page(world, why_brief):
+    assert len(_ask(world, why_brief=why_brief)) in (1, 2)
+
+
+def test_a_decision_the_gate_cannot_carry_is_shown_as_a_question(world):
+    gate = _request_json()["decisions"]
+    long = {"id": "name", "prompt": "Which name?", "recommended": "Neutral",
+            "options": ["Neutral", "The partner's own name on every single screen we film"]}
+    rows = _ask(world, decisions=[*gate, long, {"prompt": "No id here?"}])
+    assert [q.split(" Options")[0] for q, _ in _above_the_gate(rows)] == ["Which name?", "No id here?"]
+
+
+def test_the_grounding_notes_stay_with_the_workspace(world):
+    """A board link goes to people outside; the why-brief was never on it."""
+    _ask(world, **GAPS, open_questions=["Which cut first?"])
+    board = Storyboard.objects.get()
+    guest = _decisions(Client(), token=f"?t={board.ensure_share_token()}")
+    assert [d["question"] for d in guest] == [
+        "Which cut first?", "Approve this narrative as the build plan, or send it back to re-draft?"]
+    assert len(_decisions(world["viewer"])) == 4
+
+
+def test_each_waiting_review_brings_its_own_questions(world):
+    _ask(world, **GAPS)
+    rj = _request_json()
+    rj["decisions"] = [{"id": "gap-export", "prompt": "Build the export now?", "options": ["build", "defer"],
+                        "recommended": "build"}]
+    rj["open_questions"] = ["Who pays for it?"]
+    resp = world["owner"].post("/api/w/connect/reviews/", {"request_json": rj, "visibility": "link"},
+                               content_type="application/json")
+    assert resp.status_code == 201, resp.content
+    asked = [q for q, _ in _above_the_gate(_decisions(world["owner"]))]
+    assert "Who pays for it?" in asked and "Nobody has confirmed the wording." in asked
+
+
+def test_the_questions_stay_readable_once_the_story_is_approved(world):
+    rows = _ask(world, **GAPS)
+    resp = world["owner"].post(f"/api/w/connect/storyboards/supply-phones-every-adult/decisions/{rows[-1]['id']}/edit",
+                               {"action": "confirm"}, content_type="application/json")
+    assert resp.status_code == 200, resp.content
+    assert ReviewRequest.objects.get().status == "resolved"
+    after = _decisions(world["owner"])
+    assert [d["question"] for d in after if d["review_ask"]] == [rows[-1]["question"]]  # nothing asks any more
+    assert len(after) == 3
+
+
+def test_a_question_that_begins_like_another_reviews_is_not_lost(world):
+    same = "Two questions that begin with the very same sixty characters and then differ: "
+    _ask(world, open_questions=[same + "a?"])
+    rj = {**_request_json(), "open_questions": [same + "b?"], "decisions": [
+        {"id": "gap-export", "prompt": "Build the export now?", "options": ["build", "defer"], "recommended": "build"}]}
+    world["owner"].post("/api/w/connect/reviews/", {"request_json": rj, "visibility": "link"},
+                        content_type="application/json")
+    asked = [q for q, _ in _above_the_gate(_decisions(world["owner"]))]
+    assert {same + "a?", same + "b?"} <= set(asked)

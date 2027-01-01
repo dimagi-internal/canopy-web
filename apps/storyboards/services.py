@@ -138,22 +138,44 @@ def _narrative_caveat_rows(board: Storyboard) -> list[dict]:
     return out
 
 
-def board_decisions(board: Storyboard) -> list[dict]:
-    """Stored rows, then each narrative's read-time caveats (unsaved, read-only)."""
-    from apps.storyboards.models import StoryboardDecision
+def board_decisions(board: Storyboard, *, is_member: bool = False) -> list[dict]:
+    """Stored rows, then each narrative's read-time caveats (unsaved, read-only).
 
-    from apps.storyboards import rounds  # rounds imports this module
+    What a story review left open stands ABOVE the row that approves it, so
+    nobody reaches the approve button without passing its questions."""
+    from apps.storyboards import review_gate, rounds  # both import this module's siblings
 
     pending = rounds.pending_by_key(rounds.current(board))
-    stored = [decision_rows.serialize(d, pending=pending.get(d.key)) for d in board.decisions.all()]
-    taken = {d["id"] for d in stored}
-    read_only = []
-    for raw in _narrative_caveat_rows(board):
+    rows = list(board.decisions.all())
+    taken = {d.key: d.question for d in rows}
+    asking, settled = review_gate.open_question_rows(board, is_member=is_member)
+    # In this order: the same words again are the same question, shown where it was first.
+    above = {slug: _read_only(board, raws, taken) for slug, raws in asking.items()}
+    caveats = _read_only(board, [*_narrative_caveat_rows(board), *settled], taken)
+
+    out = []
+    for d in rows:
+        if d.review_id is not None:
+            out += above.pop(d.scope, [])
+        out.append(decision_rows.serialize(d, pending=pending.get(d.key)))
+    return out + caveats
+
+
+def _read_only(board: Storyboard, raws: list[dict], taken: dict[str, str]) -> list[dict]:
+    from apps.storyboards.models import StoryboardDecision
+
+    out = []
+    for raw in raws:
         # First wins: a narrative carried in two acts yields the same rows
-        # twice, and a repeated id is a key collision on the page.
-        if raw["id"] in taken:
+        # twice, and a repeated id is a key collision on the page. An id is cut
+        # short, so two questions that only begin alike both stay.
+        key, n = raw["id"], 2
+        while key in taken and taken[key] != raw["question"]:
+            key, n = f"{raw['id']}-{n}", n + 1
+        if key in taken:
             continue
-        taken.add(raw["id"])
+        taken[key] = raw["question"]
+        raw = {**raw, "id": key}
         try:
             # Never stored, so the column checks do not apply (the id carries
             # the narrative slug, which need not be kebab-case).
@@ -163,8 +185,8 @@ def board_decisions(board: Storyboard) -> list[dict]:
             logger.warning("skipping narrative caveat row on %s: %s", board.slug, e)
             continue
         unsaved = StoryboardDecision(storyboard=board, key=clean.pop("id"), **clean)
-        read_only.append(decision_rows.serialize(unsaved, editable=False))
-    return stored + read_only
+        out.append(decision_rows.serialize(unsaved, editable=False))
+    return out
 
 
 def board_feedback(board: Storyboard):
@@ -232,7 +254,7 @@ def resolve_board(
         "title": board.title,
         "lede": board.lede,
         "brief": board.brief or {},
-        "decisions": board_decisions(board),
+        "decisions": board_decisions(board, is_member=is_member),
         "capability": board.capability,
         "layout": board.layout,
         # The page shows returning notes only to the people who sent the link.

@@ -576,3 +576,26 @@ def from_narrative_caveats(caveats: dict, narrative_slug: str) -> list[dict]:
     for r in rows:
         r["scope"] = narrative_slug
     return rows
+
+
+def from_questions(questions: list[dict], narrative_slug: str, *, waiting: bool) -> list[dict]:
+    """A review's open questions (``questions.of_review``) as read-time rows, like
+    the caveats above: same ids for the same words, so a note left on one stays.
+    ``waiting``: the review is not decided yet, so they still ask."""
+    rows, taken, seen = [], set(), set()
+    for q in questions:
+        if (q["text"], q["recommended"]) in seen:
+            continue
+        seen.add((q["text"], q["recommended"]))
+        rows.append(
+            {
+                "id": _key(f"{narrative_slug}--question", q["text"], taken),
+                "scope": narrative_slug,
+                "question": q["text"],
+                "plain_question": q["text"],
+                "recommended": q["recommended"],
+                "reasoning": q["reasoning"],
+                "review_ask": "recommended-confirmation" if waiting else "",
+            }
+        )
+    return rows
