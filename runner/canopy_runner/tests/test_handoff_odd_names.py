@@ -2,7 +2,6 @@
 from __future__ import annotations
 
 import json
-import os
 import sys
 
 import pytest
@@ -10,7 +9,7 @@ import pytest
 from canopy_runner import handoff
 from tests.test_handoff import git, origin, target_worktree  # noqa: F401 — fixtures
 
-ODD = os.fsdecode(b"caf\xe9.txt")
+ODD = b"caf\xe9.txt".decode("utf-8", "surrogateescape")
 
 
 @pytest.mark.skipif(sys.platform != "linux", reason="its file systems take only Unicode names")
@@ -30,7 +29,7 @@ def test_a_name_that_is_not_utf8_is_packed_and_restored(origin, tmp_path):  # no
 @pytest.mark.skipif(sys.platform != "linux", reason="its file systems take only Unicode names")
 def test_a_tracked_name_and_a_branch_that_are_not_utf8(origin, tmp_path):  # noqa: F811
     wt = target_worktree(origin, tmp_path, "session")
-    git(wt, "checkout", "-q", "-b", os.fsdecode(b"b\xe9"))
+    git(wt, "checkout", "-q", "-b", b"b\xe9".decode("utf-8", "surrogateescape"))
     (wt / ODD).write_text("one\n")
     git(wt, "add", ".")
     git(wt, "commit", "-q", "-m", "never pushed")
