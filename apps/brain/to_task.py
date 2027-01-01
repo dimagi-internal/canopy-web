@@ -36,11 +36,11 @@ def fits(out: BrainOutput) -> bool:
 
 def lists_of(rows) -> dict[int, AgentProject]:
     """The project whose task list each of `rows` can go on, by the finding's id: the one it is to be fixed in (`places.homes`), else
-    the one it is about. None for one about no single project,
-    one whose project left its workspace, or one whose project keeps its learning to its people."""
+    the one it is about. None for one on the list of something that is no project (a product, an agent), one about no
+    single project, one whose project left its workspace, or one whose project keeps its learning to its people."""
     rows = [o for o in rows if fits(o)]
     home = places.homes(rows)
-    about = {o.pk: home[o.pk].pk if o.pk in home else o.subject_project_id for o in rows}
+    about = {o.pk: _list_of(o, home) for o in rows}
     about = {pk: p for pk, p in about.items() if p is not None}
     if not about:
         return {}
@@ -48,6 +48,13 @@ def lists_of(rows) -> dict[int, AgentProject]:
         pk__in=set(about.values()), visibility=AgentProject.WORKSPACE, learning_people_only=False)}
     return {o.pk: held[about[o.pk]] for o in rows
             if about.get(o.pk) in held and held[about[o.pk]].workspace_id == o.workspace_id}
+
+
+def _list_of(out: BrainOutput, home: dict) -> int | None:
+    at = home.get(out.pk)
+    if at is None:
+        return out.subject_project_id
+    return at.project.pk if at.project is not None else None
 
 
 def shown(task: AgentTask) -> dict:
@@ -90,7 +97,7 @@ def tasks_of(user, rows) -> dict[int, dict]:
     if not about:
         return {}
     home = places.homes(about.values())
-    held = {task: {o.subject_project_id, home[o.pk].pk if o.pk in home else None} - {None} for task, o in about.items()}
+    held = {task: {o.subject_project_id, _list_of(o, home)} - {None} for task, o in about.items()}
     return {about[t.pk].pk: shown(t) for t in AgentTask.objects.filter(task_read_q(user), pk__in=about)
             if t.project_id in held[t.pk] and t.workspace_id == about[t.pk].workspace_id}
 

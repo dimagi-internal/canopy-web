@@ -8,11 +8,11 @@ import { useOperatorCheck } from '@/workspace/useOperatorCheck'
 type NavItem = { to: string; label: string; count?: number; setup?: boolean }
 
 /**
- * Triggers, Capabilities and Settings configure the agent; the rest is its work.
+ * Triggers, Learning, Capabilities and Settings are for whoever runs the agent; the rest is its work.
  * Its admins and the workspace's operators get them in the rail as before. A
  * member gets them behind "Details": hidden outright would
  * strand an editor, who may legitimately change a trigger, and in the rail they
- * are three tabs of machinery between a member and the agent's work. A deep link
+ * are four tabs of machinery between a member and the agent's work. A deep link
  * to one still opens it, and shows them with it.
  */
 
@@ -55,6 +55,8 @@ export function AgentLeftNav({ agent, waiting }: { agent: AgentDetailOut; waitin
     { to: 'mail', label: 'Mail' },
     // Skills carries its own history.
     { to: 'skills', label: 'Skills' },
+    // What Canopy Brain found about it: mostly for those who run it.
+    { to: 'learning', label: 'Learning', setup: true },
     // Cloud machines and pools it may lease, and the workspace admin's grant
     // of each — its own entry so the grant has a URL to send an admin.
     { to: 'capabilities', label: 'Capabilities', setup: true },

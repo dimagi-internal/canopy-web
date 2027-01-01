@@ -26327,7 +26327,9 @@ export interface paths {
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
          *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
          *     what is about that project, with what spans it and others (the learning groups it is in) and what names
-         *     it or, for a specialty, one of its skills. Of a project's update drafts only the newest is listed: an open one that a
+         *     it or, for a specialty, one of its skills. `on` does the same for anything that can have to change: `product:<slug>`
+         *     (with its areas and repositories), `area:<product>/<area>`, `repo:<name>`, `agent:<slug>` or `project:<id>`. It lists
+         *     what is about that thing, what has to change in it and what names it, whoever owns it or nobody. Of a project's update drafts only the newest is listed: an open one that a
          *     newer one replaced is read by its id (`get_output`). An agent that could see nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
@@ -26617,8 +26619,8 @@ export interface paths {
         /**
          * Say where a finding is to be fixed
          * @description The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
-         *     repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
-         *     it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+         *     repository, a project, an agent or a specialty's skill. The finding is then on that thing's list
+         *     (`fix_in.list`), whether or not anybody owns it, and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
          *     changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
          *     recorded in its workspace's log.
          */
@@ -27082,12 +27084,12 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change a product: its name, description, repositories, host site, responsible agent or project
+         * Change a product: its name, description, repositories, host site, responsible agent or owner
          * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
          *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
          *     `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
-         *     `project` is the project of its workspace it is run from, by handle: what Brain finds must be fixed in this product
-         *     is on that project's list; "" for none.
+         *     `owner` is the member of its workspace, by email, who is asked the questions of what Brain finds has to change in it;
+         *     "" for nobody: what was found is then only listed.
          *     Owners and admins of the product's workspace only.
          */
         readonly patch: operations["update_product"];
@@ -56204,10 +56206,13 @@ export interface components {
         };
         /** BrainOutputList */
         readonly BrainOutputList: {
+            /**
+             * Object
+             * @description `project:<id>`, `product:<slug>` or `agent:<slug>`.
+             */
+            readonly object: string;
             /** Workspace */
             readonly workspace: string;
-            /** Handle */
-            readonly handle: string;
             /** Name */
             readonly name: string;
             /** Url */
@@ -56525,7 +56530,7 @@ export interface components {
              * @default
              */
             readonly url: string;
-            /** @description The project on whose list the finding is, because its fix belongs there. Null: nobody's, so it stays with whoever it is about. */
+            /** @description The thing on whose list the finding is, because it has to change: a project, a product or an agent. Null: it stays with whoever it is about. */
             readonly list?: components["schemas"]["BrainOutputList"] | null;
             /**
              * Said
@@ -74082,7 +74087,7 @@ export interface components {
             readonly same_as?: number | null;
             /**
              * Fix In
-             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of whoever looks after that, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
+             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of that thing, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
              * @default
              */
             readonly fix_in: string;
@@ -77124,10 +77129,10 @@ export interface components {
              */
             readonly responder?: string | null;
             /**
-             * Project
-             * @description The project of its workspace it is run from, by handle: what Brain finds must be fixed in this product is on that project's list. "" for none.
+             * Owner
+             * @description Who is asked the questions of what Brain finds has to change in it, by email: a member of its workspace. "" for nobody.
              */
-            readonly project?: string | null;
+            readonly owner?: string | null;
         };
         /**
          * ProductConnectionOut
@@ -77577,7 +77582,11 @@ export interface components {
             readonly responder: components["schemas"]["ProblemAgentOut"] | null;
             /** Responder Chosen */
             readonly responder_chosen: boolean;
-            readonly project?: components["schemas"]["ProductProjectOut"] | null;
+            /**
+             * Owner
+             * @default
+             */
+            readonly owner: string;
             /** Open */
             readonly open: number;
             /** Fixed */
@@ -77591,13 +77600,6 @@ export interface components {
             readonly since?: components["schemas"]["SinceReleaseOut"] | null;
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
-        };
-        /** ProductProjectOut */
-        readonly ProductProjectOut: {
-            /** Handle */
-            readonly handle: string;
-            /** Name */
-            readonly name: string;
         };
         /** SinceReleaseOut */
         readonly SinceReleaseOut: {
@@ -114083,6 +114085,7 @@ export interface operations {
                 readonly status?: string;
                 readonly limit?: number;
                 readonly project?: string;
+                readonly on?: string;
             };
             readonly header?: never;
             readonly path?: never;

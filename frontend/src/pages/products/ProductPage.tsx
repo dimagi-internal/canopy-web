@@ -1,17 +1,20 @@
 import { useEffect, useRef, useState, type JSX } from 'react'
-import { Link, useParams, useSearchParams } from 'react-router-dom'
+import { useParams, useSearchParams } from 'react-router-dom'
 import { Button, StatusBadge, Tabs, TabsContent, TabsList, TabsTrigger, Loading } from 'canopy-ui/ui'
 
 import { BackLink } from '@/components/BackLink'
 import { listAgents } from '@/api/agents'
 import {
-  getProductProblems, setProductAgent, setProductProject, type ProblemStatus, type ProductProblemOut, type ProductProblemsOut,
+  getProductProblems, setProductAgent, setProductOwner, type ProblemStatus, type ProductProblemOut, type ProductProblemsOut,
 } from '@/api/products'
-import { listProjects } from '@/api/work'
-import { AgentPicker, AGENT_PICKER_CLASS } from '@/components/agents/AgentPicker'
+import type { BrainOutput } from '@/api/brain'
+import { AgentPicker } from '@/components/agents/AgentPicker'
 import { EmptyState } from '@/components/EmptyState'
 import { PageHeader } from '@/components/PageHeader'
-import { projectPath } from '@/pages/work/projectContext'
+import { ObjectTabs } from '@/components/objectPage/ObjectTabs'
+import { PersonPicker } from '@/components/work/projectBits'
+import { useDirectory } from '@/components/work/useDirectory'
+import { LearnedOn } from '@/pages/learning/LearnedOn'
 import { useLoad } from '@/hooks/useLoad'
 import { usePolled } from '@/hooks/usePolled'
 import { scopedPath } from '@/lib/scopedLinks'
@@ -20,8 +23,9 @@ import { fullName } from './problem'
 import { ProblemTable, type Decision } from './ProblemTable'
 import { reporting } from './reporting'
 
-// ONE PRODUCT'S PROBLEMS: the kinds of error it reports, one row each however often they happen, who has each, and
-// whether canopy hears from the product at all. Never what an error said: canopy is not told.
+// ONE PRODUCT: its problems, and on its Learning tab what Canopy Brain found has to change in it, owned by somebody or
+// not. Its problems are the kinds of error it reports, one row each however often they happen, who has each, and whether
+// canopy hears from the product at all. Never what an error said: canopy is not told.
 // `docs/architecture/product-problems.md`.
 
 const TABS: { status: ProblemStatus; label: string; empty: string }[] = [
@@ -33,9 +37,9 @@ const POLL_MS = 30_000
 /** While somebody is connecting the product and waits to see its test error arrive. */
 const CONNECTING_POLL_MS = 5_000
 
-export function ProductPage(): JSX.Element | null {
+export function ProductPage({ tab = 'problems' }: { tab?: 'problems' | 'learning' }): JSX.Element | null {
   const { workspace, slug } = useParams()
-  return workspace && slug ? <Product key={slug} slug={slug} workspace={workspace} /> : null
+  return workspace && slug ? <Product key={slug} slug={slug} workspace={workspace} tab={tab} /> : null
 }
 
 /** The tab as the address says it: `?status=`, left out for the open problems. */
@@ -76,7 +80,7 @@ function useProductProblems(slug: string, status: ProblemStatus) {
 
 type Loaded = ReturnType<typeof useProductProblems>
 
-function Product({ slug, workspace }: { slug: string; workspace: string }): JSX.Element {
+function Product({ slug, workspace, tab }: { slug: string; workspace: string; tab: 'problems' | 'learning' }): JSX.Element {
   const [status, show] = useStatusInAddress()
   const loaded = useProductProblems(slug, status)
   const { page } = loaded
@@ -85,17 +89,21 @@ function Product({ slug, workspace }: { slug: string; workspace: string }): JSX.
     <div className="space-y-5" data-testid="product-page">
       <div>
         <BackLink to={scopedPath(workspace, '/pulse?view=products')}>Products</BackLink>
-        <PageHeader title={page?.name ?? slug} subtitle="What is going wrong in this product, and who has it."
+        <PageHeader title={page?.name ?? slug} subtitle={tab === 'learning' ? 'What was learned about this product.' : 'What is going wrong in this product, and who has it.'}
                     status={heard && <StatusBadge tone={heard.tone}>{heard.badge}</StatusBadge>} />
       </div>
+      <ObjectTabs label="Product" className="" tabs={[
+        { to: scopedPath(workspace, `/products/${slug}`), label: 'Problems', end: true },
+        { to: scopedPath(workspace, `/products/${slug}/learning`), label: 'Learning' },
+      ]} />
       {!page && <NotLoaded error={loaded.error} onRetry={loaded.retry} />}
-      {page && heard && (
+      {page && tab === 'learning' && <Learning page={page} onChanged={loaded.changed} />}
+      {page && heard && tab === 'problems' && (
         <>
           <p className="text-[13px] text-muted-foreground" data-testid="product-state"
              title={page.last_report_at ? `Last report ${new Date(page.last_report_at).toLocaleString()}` : undefined}>
             {heard.sentence}</p>
           <ResponsibleAgent page={page} onChanged={loaded.changed} />
-          <RunFrom page={page} onChanged={loaded.changed} />
           <Problems page={page} loaded={loaded} status={status} onShow={show} />
           {mayConnect(page) && <ConnectSteps page={page} />}
         </>
@@ -230,57 +238,41 @@ function ChooseAgent({ page, onCancel, onSaved }: {
   )
 }
 
-/** The project the product is looked after from: what Canopy Brain finds to fix in the product is on its list. */
-function RunFrom({ page, onChanged }: { page: ProductProblemsOut; onChanged: () => void }): JSX.Element | null {
-  const [editing, setEditing] = useState(false)
-  const change = useRef<HTMLButtonElement>(null)
-  const close = () => { setEditing(false); change.current?.focus() }
-  if (!page.project && !page.may_manage) return null
+/** What Canopy Brain found has to change in the product, by part, and who is asked about it, if anyone is. */
+function Learning({ page, onChanged }: { page: ProductProblemsOut; onChanged: () => void }): JSX.Element {
   return (
-    <div className="space-y-2 text-[13px]" data-testid="product-project">
-      <div className="flex flex-wrap items-center gap-2">
-        <span className="text-muted-foreground">Looked after in</span>
-        {page.project
-          ? <Link className="text-foreground underline" to={projectPath(page.workspace, page.project.handle)}>{page.project.name}</Link>
-          : <span className="text-foreground">No project: what Canopy Brain finds to fix here stays with whoever it affects</span>}
-        {page.may_manage && (
-          <Button ref={change} size="xs" variant="ghost" aria-expanded={editing} aria-label="Change the project"
-                  onClick={() => setEditing(!editing)}>Change</Button>
-        )}
-      </div>
-      {editing && <ChooseProject page={page} onCancel={close} onSaved={() => { close(); onChanged() }} />}
+    <div className="space-y-4">
+      <Owner page={page} onChanged={onChanged} />
+      <LearnedOn workspace={page.workspace} thing={`product:${page.product}`} it="this product"
+                 openMeans="What was found in conversations and has to change in this product, by part, best first. Open one to decide what happens to it."
+                 partOf={(o) => partOf(o, page)} />
     </div>
   )
 }
 
-function ChooseProject({ page, onCancel, onSaved }: {
-  page: ProductProblemsOut; onCancel: () => void; onSaved: () => void
-}): JSX.Element {
-  const [chosen] = useState(page.project?.handle ?? '')
-  const [project, setProject] = useState(chosen)
-  const [saving, setSaving] = useState(false)
+/** The part of the product a finding is about: where its fix belongs, else the first part it names. */
+function partOf(o: BrainOutput, page: ProductProblemsOut): string {
+  const part = [...(o.fix_in ? [o.fix_in] : []), ...(o.concerns ?? [])].find((x) => x.object.startsWith(`area:${page.product}/`))
+  return part ? part.name.replace(`${page.name}: `, '') : 'The whole product'
+}
+
+function Owner({ page, onChanged }: { page: ProductProblemsOut; onChanged: () => void }): JSX.Element | null {
+  const directory = useDirectory(page.workspace)
   const [err, setErr] = useState('')
-  const { data, error } = useLoad(() => listProjects('open', page.workspace), [page.workspace])
-  const choices = (data ?? []).filter((p) => p.workspace === page.workspace && p.visibility === 'workspace')
-  const save = async () => {
-    setSaving(true); setErr('')
-    try { await setProductProject(page.product, project); onSaved() }
-    catch (e) { setErr((e as Error).message); setSaving(false) }
+  const save = async (email: string) => {
+    setErr('')
+    try { await setProductOwner(page.product, email); onChanged() }
+    catch (e) { setErr((e as Error).message) }
   }
+  if (!page.owner && !page.may_manage) return null
   return (
-    <div className="flex flex-wrap items-center gap-2">
-      {data && (
-        <select aria-label="Project" className={AGENT_PICKER_CLASS} value={project} disabled={saving}
-                onChange={(e) => setProject(e.target.value)}>
-          <option value="">No project</option>
-          {page.project && !choices.some((p) => p.handle === chosen) && <option value={chosen}>{page.project.name}</option>}
-          {choices.map((p) => <option key={p.handle} value={p.handle}>{p.name}</option>)}
-        </select>
-      )}
-      {!data && !error && <Loading inline />}
-      <Button size="xs" disabled={!data || saving || project === chosen} onClick={() => void save()}>Save</Button>
-      <Button size="xs" variant="ghost" disabled={saving} onClick={onCancel}>Cancel</Button>
-      {(err || error) && <span role="alert" className="text-destructive">{err || error?.message}</span>}
+    <div className="flex flex-wrap items-center gap-2 text-[13px]" data-testid="product-owner">
+      <span className="text-muted-foreground">Owner</span>
+      <PersonPicker label="Owner" none="Nobody" email={page.owner} directory={directory} disabled={!page.may_manage}
+                    onChange={(email) => void save(email)} />
+      <span className="text-muted-foreground">
+        {page.owner ? 'is asked the questions below, on their Home.' : 'is asked about these. They are only listed here.'}</span>
+      {err && <span role="alert" className="text-destructive">{err}</span>}
     </div>
   )
 }

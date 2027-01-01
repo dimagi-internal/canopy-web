@@ -229,14 +229,14 @@ def elsewhere(visible, rows, at: dict) -> dict[int, list[BrainOutput]]:
     if not rows:
         return {}
     q = Q(fix_in__in={o.fix_in for o in rows})
-    for project in {p.pk: p for p in at.values()}.values():
-        q |= places.on_list_of(project)
+    for thing in {h.object for o in rows if (h := at.get(o.pk)) is not None}:
+        q |= places.fixed_in(thing)
     others = list(visible.filter(q, status__in=_LIVE).exclude(kind__in=needs.READING).select_related("capability")
                   .order_by("-last_seen_at", "-pk")[:MAX_COMPARED])
     home, words = places.homes(others), {o.pk: _words(o) for o in [*rows, *others]}
 
     def place(o, homes_) -> object:
-        return homes_[o.pk].pk if o.pk in homes_ else o.fix_in
+        return homes_[o.pk].object if o.pk in homes_ else o.fix_in
 
     out = {}
     for a in rows:

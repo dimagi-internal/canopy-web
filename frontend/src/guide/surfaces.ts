@@ -399,6 +399,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     use: 'When you want to know what is going wrong in a product, who has it, and whether canopy hears from it at all.',
   },
   {
+    path: '/w/:workspace/products/:slug/learning',
+    home: '/w/:workspace/pulse',
+    title: 'What was learned about a product',
+    use: 'When you want what Canopy Brain found has to change in a product, part by part.',
+  },
+  {
     path: '/w/:workspace/machines',
     home: '/w/:workspace/health',
     title: 'Machines',
@@ -791,6 +797,12 @@ export const SURFACES: SurfaceDescriptor[] = [
     group: 'Agent workspace',
     title: 'Agent huddles',
     use: 'When you want the huddles this agent took part in.',
+  },
+  {
+    path: '/w/:workspace/agents/:slug/learning',
+    group: 'Agent workspace',
+    title: 'Agent learning',
+    use: 'When you want what Canopy Brain found about this agent.',
   },
   {
     path: '/w/:workspace/agents/:slug/triggers',
