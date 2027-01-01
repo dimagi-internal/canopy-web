@@ -72,6 +72,10 @@ To take a repo out, remove it from the setting and delete its token. Do neither 
 The image is the Ubuntu release behind `ubuntu-latest`, with GitHub's paths, because the repos' caches are shared. Move `ImageId`
 in `stack.cfn.yaml` and `ImageOS` in `boot.sh` when GitHub moves.
 
+A job that passes on GitHub's machines and fails on ours means the two differ. `boot.sh` sets what has mattered so far: the
+user, the paths, the packages, and the limits on open files, stack and watched files. GitHub's own set-up is in
+`actions/runner-images`, under `images/ubuntu/scripts/build`.
+
 ## Changing the app
 
 Raise `version` in `app/manifest.json`. Copy `app/` somewhere private and, in the copy, give the `vault_url` setting the vault's

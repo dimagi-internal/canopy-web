@@ -158,6 +158,22 @@ def test_a_burst_starts_runs_for_its_time_and_leaves_nothing():
     w.go(3600 + 120)
     assert w.b["status"] == "done" and w.gone()
     assert 80 < w.b["machine_minutes"] < 130
+    assert w.b["machines_up"] == w.b["online"] == 0   # the record does not go on showing the last look
+
+
+def test_the_cost_counts_the_machines_that_were_up_not_the_ones_just_started():
+    w = World(machines=16, hours=3)
+    w.go(120)
+    before, w.web_jobs = w.b["machine_minutes"], 50
+    w.go(60)
+    assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up until now; 16 would be 5 or more
+
+
+def test_a_machine_takes_githubs_own_limits_before_it_takes_a_job():
+    """With 1,024 open files, browser tests that pass on GitHub's machines hang on ours."""
+    boot = (ROOT / "deploy/ci-burst/boot.sh").read_text()
+    for limit in ("hard nofile 65536", "ulimit -n 65536", "max_user_watches=655360", "= 65536 ]"):
+        assert boot.index(limit) < boot.index("run.sh")
 
 
 def test_a_finished_machine_is_replaced():

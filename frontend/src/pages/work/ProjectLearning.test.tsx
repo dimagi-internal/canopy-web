@@ -17,6 +17,7 @@ const brain = vi.hoisted(() => ({
   listProjectFindings: vi.fn<typeof BrainApi.listProjectFindings>(async () => []),
   addOutputTask: vi.fn<typeof BrainApi.addOutputTask>(),
   setOutputHome: vi.fn<typeof BrainApi.setOutputHome>(),
+  recordOutputOpened: vi.fn<typeof BrainApi.recordOutputOpened>(async () => undefined),
   setOutputStatus: vi.fn<typeof BrainApi.setOutputStatus>(),
   mergeOutputs: vi.fn<typeof BrainApi.mergeOutputs>(),
   keepOutputsApart: vi.fn<typeof BrainApi.keepOutputsApart>(),

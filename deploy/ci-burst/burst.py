@@ -363,6 +363,7 @@ class Controller:
         """`finish` comes last: canopy locks everything the moment it is said."""
         wrong = self.unroute()
         self.clear()
+        self.canopy.act("report", machines_up=0, online=0, busy=0)
         self.canopy.act("finish", status="failed" if wrong else status, message=f"{wrong} {message}".strip()[:500],
                         finished_at=iso(self.now()))
         return 0
@@ -441,7 +442,8 @@ class Controller:
     def report(self, b: dict, up: int, runners: list[dict], **more) -> None:
         """Numbers for the page."""
         seen = ts(b.get("seen_at"))
-        spent = (b.get("machine_minutes") or 0) + (up * (self.now() - seen) / 60 if seen else 0)
+        was = b.get("machines_up") or 0   # the time since the last look cost what was up then, not what is up now
+        spent = (b.get("machine_minutes") or 0) + (was * (self.now() - seen) / 60 if seen else 0)
         self.canopy.act("report", machines_up=up, online=sum(r["status"] == "online" for r in runners),
                         busy=sum(r["busy"] for r in runners), machine_minutes=round(spent, 1), seen_at=iso(self.now()), **more)
 
