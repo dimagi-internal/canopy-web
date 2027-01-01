@@ -157,12 +157,27 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
     env = {**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"}
     if until := getattr(_LIMIT, "until", None):
         timeout = min(timeout, max(0.1, until - time.monotonic()))
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
-                          timeout=timeout, env=env, input=input, **no_window())
+    # A file or branch name is bytes, not always UTF-8: kept as it is, and made readable only in what is
+    # told to others (`_sayable`).
+    how = {"encoding": "utf-8", "errors": "surrogateescape"} if text else {}
+    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True,
+                          timeout=timeout, env=env, input=input, **how, **no_window())
     if check and proc.returncode != 0:
         err = proc.stderr if text else proc.stderr.decode("utf-8", "replace")
         raise SnapshotError(f"git {args[0]} failed: {redact(' '.join(str(err).split()))[:300]}")
     return proc
+
+
+def _sayable(doc):
+    """`doc` for canopy-web, whose database takes no name that is not UTF-8: "?" for each such byte.
+    The snapshot itself keeps the real name."""
+    return json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
+
+
+def _why(exc: BaseException) -> str:
+    """What to say of any exception: one that is not a told refusal is named by its kind too."""
+    kind = "" if isinstance(exc, (SnapshotError, OSError, subprocess.SubprocessError)) else f"{type(exc).__name__}: "
+    return redact(kind + str(exc))
 
 
 def _in_use_elsewhere(worktree: Path, branch: str) -> bool:
@@ -314,7 +329,7 @@ def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path
     archive, manifest = _capture_all(worktree, transcript, session_log, max_bytes, session_id)
     if prove:
         manifest = {**manifest, "proof": proof_of(Path(worktree), archive)}
-    return archive, manifest
+    return archive, _sayable(manifest)
 
 
 def _capture_all(worktree: Path, transcript: Path | None, session_log: Path | None, max_bytes: int,
@@ -635,8 +650,8 @@ def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, se
     try:
         archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log,
                                     session_id=session_id, prove=prove)
-    except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
-        answer = {"error": redact(str(exc))[:1000]}
+    except Exception as exc:  # noqa: BLE001 — without an answer, nobody can tell what stopped it
+        answer = {"error": _sayable(_why(exc))[:1000]}
     else:
         (Path(out) / "pack.tar.gz").write_bytes(archive)
         answer = {"manifest": manifest}
@@ -689,8 +704,8 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             row.update({k: m[k] for k in ("repo", "branch", "head", "local_commits", "staged_files",
                                           "unstaged_files", "untracked_files", "skipped", "branches")})
             stashes = len(_out(path, "stash", "list", check=False).splitlines())
-        except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
-            left.append({**row, "why": redact(str(exc))[:300]})
+        except Exception as exc:  # noqa: BLE001 — one clone never costs the rest, and it is said
+            left.append({**row, "why": _why(exc)[:300]})
             continue
         # The stash is the clone's, shared by its worktrees: said once, by the clone.
         if stashes and (path / ".git").is_dir():
@@ -1157,7 +1172,7 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
     if report["restored"]:
         _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for)
         _restore_scratch(Path(worktree), archive, report)
-    return report
+    return _sayable(report)
 
 
 #: The report when the target could not get the snapshot at all.
@@ -1214,7 +1229,7 @@ def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env
     report["mismatch"] += [{"what": f"the clone {p}", "why": "the snapshot does not hold it"}
                            for p in paths if p not in found]
     report["ok"] = not report["mismatch"]
-    return report
+    return _sayable(report)
 
 
 def restore_late_clones_into(out: str, folder: str, packed: str, paths: list[str]) -> None:
