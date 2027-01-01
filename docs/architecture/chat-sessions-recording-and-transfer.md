@@ -156,7 +156,8 @@ and ignored files never travel.
   worktrees inside its folder, in the Claude CLI's scratch folder for it, or made by a command in its transcript
   after it began (one only mentioned, or older, is another session's), or handed out by `canopy-repo-worktree`, which
   names the folder after the session (`_handed_out`). One holding commits, changes or untracked
-  files that are on no remote is packed like the session's own checkout, its other unpushed branches included, and
+  files that are on no remote is packed like the session's own checkout, its other unpushed branches included (not one whose change is in the
+  default branch already, as after a squash merge: `handoff._landed`), and
   restored under `.canopy-clones/` in the target's folder, beside (never over) a different copy an earlier
   move left there. One whose origin is only a folder on the old machine (a test repo beside its bare "origin")
   travels with its whole history, up to `MAX_WHOLE_BYTES`, and comes back as a repo with no origin: the target could
@@ -174,7 +175,8 @@ and ignored files never travel.
   cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
-  They are working files: they give way to the work and the transcript under the size cap, and one that stays
+  Only small ones written in the last days, 2 MB in all (`MAX_SCRATCH_*`): machines are replaced to start clean, and
+  what has piled up stays behind, in one line to the agent and none to the person. They are working files: they give way to the work and the transcript under the size cap, and one that stays
   behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
   under `/tmp` do not travel, and the agent is told so.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing
