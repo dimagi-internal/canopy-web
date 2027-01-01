@@ -334,9 +334,8 @@ def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) ->
 def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = False) -> None:
     """The gate for every trigger write (`triggers.may_set_up`): `agent.work` for a
     cron trigger, an agent admin for one started by mail or an auto one. Never from a turn held to one person
-    (`turn_asker.limit_of`): what it set up, changed or started here would run without that limit."""
-    stand = turn_asker.standing(user)
-    if stand is not None and stand.limited_to is not None:
+    (`turn_asker.held`): what it set up, changed or started here would run without that limit."""
+    if turn_asker.held(user) is not None:
         raise ScheduleForbidden(agent.slug, required=UNLIMITED)
     needed = triggers.may_set_up(user, agent, kind=kind, turn_mode=turn_mode, job=job)
     if needed is not None:

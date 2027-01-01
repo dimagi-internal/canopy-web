@@ -126,7 +126,7 @@ def _may_post(turn: Turn, schedule: AgentSchedule) -> str:
     if not schedule.report_to_chat:
         return ("this schedule does not report to a chat, or no longer does: it ends when somebody other than the person "
                 "it was set up for changes the schedule")
-    person = turn_asker.accountable_person(turn)
+    person = turn_asker.lending_person(turn)
     if person is None or person.pk != schedule.created_by_id or triggers.refusal(schedule) is not None:
         return "the person this schedule was set up for may not have it any more"
     if turn.agent_id != schedule.agent_id:
@@ -210,7 +210,7 @@ def envelope_block(turn, reader_user=None) -> dict | None:
                 .select_related("shown_turn").order_by("-created_at", "-pk")[:GIVEN])
     if not rows:
         return None
-    person = turn_asker.accountable_person(turn)
+    person = turn_asker.lending_person(turn)
     if person is None or sensitivity.is_sensitive(turn) or _refusal(session, session.agent, person):
         return None
     rows = [r for r in rows if r.person_id == person.pk]

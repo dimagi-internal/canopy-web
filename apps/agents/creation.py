@@ -164,6 +164,8 @@ def _may_create(person, home) -> bool:
 
 def _turn_asker(request, caller, agent):
     """The person who asked for the live turn `caller` (`agent`'s login) works in, or None."""
+    if turn_asker.held(caller) is not None or turn_asker.limit_of(_context_turn()) is not None:
+        raise NoOwnerError("this turn is for one person's sessions, and may not create an agent", status=403)
     try:
         ob = turn_asker.check(caller, getattr(request, "auth_credential", None), session_login_live=True)
     except turn_asker.Refused:
@@ -174,7 +176,7 @@ def _turn_asker(request, caller, agent):
     if (turn is None or turn.agent_id != agent.pk
             or turn.status not in (Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN)
             or turn.initiator_kind != who.USER or turn.initiator_user_id is None
-            or turn.initiator_assurance not in OWNER_ASSURANCES or turn_asker.limit_of(turn) is not None):
+            or turn.initiator_assurance not in OWNER_ASSURANCES):
         return None
     return turn.initiator_user
 

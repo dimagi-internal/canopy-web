@@ -12,6 +12,7 @@ from django.utils import timezone
 from apps.agent_tasks import services as agent_tasks
 from apps.agent_tasks.models import AgentTask
 from apps.agents.credentials import delegations
+from apps.agents.models import AgentProject
 from apps.approvals import asker as approvals
 from apps.approvals.models import ApprovalRequest
 from apps.canopy_sessions import (
@@ -33,6 +34,8 @@ from apps.harness.models import AgentSchedule, Runner, RunnerLeave, Turn
 from apps.mail import api as mail_api
 from apps.slack import services as slack
 from apps.tokens.models import PersonalToken
+from apps.workspaces import role_cap
+from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.brain_world import set_running
 
 from .test_weekly_pass_one_grantor import _dispatch, _get, _person_turn, _reads, w  # noqa: F401 — the fixture
@@ -102,7 +105,7 @@ def _may(x, turn, *, starts=True) -> set[str]:
     if "one person's sessions" not in delegations.github_refusal(turn):
         may.add("use GitHub")
     may |= {f"act for {n}" for n in ("owner", "lili", "bo")
-            if x[n] in (turn_asker.accountable_person(turn), getattr(turn_asker.asked_by(login), "user", None))}
+            if x[n] in (turn_asker.lending_person(turn), getattr(turn_asker.asked_by(login), "user", None))}
     may |= {f"use a connection of {n}'s" for n in ("owner", "lili", "bo") if started_by_owner(Connection(user=x[n]), turn)}
     if not starts:
         return may
@@ -358,6 +361,101 @@ def test_it_may_do_what_it_could_and_the_first_one_may_and_no_more(x, route):
 
 def test_the_first_one_keeps_all_but_what_ran_without_its_limit(x):
     assert _may(x, x["run"]) == FIRST - NO_MORE
+
+
+# --- what it may change, and what it starts over MCP or in a lower role ------------------------
+
+def _does(x, turn, role="") -> set[str]:
+    """What a request inside `turn` may change or start, in the lower `role` if one is named, each as one line."""
+    agent, turn = x["trellis"], set_running(turn, x)
+    agent.runner_assignments.get_or_create(runner=x["box"], defaults={"rank": 0})
+    project = AgentProject.objects.create(agent=agent, name="p", handle=f"p{uuid.uuid4().hex[:8]}", workspace=x["ws"])
+    bearer = turn_agent_tokens.issue(turn, x["box"])["token"]
+    send = {"content_type": "application/json", "HTTP_AUTHORIZATION": f"Bearer {bearer}"}
+    if role:
+        send["HTTP_X_CANOPY_ACTS_AS"] = role
+
+    def post(path, **data):
+        return Client().post(path, data, **send).status_code in (200, 201)
+
+    def dispatch(**data):
+        return Client().post("/api/harness/turns/", {
+            "agent_slug": "trellis", "origin": "api", "prompt": "go", "idempotency_key": uuid.uuid4().hex,
+            "ownership": "managed", **data}, **send)
+
+    may = set()
+    if post("/api/agents/", slug="trellis", name=agent.name, description=uuid.uuid4().hex):
+        may.add("change the agent")
+    if post("/api/agents/", slug=f"a{uuid.uuid4().hex[:8]}", name="New"):
+        may.add("create an agent")
+    for name, box in (("its own machine", x["box"]), ("another machine", x["b2"])):
+        if dispatch(runner_id=str(box.pk)).status_code == 201:
+            may.add(f"choose {name}")
+    if dispatch(turn_mode="auto").status_code == 201:
+        may.add("start work unreviewed")
+    if dispatch(reads_for=x["bo"].email).status_code == 201:
+        may.add("start work for bo")
+    if dispatch(approved="this").status_code == 201:
+        may.add("pass on a yes")
+    if post(f"/api/agents/trellis/projects/{project.handle}/checkins/", name="c", lead_email=x["owner"].email,
+            cron="0 9 * * 1"):
+        may.add("set up a check-in")
+    if post("/api/agents/trellis/schedules/", name=uuid.uuid4().hex, cron="0 9 * * *", prompt="go", timezone="UTC"):
+        may.add("set up a schedule")
+    login = _login_of(x, turn)
+    if role:
+        role_cap.apply(login, role)
+    may |= {f"mail {n}" for n in _mails(login, x)}
+    may |= {f"read {n}" for n in SESSIONS if Client().get(
+        f"/api/canopy-sessions/{x[n].pk}?full=true", HTTP_AUTHORIZATION=f"Bearer {bearer}",
+        **({"HTTP_X_CANOPY_ACTS_AS": role} if role else {})).status_code == 200}
+    started, _ = services.enqueue_turn(
+        agent=agent, origin=Turn.ORIGIN_API, idempotency_key=uuid.uuid4().hex, prompt="go",
+        initiator=who.for_user(login, via="mcp", assurance=who.PAT))
+    return may | {f"what it starts: {line}" for line in _may(x, started, starts=False)}
+
+
+#: What any of them could, and all it could in a lower role, where the limit did not hold the first one either.
+_ANYONES = {"create an agent", "set up a schedule", "mail lili", "mail bo", "read channel", "read others_child", "read own",
+            *_starts(*_ANY, *_THE_AGENTS, "caller token: read as login")}
+_LOGINS = {"change the agent", "choose its own machine"}
+#: With the agent's login an owner of the workspace.
+_OWNING = {"choose another machine", "start work unreviewed"}
+FIRST_DOES = (_LOGINS | {"create an agent", "set up a schedule", "mail lili", "read lilis"}
+              | {line for line in FIRST if line.startswith("what it starts")})
+MAIN_DOES = {
+    "asked again by an admin": _LOGINS | _OWNING | {"read lilis", "read bos", "pass on a yes"},
+    "late clones": {"change the agent"} | _OWNING | {"read lilis", "read bos"},
+    "moved idle by canopy": _LOGINS | {"start work for bo"} | _starts(*_EVERYONES),
+    "moved idle by someone else": {"read bos"},
+    "moved idle by that person": {"read lilis"},
+    **{r: _LOGINS | {"read lilis", "read bos"} for r, could in MAIN.items() if could is NEWS},
+    **{r: _LOGINS for r, could in MAIN.items() if could in (NOBODYS, UNVOUCHED)},
+}
+MAIN_DOES = {r: _ANYONES | MAIN_DOES.get(r, _LOGINS | _OWNING | {"read lilis", "read bos"}) for r in ROUTES}
+#: Made by a turn with a limit, each would go on without it.
+NEVER = {"create an agent", "set up a schedule", "set up a check-in", *_starts(*_THE_AGENTS)}
+
+
+@pytest.mark.parametrize("route", ROUTES)
+def test_it_changes_and_starts_what_it_could_and_the_first_one_may_and_no_more(x, route):
+    turn = ROUTES[route](x)
+    does = _does(x, turn)
+    assert does - {"read own"} == (MAIN_DOES[route] & FIRST_DOES) - NEVER
+    assert does <= MAIN_DOES[route]
+
+
+@pytest.mark.parametrize("route", ["the first one", "cut off twice", "moved idle by an admin", "moved idle by someone else"])
+@pytest.mark.parametrize("role", ["", "editor"])
+def test_neither_the_agents_own_rights_nor_a_lower_role_lift_it(x, route, role):
+    WorkspaceMembership.objects.filter(user=x["login"]).update(role=WorkspaceMembership.OWNER)
+    does = _does(x, x["run"] if route == "the first one" else ROUTES[route](x), role)
+    starts = _starts("caller token: read as login", "mail lili")
+    if role:
+        assert does - {"read own"} == {"mail lili"} | starts
+        return
+    could = (FIRST_DOES if route == "the first one" else MAIN_DOES[route] & FIRST_DOES) - NEVER
+    assert does - {"read own"} == could | (_OWNING if "change the agent" in could else set())
 
 
 # --- the limit itself --------------------------------------------------------------------------

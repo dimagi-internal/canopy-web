@@ -159,7 +159,7 @@ def _asked_by(turn, agent, out: BrainOutput):
     if session is None or session.agent_id != agent.pk or (session.work_kind, session.work_ref) != (
             findings.FIX_WORK, str(out.pk)):
         return None
-    person = role_cap.apply(turn_asker.accountable_person(turn), caller_context.acting_cap(turn))
+    person = role_cap.apply(turn_asker.lending_person(turn), caller_context.acting_cap(turn))
     return person if person is not None and findings.may_set(person, out) else None
 
 

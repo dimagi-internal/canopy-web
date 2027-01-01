@@ -261,8 +261,8 @@ def check_requested_turn_mode(request, payload: TurnIn, agent, initiator) -> Non
             403, "turn_mode=auto needs a signed-in session or your own personal access token")
     # An agent acting on behalf of the person in its turn (turn_asker) asks as THEM — and
     # the claim re-checks the requester, so they are recorded as it.
-    requester = turn_asker.subject(request.user)
-    if turn_context.for_asker(agent, requester, verified=verified, channel=payload.origin).review.may_request_auto:
+    if all(turn_context.for_asker(agent, requester, verified=verified, channel=payload.origin).review.may_request_auto
+           for requester in turn_asker.subjects(request.user)):
         ob = turn_asker.of(request.user)
         if ob is not None:
             turn_asker.note(ob, f"run {agent.slug}'s turn auto")

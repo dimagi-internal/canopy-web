@@ -138,7 +138,7 @@ def resolve(request) -> tuple[Actor | None, str]:
     agent, turn, why = _turn_of(request)
     if turn is None:
         return None, why
-    accountable = turn_asker.accountable_person(turn)
+    accountable = turn_asker.lending_person(turn)
     if accountable is None:
         return None, "no_accountable_person"
     return Actor(user=request.user, person=accountable, agent=agent, turn=turn), ""

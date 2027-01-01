@@ -333,8 +333,8 @@ def enqueue_turn(
     elif initiator.kind == "user":  # initiator.USER: an agent's login dispatching (stamp or nothing)
         origin_ref = {**origin_ref, **turn_asker.dispatch_stamp(getattr(initiator, "user", None),
                                                                 reads_for=reads_for)}
-    if initiator.limited_to is not None and not {turn_asker.READS_FOR, turn_asker.LIMITED_TO} & origin_ref.keys():
-        origin_ref[turn_asker.LIMITED_TO] = {"user_id": initiator.limited_to}
+    if turn_asker.READS_FOR not in origin_ref:
+        origin_ref |= turn_asker.limit_stamp(initiator)
     from apps.threads import guard as thread_guard
 
     from . import provenance

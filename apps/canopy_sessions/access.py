@@ -190,7 +190,7 @@ def limit_reach(user, reach: Reach | None) -> None:
 
 def reach_of(user) -> Reach | None:
     """The reach this request is held to, or None when it is not. A caller token's, or for an
-    agent's login inside a turn held to one person (`turn_asker.limit_of`), that person's
+    agent's login inside a turn held to one person (`turn_asker.held`), that person's
     own sessions, its own conversation and its own turn: not the agent's other work, nor a
     channel's or a chat it was let into, whichever text in that person's session asks."""
     reach = getattr(user, REACH_ATTR, None)
@@ -198,11 +198,11 @@ def reach_of(user) -> Reach | None:
         return reach
     from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
 
-    stand = turn_asker.standing(user)
-    if stand is None or stand.limited_to is None:
+    held = turn_asker.held(user)
+    if held is None:
         return None
-    own = Q(pk=stand.conversation_id) if stand.conversation_id else Q(pk__in=[])
-    return Reach(own | sessions_of_q([stand.limited_to]), turn_id=stand.turn_id)
+    own = Q(pk=held.conversation_id) if held.conversation_id else Q(pk__in=[])
+    return Reach(own | sessions_of_q([held.person_id]), turn_id=held.turn_id)
 
 
 def turn_in_reach(user, turn) -> bool:
@@ -649,8 +649,8 @@ def review_grantors(user):
     stand = turn_asker.standing(user)
     if stand is None:
         return grants.none()
-    if stand.limited_to is not None:
-        grants = grants.filter(user_id=stand.limited_to)     # and, below, only if whoever it answers to may read them
+    if (held := turn_asker.held(user)) is not None:
+        grants = grants.filter(user_id=held.person_id)     # and, below, only if whoever it answers to may read them
     if stand.unattended or stand.operator:
         return grants
     return grants.filter(user_id=stand.person_id)

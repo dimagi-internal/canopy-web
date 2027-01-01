@@ -173,7 +173,7 @@ def _offered_by_workspace_order(request: HttpRequest, agent) -> set:
     adds nothing the agent did not have. The box must still be trusted with the agent
     (`_refuse_runners_that_cannot_hold`). Empty for anyone who is not the agent's
     admin, and for a workspace with no order."""
-    if not agent.is_admin(turn_asker.subject(request.user)):
+    if not all(agent.is_admin(who) for who in turn_asker.subjects(request.user)):
         return set()
     source = default_order_source(agent)
     if source is None:

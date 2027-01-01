@@ -75,10 +75,16 @@ def may_pin_runner(user, agent, runner) -> bool:
     owner's own session is theirs to decide, not the agent's."""
     ob = turn_asker.of(user)
     if ob is not None:
+        if ob.limited and not _may_pin(user, agent, runner):
+            return False    # held to one person: theirs adds nothing to what the agent's own login may
         if agent.is_admin(ob.user) or can_administer_runner(ob.user, runner):
             turn_asker.note(ob, f"pin {agent.slug}'s turn to {runner.name}")
             return True
         return False
+    return _may_pin(user, agent, runner)
+
+
+def _may_pin(user, agent, runner) -> bool:
     if agent.is_admin(user):
         return True
     if agent.is_own_login(user) and _routed_to(agent, runner):

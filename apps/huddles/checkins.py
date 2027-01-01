@@ -32,6 +32,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentProject, AgentTask, ProjectParticipant
 from apps.events.models import Event
+from apps.harness import turn_asker
 from apps.harness.models import AgentSchedule, Turn
 from apps.harness.session_ownership import own
 from apps.slack import client
@@ -169,8 +170,9 @@ def _tree(workspace_id: str) -> set[str]:
 
 
 def may_write(user, project: AgentProject) -> bool:
-    """The project's owner, or an owner or admin of its workspace."""
-    if not getattr(user, "is_authenticated", False):
+    """The project's owner, or an owner or admin of its workspace. Not from a turn held to one person, as for any
+    schedule (`schedule_services._check_may_set_up`)."""
+    if not getattr(user, "is_authenticated", False) or turn_asker.held(user) is not None:
         return False
     return project.owner_user_id == user.pk or perms.can(user, project.workspace_id, perms.INTEGRATIONS)
 

@@ -76,7 +76,7 @@ def check(request, payload, agent) -> dict | None:
     from . import turn_asker  # noqa: PLC0415 — turn_asker -> turn_agent_tokens -> services
 
     ob = turn_asker.of(request.user)
-    if ob is None:
+    if ob is None or ob.limited:
         raise HttpError(403, f"approved is refused: {_why_nobody(request, agent)}")
     may_auto, why = _covers(ob, agent)
     if why:

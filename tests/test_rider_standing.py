@@ -182,12 +182,18 @@ def test_a_message_bringing_its_own_yes_keeps_it_for_its_own_turn(world):
     assert not _joins(world, first, _message(world, _by(world.owner), **_yes(world.owner)))
 
 
+@pytest.mark.parametrize("key", [turn_asker.READS_FOR, turn_asker.LIMITED_TO])
 @pytest.mark.parametrize("scoped", ["turn", "message"])
-def test_a_turn_scoped_to_one_persons_sessions_is_joined_only_in_that_scope(world, scoped):
-    scope = {turn_asker.READS_FOR: {"user_id": world.editor.pk}}
+def test_a_turn_scoped_to_one_persons_sessions_is_joined_only_in_that_scope(world, scoped, key):
+    scope = {key: {"user_id": world.editor.pk}}
     first = _dispatched(world, who.system(via="test"), **(scope if scoped == "turn" else {}))
     message = _message(world, who.system(via="test"), **(scope if scoped == "message" else {}))
     assert not _joins(world, first, message)
+
+
+def test_two_turns_held_to_one_person_join_only_when_they_answer_to_the_same_one(world):
+    held = {turn_asker.LIMITED_TO: {"user_id": world.editor.pk}}
+    assert not _joins(world, _dispatched(world, _by(world.owner), **held), _message(world, _by(world.admin), **held))
 
 
 def test_a_contact_never_joins(world):

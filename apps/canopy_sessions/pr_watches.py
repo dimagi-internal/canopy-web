@@ -177,6 +177,8 @@ def _accountable(turn, login):
     """Whose authority the woken turn has: the person `turn` answers to, else the agent itself when nobody is behind
     the turn, as for a schedule it sets up (`schedule_services._creator`). None when someone is behind it whom canopy
     cannot vouch for, or who is gone: the agent's own authority may be more than theirs."""
+    if turn_asker.limit_of(turn) is not None:
+        return None     # held to one person: it uses nobody's authority, and its own is less than the agent's
     person = turn_asker.accountable_person(turn)
     if person is not None:
         if turn.initiator_user_id == person.pk:
@@ -184,7 +186,7 @@ def _accountable(turn, login):
             return turn.initiator_user
         return person
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    if ref.get("on_behalf_of") or turn_asker.limit_of(turn) is not None:
+    if ref.get("on_behalf_of"):
         return None
     if turn.initiator_kind == who.AGENT or sent_to_fix.sent_by_an_agent(turn):
         return login

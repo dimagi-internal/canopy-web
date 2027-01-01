@@ -290,7 +290,7 @@ def leave(user, credential: dict | None, *, to, text: str) -> tuple[OwnChatNote,
     if source is None:
         raise NoteRefused(409, "this turn's conversation is not known in canopy yet: its runner links it shortly after "
                                "the turn starts. Try again shortly", "no conversation")
-    person = turn_asker.accountable_person(turn)
+    person = turn_asker.lending_person(turn)
     if person is None:
         raise NoteRefused(403, "this turn answers to no person canopy can name, so it has no other chat to leave a "
                                "note in", "nobody behind it")
@@ -432,7 +432,7 @@ def envelope_block(turn, reader_user=None) -> dict | None:
                    .select_related("from_session__agent", "from_session__owner_agent", "person", "shown_turn"))
     if not waiting:
         return None
-    person = turn_asker.accountable_person(turn)
+    person = turn_asker.lending_person(turn)
     if person is None or sensitivity.is_sensitive(turn):
         return None
     allowed: dict = {}

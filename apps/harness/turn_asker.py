@@ -35,7 +35,7 @@ from __future__ import annotations
 
 import logging
 import uuid
-from dataclasses import dataclass, field, replace
+from dataclasses import dataclass, field
 
 from django.contrib.auth import get_user_model
 from django.db.models import Q
@@ -85,6 +85,8 @@ class OnBehalf:
     decided: list[str] = field(default_factory=list)
     #: The turn login (`TurnAgentToken`) the request came with — session-scoped on a laptop.
     login: TurnAgentToken | None = None
+    #: That turn is held to one person (`limit_of`): a request is refused what this one may not do, and given nothing.
+    limited: bool = False
 
     def record(self) -> dict:
         return {"user_id": self.user.pk, "email": self.user.email, "turn": str(self.turn.pk),
@@ -93,7 +95,7 @@ class OnBehalf:
 
 def of(user) -> OnBehalf | None:
     """The person `user`'s request declared it acts for (and canopy-web accepted), or None
-    when it acts for itself."""
+    when it acts for itself. Their access may refuse; before it GIVES anything, `limited` is asked."""
     return getattr(user, ATTR, None) if user is not None else None
 
 
@@ -103,6 +105,8 @@ def asked_by(user) -> OnBehalf | None:
     exactly as `attach` checks them."""
     ob = of(user)
     cred = getattr(user, CREDENTIAL_ATTR, None) if user is not None else None
+    if ob is not None and ob.limited:
+        return None
     if ob is not None or not cred:
         return ob
     try:
@@ -118,13 +122,20 @@ def subject(user):
     return ob.user if ob is not None else user
 
 
+def subjects(user) -> tuple:
+    """Everyone whose access a decision needs, where `subject`'s alone may give more than the caller's: for a turn
+    held to one person, both."""
+    ob = of(user)
+    return (ob.user, user) if ob is not None and ob.limited else (subject(user),)
+
+
 def declare(user, credential: dict | None, email: str) -> OnBehalf:
     """Check the request's `X-Canopy-On-Behalf-Of` against the person its login works for,
     and attach them to `user`. Raises Refused."""
     email = (email or "").strip().lower()
     if not email:
         raise Refused("X-Canopy-On-Behalf-Of names no one")
-    ob = _check(user, credential, email, session_login_live=True)
+    ob = _check(user, credential, email, session_login_live=True, to_judge=True)
     setattr(user, ATTR, ob)
     return ob
 
@@ -138,7 +149,7 @@ def attach(user, credential: dict | None) -> OnBehalf | None:
     if kind is None or not kind.may_act_on_behalf:
         return None  # not a turn's login: no lookup at all
     try:
-        ob = _check(user, credential, None, session_login_live=True)
+        ob = _check(user, credential, None, session_login_live=True, to_judge=True)
     except Refused:
         return None
     setattr(user, ATTR, ob)
@@ -182,7 +193,7 @@ def session_person(session_id):
     news of the sessions it started (`CHILD_NEWS_VIAS`). Everything else counts: a colleague, an agent, a
     schedule."""
     current = newest_turn(session_id, besides=Q(initiator_kind=who.SYSTEM, initiator_via__in=CHILD_NEWS_VIAS))
-    if current is None or current.capability:
+    if current is None or current.capability or limit_of(current) is not None:
         return None
     try:
         return _principal(current)
@@ -283,24 +294,19 @@ def login_facts(user, credential: dict | None) -> dict:
 
 
 def _check(user, credential: dict | None, email: str | None, *,
-           session_login_live: bool = False) -> OnBehalf:
+           session_login_live: bool = False, to_judge: bool = False) -> OnBehalf:
+    """`to_judge`: also for a turn held to one person, whose own asker's access may refuse it but lends it nothing."""
     grant, current, agent = _serving(user, credential, session_login_live=session_login_live)
-    person = _principal(current)
-    if person is None:
+    person, limited = _principal(current), limit_of(current) is not None
+    if person is None or (limited and not to_judge):
         raise Refused("the turn this login serves was not started by a person", code=NO_PERSON)
     if email is not None and person.email.lower() != email:
         raise Refused(f"the turn this login serves was started by {person.email}, not {email}")
     acting_cap(current)  # their own turn's acts_as applies to them here too
-    return OnBehalf(user=person, turn=current, agent=agent, login=grant)
+    return OnBehalf(user=person, turn=current, agent=agent, login=grant, limited=limited)
 
 
 def _principal(turn: Turn):
-    """The person whose access `turn` may use (`_person_of`), or None: one held to one person (`limit_of`) uses
-    nobody's, whoever moved it or asked for it again."""
-    return None if limit_of(turn) is not None else _person_of(turn)
-
-
-def _person_of(turn: Turn):
     """The person `turn` does the work of: its verified, active human asker; or, for a turn
     an agent started, the person that agent was already acting for (stamped by the server
     when it started it, so a chain of dispatches keeps them). None for anyone else."""
@@ -340,10 +346,14 @@ def accountable_person(turn: Turn):
         return None
     if person is not None:
         return person
-    if (turn.initiator_kind == who.SYSTEM and turn.initiator_user_id and limit_of(turn) is None
-            and _is_person(turn.initiator_user)):
+    if turn.initiator_kind == who.SYSTEM and turn.initiator_user_id and _is_person(turn.initiator_user):
         return turn.initiator_user
     return None
+
+
+def lending_person(turn: Turn):
+    """`accountable_person`, where the turn is to USE their access: nobody, for one held to one person (`limit_of`)."""
+    return accountable_person(turn) if limit_of(turn) is None else None
 
 
 def _is_person(user) -> bool:
@@ -463,6 +473,7 @@ READS_FOR = "reads_for"
 LIMITED_TO = "limited_to"
 #: The limit of a turn whose own cannot be read: no user has this id.
 NOBODY = 0
+HELD_ATTR = "_canopy_turn_held"
 
 
 @dataclass(frozen=True)
@@ -472,8 +483,7 @@ class AnsweringTo:
     (canopy or another agent started it and no person is behind it: a schedule, a trigger,
     a dispatch with no person stamped). `operator`: that person administers the agent
     itself (`Agent.is_admin`), who runs it for everyone it serves. `reads_for`: the one grantor
-    a turn nobody asked for was dispatched for (`READS_FOR`). `conversation_id`: its chat, if any.
-    `limited_to`: the one person it is held to, whoever it answers to (`limit_of`); every read asks it on top."""
+    a turn nobody asked for was dispatched for (`READS_FOR`). `conversation_id`: its chat, if any."""
 
     turn_id: str
     person_id: int | None = None
@@ -481,7 +491,6 @@ class AnsweringTo:
     operator: bool = False
     reads_for: int | None = None
     conversation_id: str = ""
-    limited_to: int | None = None
 
 
 def remember(user, credential: dict | None) -> None:
@@ -521,18 +530,8 @@ def standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
 
 
 def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
-    """`_answers_to`, with the limit `turn` is held to, which stands also where nobody does."""
-    stand, limit = _answers_to(turn, agent), limit_of(turn)
-    if limit is None:
-        return stand
-    ref = turn.origin_ref
-    return replace(stand or AnsweringTo(str(turn.pk)), limited_to=limit,
-                   conversation_id=str(turn.chat_session_id or ref.get("chat_session_id") or ""))
-
-
-def _answers_to(turn: Turn, agent: Agent) -> AnsweringTo | None:
     try:
-        person = _person_of(turn)
+        person = _principal(turn)
     except Refused:
         return None  # a human asked, and canopy cannot vouch for them
     if person is None and turn.initiator_kind == who.SYSTEM and turn.initiator_user_id:
@@ -577,6 +576,44 @@ def limit_of(turn) -> int | None:
     return who_id if type(who_id) is int else NOBODY
 
 
+@dataclass(frozen=True)
+class Held:
+    """The one person a request's turn is held to (`limit_of`), and that turn and its chat, if any."""
+
+    person_id: int
+    turn_id: str
+    conversation_id: str = ""
+
+
+def held(user) -> Held | None:
+    """The limit on `user`'s request, or None. Unlike `standing` it asks nothing else of the turn its login was issued
+    for: a request in a lower role, or in a turn nobody can be vouched for, is held all the same."""
+    if user is None:
+        return None
+    cached = getattr(user, HELD_ATTR, False)
+    if cached is not False:
+        return cached
+    found, cred = None, getattr(user, CREDENTIAL_ATTR, None) or {}
+    kind = kinds.kind_of(cred)
+    grant = (TurnAgentToken.objects.select_related("turn").filter(token_id=cred["id"], token__user_id=user.pk).first()
+             if kind is not None and kind.may_act_on_behalf and cred.get("id") else None)
+    turn = _current_turn(grant) if grant is not None else None
+    if (limit := limit_of(turn)) is not None:
+        found = Held(limit, str(turn.pk), str(turn.chat_session_id or turn.origin_ref.get("chat_session_id") or ""))
+    elif (stand := standing(user)) is not None and stand.reads_for is not None:
+        found = Held(stand.reads_for, stand.turn_id, stand.conversation_id)
+    setattr(user, HELD_ATTR, found)
+    return found
+
+
+def limit_stamp(initiator) -> dict:
+    """What `enqueue_turn` adds to the origin_ref of a turn that goes on with a limited one (`repeat.limited`), or that a
+    request inside one starts. Two that differ are nobody's."""
+    inside = held(getattr(initiator, "user", None))
+    limits = {n for n in (initiator.limited_to, inside.person_id if inside is not None else None) if n is not None}
+    return {LIMITED_TO: {"user_id": limits.pop() if len(limits) == 1 else NOBODY}} if limits else {}
+
+
 def dispatch_stamp(user, *, reads_for: int | None = None) -> dict:
     """What `enqueue_turn` adds to the origin_ref of a turn started by `user`, an agent's
     login, when no person is behind it: `unattended_dispatch`, only if `user`'s own request
@@ -585,27 +622,19 @@ def dispatch_stamp(user, *, reads_for: int | None = None) -> dict:
     else (a contact's or an unverified user's turn, a stored token) is NOT nobody-asked: it
     carries no stamp and its standing is None. Server-only: `enqueue_turn` drops a client's copy."""
     stand = standing(user)
-    if stand is None:
+    if stand is None or not stand.unattended:
         return {}
     scope = stand.reads_for if stand.reads_for is not None else reads_for
-    stamp = {UNATTENDED_DISPATCH: True, **({READS_FOR: {"user_id": scope}} if scope is not None else {})}
-    stamp = stamp if stand.unattended else {}
-    if stand.limited_to is not None and READS_FOR not in stamp:
-        stamp[LIMITED_TO] = {"user_id": stand.limited_to}
-        # Whom it answers to goes along as for any dispatch (`OnBehalf.record`): within the limit, and no access.
-        turn = serving_turn(user, session_login_live=True)
-        if stand.person_id is not None and (person := _person_of(turn)) is not None:
-            stamp["on_behalf_of"] = OnBehalf(user=person, turn=turn, agent=turn.acting_agent).record()
-    return stamp
+    return {UNATTENDED_DISPATCH: True, **({READS_FOR: {"user_id": scope}} if scope is not None else {})}
 
 
 def scoped_recipient(user):
     """The one address this request may send mail to, when it is an agent's login inside a turn
-    held to one person (`limit_of`), else None. The address is their canopy account's."""
-    stand = standing(user)
-    if stand is None or stand.limited_to is None:
+    held to one person (`held`), else None. The address is their canopy account's."""
+    limit = held(user)
+    if limit is None:
         return None
-    person = get_user_model().objects.filter(pk=stand.limited_to).first()
+    person = get_user_model().objects.filter(pk=limit.person_id).first()
     return (person.email or "").strip().lower() if person is not None else ""
 
 
