@@ -21,10 +21,10 @@ from apps.agents.gates import agent_for_read
 from apps.agents.holding import runner_may_hold_agent
 from apps.agents.models import Agent, AgentGoogleMint
 from apps.api.route_gates import gate
-from apps.canopy_sessions import control, handoff, pack_checks
+from apps.canopy_sessions import control, handoff, handoff_store, pack_checks
 from apps.canopy_sessions import services as chat_services
 from apps.canopy_sessions.coaching import full_upload_session_ids
-from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff
+from apps.canopy_sessions.models import Message, RunnerBinding, Session, SessionHandoff
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
@@ -564,10 +564,10 @@ def post_handoff_close(request: HttpRequest, runner_id: uuid.UUID, handoff_id: u
 def get_handoff_archive(request: HttpRequest, runner_id: uuid.UUID, handoff_id: uuid.UUID):
     """The tar.gz the source packed, for the box that restores it."""
     h = _handoff_for(runner_or_404(request, runner_id), handoff_id, side="target")
-    archive = HandoffArchive.objects.filter(handoff=h).first()
-    if archive is None or not archive.data:
+    data = b"".join(handoff_store.pieces(h.pk))
+    if not data:
         raise HttpError(404, "this handoff holds no snapshot")
-    return HttpResponse(bytes(archive.data), content_type="application/gzip")
+    return HttpResponse(data, content_type="application/gzip")
 
 
 @router.post("/runners/{runner_id}/handoffs/{handoff_id}/restored", response=HandoffAckOut)
