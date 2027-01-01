@@ -155,7 +155,7 @@ def test_the_owner_hears_only_when_it_keeps_happening(fleet, aws):
     _tick(LATE)
     _tick(LATE * 2)
     raised = alert.reconcile(timezone.now() + LATE * 2)
-    assert [(r.handler_user, r.subject_key) for r in raised] == [(fleet.owner_id, f"{alert.STARTS}:{fleet.pk}")]
+    assert [(alert.default_person(r), r.subject_key) for r in raised] == [(fleet.owner, f"{alert.STARTS}:{fleet.pk}")]
     assert GHOST in raised[0].details and GHOST2 in raised[0].details
     acts = alert.actions(type("A", (), {"subject_key": raised[0].subject_key}), fleet.owner)
     assert [a.id for a in acts] == list(alert.CLOSING_ACTION_IDS)
