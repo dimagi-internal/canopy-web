@@ -169,11 +169,12 @@ def test_the_cost_counts_the_machines_that_were_up_not_the_ones_just_started():
     assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up until now; 16 would be 5 or more
 
 
-def test_a_machine_takes_githubs_own_limits_before_it_takes_a_job():
-    """With 1,024 open files, browser tests that pass on GitHub's machines hang on ours."""
+def test_a_machine_is_set_up_as_githubs_are_before_it_takes_a_job():
+    """With /tmp in memory, browser tests that pass on GitHub's machines hang on ours."""
     boot = (ROOT / "deploy/ci-burst/boot.sh").read_text()
-    for limit in ("hard nofile 65536", "ulimit -n 65536", "max_user_watches=655360", "= 65536 ]"):
-        assert boot.index(limit) < boot.index("run.sh")
+    for step in ("mask tmp.mount", "umount -l /tmp", "!= tmpfs ]", "hard nofile 65536", "ulimit -n 65536", "max_user_watches=655360", "= 65536 ]"):
+        assert boot.index(step) < boot.index("run.sh")
+    assert boot.index("!= tmpfs ]") < boot.index("apt-get")   # Docker and the downloads use the /tmp the jobs get
 
 
 def test_a_finished_machine_is_replaced():

@@ -6,6 +6,12 @@ shutdown -P "+@MINUTES@"             # the hard limit, whatever happens to the b
 trap 'shutdown -c; shutdown -P now' EXIT   # any failure below also ends the machine
 set -euxo pipefail
 export DEBIAN_FRONTEND=noninteractive
+# On disk, as on GitHub's machines. Ubuntu 26.04 keeps /tmp in memory, where Chromium's shared memory is refused space
+# (fallocate ENOSPC): it drops requests and browser tests hang on a blank page.
+systemctl mask tmp.mount
+if mountpoint -q /tmp; then umount -l /tmp; fi
+chmod 1777 /tmp
+[ "$(findmnt -no FSTYPE -T /tmp)" != tmpfs ]   # no jobs on a machine where that did not work
 systemctl disable --now unattended-upgrades apt-daily.timer apt-daily-upgrade.timer || true
 APT=(-o DPkg::Lock::Timeout=180 -o Acquire::Retries=3)
 apt-get "${APT[@]}" update
@@ -19,12 +25,11 @@ usermod -aG docker runner
 echo 'runner ALL=(ALL) NOPASSWD:ALL' > /etc/sudoers.d/runner
 install -d -o runner -g runner /opt/hostedtoolcache /home/runner/work
 
-# GitHub's own limits (actions/runner-images, configure-limits.sh and configure-environment.sh). With Ubuntu's 1,024
-# open files Chromium drops requests (ERR_INSUFFICIENT_RESOURCES) and browser tests hang on a blank page.
-printf '* %s\n' 'soft nofile 65536' 'hard nofile 65536' 'soft stack 16384' 'hard stack 16384' > /etc/security/limits.d/90-runner.conf
+# GitHub's own limits (actions/runner-images, configure-limits.sh and configure-environment.sh).
+printf '* %s\n' 'soft nofile 65536' 'hard nofile 65536' 'soft stack 16384' > /etc/security/limits.d/90-runner.conf
 printf '%s\n' fs.inotify.max_user_watches=655360 fs.inotify.max_user_instances=1280 > /etc/sysctl.d/99-runner.conf
 sysctl -q -p /etc/sysctl.d/99-runner.conf
-ulimit -s 16384 && ulimit -n 65536   # what sudo passes on if its PAM setup does not read limits.d
+ulimit -Ss 16384 && ulimit -n 65536   # what sudo passes on if its PAM setup does not read limits.d
 [ "$(sudo -u runner -H bash -c 'ulimit -n')" = 65536 ]   # no jobs on a machine that did not take them
 
 cd /home/runner
