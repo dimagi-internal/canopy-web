@@ -599,3 +599,31 @@ def test_a_branch_merged_by_squash_is_finished_work_and_stays(session, origin, t
         _, m = handoff.capture(wt, session_log=log)
         assert bool(m["clones"]) is (merged != "whole"), at
         assert handoff.own_work(m) is (merged != "whole")
+
+
+@pytest.mark.parametrize("how", [("remove", "origin"), ("rename", "origin", "up")])
+def test_a_shared_copy_whose_origin_is_gone_travels_from_the_real_one(session, origin, tmp_path, monkeypatch, how):  # noqa: F811
+    """Its folder was cloned without the files of old commits, so its whole history cannot be read here."""
+    monkeypatch.setattr(handoff, "_only_here", lambda url: origin.as_posix() not in url.replace("\\", "/") and REAL_RULE(url))
+    wt, log = session
+    seed = tmp_path / "seed"
+    (seed / "app.py").write_text("print('second')\n")
+    git(seed, "commit", "-q", "-am", "the first app.py is an old one now")
+    git(seed, "push", "-q", "origin", "main")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    git(scratch, "clone", "-q", "--filter=blob:none", origin.as_uri(), "part")
+    git(scratch / "part", "remote", "set-url", "origin", str(origin))    # as the target is told it, on Windows too
+    git(scratch, "clone", "-q", "--shared", "part", "copy")
+    say(log, f"cd {scratch} && git clone -q --filter=blob:none {origin.as_uri()} part && git clone --shared part copy", wt)
+    git(scratch / "copy", "remote", *how)
+    (scratch / "copy" / "app.py").write_text("print('fixed')\n")
+    git(scratch / "copy", "commit", "-q", "-am", "local")
+
+    _, m, target, report = move(wt, log, origin, tmp_path, prove=True)
+
+    assert not m.get("clones_left") and m["proof"]["ok"], (m.get("clones_left"), m["proof"])
+    assert [(c["local_commits"], c["repo"] != "") for c in m["clones"]] == [(1, True)]
+    assert report["ok"], report
+    assert (target / ".canopy-clones" / "copy" / "app.py").read_text() == "print('fixed')\n"
