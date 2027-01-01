@@ -233,6 +233,7 @@ class Question:
 
     asked_at: dt.datetime
     agent: str
+    agent_workspace: str
     words: str
     session: object | None
     handed: bool
@@ -597,7 +598,8 @@ def open_questions(alert: Alert) -> list[Question]:
         handed = q.to_id is not None and q.to_id == alert.handler_user_id
         if state == "open" or (state == "closed" and handed):
             live = state == "open" and timezone.now() - q.at <= BLOCKS_FOR
-            found.append(Question(q.at, q.agent.slug if q.agent_id else "", q.words, q.session, handed, live, q.pk))
+            found.append(Question(q.at, q.agent.slug if q.agent_id else "",
+                                  q.agent.workspace_id if q.agent_id else "", q.words, q.session, handed, live, q.pk))
     return found
 
 
@@ -619,12 +621,14 @@ def _refuse_second(row: Alert, session) -> None:
 
 
 def _keep_question(row: Alert, *, words: str, agent, session, to=None) -> None:
-    """Add it, in place of what it replaces. A hand-off's stays beside what a chat asks later (the person still has the
+    """Add it, in place of what it replaces: one the same conversation asked before it keeps the time of that, so that
+    asking again does not start `BLOCKS_FOR` over. A hand-off's stays beside what a chat asks later (the person still has the
     alert when that chat is over), and so does another conversation's `live` one."""
-    beside = [q.pk for q in open_questions(row)
-              if (to is None if q.handed else q.live and not _asked_in(q, session))]
+    now = open_questions(row)
+    beside = [q.pk for q in now if (to is None if q.handed else q.live and not _asked_in(q, session))]
+    since = [q.asked_at for q in now if q.pk not in beside and _asked_in(q, session)]
     row.questions.exclude(pk__in=beside).delete()
-    AlertQuestion.objects.create(alert=row, at=timezone.now(), agent=agent, session=session, to=to,
+    AlertQuestion.objects.create(alert=row, at=min(since, default=timezone.now()), agent=agent, session=session, to=to,
                                  words=import_string(STORABLE)(session, " ".join(words.split())[:300]))
 
 
@@ -637,7 +641,7 @@ def ask(alert: Alert, *, words: str, session) -> None:
             raise ActionNotOffered(f"alert {row.pk} is closed: there is nothing left to ask")
         _refuse_second(row, session)
         _keep_question(row, words=words, agent=session.agent, session=session)
-        _log(row, AlertEvent.ASKED, payload={"agent": session.agent.slug if session.agent_id else None})
+        _log(row, AlertEvent.ASKED, payload={})
     _sync(alert, row)
 
 

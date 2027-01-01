@@ -136,8 +136,8 @@ class AlertEvent(models.Model):
     #: The handler changed (`Alert.handler_agent` / `handler_user`). Payload:
     #: `{"agent": slug|None, "user": id|None, "ask": str}`.
     ASSIGNED = "assigned"
-    #: A conversation put a question about it to its person (`alerts.ask`). Payload: `{"agent": slug|None}`, never the
-    #: words: everyone who sees the alert reads this trail, and the words are that conversation's.
+    #: A conversation put a question about it to its person (`alerts.ask`). Payload empty: everyone who
+    #: sees the alert reads this trail, and the words and the agent's name are not for all of them.
     ASKED = "asked"
     KIND_CHOICES = [(k, k) for k in (RAISED, CHANGED, ACTED, NOTIFIED, DISMISSED, UNDISMISSED, RESOLVED, REOPENED,
                                      ASSIGNED, ASKED)]

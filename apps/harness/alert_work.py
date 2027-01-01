@@ -108,8 +108,8 @@ def _start(agent, waiting, now):
 
 def _asked(alert) -> str:
     q = open_question(alert)
-    return (f" [{q.agent or 'somebody'} asked a person about it at {q.asked_at:%Y-%m-%d %H:%M} UTC and "
-            f"{'waits for the answer: do not ask again' if q.live else 'has no answer yet'}]") if q is not None else ""
+    return (f" [a person was asked about it at {q.asked_at:%Y-%m-%d %H:%M} UTC and "
+            f"{'has yet to answer: do not ask again' if q.live else 'has not answered yet'}]") if q is not None else ""
 
 
 def prompt(rows) -> str:

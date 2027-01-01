@@ -86,14 +86,15 @@ def _dismiss_offered(alert: Alert, user) -> bool:
 
 def _question_out(request: HttpRequest, alert: Alert, q: alerts.Question | None) -> AlertQuestionOut | None:
     """What the CALLER may know of it, never the person an agent reads for: that somebody was asked, when and by which
-    agent; the words and the link only if they read that conversation. What a hand-off asked is in the alert's history,
+    agent, if they may see that agent; the words and the link only if they read that conversation. What a hand-off asked is in the alert's history,
     so whoever reads that reads the words."""
     if q is None:
         return None
     in_chat = q.session is not None and import_string(READS_SESSION)(request, q.session)
     words = q.words if in_chat or (q.handed and _reads_history(request, alert)) else ""
     url = scoped_path(q.session.workspace_id, f"/sessions/{q.session.pk}") if in_chat else ""
-    return AlertQuestionOut(asked_at=q.asked_at, agent=q.agent, words=words, url=url)
+    agent = q.agent if in_chat or q.agent_workspace in wsvc.request_member_slugs(request) else ""
+    return AlertQuestionOut(asked_at=q.asked_at, agent=agent, words=words, url=url)
 
 
 def _out(request: HttpRequest, alert: Alert, user, organisation: str, actions: list[alerts.Action]) -> AlertOut:

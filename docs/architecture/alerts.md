@@ -57,7 +57,7 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
     `finished`. What was asked by handing the alert over outlives that, and anything a chat asks later, since the person still
     has the alert; once its chat is closed it refuses nobody.
   - Nobody is notified of a question. Its words and link go only to who reads that conversation, and a hand-off's words also
-    to who reads the alert's history; anyone else who reads the alert learns that one is open, since when and by which agent
+    to who reads the alert's history; anyone else who reads the alert learns that one is open, since when, and by which agent if they may see it
     (`alerts_api._question_out`).
 - **`needs_you`** (`alerts.needs_you`, on every row) says whether the alert is THIS viewer's:
   `now` (handed to them, or nobody has it and it is blocking or a decision), `later` (nobody

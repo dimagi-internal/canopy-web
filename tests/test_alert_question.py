@@ -159,7 +159,7 @@ def test_the_agents_own_alert_turn_is_told(w):
     _ask(_chat(w), a)
     a.refresh_from_db()
     line = alert_work.prompt([a])
-    assert "helper asked a person about it" in line and "do not ask again" in line and WORDS not in line
+    assert "a person was asked about it" in line and "do not ask again" in line and WORDS not in line
 
 
 def test_two_at_once_the_second_waits_for_the_row_and_is_refused(w):
@@ -505,5 +505,34 @@ def test_a_question_left_unanswered_refuses_nobody_after_three_days(w, monkeypat
     assert _hand(second, a).status_code == 409
     monkeypatch.setattr(alerts.timezone, "now", lambda: now + dt.timedelta(days=3, minutes=1))
     assert _read(logged_in(w.owner), a)["words"] == WORDS
-    assert "helper asked a person" in alert_work.prompt([a]) and "do not ask again" not in alert_work.prompt([a])
+    assert "a person was asked about it" in alert_work.prompt([a]) and "do not ask again" not in alert_work.prompt([a])
     assert _hand(second, a).status_code == 200
+
+
+def test_asking_again_does_not_start_the_three_days_over(w, monkeypatch):
+    a = _tick(w)
+    first, second = _chat(w), _chat(w)
+    _ask(first, a)
+    now = timezone.now()
+    monkeypatch.setattr(alerts.timezone, "now", lambda: now + dt.timedelta(days=2))
+    assert _ask(first, a, words="Is the old copy still needed?").status_code == 200
+    monkeypatch.setattr(alerts.timezone, "now", lambda: now + dt.timedelta(days=3, minutes=1))
+    assert _read(logged_in(w.owner), a)["words"] == "Is the old copy still needed?"
+    assert _hand(second, a).status_code == 200
+
+
+def test_an_agent_of_another_workspace_is_named_only_to_those_who_may_see_it(w):
+    a = _tick(w)
+    side = Workspace.objects.create(slug="side", display_name="Side", created_by=w.owner)
+    WorkspaceMembership.objects.create(user=w.owner, workspace=side, role="owner")
+    chat = _chat(w, agent=w.other)
+    assert _ask(chat, a).status_code == 200
+    Agent.objects.filter(pk=w.other.pk).update(workspace=side)
+    Session.objects.filter(pk=chat.session.pk).update(workspace=side)
+    bob = logged_in(w.bob)
+    assert bob.get(f"/api/agents/{w.other.slug}/").status_code == 404
+    assert _read(bob, a)["agent"] == "" and _read(bob, a)["asked_at"]
+    assert w.other.slug not in bob.get(f"/api/me/alerts/{a.pk}/history").content.decode()
+    assert "second" not in alert_work.prompt([Alert.objects.get(pk=a.pk)])
+    assert "second" not in _hand(_chat(w), a).content.decode()
+    assert _read(logged_in(w.owner), a)["agent"] == "second"
