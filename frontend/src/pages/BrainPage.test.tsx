@@ -23,6 +23,7 @@ const setLearningReads = vi.fn<typeof BrainApi.setLearningReads>()
 const configureLearner = vi.fn<typeof BrainApi.configureLearner>()
 const acknowledgeFlag = vi.fn<typeof BrainApi.acknowledgeFlag>()
 const setOutputStatus = vi.fn<typeof BrainApi.setOutputStatus>()
+const recordOutputOpened = vi.fn<typeof BrainApi.recordOutputOpened>(async () => undefined)
 const setTargetBudget = vi.fn<typeof BrainApi.setTargetBudget>()
 const whyNotRead = vi.fn<typeof BrainApi.whyNotRead>()
 const getBrainScorecard = vi.fn<typeof BrainApi.getBrainScorecard>()
@@ -35,7 +36,7 @@ vi.mock(import('@/api/brain'), () => ({
   getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainLately, setBrainLevel, getBrainProgress,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
-  configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
+  configureLearner, acknowledgeFlag, recordOutputOpened, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
 }))
 
 const { BrainPage } = await import('./BrainPage')
@@ -527,6 +528,16 @@ describe('BrainPage', () => {
     expect(card.textContent).toMatch(/40% sure/)
     fireEvent.click(within(card).getByRole('button', { name: /Older/ }))
     expect(within(card).getByText(/80% sure when learning saw it, 40% now/)).toBeTruthy()
+  })
+
+  it('says that you opened a finding when you open it, and not for being in the list', async () => {
+    recordOutputOpened.mockClear()
+    serve([finding(43, { title: 'Seen or not', needs: 'start' })])
+    setup(true, '/w/dimagi/brain?tab=findings&group=start')
+    const card = await screen.findByRole('listitem', { name: 'Seen or not' })
+    expect(recordOutputOpened).not.toHaveBeenCalled()
+    fireEvent.click(within(card).getByRole('button', { name: /Seen or not/ }))
+    await waitFor(() => expect(recordOutputOpened).toHaveBeenCalledWith('dimagi', 43))
   })
 
   it('shows a question older than its finding as out of date, and puts it to nobody', async () => {

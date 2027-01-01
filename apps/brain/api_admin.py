@@ -41,6 +41,7 @@ from . import (
     happened,
     judgment,
     needs,
+    opened,
     opinions,
     outcomes,
     outputs,
@@ -393,6 +394,25 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
     return outputs_out(request.user, [out], as_person=as_person, acting=acting)[0]
 
 
+@router.post("/brain/outputs/{output_id}/opened", response={204: None, **refusals(404)},
+             summary="Record that you opened a finding")
+# visible_to, as for reading it; only a person's own open is kept, and it changes nothing on the finding
+@gate("authenticated", kind="telemetry")
+def record_output_opened(request: HttpRequest, output_id: int) -> Status:
+    """Sent by the page when you open one, so that agents can tell a finding people look at from one nobody has seen
+    (`opened`). Others see how many people opened it, never who. From an agent or any other tool it records nothing."""
+    as_person = manager_leg_open(request)
+    acting = None if as_person else actor_mod.resolve(request)[0]
+    out = (outputs.visible_to(request.user, as_person=as_person,
+                              acting=acting if acting is not None and acting.is_agent else None)
+           .filter(workspace_id__in=wsvc.request_member_slugs(request), pk=output_id).first())
+    if out is None:
+        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
+    if as_person:
+        opened.record(out, request.user)
+    return Status(204, None)
+
+
 @router.get("/brain/review", response=BrainReviewOut, summary="The findings you should decide this week")
 @gate("authenticated")  # visible_to as yourself, then only the ones you may decide (findings.acts_for)
 def review_queue(request: HttpRequest, cap: int = review.CAP) -> dict:
@@ -559,6 +579,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
     after, tried = opinions.after(rows, now), opinions.tried(rows)
     filed, lists = to_task.tasks_of(user, rows), to_task.lists_of(rows)
+    looked = opened.shown(rows)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
@@ -586,6 +607,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "body": concerns.without_facts(o.body), "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
+             "person_said_at": o.person_said_at, "opened": looked[o.pk],
              "checked_at": o.checked_at, "recheck_due": recheck.due(o, happened_at.get(o.pk), now),
              "faded": faded[o.pk], "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,

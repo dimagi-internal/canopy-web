@@ -291,6 +291,12 @@ class BrainOutputElsewhere(StrictModel):
     about: str
 
 
+class BrainOutputOpened(StrictModel):
+    people: int = Field(description="How many people have opened it on a page. Agents never count.")
+    last_at: dt.datetime | None = Field(None, description="When one last did.")
+    since: dt.datetime = Field(description="Counted from here on: what happened before is not known.")
+
+
 class BrainOutputOut(StrictModel):
     id: int
     learner: str = Field(description="The slug of the learning feature that produced it.")
@@ -316,6 +322,12 @@ class BrainOutputOut(StrictModel):
     faded: bool = Field(False, description="Open or accepted, but no run re-saw it within its target's fade window: "
                         "listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.")
     checked_at: dt.datetime | None = Field(None, description="When somebody last set its status or said it again.")
+    person_said_at: dt.datetime | None = Field(None, description="When a person last set its status themselves. Null: "
+                                               "only agents and learning runs have ever acted on it.")
+    opened: BrainOutputOpened | None = Field(None, description="Whether people look at it. With `people` 0 and no "
+                                             "`person_said_at`, nobody has shown any interest in it: an agent does "
+                                             "not take its question to a person, it settles it or leaves it. Null for "
+                                             "one about a person.")
     recheck_due: bool = Field(False, description="Open or accepted, and a month since it last happened or was last "
                               "checked, whichever is later: it may be fixed or overtaken by now, so look before "
                               "acting on it.")
