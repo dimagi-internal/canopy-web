@@ -64499,6 +64499,11 @@ export interface components {
              */
             readonly capture: boolean;
             /**
+             * Prove
+             * @default false
+             */
+            readonly prove: boolean;
+            /**
              * Close
              * @default false
              */

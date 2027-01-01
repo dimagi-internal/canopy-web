@@ -45,6 +45,7 @@ path, `_expose_repo_packages`), so the two cannot disagree about the format.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import fnmatch
 import hashlib
@@ -190,9 +191,18 @@ def status_entries(worktree: Path) -> list[str]:
     return sorted(entries)
 
 
-def _diff_sha(worktree: Path) -> str:
-    raw = _git(worktree, "diff", "--binary", "HEAD", text=False).stdout
+def _diff_sha(worktree: Path, *how: str) -> str:
+    raw = _git(worktree, "diff", "--binary", *how, "HEAD", text=False).stdout
     return hashlib.sha256(raw).hexdigest()
+
+
+def _same_diff(worktree: Path, manifest: dict) -> bool:
+    """Are `worktree`'s changes those of `manifest`? By whole file ids: git shortens them to what is unique
+    in the clone at hand, so the same work read differently in a clone with less history. (A snapshot from
+    older code has only the short form.)"""
+    if want := manifest.get("diff_full_sha256"):
+        return _diff_sha(worktree, "--full-index") == want
+    return _diff_sha(worktree) == manifest.get("diff_sha256")
 
 
 def normalize_remote(url: str) -> str:
@@ -285,12 +295,22 @@ def _default_branch_ref(worktree: Path) -> str:
 
 
 def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path | None = None,
-            max_bytes: int = MAX_ARCHIVE_BYTES, session_id: str = "") -> tuple[bytes, dict]:
+            max_bytes: int = MAX_ARCHIVE_BYTES, session_id: str = "", prove: bool = False) -> tuple[bytes, dict]:
     """Pack `worktree`'s work, and that of the clones the session made. Returns (archive
     bytes, manifest).
 
     `transcript` is the conversation to carry, when it is wanted. `session_log` is the same
-    file, given always: only read, to find the clones (`clones.find`), as is `session_id`."""
+    file, given always: only read, to find the clones (`clones.find`), as is `session_id`.
+    `prove`: no target unpacks this one soon, so unpack it here first and say in the manifest
+    returned (`proof`) whether it gave the same work back (`proof_of`)."""
+    archive, manifest = _capture_all(worktree, transcript, session_log, max_bytes, session_id)
+    if prove:
+        manifest = {**manifest, "proof": proof_of(Path(worktree), archive)}
+    return archive, manifest
+
+
+def _capture_all(worktree: Path, transcript: Path | None, session_log: Path | None, max_bytes: int,
+                 session_id: str) -> tuple[bytes, dict]:
     log = session_log or transcript
     try:
         found, trouble = clones.find(worktree, log, session_id), ""
@@ -508,13 +528,101 @@ def _repack(archive: bytes, keep, manifest: dict, more: list[tuple[str, bytes]])
     return buf.getvalue()
 
 
-def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, session_id: str = "") -> None:
+#: Runs one function of this module from the source in its argument (`command`).
+_BOOT = """
+import base64, json, sys, types, zlib
+job = json.loads(zlib.decompress(base64.b64decode(sys.argv[1])))
+pkg = sys.modules["canopy_runner"] = types.ModuleType("canopy_runner")
+pkg.__path__ = []
+for name, text in job["code"]:
+    mod = types.ModuleType("canopy_runner." + name)
+    mod.__package__ = "canopy_runner"
+    sys.modules[mod.__name__] = mod
+    setattr(pkg, name, mod)
+    exec(compile(text, name + ".py", "exec"), mod.__dict__)
+getattr(pkg.handoff, job["do"])(*job["args"])
+"""
+
+
+def command(do: str, args: list) -> list[str]:
+    """What runs `do(*args)` of this module as another user of this machine, who sees no runner's home
+    and so not the clone this code is in: the code goes along."""
+    here = Path(__file__).parent
+    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")],
+           "do": do, "args": args}
+    return ["/usr/bin/python3", "-c", _BOOT, base64.b64encode(zlib.compress(json.dumps(job).encode())).decode()]
+
+
+#: The longest a proof may take, all its git commands together.
+PROVE_SECONDS = 120.0
+
+
+def proof_of(worktree: Path, archive: bytes) -> dict:
+    """Unpack `archive` in an empty folder of this machine, as another machine would, and compare:
+    {"ok", "why"}. That folder gets nothing from here but the commits the snapshot builds on, and only
+    those this machine knows to be on the remote: a commit that is neither there nor in the snapshot
+    fails here, while the work still exists, and not on the day someone opens the chat. The remote is
+    not asked. What cannot be tried is not proven. Never raises."""
+    _LIMIT.until = time.monotonic() + PROVE_SECONDS
+    wrong = []
+    try:
+        members = _members(archive)
+        manifest = json.loads(members["manifest.json"])
+        rows = manifest.get("clones") or []
+        pieces = [(Path(manifest.get("cwd") or worktree), archive, "its own folder", False),
+                  *((Path(r["path"]), members[r["member"]], f"the clone {r['path']}", True) for r in rows)]
+        for source, data, what, clone in pieces:
+            with tempfile.TemporaryDirectory(prefix="canopy-proof-") as tmp:
+                to = Path(tmp) / "work"
+                _give_bases(to, source, data, clone)
+                report = _restore_one(to, data, env={**os.environ, "GIT_ALLOW_PROTOCOL": "none"})
+                if not clone and report["restored"]:
+                    _restore_scratch(to, archive, report)
+                if not report["ok"]:
+                    said = report.get("error") or ", ".join(str(m.get("what")) for m in report["mismatch"])
+                    wrong.append(f"{what}: {said or 'it did not say what'}")
+    except Exception as exc:  # noqa: BLE001 — whatever went wrong, it is not proven
+        wrong.append(redact(str(exc))[:300] or type(exc).__name__)
+    finally:
+        _LIMIT.until = None
+    return {"ok": not wrong, "why": "; ".join(wrong)[:400]}
+
+
+def _give_bases(to: Path, source: Path, archive: bytes, clone: bool) -> None:
+    """Make `to` a checkout holding just the commits that `archive` needs the remote to have, from
+    `source`. Raises SnapshotError when one is not on the remote as far as `source` knows."""
+    members = _members(archive)
+    m = json.loads(members["manifest.json"])
+    if m.get("kind") == "folder" or not m.get("repo"):
+        return      # nothing comes from a remote: `_adopt` makes the folder
+    bundles = [members[n] for n in ("local.bundle", "branches.bundle") if members.get(n)]
+    needed = {sha for b in bundles for sha in _bases(b)}
+    if not members.get("local.bundle"):
+        needed.add(m["head"])
+    pushed = _pushed(source)[1] if clone else ["--remotes"]
+    to.mkdir(parents=True)
+    _git(to, "init", "-q")
+    _git(to, "remote", "add", "origin", f"https://{m['repo']}.git")
+    for n, sha in enumerate(sorted(needed)):
+        if int(_out(source, "rev-list", "--count", sha, "--not", *pushed) or 0):
+            raise SnapshotError(f"commit {sha[:12]} is neither on the remote nor in the snapshot")
+        _git(to, "fetch", "--quiet", "--depth", "1", "--no-tags", str(source), f"{sha}:refs/remotes/origin/base-{n}")
+
+
+def _bases(bundle: bytes) -> list[str]:
+    """The commits `bundle` builds on and does not hold."""
+    return [line[1:].split(b" ", 1)[0].decode("ascii", "replace")
+            for line in bundle.split(b"\n\n", 1)[0].splitlines() if line.startswith(b"-")]
+
+
+def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, session_id: str = "",
+              prove: bool = False) -> None:
     """`capture` for a caller that is another user: the archive and its manifest, or why there is
     none, as files in `out`."""
     log = Path(session_log) if session_log else None
     try:
         archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log,
-                                    session_id=session_id)
+                                    session_id=session_id, prove=prove)
     except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
         answer = {"error": redact(str(exc))[:1000]}
     else:
@@ -717,7 +825,8 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         "skipped": skipped,
         "status": [e for e in status_entries(worktree)
                    if not (e.startswith("?? ") and e[3:] in {s["path"] for s in skipped})],
-        "diff_sha256": _diff_sha(worktree),
+        "diff_sha256": _diff_sha(worktree),     # what older code compares
+        "diff_full_sha256": _diff_sha(worktree, "--full-index"),
         "transcript": None,
         "cwd": str(worktree),
     }
@@ -1093,7 +1202,7 @@ def _holds(checkout: Path, archive: bytes) -> bool:
                 or _out(checkout, "rev-parse", "HEAD") != m["head"]
                 or _out(checkout, "branch", "--show-current") != (m.get("branch") or "")
                 or [e for e in status_entries(checkout) if e not in left] != sorted(m.get("status") or [])
-                or _diff_sha(checkout) != m.get("diff_sha256")):
+                or not _same_diff(checkout, m)):
             return False
         for name, data in members.items():
             if name.startswith("untracked/"):
@@ -1417,7 +1526,7 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
                                    "extra": sorted(set(got) - set(want))})
     if _out(worktree, "rev-parse", "HEAD") != head:
         report["mismatch"].append({"what": "HEAD"})
-    if _diff_sha(worktree) != manifest.get("diff_sha256"):
+    if not _same_diff(worktree, manifest):
         report["mismatch"].append({"what": "diff"})
     report["ok"] = not report["mismatch"]
 
@@ -1430,9 +1539,8 @@ def _fetch_bases(worktree: Path, bundle: bytes, env, report: dict) -> None:
     """Get the commits `bundle` builds on that this clone lacks, each by its sha: origin
     keeps a deleted branch's commits for a while, but a plain `fetch` never brings them.
     Best effort: the bundle's own fetch says what is still missing."""
-    for line in bundle.split(b"\n\n", 1)[0].splitlines():
-        sha = line[1:].split(b" ", 1)[0].decode("ascii", "replace")
-        if not line.startswith(b"-") or _has_commit(worktree, sha):
+    for sha in _bases(bundle):
+        if _has_commit(worktree, sha):
             continue
         if _git(worktree, "fetch", "--quiet", "origin", sha, env=env, check=False).returncode == 0:
             report["notes"].append(f"fetched {sha[:12]} from origin by its sha (no branch there has it now)")

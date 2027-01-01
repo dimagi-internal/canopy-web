@@ -201,6 +201,9 @@ class HandoffDueOut(Schema):
     transcript: bool = False
     #: Pack the worktree and upload it.
     capture: bool = False
+    #: With `capture`: unpack it on this machine first and say in the manifest (`proof`) whether it gave
+    #: the same work back. Asked when no other machine unpacks it before this one may go.
+    prove: bool = False
     #: Close the task: the target restored the work, or the snapshot is held here.
     close: bool = False
     close_error: str = ""

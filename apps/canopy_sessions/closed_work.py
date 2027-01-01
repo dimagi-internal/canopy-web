@@ -8,7 +8,7 @@ leave is not done until each closed session of the machine has been looked at (`
   put in its agent's held folder (`~/.<agent>/held/`), and says only whether anything there is
   nowhere else. The question rides `pack_checks`.
 * **Work found: a copy is saved.** The session makes an ordinary quiet move (`handoff.py`) and stays
-  closed. canopy-web holds the snapshot for `handoff.KEPT_KEEP`; whoever writes in the session again
+  closed. canopy-web holds the snapshot until someone decides (`handoff.undecided_q`); whoever writes in the session again
   gets it back in its folder. Its person is told (`attention_saved.py`).
 * **No answer, an error, or a machine too old to say is never "nothing found".** The session then moves
   as if there were work: packing it is a second look. If that fails too, the old machine is kept and
@@ -35,7 +35,7 @@ from django.utils import timezone
 from apps.harness import runner_sync, sensitivity
 from apps.harness.models import Runner, RunnerLeave
 
-from . import handoff, lineage_api, transfer_requests
+from . import lineage_api, transfer_requests
 from .models import Session, SessionHandoff
 
 logger = logging.getLogger(__name__)
@@ -200,13 +200,10 @@ def held_left(leave: RunnerLeave) -> list[str]:
 
 
 def saved(user):
-    """The closed sessions' work canopy-web holds for `user`, until someone writes in the session or
-    the copy expires."""
-    return (SessionHandoff.objects.filter(SessionHandoff.parked_q(), closed_session=True, work_of=user,
-                                          capture_status=SessionHandoff.CAPTURED, archive__isnull=False)
+    """The closed sessions' work canopy-web holds for `user`, until someone writes in the session: those
+    closed when their machine left, and idle ones that moved quietly and were closed since."""
+    return (SessionHandoff.objects.filter(SessionHandoff.parked_q(), capture_status=SessionHandoff.CAPTURED,
+                                          archive__isnull=False)
+            .filter(Q(closed_session=True, work_of=user)
+                    | Q(closed_session=False, session__status=Session.ARCHIVED, session__created_by=user))
             .select_related("session__agent", "source_runner").order_by("-created_at"))
-
-
-def expires(h: SessionHandoff) -> dt.datetime:
-    return (h.captured_at or h.created_at) + handoff.KEPT_KEEP
-

@@ -33,8 +33,12 @@ not break:
   transfer turn is made: canopy-web holds the snapshot, so the old box may close the task and go. The next
   turn enqueued in the session (`handoff.wake`, from `enqueue_turn`) makes the transfer turn first and waits
   behind it. While parked the snapshot is the only copy: every turn of the session is held
-  (`routing.transfer_held_q`), a second move takes the same handoff along (`handoff._retarget`), and the
-  archive goes after `ARCHIVE_KEEP` like any other (the agent is then told so). Cut-off runs, sessions with a message waiting, sessions
+  (`routing.transfer_held_q`), a second move takes the same handoff along (`handoff._retarget`), and it is
+  kept, with no time limit, until someone decides about the work in it (`handoff.undecided_q`); one that holds nothing
+  unpushed goes after `ARCHIVE_KEEP` (the agent is then told so). Because nobody has unpacked it yet, the old box
+  unpacks it itself before it says "packed" (`prove` → `canopy_runner.handoff.proof_of`): in an empty folder, with
+  only the commits known to be on the remote. When that does not give the same work back, the old copy is `KEPT`,
+  and so is the box. Cut-off runs, sessions with a message waiting, sessions
   an agent's own thread may continue (`handoff._agent_thread`; a one-off dispatch's may not), and moves a person asks for start at once.
 - **Moving is not reading** (`runner_leave._authority`): emptying a box you administer moves every session
   on it, the ones you cannot read included. You see none of it (the report counts it without a name, its
@@ -87,7 +91,7 @@ not break:
   whose docstring is the procedure). The box says for each whether its folder, its clones or what it put in its
   agent's held folder (`~/.<agent>/held/<name>`) is on no remote (`cloud_runner._check_closed`, `pack_check` 2).
   Work found, an error, silence and an older runner are treated alike: the session makes a quiet move and stays
-  closed, its snapshot kept `handoff.KEPT_KEEP`, and its person is told (`attention_saved.py`). What cannot be
+  closed, its snapshot kept until someone decides (`handoff.undecided_q`), and its person is told (`attention_saved.py`). What cannot be
   copied keeps the box and tells its person until when: at most `closed_work.HOLD_FOR` (72 hours), so the cost
   is bounded at that long of one more machine, with the next replacement waiting behind it. Held work no
   session answers for keeps the box as long, named to its owner (`held_left`).
