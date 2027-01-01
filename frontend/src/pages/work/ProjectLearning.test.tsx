@@ -55,7 +55,7 @@ function show(at = '/w/dimagi/projects/talk/learning', detail = DETAIL) {
 
 function found(over: DeepPartial<BrainOutput>): BrainOutput {
   return partial<BrainOutput>({
-    id: 1, kind: 'task', needs: 'do', title: 'Send the outline', status: 'open', body: { next_steps: ['Write it', 'Send it'], done_when: 'They have it' },
+    id: 1, workspace: 'dimagi', kind: 'task', needs: 'do', title: 'Send the outline', status: 'open', body: { next_steps: ['Write it', 'Send it'], done_when: 'They have it' },
     subject_type: 'project', learner: 'project-learning', created_at: '2026-12-20T00:00:00Z', rank: 1, may_set_status: true, may_add_task: true,
     evidence: [], task: null, ...over,
   } as DeepPartial<BrainOutput>)
@@ -94,16 +94,16 @@ describe('a project’s Learning tab', () => {
     expect((await screen.findByRole('link', { name: 'DIM-4' })).getAttribute('href')).toBe('/w/dimagi/tasks/DIM-4')
   })
 
-  it('keeps what another project fixes out of what to decide, and brings it back when somebody says so', async () => {
-    const list = { workspace: 'dimagi', handle: 'shop-upkeep', name: 'Shop upkeep', url: '/w/dimagi/projects/shop-upkeep' }
+  it('keeps what has to change somewhere else out of what to decide, and brings it back when somebody says so', async () => {
+    const list = { object: 'product:shop', workspace: 'dimagi', name: 'Shop', url: '/w/dimagi/products/shop' }
     const fix_in = { type: 'area', object: 'area:shop/reports', name: 'Shop: Reports', url: '', said: false, list }
     const one = found({ fix_in })
-    brain.listProjectFindings.mockResolvedValue([one, found({ id: 2, title: 'Ours', fix_in: { ...fix_in, list: { ...list, handle: 'talk' } } })])
+    brain.listProjectFindings.mockResolvedValue([one, found({ id: 2, title: 'Ours', fix_in: { ...fix_in, list: { ...list, object: 'project:7' } } })])
     show()
     await screen.findByRole('button', { name: 'Add to tasks: Ours' })
     expect(screen.queryByText('Send the outline')).toBeNull()
     fireEvent.click(screen.getByRole('tab', { name: /Handled elsewhere/ }))
-    expect((await screen.findByRole('link', { name: 'Shop upkeep' })).getAttribute('href')).toBe('/w/dimagi/projects/shop-upkeep/learning?finding=1')
+    expect((await screen.findByRole('link', { name: 'Shop' })).getAttribute('href')).toBe('/w/dimagi/products/shop/learning?finding=1')
     expect(screen.queryByRole('button', { name: /^Add to tasks/ })).toBeNull()
     brain.setOutputHome.mockResolvedValue({ ...one, fix_in: null })
     fireEvent.click(screen.getByRole('button', { name: 'Decide it here: Send the outline' }))

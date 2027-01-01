@@ -418,6 +418,7 @@ export const routeTable: RouteObject[] = [
       { path: '/w/:workspace/usage', element: <WorkspaceUsagePage /> },
       { path: '/w/:workspace/pulse', element: <PulsePage /> },
       { path: '/w/:workspace/products/:slug', element: <ProductPage /> },
+      { path: '/w/:workspace/products/:slug/learning', element: <ProductPage tab="learning" /> },
       { path: '/w/:workspace/network', element: <WorkspaceNetworkPage /> },
       // Canopy learning for this workspace and the ones below it, as the viewer's role there allows.
       { path: '/w/:workspace/brain', element: <BrainPage /> },

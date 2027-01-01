@@ -3,57 +3,31 @@
 // what is settled. Under them, what it reads: turning it on, running it now, the words that mark a conversation as this
 // project's, and the ones canopy was not sure about. The server decides who may do each (`apps/brain/api_project.py`).
 import { useState, type FormEvent, type JSX } from 'react'
-import { Link, useSearchParams } from 'react-router-dom'
+import { Link } from 'react-router-dom'
 import { Button, Input, Loading, Switch, buttonVariants } from 'canopy-ui/ui'
 
 import {
-  addOutputTask, addTarget, listProjectFindings, listUnsureSessions, runTargetNow, setOutputHome, setOutputStatus,
-  setProjectLearningAudience, setProjectNames, type BrainOutput, type BrainOutputStatus, type ProjectLearning,
+  addTarget, listProjectFindings, listUnsureSessions, runTargetNow, setProjectLearningAudience, setProjectNames,
+  type BrainOutput, type ProjectLearning,
 } from '@/api/brain'
 import { declareMySessionProject } from '@/api/learning'
 import { errorText } from '@/api/problem'
 import { SettingRow } from '@/components/objectPage/SettingRow'
 import { Section } from '@/components/objectPage/settingsLayout'
-import { ViewTabs } from '@/components/objectPage/ObjectTabs'
 import { useAgentName } from '@/components/people/ActorChip'
-import { UndoBar } from '@/components/UndoBar'
 import { useLoad } from '@/hooks/useLoad'
 import { relativeAge } from '@/lib/relativeAge'
 import { scopedPath } from '@/lib/scopedLinks'
-import { FindingRow, FindingsHead, statusOf, str, type Facts } from '@/pages/BrainFinding'
+import { str } from '@/pages/BrainFinding'
+import { LearnedList } from '@/pages/learning/LearnedList'
 import { PostUpdateDialog } from './ProjectUpdates'
 import { projectPath, useProject } from './projectContext'
-import { handledIn, isReading, isUnsure } from './useProjectLearning'
 
 const LEARNER = 'project-learning'
 const JUDGE = 'project-link-judge'
 /** When each runs, once a day: which conversations are the project's is settled first, then those are read. */
 const DAILY = { [JUDGE]: '0 5 * * *', [LEARNER]: '0 6 * * *' }
 const TOP = 3
-const SHOWN = 10
-
-type Group = 'open' | 'elsewhere' | 'unsure' | 'taken' | 'updates' | 'settled'
-const GROUPS: { id: Group; label: string; means: string; none: string; facts: Facts }[] = [
-  { id: 'open', label: 'To decide', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for a decision.',
-    means: 'Next steps, risks and ideas from the conversations about this project, best first. Add one to the tasks, where everyone who sees the project reads its title, or open it to let it go.' },
-  { id: 'elsewhere', label: 'Handled elsewhere', facts: { rated: false, when: 'happened' }, none: 'Nothing that affects this project is waiting on another one.',
-    means: 'These affect this project, but the fix belongs to another one, whose people decide. Nothing to do here.' },
-  { id: 'unsure', label: 'Not sure yet', facts: { rated: false, when: 'happened' }, none: 'Nothing is waiting for more evidence.',
-    means: 'Seen too little, or too long ago, to ask anyone about. Nothing to do: one comes back to To decide when it is seen again.' },
-  { id: 'taken', label: 'Taken up', facts: { rated: false, when: 'happened' }, none: 'Nothing has been taken up yet.',
-    means: 'On the task list, or with an agent. When its task ends, say here what came of it.' },
-  { id: 'updates', label: 'Updates', facts: { rated: false, when: 'happened' }, none: 'No updates drafted yet.',
-    means: 'Updates and people’s pages it drafted. Nobody else has been sent these.' },
-  { id: 'settled', label: 'Settled', facts: { rated: false, when: 'closed' }, none: 'Nothing is settled yet.',
-    means: 'Done, or let go.' },
-]
-const groupIn = (o: BrainOutput, workspace: string, handle: string): Group => {
-  const status = statusOf(o)
-  if (status !== 'open' && status !== 'accepted') return 'settled'
-  if (isReading(o)) return 'updates'
-  if (handledIn(o, workspace, handle)) return 'elsewhere'
-  return status === 'accepted' ? 'taken' : isUnsure(o) ? 'unsure' : 'open'
-}
 
 const many = (n: number, one: string) => `${n} ${one}${n === 1 ? '' : 's'}`
 
@@ -172,150 +146,29 @@ const targetIn = (workspace: string, project: string, learner: typeof JUDGE | ty
 })
 
 /** What it found, by what is left to do with it. */
-function Found(): JSX.Element | null {
+function Found(): JSX.Element {
   const { detail, workspace, handle, learning, reload } = useProject()
-  const groupOf = (o: BrainOutput) => groupIn(o, workspace, handle)
-  const [params, setParams] = useSearchParams()
-  const asked = Number(params.get('finding')) || 0
-  const wanted = GROUPS.find((g) => g.id === params.get('group'))?.id
-  // What was changed here since the page read it, so a row moves at once.
-  const [changed, setChanged] = useState<Map<number, BrainOutput>>(new Map())
-  const [undo, setUndo] = useState<{ was: BrainOutput; now: BrainOutput } | null>(null)
-  const [openId, setOpenId] = useState(asked)
-  const [all, setAll] = useState(false)
-  const [busy, setBusy] = useState(0)
-  const [error, setError] = useState('')
-  const [posting, setPosting] = useState<BrainOutput | null>(null)
-  const linked = learning.live.find((o) => o.id === asked)
-  const group = wanted ?? (linked ? groupOf(linked) : 'open')
-  const settled = useLoad(() => (group === 'settled' ? listProjectFindings(workspace, handle, 'closed') : Promise.resolve([])),
-    [workspace, handle, group === 'settled'], { keepData: true })
-
-  const byId = new Map<number, BrainOutput>()
-  for (const o of [...learning.live, ...(settled.data ?? [])]) byId.set(o.id, o)
-  for (const [id, o] of changed) byId.set(id, o)
-  const rows = [...byId.values()]
-  if (rows.length === 0 && group === 'open' && !(learning.setup && ownReader(learning.setup))) return null
-
-  const change = (now: BrainOutput) => {
-    const was = byId.get(now.id)
-    setChanged((m) => new Map(m).set(now.id, now))
-    if (was && groupOf(was) !== groupOf(now)) {
-      setOpenId(0)
-      setUndo(groupOf(now) === 'settled' ? { was, now } : null)
-    }
-    if (now.task && !was?.task) reload()                       // the task counts of the page moved
-    learning.reload()
-  }
-  const act = async (id: number, what: () => Promise<BrainOutput>) => {
-    setBusy(id)
-    setError('')
-    try {
-      change(await what())
-    } catch (e) {
-      setError(errorText(e, 'Could not do that'))
-    } finally {
-      setBusy(0)
-    }
-  }
-  const of = GROUPS.find((g) => g.id === group)!
-  const list = rows.filter((o) => groupOf(o) === group)
-  if (group === 'updates' || group === 'settled') {
-    const at = (o: BrainOutput) => (group === 'settled' && o.status_at) || o.created_at
-    list.sort((a, b) => at(b).localeCompare(at(a)))
-  }
-  const whole = all || list.findIndex((o) => o.id === asked) >= SHOWN
-  const shown = whole ? list : list.slice(0, SHOWN)
-  const action = (o: BrainOutput) => {
-    const other = handledIn(o, workspace, handle)
-    if (group === 'elsewhere' && other) {
-      return (
-        <span className="flex flex-wrap items-center gap-2 text-[12px] text-muted-foreground">
-          <Link to={`${projectPath(other.workspace, other.handle, 'learning')}?finding=${o.id}`} className="underline">{other.name}</Link>
-          {o.may_set_status && (
-            <Button size="sm" variant="ghost" disabled={busy === o.id} aria-label={`Decide it here: ${o.title}`}
-                    onClick={() => void act(o.id, () => setOutputHome(workspace, o.id, ''))}>
-              Decide it here
-            </Button>
-          )}
-        </span>
-      )
-    }
-    if (o.may_add_task) {
-      return (
-        <Button size="sm" variant="outline" disabled={busy === o.id} aria-label={`Add to tasks: ${o.title}`}
-                onClick={() => void act(o.id, () => addOutputTask(workspace, o.id))}>
-          Add to tasks
-        </Button>
-      )
-    }
-    if (group === 'taken' && o.may_set_status && (o.task?.category === 'completed' || o.task?.category === 'canceled')) {
-      const to = o.task.category === 'completed' ? 'done' : 'dismissed'
-      return (
-        <Button size="sm" variant="outline" disabled={busy === o.id} aria-label={`${to === 'done' ? 'Mark done' : 'Let go'}: ${o.title}`}
-                onClick={() => void act(o.id, () => setOutputStatus(workspace, o.id, to, `Its task ${o.task?.key} ended`))}>
-          {to === 'done' ? 'Mark done' : 'Let go'}
-        </Button>
-      )
-    }
-    if (group === 'updates' && o.kind === 'update_draft' && o.may_set_status && detail.may_edit && str(o.body?.summary)) {
-      return <Button size="sm" variant="outline" aria-label={`Post: ${o.title}`} onClick={() => setPosting(o)}>Edit and post</Button>
-    }
-    return undefined
-  }
+  const [posting, setPosting] = useState<{ draft: BrainOutput; settle: (why: string) => void } | null>(null)
   return (
-    <section aria-label="What it found" className="mb-10 space-y-3">
-      <ViewTabs
-        label="What it found"
-        tabs={GROUPS.map((g) => ({ id: g.id, label: g.label,
-          count: g.id === 'settled' ? undefined : rows.filter((o) => groupOf(o) === g.id).length || undefined }))}
-        value={group}
-        onChange={(next: Group) => {
-          setAll(false)
-          setParams({ group: next })
-        }}
-      />
-      {error && <p role="alert" className="text-[12px] text-destructive">{error}</p>}
-      {group === 'settled' && settled.error && <p role="alert" className="text-[12px] text-destructive">{settled.error.message}</p>}
-      {group === 'settled' && !settled.data ? <Loading rows={2} /> : list.length === 0 ? (
-        <p className="text-[13px] text-muted-foreground">{of.none}</p>
-      ) : (
-        <>
-          <p className="text-[13px] text-muted-foreground">
-            {detail.kind === 'specialty' && group === 'open'
-              ? 'Problems and ideas from conversations that used this specialty, best first. Open one to decide what happens to it.'
-              : of.means}
-          </p>
-          <div className="overflow-hidden rounded-xl border border-border bg-card">
-            <FindingsHead facts={of.facts} choosing={false} />
-            <ul className="divide-y divide-border">
-              {shown.map((o) => (
-                <FindingRow key={o.id} ws={workspace} o={o} open={openId === o.id} facts={of.facts} choosing={false}
-                            onError={setError} onChange={change} onToggle={() => setOpenId(openId === o.id ? 0 : o.id)}
-                            action={action(o)} />
-              ))}
-            </ul>
-          </div>
-          {shown.length < list.length && (
-            <Button size="sm" variant="ghost" onClick={() => setAll(true)}>Show all {list.length}</Button>
-          )}
-        </>
-      )}
-      {undo && (
-        <UndoBar busy={busy !== 0} onClose={() => setUndo(null)}
-                 onUndo={() => void act(undo.was.id, () => setOutputStatus(workspace, undo.was.id, statusOf(undo.was) as BrainOutputStatus))}>
-          {`${statusOf(undo.now) === 'done' ? 'Done' : 'Let go'}: ${undo.now.title}`}
-        </UndoBar>
-      )}
+    <>
+      <LearnedList here={`project:${detail.id}`} it="this project" live={learning.live} reload={learning.reload} onTask={reload}
+                   loadClosed={() => listProjectFindings(workspace, handle, 'closed')}
+                   hideWhenEmpty={!(learning.setup && ownReader(learning.setup))}
+                   openMeans={detail.kind === 'specialty'
+                     ? 'Problems and ideas from conversations that used this specialty, best first. Open one to decide what happens to it.'
+                     : 'Next steps, risks and ideas from the conversations about this project, best first. Add one to the tasks, where everyone who sees the project reads its title, or open it to let it go.'}
+                   updateAction={(o, settle) => o.kind === 'update_draft' && o.may_set_status && detail.may_edit && str(o.body?.summary)
+                     ? <Button size="sm" variant="outline" aria-label={`Post: ${o.title}`} onClick={() => setPosting({ draft: o, settle })}>Edit and post</Button>
+                     : undefined} />
       {posting && (
-        <PostUpdateDialog key={posting.id} open onOpenChange={(on) => { if (!on) setPosting(null) }} workspace={workspace}
-                          handle={handle} draft={str(posting.body?.summary)}
+        <PostUpdateDialog key={posting.draft.id} open onOpenChange={(on) => { if (!on) setPosting(null) }} workspace={workspace}
+                          handle={handle} draft={str(posting.draft.body?.summary)}
                           onPosted={() => {
-                            void act(posting.id, () => setOutputStatus(workspace, posting.id, 'done', 'Posted as an update'))
+                            posting.settle('Posted as an update')
                             reload()
                           }} />
       )}
-    </section>
+    </>
   )
 }
 

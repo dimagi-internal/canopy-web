@@ -260,8 +260,8 @@ class BrainRecord(StrictModel):
 
 
 class BrainOutputList(StrictModel):
+    object: str = Field(description="`project:<id>`, `product:<slug>` or `agent:<slug>`.")
     workspace: str
-    handle: str
     name: str
     url: str
 
@@ -271,8 +271,8 @@ class BrainOutputPlace(StrictModel):
     object: str
     name: str
     url: str = ""
-    list: BrainOutputList | None = Field(None, description="The project on whose list the finding is, because its fix "
-                                         "belongs there. Null: nobody's, so it stays with whoever it is about.")
+    list: BrainOutputList | None = Field(None, description="The thing on whose list the finding is, because it has to "
+                                         "change: a project, a product or an agent. Null: it stays with whoever it is about.")
     said: bool = Field(False, description="Somebody said so (`set_output_home`), rather than the run.")
 
 
@@ -626,7 +626,7 @@ class BrainEmitIn(StrictModel):
                                 "problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.")
     fix_in: str = Field("", max_length=300, description="The one thing that has to change to fix this, when that is not "
                         "the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the "
-                        "list of whoever looks after that, and the run's subject is told it is being handled there. Leave it "
+                        "list of that thing, and the run's subject is told it is being handled there. Leave it "
                         "out when none is right or you cannot tell.")
     judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
                                              "the next step and a prediction a later run marks. Send it too with a repeat "

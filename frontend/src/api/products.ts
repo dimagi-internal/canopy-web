@@ -101,10 +101,10 @@ export async function decideProblem(product: string, id: number, status: Problem
   ensureOk(res, 'Failed to change the problem')
 }
 
-/** The project a product is looked after from (its handle), where findings to fix in the product are listed; '' is none. */
-export async function setProductProject(product: string, project: string): Promise<void> {
-  const res = await apiV2.PATCH('/api/products/{slug}', { params: { path: { slug: product } }, body: { project } })
-  ensureOk(res, 'Failed to change the project')
+/** Who is asked the questions of what Canopy Brain finds has to change in the product (their email); '' is nobody. */
+export async function setProductOwner(product: string, owner: string): Promise<void> {
+  const res = await apiV2.PATCH('/api/products/{slug}', { params: { path: { slug: product } }, body: { owner } })
+  ensureOk(res, 'Failed to change the owner')
 }
 
 /** The agent canopy gives the product's problems to; '' is canopy's default. */

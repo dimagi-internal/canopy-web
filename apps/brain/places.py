@@ -10,11 +10,12 @@ projects, agents, the skills the sessions it read loaded), never from what other
 learns only from its sessions. Wide first, then narrow: whole products stand beside their areas, and `within` lists one
 product's areas. The things most like the run's words come first, a little higher where its sessions touched them.
 
-**The finding is on the list of whoever fixes it** (`homes`): the project named, the specialty whose skill it is, or
-the project the product is run from (`Product.project`). Only an open project of the finding's own workspace that
-everyone there reads, for a finding everyone there may read too: so it is taken from nobody who had it and shown to
-nobody new (`outputs.visible_to` alone decides who reads it). Anything else has no list, and the finding stays where it
-was: a home nobody looks after would lose it."""
+**A finding is on the list of the thing that has to change** (`homes`): the project or agent named, the specialty whose
+skill it is, or the product whose part or repository it is. Nobody has to look after that thing. Its question is asked of
+its owner when it has one, and of nobody when it has none: it is then only on the list. A thing is a home only in the
+finding's own workspace, where everyone who reads the finding reads the thing, and only for a finding everyone there may
+read: so it is taken from nobody who had it and shown to nobody new (`outputs.visible_to` alone decides who reads it).
+Anywhere else the finding stays with whoever it is about, and the thing still lists it (`about`), to those who read both."""
 from __future__ import annotations
 
 import math
@@ -26,7 +27,6 @@ from django.db import transaction
 from django.db.models import Q
 
 from apps.agents.models import Agent, AgentProject
-from apps.agents.services.projects import project_read_q
 from apps.products.models import Product, ProductArea
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
@@ -186,29 +186,50 @@ def _project_key(typ: str, key: str) -> int | None:
     return int(pk) if typ in (v.PROJECT, v.SKILL) and pk.isdecimal() else None
 
 
-def homes(rows) -> dict[int, AgentProject]:
-    """output id -> the project whose list it is on because the fix belongs there; none for one that stays with its
-    own subject."""
+@dataclass(frozen=True)
+class Home:
+    """The thing on whose list a finding is, because that is what has to change."""
+
+    object: str                          # project:<id>, product:<slug> or agent:<slug>
+    workspace: str
+    name: str
+    url: str
+    #: Who is asked its questions; None: it has no owner, and nobody is.
+    owner: int | None = None
+    #: The project, where it is one: its task list can take the finding.
+    project: AgentProject | None = field(default=None, compare=False)
+
+
+def homes(rows) -> dict[int, Home]:
+    """output id -> the thing on whose list it is because its fix belongs there; none for one that stays with its own
+    subject."""
     named = {o.pk: v.parse(o.fix_in) for o in rows if o.fix_in and o.capability.purpose_class == PROJECT}
     if not named:
         return {}
-    slugs = {key.partition("/")[0] for typ, key in named.values() if typ == v.AREA}
-    run_from = {p.slug: p for p in Product.objects.filter(project__isnull=False).only("slug", "repos", "project_id")
-                } if slugs or any(typ == v.REPO for typ, _ in named.values()) else {}
-    by_repo = {v.normal_repo(r): p.project_id for p in run_from.values() for r in p.repos or []}
+    spaces, kinds = {o.workspace_id for o in rows if o.pk in named}, {typ for typ, _ in named.values()}
+    products = list(Product.objects.filter(workspace_id__in=spaces)) if kinds & {v.AREA, v.REPO} else []
+    by_slug = {p.slug: p for p in products}
+    by_repo = {(p.workspace_id, v.normal_repo(r)): p for p in products for r in p.repos or []}
+    agents = {a.slug: a for a in Agent.objects.filter(
+        workspace_id__in=spaces, slug__in={key for typ, key in named.values() if typ == v.AGENT})} if v.AGENT in kinds else {}
+    keys = {_project_key(typ, key) for typ, key in named.values()} - {None}
+    projects = {p.pk: p for p in _open_to_all(spaces).filter(pk__in=keys).select_related("agent")} if keys else {}
 
-    def of(typ: str, key: str) -> int | None:
-        if typ == v.AREA:
-            p = run_from.get(key.partition("/")[0])
-            return p.project_id if p is not None else None
-        return by_repo.get(key) if typ == v.REPO else _project_key(typ, key)
+    def of(o: BrainOutput) -> Home | None:
+        typ, key = named[o.pk]
+        if typ in (v.AREA, v.REPO):
+            p = by_slug.get(key.partition("/")[0]) if typ == v.AREA else by_repo.get((o.workspace_id, key))
+            return p and Home(f"{concerns.PRODUCT}:{p.slug}", p.workspace_id, p.name, concerns.product_url(p), p.owner_id)
+        if typ == v.AGENT:
+            a = agents.get(key)
+            return a and Home(f"{v.AGENT}:{a.slug}", a.workspace_id, a.display_name, concerns.agent_url(a), a.owner_id)
+        p = projects.get(_project_key(typ, key))
+        return p and Home(f"{v.PROJECT}:{p.pk}", p.workspace_id, p.name, p.url, p.owner_user_id, p)
 
-    at = {pk: of(*thing) for pk, thing in named.items()}
-    closed = _kept_closer([o for o in rows if at.get(o.pk) is not None])
-    held = {p.pk: p for p in _open_to_all({o.workspace_id for o in rows if o.pk in at})
-            .filter(pk__in={h for h in at.values() if h is not None}).select_related("agent")}
-    return {o.pk: p for o in rows if (p := held.get(at.get(o.pk))) is not None and o.pk not in closed
-            and p.workspace_id == o.workspace_id and o.subject_project_id != p.pk}
+    at = {o.pk: h for o in rows if o.pk in named and (h := of(o)) is not None and h.workspace == o.workspace_id
+          and h.object != f"{v.PROJECT}:{o.subject_project_id}"}
+    closed = _kept_closer([o for o in rows if o.pk in at])
+    return {pk: h for pk, h in at.items() if pk not in closed}
 
 
 def _kept_closer(rows) -> set[int]:
@@ -227,40 +248,62 @@ def _kept_closer(rows) -> set[int]:
     return {pk for pk, ps in of.items() if not ps or not ps <= open_}
 
 
-def on_list_of(project: AgentProject) -> Q:
-    """The outputs whose fix belongs in `project`, a skill of it or a product run from it (`homes` has the last word)."""
-    q = Q(fix_in=f"{v.PROJECT}:{project.pk}") | Q(fix_in__startswith=f"{v.SKILL}:{concerns.skill_key(project.pk, '')}")
-    for p in project.products.all():
-        q |= Q(fix_in__startswith=f"{v.AREA}:{p.slug}/") | Q(
-            fix_in__in=[f"{v.REPO}:{v.normal_repo(r)}" for r in p.repos or []])
-    return q & Q(workspace_id=project.workspace_id, capability__purpose_class=PROJECT)
+def _split(thing: str) -> tuple[str, str]:
+    typ, _, key = thing.strip().partition(":")
+    return (typ, key.strip().lower()) if typ == concerns.PRODUCT and key.strip() else v.parse(thing)
 
 
-def shown(user, rows, at: dict[int, AgentProject]) -> dict[int, dict]:
+def _parts(typ: str, key: str) -> tuple[list[str], list[str]]:
+    """What counts as `typ:key` when something names it: these objects, and every object that starts with one of these."""
+    if typ == concerns.PRODUCT:
+        p = Product.objects.filter(slug=key).first()
+        return [f"{v.REPO}:{r}" for x in (p.repos if p else []) or [] if (r := v.normal_repo(x))], [f"{v.AREA}:{key}/"]
+    return [f"{typ}:{key}"], [f"{v.SKILL}:{concerns.skill_key(key, '')}"] if typ == v.PROJECT else []
+
+
+def fixed_in(thing: str) -> Q:
+    """The outputs whose fix belongs in `thing` or a part of it: `product:<slug>`, or anything the graph can name."""
+    exact, starts = _parts(*_split(thing))
+    q = Q(fix_in__in=exact)
+    for start in starts:
+        q |= Q(fix_in__startswith=start)
+    return q
+
+
+def about(thing: str) -> Q:
+    """Every output that has to do with `thing`: what it is about, what has to change, or what it names. Read from what
+    each output says itself and not from the graph, which holds no task or idea (`vocabulary.OUTPUT_TYPES`)."""
+    typ, key = _split(thing)
+    exact, starts = _parts(typ, key)
+    q = fixed_in(thing)
+    for said in [f'"{x}"' for x in exact] + [f'"{x}' for x in starts]:
+        q |= Q(body__facts__icontains=said)
+    for x in exact:
+        part, _, name = x.partition(":")
+        if part == v.REPO:
+            q |= Q(body__fix_belongs__repo__iexact=name) | Q(body__fix_belongs__repo__iendswith=f"/{name}")
+        elif part == v.AGENT:
+            q |= Q(body__fix_belongs__agent__iexact=name)
+    if typ in (v.PROJECT, v.GROUP):
+        q |= Q(subject_type=typ, subject=key)
+    elif typ == v.AGENT:
+        q |= Q(subject_type=typ, subject__in=[str(pk) for pk in Agent.objects.filter(slug=key).values_list("pk", flat=True)])
+    return q
+
+
+def shown(user, rows, at: dict[int, Home]) -> dict[int, dict]:
     """output id -> where its fix belongs, for a reader who already reads it: `{type, object, name, url, list, said}`.
     `at` is `homes(rows)`. Left out where it is a project they do not read."""
     named = {o.pk: v.parse(o.fix_in) for o in rows if o.fix_in}
-    if not named:
-        return {}
-    wanted = {k for thing in named.values() if (k := _project_key(*thing)) is not None} | {p.pk for p in at.values()}
-    mine = {p.pk: p for p in AgentProject.objects.filter(
-        project_read_q(user), pk__in=wanted, workspace_id__in=wsvc.user_workspace_slugs(user))}
-    areas = {f"{a.product.slug}/{a.key}": f"{a.product.name}: {a.name}" for a in ProductArea.objects.filter(
-        product__slug__in={key.partition("/")[0] for typ, key in named.values() if typ == v.AREA}).select_related("product")}
+    told = concerns.told(user, named.values())
     out = {}
     for o in rows:
-        if (thing := named.get(o.pk)) is None:
+        thing = named.get(o.pk)
+        if thing is None or thing not in told:
             continue
-        typ, key = thing
-        project = mine.get(_project_key(typ, key)) if _project_key(typ, key) is not None else None
-        if typ in (v.PROJECT, v.SKILL) and project is None:
-            continue
-        name = (project.name if typ == v.PROJECT else f"{project.name}: {key.partition('/')[2]}" if typ == v.SKILL
-                else areas.get(key, key))
         home = at.get(o.pk)
-        home = home if home is not None and home.pk in mine else None
-        out[o.pk] = {"type": typ, "object": o.fix_in, "name": name, "url": project.url if project is not None else "",
-                     "list": ({"workspace": home.workspace_id, "handle": home.handle, "name": home.name,
-                               "url": home.url} if home is not None else None),
+        out[o.pk] = {"type": thing[0], "object": o.fix_in, **told[thing],
+                     "list": ({"object": home.object, "workspace": home.workspace, "name": home.name, "url": home.url}
+                              if home is not None else None),
                      "said": o.fix_in_by_id is not None}
     return out

@@ -110,26 +110,28 @@ export function PersonName({ email }: { email: string }): JSX.Element {
   return <ActorChip actor={{ kind: 'person', email }} />
 }
 
-/** A project's lead: one of the workspace's people, or nobody (""). */
+/** A project's lead, or a product's owner: one of the workspace's people, or nobody (""). */
 export function PersonPicker({
   email,
   directory,
   onChange,
   disabled,
   label = 'Lead',
+  none = 'No lead',
 }: {
   email: string | null | undefined
   directory: Directory
   onChange: (email: string) => void
   disabled?: boolean
   label?: string
+  none?: string
 }): JSX.Element {
   const current = email ?? ''
-  const trigger: ReactNode = current ? <PersonName email={current} /> : <span className="text-foreground-subtle">No lead</span>
+  const trigger: ReactNode = current ? <PersonName email={current} /> : <span className="text-foreground-subtle">{none}</span>
   return (
     <Picker label={label} disabled={disabled} trigger={trigger}>
       <DropdownMenuItem onClick={() => current && onChange('')}>
-        <span className="text-muted-foreground">No lead</span>
+        <span className="text-muted-foreground">{none}</span>
         <Tick on={!current} />
       </DropdownMenuItem>
       {directory.people.length > 0 && <DropdownMenuSeparator />}

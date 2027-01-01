@@ -13,7 +13,7 @@ from django.utils import timezone
 from ninja import Router, Status
 
 from apps.agents.models import Agent, AgentProject
-from apps.agents.services.projects import may_read_project
+from apps.agents.services.projects import may_read_project, project_read_q
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
@@ -21,6 +21,7 @@ from apps.canopy_sessions import access
 from apps.canopy_sessions.models import Session
 from apps.common import redact
 from apps.harness import initiator as who
+from apps.products.models import Product
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.gates import membership_or_404
@@ -315,15 +316,31 @@ def _about_project(request: HttpRequest, address: str) -> Q:
                            detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
     in_groups = LearningGroupMember.objects.filter(
         project=found, left_at__isnull=True).values_list("group_id", flat=True)
-    return (concerns.naming(found) | places.on_list_of(found) | Q(subject_type="project", subject=str(found.pk))
-            | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+    return (places.about(f"project:{found.pk}") | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+
+
+def _about_thing(request: HttpRequest, thing: str) -> Q:
+    """What has to do with `thing`, one the caller may be told of. Anything else is a 422 that says no more than that."""
+    typ, _, key = thing.strip().partition(":")
+    slugs = wsvc.user_workspace_slugs(request.user)
+    if typ == "project" and key.isdecimal():
+        p = AgentProject.objects.filter(project_read_q(request.user), pk=int(key)).first()
+        return _about_project(request, p.address if p is not None else "")
+    held = (Product.objects.filter(slug=key.partition("/")[0].lower(), workspace_id__in=slugs).exists()
+            if typ in ("product", "area") else Agent.objects.filter(slug=key, workspace_id__in=slugs).exists()
+            if typ == "agent" else typ == "repo" and bool(key.strip()))
+    if not held:
+        raise ProblemError(422, "No such thing", type_=TYPE_VALIDATION,
+                           detail="`on` is one you may open: `product:<slug>`, `area:<product>/<area>`, `repo:<name>`, "
+                                  "`agent:<slug>` or `project:<id>`")
+    return places.about(thing)
 
 
 @router.get("/brain/outputs/", response={200: list[BrainOutputOut], **refusals(403, 422)},
             summary="What learning produced, for you")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = "", status: str = "",
-                 limit: int = 100, project: str = "") -> list[dict]:
+                 limit: int = 100, project: str = "", on: str = "") -> list[dict]:
     """The learning outputs you may read: about you, about people you coach or manage (outputs, never
     transcripts; the manager's only as yourself, never through an agent or a turn), about projects you may read, and
     canopy's system findings where you own or administer the workspace a run was started for (or one above it),
@@ -334,7 +351,9 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
     what is about that project, with what spans it and others (the learning groups it is in) and what names
-    it or, for a specialty, one of its skills. Of a project's update drafts only the newest is listed: an open one that a
+    it or, for a specialty, one of its skills. `on` does the same for anything that can have to change: `product:<slug>`
+    (with its areas and repositories), `area:<product>/<area>`, `repo:<name>`, `agent:<slug>` or `project:<id>`. It lists
+    what is about that thing, what has to change in it and what names it, whoever owns it or nobody. Of a project's update drafts only the newest is listed: an open one that a
     newer one replaced is read by its id (`get_output`). An agent that could see nothing here is
     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
     answers for, or one where it or that person is no owner or admin.
@@ -359,6 +378,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
         qs = qs.filter(subject=subject)
     if project:
         qs = qs.filter(_about_project(request, project))
+    if on:
+        qs = qs.filter(_about_thing(request, on))
     if status == _RECHECK:
         return outputs_out(request.user, recheck.due_among(qs, max(1, min(limit, 500))), as_person=as_person, acting=acting)
     qs = qs.filter(status__in=_STATUS_SETS.get(status, (status,))) if status else qs.exclude(status=findings.DUPLICATE)
@@ -780,15 +801,15 @@ def add_output_task(request: HttpRequest, output_id: int) -> dict:
 @gate("brain.manage", "self", kind="action")  # its audience's actors, as for its status (findings.actor_may_set)
 def set_output_home(request: HttpRequest, output_id: int, payload: BrainOutputHomeIn) -> dict:
     """The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
-    repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
-    it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+    repository, a project, an agent or a specialty's skill. The finding is then on that thing's list
+    (`fix_in.list`), whether or not anybody owns it, and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
     changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
     recorded in its workspace's log."""
     actor = actor_mod.of(request)
     out = _settable_or_refuse(request, actor, output_id)
     if out.capability.purpose_class != PROJECT:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
-                           detail="only a finding about a project or a learning group is on a project's list")
+                           detail="only a finding about a project or a learning group is on another thing's list")
     try:
         out = places.put(out, payload.fix_in, by=actor.user, acting=actor.record() if actor.is_agent else None,
                          why=" ".join(payload.why.split()))

@@ -1,5 +1,5 @@
 """What a finding affects and what has to change to fix it are two things (`apps/brain/places.py`): the finding is on the
-list of whoever looks after the second, whoever it is about sees that, and nobody reads more than they could."""
+list of the second, owned or not, whoever it is about sees that, and nobody reads more than they could."""
 from __future__ import annotations
 
 from datetime import timedelta
@@ -27,23 +27,27 @@ AREA, REPO = "area:shop/reports", "repo:shop"
 
 @pytest.fixture
 def shop(w):
-    """A product of the workspace, run from its own project, with somebody else leading it."""
+    """A product of the workspace, which nobody owns, and somebody who could."""
     keeper = user("keeper")
     member(keeper, w["connect"])
-    home = AgentProject.objects.create(agent=w["ada"], ext_id="P8", name="Shop upkeep", handle="shop-upkeep",
-                                       workspace=w["connect"], status=AgentProject.ACTIVE, owner_user=keeper)
-    p = Product.objects.create(slug="shop", name="Shop", workspace=w["connect"], repos=["acme/shop"], project=home,
+    p = Product.objects.create(slug="shop", name="Shop", workspace=w["connect"], repos=["acme/shop"],
                                description="Where orders are taken")
     for key, name, about in (("reports", "Reports", "Weekly exports and the figures in them"),
                              ("sign-in", "Sign-in", "Signing in and passwords")):
         ProductArea.objects.create(product=p, key=key, name=name, description=about)
-    return {"product": p, "home": home, "keeper": keeper}
+    return {"product": p, "keeper": keeper}
 
 
 def _found(w, project="water", title="The weekly export stops on a site with no visits", kind="task", **kw):
     BrainRun.objects.update(state=BrainRun.DONE)
     _session(w, w["alice"], w[project])
     return _emit(_run(w, "project-learning", w[project]), title, kind, SAY, **kw)
+
+
+def _on(who, thing, ws="connect"):
+    r = _client(who).get(f"/api/w/{ws}/brain/outputs/", {"on": thing})
+    assert r.status_code == 200, r.content
+    return sorted(o["id"] for o in r.json())
 
 
 # ---- the shortlist ------------------------------------------------------------------------------------------------
@@ -82,12 +86,40 @@ def test_the_shortlist_names_nothing_a_run_may_not_name(w, shop):
 # ---- whose list it is on ------------------------------------------------------------------------------------------
 
 @pytest.mark.parametrize("fix_in", [AREA, REPO, "repo:acme/Shop.git"])
-def test_a_product_s_fix_is_on_the_list_of_the_project_it_is_run_from(w, shop, fix_in):
+def test_a_product_s_fix_is_on_the_product_s_list_though_nobody_owns_it(w, shop, fix_in):
     out = _found(w, fix_in=fix_in)
-    assert _listed(w["editor"], shop["home"]) == [out.pk] == _listed(w["editor"], w["water"])
+    assert _on(w["editor"], "product:shop") == [out.pk] == _listed(w["editor"], w["water"])
     got = _get(w["editor"], out)["fix_in"]
-    assert (got["list"]["handle"], got["said"]) == ("shop-upkeep", False)
+    assert got["list"] == {"object": "product:shop", "workspace": "connect", "name": "Shop", "url": "/w/connect/products/shop"}
+    assert (got["said"], got["url"]) == (False, "/w/connect/products/shop")
     assert got["name"] == ("Shop: Reports" if fix_in == AREA else "shop")
+
+
+@pytest.mark.parametrize("thing", ["product:shop", AREA, REPO, "agent:ada", "project"])
+def test_anything_lists_what_has_to_change_in_it_what_names_it_and_nothing_else(w, shop, thing):
+    thing = f"project:{w['roads'].pk}" if thing == "project" else thing
+    named = AREA if thing == "product:shop" else thing
+    _session(w, w["alice"], w["water"])
+    run = _run(w, "project-learning", w["water"])
+    fixed, other = _emit(run, "fixed there", "task", fix_in=named), _emit(run, "another", "task", fix_in="area:shop/sign-in")
+    names = _emit(run, "names it", "task", SAY)
+    BrainOutput.objects.filter(pk=names.pk).update(body={"facts": [{"predicate": "about", "object": named}]})
+    assert _on(w["editor"], thing) == sorted([fixed.pk, names.pk] + [other.pk] * (thing == "product:shop"))
+
+
+def test_an_agent_lists_what_is_about_it_to_those_who_may_read_that(w):
+    out = BrainOutput.objects.create(
+        capability=_run(w, "system-learning").capability, workspace=w["connect"], kind="finding", title="t", key="k",
+        subject_type="agent", subject=str(w["ada"].pk), body={"fix_belongs": {"repo": "acme/Shop", "agent": "ada"}})
+    assert _on(w["jj"], "agent:ada") == _on(w["jj"], "repo:shop") == [out.pk]
+    assert _on(w["editor"], "agent:ada") == []
+
+
+@pytest.mark.parametrize("thing", ["product:none", "agent:nobody", "project:999999", "person:1", "nonsense", "repo:", "area:till/x"])
+def test_a_thing_the_reader_may_not_open_is_refused(w, shop, thing):
+    other = Workspace.objects.create(slug="acme", display_name="Acme", created_by=w["jj"])
+    Product.objects.create(slug="till", name="Till", workspace=other)
+    assert _client(w["editor"]).get("/api/w/connect/brain/outputs/", {"on": thing}).status_code == 422
 
 
 def test_a_project_or_a_specialty_s_skill_can_be_what_has_to_change(w):
@@ -97,8 +129,9 @@ def test_a_project_or_a_specialty_s_skill_can_be_what_has_to_change(w):
     b = _emit(run, "two", "task", fix_in=f"skill:{w['tester'].pk}/plan-a-test")
     c = _emit(run, "three", "task", fix_in="agent:ada")
     assert _listed(w["editor"], w["roads"]) == [a.pk] and _listed(w["editor"], w["tester"]) == [b.pk]
-    assert _get(w["editor"], c)["fix_in"] == {"type": "agent", "object": "agent:ada", "name": "ada", "url": "",
-                                              "list": None, "said": False}
+    assert _get(w["editor"], c)["fix_in"] == {"type": "agent", "object": "agent:ada", "name": "ada", "url": "/w/connect/agents/ada",
+                                              "list": {"object": "agent:ada", "workspace": "connect", "name": w["ada"].display_name,
+                                                       "url": "/w/connect/agents/ada"}, "said": False}
     own = _emit(run, "four", "task", fix_in=f"project:{w['water'].pk}")
     assert own.fix_in == "" and _get(w["editor"], own)["fix_in"] is None
 
@@ -111,24 +144,30 @@ def test_a_place_that_is_no_such_thing_is_refused_whole(w, shop, bad):
     assert not BrainOutput.objects.exists()
 
 
-def test_with_nobody_to_look_after_it_a_finding_stays_where_it_was(w, shop):
-    out = _found(w, fix_in=AREA)
+def test_what_is_not_open_to_everyone_there_takes_nothing_off_a_list(w, shop):
+    out = _found(w, fix_in=f"project:{w['roads'].pk}")
+    roads = AgentProject.objects.filter(pk=w["roads"].pk)
     for change in ({"status": AgentProject.DONE}, {"visibility": AgentProject.PERSONAL}, {"learning_people_only": True}):
-        AgentProject.objects.filter(pk=shop["home"].pk).update(**change)
+        roads.update(**change)
         assert places.homes([out]) == {}, change
-        assert _get(w["editor"], out)["fix_in"]["list"] is None
-        AgentProject.objects.filter(pk=shop["home"].pk).update(
-            status=AgentProject.ACTIVE, visibility=AgentProject.WORKSPACE, learning_people_only=False)
-    assert places.homes([out])
-    Product.objects.update(project=None)
+        roads.update(status=AgentProject.ACTIVE, visibility=AgentProject.WORKSPACE, learning_people_only=False)
+    assert places.homes([out])[out.pk].project == w["roads"]
+
+
+def test_a_product_of_another_workspace_lists_it_and_leaves_it_where_it_was(w, shop):
+    out = _found(w, fix_in=AREA)
+    below = Workspace.objects.create(slug="shops", display_name="Shops", created_by=w["jj"], parent=w["connect"])
+    member(w["editor"], below)
+    Product.objects.update(workspace=below)
     assert places.homes([out]) == {}
+    assert _get(w["editor"], out)["fix_in"]["list"] is None and _on(w["editor"], "product:shop") == [out.pk]
 
 
 def test_what_a_project_keeps_to_its_people_goes_on_nobody_else_s_list(w, shop):
     out = _found(w, fix_in=AREA)
     AgentProject.objects.filter(pk=w["water"].pk).update(learning_people_only=True)
     assert places.homes([out]) == {}
-    assert _listed(shop["keeper"], shop["home"]) == []
+    assert _on(shop["keeper"], "product:shop") == []
     assert _client(shop["keeper"]).get(f"{OUTPUTS}{out.pk}").status_code == 404
     group = LearningGroup.objects.create(workspace=w["connect"], handle="both", name="Both", created_by=w["jj"])
     for p in ("water", "roads"):
@@ -137,23 +176,30 @@ def test_what_a_project_keeps_to_its_people_goes_on_nobody_else_s_list(w, shop):
     out.refresh_from_db()
     assert places.homes([out]) == {}
     AgentProject.objects.filter(pk=w["water"].pk).update(learning_people_only=False)
-    assert places.homes([out]) == {out.pk: shop["home"]}
+    assert places.homes([out])[out.pk].object == "product:shop"
 
 
-def test_its_task_goes_on_the_list_it_is_on(w, shop):
-    out = _found(w, fix_in=AREA)
+def test_its_task_goes_on_the_list_it_is_on_where_that_is_a_project_s(w, shop):
+    out = _found(w, fix_in=f"project:{w['roads'].pk}")
     task = to_task.file(out, by=w["editor"])
-    assert task.project_id == shop["home"].pk
+    assert task.project_id == w["roads"].pk
     assert _get(w["editor"], out)["task"]["key"] == task.key
-    Product.objects.update(project=None)
+    out = places.put(out, AREA, by=w["jj"])
     assert _get(w["editor"], out)["task"] is None                   # neither its subject's nor its home's any more
+    other = _found(w, title="two", fix_in=AREA)                     # a product has no task list
+    assert _get(w["editor"], other)["may_add_task"] is False
+    with pytest.raises(to_task.NotATaskError):
+        to_task.file(other, by=w["editor"])
 
 
-def test_its_question_is_put_to_whoever_leads_the_project_that_fixes_it(w, shop):
+def test_its_question_is_put_to_whoever_owns_what_has_to_change_or_to_nobody(w, shop):
     out = _found(w)
     assert attention.asked(out, {}) == w["editor"].pk
     out = places.put(out, AREA, by=w["jj"])
+    assert attention.asked(out, {}) is None
+    products.edit_product(shop["product"], owner=shop["keeper"].email)
     assert attention.asked(out, {}) == shop["keeper"].pk
+    assert attention.asked(places.put(out, "agent:ada", by=w["jj"]), {}) == w["ada"].owner_id
 
 
 # ---- who says so --------------------------------------------------------------------------------------------------
@@ -162,7 +208,7 @@ def test_somebody_says_where_it_belongs_and_no_run_changes_it(w, shop):
     out = _found(w, key="k")
     r = _post(w["editor"], out, "home", fix_in=AREA, why="it is the export's own code")
     assert r.status_code == 200, r.content
-    assert r.json()["fix_in"]["list"]["handle"] == "shop-upkeep" and r.json()["fix_in"]["said"] is True
+    assert r.json()["fix_in"]["list"]["object"] == "product:shop" and r.json()["fix_in"]["said"] is True
     assert _post(w["editor"], out, "home", fix_in="").json()["fix_in"] is None
     again = _found(w, title="again", key="k", fix_in=AREA)
     assert again.pk == out.pk and again.title == "again" and again.fix_in == ""
@@ -222,17 +268,15 @@ def test_two_projects_findings_of_one_problem_name_each_other_and_stay_two(w, sh
     assert _get(w["editor"], a)["also_found"] == []                 # told only of what they read
 
 
-# ---- the project a product is run from ----------------------------------------------------------------------------
+# ---- who owns a product ------------------------------------------------------------------------------------------
 
-def test_a_product_is_run_from_an_open_project_of_its_own_workspace(w, shop):
-    p, c = shop["product"], _client(w["jj"])
-    at = "/api/products/shop"
-    assert products.edit_product(p, project="").project is None
-    r = c.patch(at, {"project": "shop-upkeep"}, content_type="application/json")
-    assert r.status_code == 200, r.content
-    assert c.get(f"{at}/problems").json()["project"] == {"handle": "shop-upkeep", "name": "Shop upkeep"}
-    assert c.patch(at, {"project": "nowhere"}, content_type="application/json").status_code == 422
-    AgentProject.objects.filter(pk=w["roads"].pk).update(visibility=AgentProject.PERSONAL)
-    assert c.patch(at, {"project": "roads"}, content_type="application/json").status_code == 422
-    assert _client(w["editor"]).patch(at, {"project": ""}, content_type="application/json").status_code == 403
+def test_a_product_is_owned_by_a_member_of_its_workspace_or_by_nobody(w, shop):
+    c, at, keeper = _client(w["jj"]), "/api/products/shop", shop["keeper"].email
 
+    def say(owner, who=c):
+        return who.patch(at, {"owner": owner}, content_type="application/json").status_code
+    assert c.get(f"{at}/problems").json()["owner"] == ""
+    assert say(keeper) == 200 and c.get(f"{at}/problems").json()["owner"] == keeper
+    assert say(user("stranger").email) == 422 == say("nobody@example.com")
+    assert say("", _client(w["editor"])) == 403
+    assert say("") == 200 and c.get(f"{at}/problems").json()["owner"] == ""
