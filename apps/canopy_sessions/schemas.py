@@ -104,6 +104,11 @@ class SendIn(Schema):
     # collision dialog on a box the sender may not be sitting at. Carried to the
     # runner as `origin_ref["clear_prompt"]`.
     clear_prompt: bool = False
+    # Carried as `origin_ref["before_turn_ends"]`; who it works for is `harness.rider_standing`'s.
+    before_turn_ends: bool = Field(default=False, description=(
+        "For an agent's message only: the working agent needs it before its running turn ends. It then reads it at its "
+        "next step, as another agent's words, also in a scheduled turn when you run that agent and both answer to one person. "
+        "`queued_behind` in the answer says when it waits all the same."))
 
     _norm_origin = field_validator("origin")(staticmethod(chat_send_origin))
 

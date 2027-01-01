@@ -51,6 +51,10 @@ host metadata, reset), `transcript_read`, `transcript_ingest`, `placement`
   (`routing_orders.ridden_conversation`); on a laptop the message waits for it. It is
   acted on with that turn's authority, so it rides only when its sender gains nothing by that
   (`harness/rider_standing.py`); any other waits. It never runs as a second process there.
+  An agent that needs its message read before that turn ends marks it (`SendIn.before_turn_ends`): it then also joins a
+  turn canopy started (a schedule's), when the sender runs the agent and both answer to the same person, or to nobody
+  (`rider_standing._same_work`; canopy's own record of whose, `turn_asker.ON_ACCOUNT_OF`). Marked, it is queued again
+  when the turn that was given it died (`riders.to_say_again`); a person's mark does nothing.
   A rider still CLAIMED when its turn ends or its box is lost was never put in, so it is
   queued again (`harness/riders.py`; a move's cut-off too), unless a person stopped the turn
   after sending it. A report that it was put in after all still counts while it is queued:

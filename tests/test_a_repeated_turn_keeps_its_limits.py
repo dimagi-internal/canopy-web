@@ -225,6 +225,7 @@ NOT_A_REPEAT = {
 WRITES_REF = {
     "apps/agents/proposals.py::propose_task": "a board task, not a turn",
     "apps/contacts/services.py::_scrub_contact_turns": "an erased contact's turns, with no words left to run",
+    "apps/canopy_sessions/api_lifecycle.py::_the_mark_would_deliver": "a copy never saved, asked what a mark would do",
     "apps/canopy_sessions/content_deletion.py::_scrub_turns": "a deleted conversation takes no more turns",
     "apps/canopy_sessions/faults.py::_resume": "adds a key", "apps/canopy_sessions/faults.py::retry": "adds a key",
     "apps/canopy_sessions/handoff.py::report_instead": "adds a key inside `handoff`",

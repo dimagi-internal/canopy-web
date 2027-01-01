@@ -450,6 +450,10 @@ UNATTENDED_DISPATCH = "unattended_dispatch"
 #: person's sessions only, sends mail only to them and gets no GitHub identity, and anything it
 #: starts carries the same scope.
 READS_FOR = "reads_for"
+#: On a turn's `origin_ref`, set by the server alone: {"user_id": n, "agent_id": n}. An agent's login started it from inside
+#: work of that agent's that answers to this person (`account_stamp`). Read only to decide when a message is delivered
+#: (`rider_standing`); the turn gets no standing from it.
+ON_ACCOUNT_OF = "on_account_of"
 
 
 @dataclass(frozen=True)
@@ -553,6 +557,41 @@ def dispatch_stamp(user, *, reads_for: int | None = None) -> dict:
         return {}
     scope = stand.reads_for if stand.reads_for is not None else reads_for
     return {UNATTENDED_DISPATCH: True, **({READS_FOR: {"user_id": scope}} if scope is not None else {})}
+
+
+def account_stamp(user) -> dict:
+    """What `enqueue_turn` adds to the origin_ref of a turn an agent's login starts from inside a running turn that answers
+    to a person (`ON_ACCOUNT_OF`), carried on from message to message. Nothing for work nobody stands behind, for work in a
+    lower role (nor further down), or in a turn whose words another agent wrote. Server-only: `enqueue_turn` and a close-out drop a client's copy."""
+    turn = serving_turn(user, session_login_live=True)
+    if turn is None or acting_cap(turn) or who.written_by(turn) is not None or _unclear(turn.home_session_id):
+        return {}
+    agent, person = turn_agent(turn), accountable_person(turn)
+    if _agent_login(turn.initiator_user):
+        # Sent by an agent itself: whose work it is was written on it. Its person is the one it was sent for, if any;
+        # with none, only the same agent's word carries on.
+        who_for, by = account_of(turn)
+        if who_for is None or (person.pk != who_for if person is not None else by != agent.pk):
+            return {}
+        return {ON_ACCOUNT_OF: {"user_id": who_for, "agent_id": agent.pk}}
+    return {ON_ACCOUNT_OF: {"user_id": person.pk, "agent_id": agent.pk}} if person is not None else {}
+
+
+def _unclear(session_id) -> bool:
+    """Whether some turn of this conversation ran in a lower role, or was sent by an agent that could not say whose work it
+    was: what canopy wakes there later names the person, and neither of those."""
+    return session_id is not None and Turn.objects.filter(
+        Q(chat_session_id=session_id) | Q(canopy_session_id=session_id)).filter(
+        Q(origin_ref__has_key="acts_as")
+        | (Q(initiator_user__agent_identity__isnull=False) & ~Q(origin_ref__has_key=ON_ACCOUNT_OF))).exists()
+
+
+def account_of(turn: Turn) -> tuple[int | None, int | None]:
+    """(the person, the agent) of `turn`'s `ON_ACCOUNT_OF`; (None, None) without one that can be read."""
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    stamp = ref.get(ON_ACCOUNT_OF)
+    ids = (stamp.get("user_id"), stamp.get("agent_id")) if isinstance(stamp, dict) else ()
+    return ids if ids and all(type(i) is int for i in ids) else (None, None)
 
 
 def scoped_recipient(user):

@@ -4,6 +4,9 @@ A follow-up is claimed into the running turn first and put in after, so the turn
 between. The message then goes back in the queue as itself, unless a person stopped it with the turn. The box may
 have put it in all the same and only its report be missing; that report can still arrive, and takes the message
 out of the queue again before it is answered twice (`delivered_late`).
+
+A message an agent marked as needed before the turn ends (`rider_standing.marked`) goes back in the queue also when its
+agent was given it and that turn then died: nobody can tell whether it was acted on, and lost is worse than said twice.
 """
 from __future__ import annotations
 
@@ -29,6 +32,13 @@ def undelivered(rider: Turn) -> bool:
     return rider.status == Turn.CLAIMED and not rider.session_key
 
 
+def to_say_again(rider: Turn) -> bool:
+    """Whether `rider` is queued again when the turn it rode is over without having ended well."""
+    from .rider_standing import marked  # noqa: PLC0415 — cycle: rider_standing -> turn_asker -> routing -> this
+
+    return undelivered(rider) or marked(rider)
+
+
 def stopped(rider: Turn, holder: Turn, status: str = "") -> bool:
     """Whether a person's stop of `holder`, ending as `status`, was for `rider` too. Not canopy's own cut-off to
     move the session, whose work carries on, nor a stop from before the message was sent. A turn its box ended
@@ -41,27 +51,32 @@ def stopped(rider: Turn, holder: Turn, status: str = "") -> bool:
 
 
 def queue_again(rider: Turn, holder: Turn, **where) -> bool:
-    """Put an undelivered `rider` back in the queue. False when it moved on meanwhile (or missed `where`)."""
+    """Put `rider` back in the queue (`to_say_again`). False when it moved on meanwhile (or missed `where`)."""
+    missed = undelivered(rider)
     claim = {"runner": str(rider.claimed_by_id), "claimed_at": rider.claimed_at.isoformat(),
-             "rode": str(holder.pk)} if rider.claimed_at and rider.claimed_by_id else None
+             "rode": str(holder.pk)} if missed and rider.claimed_at and rider.claimed_by_id else None
     ref = {**(rider.origin_ref or {}), **({UNREPORTED: claim} if claim else {})}
     with transaction.atomic():   # nobody claims it before its logins are revoked
         queued = Turn.objects.filter(
-            pk=rider.pk, status=Turn.CLAIMED, session_key="", rides_turn=holder, claimed_at=rider.claimed_at, **where,
-        ).update(**back_in_queue(rides_turn=None, origin_ref=ref))
+            pk=rider.pk, status=rider.status, session_key=rider.session_key, rides_turn=holder,
+            claimed_at=rider.claimed_at, **where,
+        ).update(**back_in_queue(rides_turn=None, origin_ref=ref, session_key=""))
         if queued:
             revoke_for_turn(rider.pk)
     if queued:
         rider.refresh_from_db()
         append_events(rider, [{"kind": "status", "payload": {
-            "status": Turn.QUEUED, "detail": "the running turn ended before this reached it"}}])
+            "status": Turn.QUEUED, "detail": ("the running turn ended before this reached it" if missed else
+                                              "the running turn died after this reached it, so it is said again")}}])
     return bool(queued)
 
 
 def queue_undelivered(holder: Turn, status: str = "") -> None:
-    """`holder` is over (as `status`, default its own): queue again what never reached it and nobody stopped."""
-    for rider in Turn.objects.filter(rides_turn=holder, status=Turn.CLAIMED, session_key=""):
-        if not stopped(rider, holder, status):
+    """`holder` is over (as `status`, default its own): queue again what never reached it, or reached it for nothing
+    (`to_say_again`), and nobody stopped."""
+    done = (status or holder.status) == Turn.DONE
+    for rider in Turn.objects.filter(rides_turn=holder, status__in=EXECUTING).select_related("initiator_user"):
+        if (undelivered(rider) if done else to_say_again(rider)) and not stopped(rider, holder, status):
             queue_again(rider, holder)
 
 

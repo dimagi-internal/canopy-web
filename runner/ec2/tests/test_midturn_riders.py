@@ -86,6 +86,16 @@ def test_a_rider_is_steered_into_the_running_turn_and_started(box):
     assert _finishes(box) == []
 
 
+def test_an_agents_message_is_named_as_one_and_approves_nothing(box):
+    agent = _Agent()
+    box._acp_register(HOST, agent)
+    login = {"kind": "user", "agent_login": "helper", "user": {"id": 9, "name": "Help Er", "email": "h@example.org"}}
+    assert box.deliver_rider(_rider(initiator=login)) is True
+    opening = agent.steered[0].splitlines()[0]
+    assert "the agent helper" in opening and "no person wrote it" in opening and "approves nothing" in opening
+    assert "h@example.org" not in opening
+
+
 @pytest.mark.parametrize("agent, why", [
     (None, "not running on this box"),
     (_Agent(outcome="promptRequired"), "had just ended"),

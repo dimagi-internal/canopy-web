@@ -1,6 +1,7 @@
 """Starting, steering and ending a session: create, send, fork, archive, close."""
 from __future__ import annotations
 
+import copy
 import re
 import uuid
 
@@ -13,7 +14,7 @@ from apps.agents import services as agent_services
 from apps.api.errors import refusals
 from apps.api.route_gates import gate
 from apps.embedding import delegation
-from apps.harness import acting_person, clis, sensitivity, turn_asker
+from apps.harness import acting_person, clis, rider_standing, sensitivity, turn_asker
 from apps.harness import initiator as who
 from apps.harness.models import Runner, Turn
 from apps.realtime import groups
@@ -412,6 +413,9 @@ def move_session(request: HttpRequest, session_id: uuid.UUID, payload: SessionMo
 def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
     """Send a message into a session; the reply streams to it.
 
+    An agent's message that is no use once the session's running turn is over (a warning about what it is about to do):
+    send it with `before_turn_ends`.
+
     409 `caller_conversation`: this session is confined to what one caller may ask of the
     agent, and your message would run as the whole agent. Nothing is sent. Continue it as
     yourself instead: `POST /api/canopy-sessions/{session_id}/continue`."""
@@ -428,7 +432,8 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
         chat_surface=sensitivity.request_is_chat_surface(request),
         initiator=who.for_request(request, via=who.channel(request, "chat")),
         placement=payload.placement, origin=payload.origin, parent=payload.parent,
-        origin_ref={"clear_prompt": True} if payload.clear_prompt else None,
+        origin_ref={**({"clear_prompt": True} if payload.clear_prompt else {}),
+                    **({rider_standing.BEFORE_TURN_ENDS: True} if payload.before_turn_ends else {})} or None,
     )
     # The socket path commits the sender's server draft; this one clears it here,
     # or a line sent here would stay in the draft and come back on every later
@@ -479,7 +484,18 @@ def _waits_behind(turn) -> tuple[dict | None, str]:
             f"Queued: a turn has been running in that session for {mins} min and the agent reads this "
             f"message only when it ends. Not delivered yet: turn_id {turn.pk} is `queued` until it is "
             "(get_turn), and cancel_turn takes the message back while it is. If the agent must see it now, "
-            "stop the running turn (stop_session_turn, which drops this queued message too) and send it again.")
+            + ("take it back (cancel_turn) and send it again with before_turn_ends."
+               if _the_mark_would_deliver(turn, held) else
+               "stop the running turn (stop_session_turn, which drops this queued message too) and send it again."))
+
+
+def _the_mark_would_deliver(turn, held) -> bool:
+    """Whether `turn`, which waits behind `held`, would be delivered into it had its sender marked it."""
+    from apps.harness import routing_orders  # noqa: PLC0415 — as the claim's own rule
+
+    asked = copy.copy(turn)
+    asked.origin_ref = {**(turn.origin_ref or {}), rider_standing.BEFORE_TURN_ENDS: True}
+    return rider_standing.marked(asked) and routing_orders.may_ride(asked, held)
 
 
 @router.post(
