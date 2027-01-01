@@ -572,3 +572,30 @@ def test_a_repointed_clone_whose_folder_is_gone_counts_what_it_fetched_since(ses
     url, pushed, _ = handoff._pushed(c)
     assert url == str(origin) and git(c, "rev-parse", "HEAD") in pushed
     assert handoff._nothing_of_its_own(c)
+
+
+@pytest.mark.parametrize("merged", ["whole", "changed on the way", "not yet"])
+def test_a_branch_merged_by_squash_is_finished_work_and_stays(session, origin, tmp_path, merged):  # noqa: F811
+    """Its own commits are on no remote, so it travelled with the chat for good."""
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "done")
+    for n in (1, 2):
+        (c / "app.py").write_text(f"print('v{n + 1}')\n")
+        (c / f"new{n}.py").write_text("x\n")
+        git(c, "add", ".")
+        git(c, "commit", "-q", "-m", f"step {n}")
+    if merged != "not yet":
+        seed = tmp_path / "seed"
+        (seed / "app.py").write_text("print('v3')\n" if merged == "whole" else "print('v4')\n")
+        for n in (1, 2):
+            (seed / f"new{n}.py").write_text("x\n")
+        git(seed, "add", ".")
+        git(seed, "commit", "-q", "-m", "squashed")
+        git(seed, "push", "-q", "origin", "main")
+        git(c, "fetch", "-q")
+    for at in ("done", "main"):      # the branch it stands on, then one beside it
+        git(c, "checkout", "-q", at)
+        _, m = handoff.capture(wt, session_log=log)
+        assert bool(m["clones"]) is (merged != "whole"), at
+        assert handoff.own_work(m) is (merged != "whole")

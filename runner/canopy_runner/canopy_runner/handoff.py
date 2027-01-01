@@ -117,10 +117,16 @@ CLEAN_SECONDS = 20.0
 SCRATCH_DIR = ".canopy-scratch"
 #: What the session put in its agent's held folder (`clones.held`) travels as scratch files under this.
 HELD = "held"
-#: The most scratch files one move takes, their size before packing, and the seconds they may take.
-MAX_SCRATCH_FILES = 2000
-MAX_SCRATCH_BYTES = 64 * 1024 * 1024
+#: What one move takes of the scratch files: notes and scripts in use, not what has piled up. A machine is
+#: replaced to start clean, so a file must be small and written lately, and all of them together are few.
+MAX_SCRATCH_FILES = 200
+MAX_SCRATCH_FILE_BYTES = 256 * 1024
+MAX_SCRATCH_BYTES = 2 * 1024 * 1024
+MAX_SCRATCH_AGE = 3 * 24 * 3600.0
+#: The seconds looking at them may take.
 SCRATCH_SECONDS = 20.0
+#: Why the rest stays: on purpose, so canopy-web does not tell the person about it (`handoff._BY_DESIGN`).
+PILED_UP = "large or old scratch files stay behind"
 #: Scratch files named one by one as left behind; the rest are counted.
 MAX_LEFT_NAMED = 40
 
@@ -405,22 +411,23 @@ def why_not_whole(manifest: dict) -> str:
 
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
-    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
-    what stays with why. A clone in there travels as a clone, but one with no commit yet has
-    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on, after
-    the current ones, since there may be more than one move takes; of a file in both places, the one
-    written last."""
+    """The loose files of the session's scratch folders that a move takes, as {`<Claude session>/<path>`:
+    file}, and what stays with why. Small ones written lately: what the session works on now, then what an
+    earlier move brought, the newest first. A clone in there travels as a clone, but one with no commit yet
+    has nothing to pack it against: its files are loose ones. Of a file in both places, the one written last."""
     folder = Path(folder)
-    found: dict[str, Path] = {}
+    seen: dict[str, tuple[bool, float, int, Path]] = {}     # brought by an earlier move, age, size, where
     left: list[dict] = []
-    until = time.monotonic() + SCRATCH_SECONDS
+    now, until = time.time(), time.monotonic() + SCRATCH_SECONDS
     roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
-    size = 0
-    for sid, root in (*clones.scratchpads(folder), *roots):
+    for brought, sid, root in (*((False, *x) for x in clones.scratchpads(folder)), *((True, *x) for x in roots)):
         def unread(exc, sid=sid) -> None:
             left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
 
         for at, dirs, names in os.walk(root, onerror=unread):
+            if time.monotonic() > until:
+                left.append({"path": sid, "why": "there was more than one move can look at"})
+                break
             here = Path(at)
             rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
             keep = []
@@ -442,20 +449,21 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                 except OSError:
                     continue   # gone since it was listed
                 if is_secret_name(name):
-                    why = "its name says it holds a secret"
-                elif st.st_size > MAX_FILE_BYTES:
-                    why = f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"
-                elif rel in found:
-                    if st.st_mtime > found[rel].stat().st_mtime:
-                        found[rel] = p
-                    continue
-                elif (len(found) >= MAX_SCRATCH_FILES or size + st.st_size > MAX_SCRATCH_BYTES
-                      or time.monotonic() > until):
-                    why = "there was more than one move takes"
-                else:
-                    found[rel], size = p, size + st.st_size
-                    continue
-                left.append({"path": rel, "why": why})
+                    left.append({"path": rel, "why": "its name says it holds a secret"})
+                elif rel not in seen or now - st.st_mtime < seen[rel][1]:
+                    seen[rel] = (brought, now - st.st_mtime, st.st_size, p)
+    found: dict[str, Path] = {}
+    piled, room = [], MAX_SCRATCH_BYTES
+    for rel, (_, age, size, p) in sorted(seen.items(), key=lambda x: (x[1][:2], x[0])):
+        if (size > min(room, MAX_SCRATCH_FILE_BYTES) or age > MAX_SCRATCH_AGE or len(found) >= MAX_SCRATCH_FILES):
+            piled.append((size, rel))
+        else:
+            found[rel], room = p, room - size
+    if piled:
+        # One line for them all: nobody has to read a list of what was left on purpose.
+        names = ", ".join(rel for _, rel in sorted(piled, reverse=True)[:5])
+        more = f" and {len(piled) - 5} more" if len(piled) > 5 else ""
+        left.append({"path": f"{names}{more}, {sum(n for n, _ in piled) / 1048576:.1f} MB", "why": PILED_UP})
     return found, left
 
 
@@ -746,7 +754,34 @@ def _unpushed_branches(clone: Path, current: str, pushed: list[str]) -> list[str
         return []
     names = _out(clone, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     return [b for b in names if b != current
-            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", *pushed) or 0)]
+            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", *pushed) or 0)
+            and not _landed(clone, f"refs/heads/{b}")]
+
+
+def _landed(clone: Path, rev: str) -> bool:
+    """Is everything `rev` changed already in the default branch, in one commit? That is a pull request
+    merged by squash, its branch then deleted: its own commits are on no remote, and its work is done. Only
+    as far as this clone has fetched. Anything it cannot tell is False, and the branch travels."""
+    try:
+        main = _default_branch_ref(clone)
+        base = main and not _is_shallow(clone) and _out(clone, "merge-base", rev, main, check=False)
+        if not base:
+            return False
+        rows = [r.split("\t", 2) for r in _out(clone, "diff", "--numstat", "--no-renames", "-z", base, rev).split("\0") if r]
+        if not rows or any(added == "-" for added, *_ in rows):     # a patch id does not tell two binaries apart
+            return False
+
+        def ids(patch: str) -> set[str]:
+            out = _git(clone, "patch-id", "--verbatim", input=patch, timeout=20).stdout
+            return {line.split(" ", 1)[0] for line in out.splitlines()}
+
+        how = ("--no-renames", "--no-color", "--no-ext-diff")
+        mine = ids(_git(clone, "diff", *how, base, rev, timeout=20).stdout)
+        merged = _git(clone, "log", "-p", "-n", "200", "--no-merges", *how, f"{base}..{main}", "--",
+                      *(f":(literal,top){path}" for *_, path in rows), timeout=20).stdout
+        return bool(mine) and mine <= ids(merged)
+    except (SnapshotError, OSError, ValueError, subprocess.SubprocessError):
+        return False
 
 
 def _capture_one(worktree: Path, *, transcript: Path | None = None,
@@ -819,7 +854,8 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         "branch": branch,
         "head": head,
         "upstream": upstream,
-        "local_commits": local,
+        # Counted as this session's work only while it is not in main yet (`_landed`).
+        "local_commits": 0 if local and _landed(worktree, "HEAD") else local,
         "carried_commits": carried,
         "staged_files": staged_files,
         "unstaged_files": unstaged_files,

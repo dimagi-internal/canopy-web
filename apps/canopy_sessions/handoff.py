@@ -567,16 +567,18 @@ def _where(runner, *, same_fleet: bool) -> str:
 
 #: Why a scratch folder was left that nobody misses: it is made again by an install or a build.
 _REMADE = "dependencies, caches or build output"
+#: And what a move leaves on purpose (`canopy_runner.handoff.PILED_UP`). The agent is told of both.
+_BY_DESIGN = (_REMADE, "large or old scratch files stay behind")
 
 
 def _left_behind(manifest: dict, limit: int = 3) -> str:
     """The clones and working files the old machine could not send, by name, for the person's one
-    line; "" when all came. Installed or built folders are not counted: nobody's work is in them."""
+    line; "" when all came. What stays by design is not counted: nobody's work is in it."""
     scratch = manifest.get("scratch") or {}
     listed = scratch.get("left") or []
     # `<Claude session>/<path>`: the session's id says nothing to a person.
     files = [str(x.get("path") or "").partition("/")[2] or "a scratch folder"
-             for x in listed if x.get("why") != _REMADE]
+             for x in listed if x.get("why") not in _BY_DESIGN]
     clones = [f"the clone {PurePosixPath(str(c.get('path') or '')).name}" for c in manifest.get("clones_left") or []]
     names = clones + files
     # Past the runner's own cap on names the rest are only counted.
