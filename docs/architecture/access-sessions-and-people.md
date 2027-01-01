@@ -69,6 +69,10 @@ for a live grantor (`turn_gates.check_reads_for`). The stamp is the server's (`t
 * it writes mail only to that person's account address (`apps/mail/api.py::_check_scoped_recipients`);
 * it gets no GitHub identity (`delegations.github_refusal`, a 409 at the runner's route in `harness/api_runners_credentials.py`);
 * anything it starts carries the same scope (`dispatch_stamp`), and naming another person is refused.
+* a turn that goes on with it (carried on after a cut, moved, repeated, followed up) carries the same scope
+  (`repeat.limited`, written by `enqueue_turn`) and uses nobody else's access (`turn_asker._principal`). Moved or
+  repeated by someone who neither is that person nor runs the agent, or with a scope that cannot be read, it reads
+  and mails nobody (`turn_asker.NOBODY`).
 
 The envelope's `reads_for` names the person to the turn, which is who its scripts treat as asking.
 

@@ -12,7 +12,7 @@ import dataclasses
 from apps.workspaces import role_cap
 
 from . import initiator as who
-from . import turn_mode
+from . import turn_asker, turn_mode
 
 
 #: `Turn.origin_ref` keys of a turn canopy wrote to move a conversation or carry on after a cut, whoever it runs for.
@@ -25,10 +25,17 @@ def canopy_carried(turn) -> bool:
     return any(ref.get(k) for k in CANOPY_CARRIED)
 
 
+def limited(initiator: who.Initiator, turn) -> who.Initiator:
+    """`initiator`, for a turn that goes on with `turn`: scoped to the one person `turn` was scoped to, if it was
+    (`turn_asker.READS_FOR`). `enqueue_turn` writes it, and drops a copy in `origin_ref`."""
+    scope = turn_asker.reads_for_of(turn) if turn is not None else None
+    return initiator if scope is None else dataclasses.replace(initiator, reads_for=scope)
+
+
 def again(turn, *, as_: who.Initiator | None = None, canopys_words: bool = False) -> tuple[who.Initiator, dict]:
     """(the initiator, `origin_ref` keys) of a turn that repeats `turn` or goes on with it. Everything carried only
     ever refuses: who wrote its words when the person did not (`initiator.WRITTEN_BY`), the review it is held to
-    (`turn_mode.HELD_TO`) and its lowered role (`acts_as`).
+    (`turn_mode.HELD_TO`), its lowered role (`acts_as`) and the one person it is scoped to (`limited`).
 
     `as_`: whoever asks for the repeat, when that is not `turn`'s own asker. `canopys_words`: canopy wrote what the
     new turn says, so unless an agent wrote `turn`'s, it is marked as canopy's."""
@@ -43,4 +50,4 @@ def again(turn, *, as_: who.Initiator | None = None, canopys_words: bool = False
         held[turn_mode.HELD_TO] = was[turn_mode.HELD_TO]
     if cap := role_cap.cap_from(was.get("acts_as")):
         held["acts_as"] = cap
-    return dataclasses.replace(asker, written_by=writer), held
+    return limited(dataclasses.replace(asker, written_by=writer), turn), held

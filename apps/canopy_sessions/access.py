@@ -175,6 +175,10 @@ def turn_reach(turn) -> Reach | None:
     if is_review_conversation(conversation):
         ask = live_review_ask(conversation.pk, user_id=turn.initiator_user_id)
         return Reach(own | Q(pk=ask.session_id) if ask is not None else own, turn_id=turn_id)
+    from apps.harness import turn_asker  # noqa: PLC0415 — harness imports this module
+
+    if (scope := turn_asker.reads_for_of(turn)) is not None:
+        return Reach(own | sessions_of_q([scope]), turn_id=turn_id)   # as its agent's own login (`reach_of`)
     return Reach(own | Q(agent_id=agent.pk), agent_id=agent.pk, turn_id=turn_id)
 
 

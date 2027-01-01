@@ -55,7 +55,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, transcript_ingest
+from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, staleness, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -149,9 +149,20 @@ def _initiator_from(fields: dict | None, user):
                          agent_slug=fields.get("agent_slug") or "", written_by=fields.get("written_by") or None)
 
 
-def _canopys(initiator) -> who.Initiator:
-    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes."""
-    return dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY)
+def _last_run(h: SessionHandoff) -> Turn | None:
+    """The run `h`'s session goes on from: the one cut off to move it, else the newest that ran there. The move took the
+    source's key off the binding, and the handoff kept it. One that never started tells nothing."""
+    if h.carries_on_from_id:
+        return h.carries_on_from
+    ran = staleness.driving_q(h.session_id, h.session.agent_id, h.source_session_key)
+    started = Q(claimed_at__isnull=False) | Q(claimed_by__isnull=False)     # its runner may be gone since
+    return Turn.objects.filter(ran & started).order_by("-created_at").first()
+
+
+def _canopys(initiator, h: SessionHandoff) -> who.Initiator:
+    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes, and it is scoped to one
+    person when the run `h` goes on from was (`repeat.limited`)."""
+    return repeat.limited(dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY), _last_run(h))
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
@@ -821,7 +832,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
                            # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by, **goes_on,
-                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by), h))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
@@ -1338,7 +1349,8 @@ def fetch_late_clones() -> int:
                     prompt=LATE_CLONES_PROMPT.format(names=_clone_names(missing), missing=_names(missing)),
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
-                    enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),
+                    enqueued_by=h.requested_by,
+                    initiator=_canopys(_initiator_from(h.initiator, h.requested_by), h),
                     parent={"session": session})
                 if opened:
                     services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
@@ -1421,7 +1433,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
                     "chat_session_id": str(session.id),
                     "handoff": {"id": str(h.id), "resume": False}},
         enqueued_by=user, pinned_runner=binding.runner,
-        initiator=_canopys(placement._initiator(initiator, user, "transfer")),
+        initiator=_canopys(placement._initiator(initiator, user, "transfer"), h),
         parent={"session": session},
     )
     # Who asked for it: the turn runs as `user`, which for a retry by a box's
