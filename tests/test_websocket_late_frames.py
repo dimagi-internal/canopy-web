@@ -115,6 +115,39 @@ def test_a_frame_for_a_connection_that_is_gone_still_lets_the_consumer_disconnec
     assert done
 
 
+@pytest.mark.parametrize("error", [ClientDisconnected, RuntimeError])
+def test_nothing_more_is_done_for_a_client_that_could_not_be_answered(error):
+    handled, left = [], []
+
+    class Consumer(DeafAfterClose, AsyncJsonWebsocketConsumer):
+        async def receive_json(self, content, **kwargs):
+            handled.append(content["n"])
+            await self.send_json({"turn": content["n"]})
+
+        async def disconnect(self, code):
+            left.append(code)
+
+    async def copies_the_scope(scope, receive, send):  # as URLRouter does
+        await Consumer.as_asgi()({**scope}, receive, send)
+
+    async def go():
+        queued = asyncio.Queue()
+        for message in ({"type": "websocket.connect"},
+                        *({"type": "websocket.receive", "text": f'{{"n": {n}}}'} for n in range(3)),
+                        {"type": "websocket.disconnect", "code": 1006}):
+            queued.put_nowait(message)
+
+        async def send(message):
+            if message["type"] != "websocket.accept":
+                raise error
+
+        await DropLateFrames(copies_the_scope)({"type": "websocket"}, queued.get, send)
+
+    asyncio.run(go())
+    assert handled == [0]
+    assert left == [1006]
+
+
 def test_every_routed_consumer_stops_acting_once_it_closed():
     from config.asgi import _websocket_urlpatterns
 
