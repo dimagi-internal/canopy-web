@@ -623,6 +623,24 @@ def test_it_does_nothing_outside_an_approved_run(monkeypatch, tmp_path, capsys):
 def test_canopy_is_told_how_to_run_it():
     job = yaml.safe_load((ROOT / ".canopy/jobs.yaml").read_text())["jobs"]["ci-burst"]
     assert (ROOT / job["run"][1]).exists() and c.RUN_S < job["timeout_minutes"] * 60
+    assert c.RUN_S > 5 * 60   # canopy takes a shorter run for a failed one, and waits longer each time to start it again
+
+
+def test_a_handover_keeps_the_machines_and_where_jobs_go():
+    w = World(machines=4, hours=2)
+    w.go(120)
+    at_work = w.of("web")[0]
+    w.busy(at_work)
+    w.go(120)
+    up, made = set(w.up), w.n
+    for _ in range(3):
+        w.restart()
+        w.t += 30   # canopy's gap before the next start
+        w.go(60)
+        assert w.routed and w.b["status"] == "running"
+        assert at_work in w.up and set(w.up) == up and w.n == made   # the job goes on, and nothing is replaced
+
+
     app = json.loads((ROOT / "deploy/ci-burst/app/manifest.json").read_text())["jobs"]["burst"]
     assert app["job"] == "ci-burst" and app["aws"] == {"while_approved": [c.START_ROLE], "until_done": [c.END_ROLE]}
 

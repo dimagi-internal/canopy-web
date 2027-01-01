@@ -20,6 +20,8 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
   removes it before ending anything.
 - Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement. One that is not
   online 8 minutes after it started is ended and replaced.
+- `burst.py` stops every 15 minutes and canopy starts it again within a minute. Machines, running jobs and where new jobs go
+  are untouched, so a 30-minute burst tests everything a longer one does.
 - **Machines follow the jobs.** Once a minute `burst.py` gives each repo a machine for every job it has running or
   waiting, and one spare; the number asked for is the most at once. One idle for 3 minutes beyond that is ended, after
   GitHub agrees to let it go. When they do not all fit, the repo furthest short gets the next, and each keeps one.
