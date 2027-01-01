@@ -1033,8 +1033,10 @@ def repack_q(runner) -> Q:
     the code it runs now. The packer is that code, so a newer one may manage it; each
     version gets one try, or a pack that cannot work would be asked for on every poll."""
     code_at = dt.datetime.fromtimestamp(runner.code_committed_at or 0, tz=dt.UTC)
-    return (Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.FAILED)
-            & (Q(pack_failed_at__lt=code_at) | Q(pack_failed_at__isnull=True, settled_at__lt=code_at)))
+    # A pack that failed after the move had gone without it is not FAILED: that move timed out.
+    return Q(close_status=SessionHandoff.KEPT) & (
+        Q(pack_failed_at__lt=code_at) & ~Q(capture_status__in=(SessionHandoff.CAPTURED, SessionHandoff.NOTHING))
+        | Q(capture_status=SessionHandoff.FAILED, pack_failed_at__isnull=True, settled_at__lt=code_at))
 
 
 def held_here_q() -> Q:
@@ -1187,7 +1189,8 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                 h.capture_status = SessionHandoff.FAILED
                 h.capture_note = f"{h.source_runner.name if h.source_runner else 'the source'} " \
                                  f"could not pack its work: {error}"[:500]
-            if h.close_status == SessionHandoff.PENDING:
+            # A later try too: newer runner code may fail for another reason, and the first one told nobody that.
+            if h.close_status in OPEN_CLOSES:
                 h.close_status = SessionHandoff.KEPT
                 h.close_error = (f"left open: its work could not be packed ({error}), so this "
                                  "task holds the only copy")[:500]
