@@ -87,7 +87,8 @@ refused.
 
 Raise `version` in `app/manifest.json`. Copy `app/` somewhere private and, in the copy, give the `vault_url` setting the vault's
 address as its `default`: this repo is public, so it is not here, and publishing without it empties the live one. Then
-`canopy app check`, `preview` and `publish` on the copy, with `--workspace dimagi`.
+`canopy app check`, `preview` and `publish` on the copy, with `--workspace dimagi`. A key that canopy-web learned in the same
+pull request (as `failed` was) is refused until that is deployed.
 
 The made-up burst that is on has dates in 2099, so that Practice never says it has gone quiet; the page shows only their times.
 

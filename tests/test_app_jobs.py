@@ -61,7 +61,7 @@ MANIFEST = {
         "hours_field": "hours", "max_hours": 8, "vault_project": "ci",
         "aws": {"while_approved": ["start-role"], "until_done": ["destroy-role"]},
         "running": {"status": ON}, "approved": {"status": "starting"}, "declined": {"status": "refused"},
-        "lost": {"status": "lost"}, "approval_field": "approval_url",
+        "lost": {"status": "lost"}, "failed": {"status": "lost"}, "approval_field": "approval_url",
         "summary": "{{machines}} CI machines"}},
 }
 
@@ -534,7 +534,7 @@ def test_the_manifest_keeps_jobs_only_when_declared():
     {"hours_field": "status"}, {"approval_field": "note"}, {"note_field": "hours"}, {"max_hours": 9}, {"max_hours": True}, {"summary": ""},
     {"aws": {"always": ["x"]}}, {"aws": {"while_approved": ["a", "b", "c", "d", "e"]}}, {"running": {}},
     {"approved": {"status": "done"}}, {"declined": {"status": "on"}}, {"lost": {"status": "on"}}, {"shell": "true"},
-    {"collection": "nothing"},
+    {"collection": "nothing"}, {"failed": {"status": "on"}}, {"failed": {"note": "x"}}, {"failed": "lost"},
 ], ids=json.dumps)
 def test_a_bad_job_is_refused(bad):
     with pytest.raises(ValueError, match="jobs"):
@@ -720,3 +720,46 @@ def test_what_members_may_not_read_in_the_app_is_not_in_the_alert(w):
     (alert,) = _alerts()
     assert "private words" not in alert.details and "4 CI machines" not in f"{alert.title}{alert.body}{alert.details}"
     assert alerts_job.actions(alert, w.editor) == []     # did not start it
+
+
+@pytest.mark.parametrize("narrow", [
+    lambda c: c["fields"]["machines"].update(read="operator"),
+    lambda c: c["fields"].pop("machines"),
+    lambda c: c.update(scope={"bypass": ["operator"], "team": ["note"]}),
+    lambda c: c.update(personal=True),
+])
+def test_a_summary_that_uses_a_field_not_every_member_reads_is_left_out(w, narrow):
+    manifest = copy.deepcopy(MANIFEST)
+    narrow(manifest["collections"]["burst"])
+    run = approved(w)
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=manifest)
+    _ended(w, run, status="lost")
+    (alert,) = _alerts()
+    said = f"{alert.title}{alert.body}{alert.details}"
+    assert "CI machines" not in said and "It was for" not in said
+
+
+def test_why_canopy_gave_up_is_left_out_when_members_may_not_read_the_note(w):
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["collections"]["burst"]["fields"]["note"]["read"] = "operator"
+    run = approved(w)
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=manifest)
+    _ended(w, run, status="lost")
+    AppJobRun.objects.filter(pk=run.pk).update(note="private words")
+    (alert,) = _alerts()
+    assert "private words" not in alert.details and "4 CI machines" in alert.body
+
+
+@pytest.mark.parametrize("end", ["done", "cancelled"])
+def test_an_app_that_writes_lost_as_a_normal_end_raises_only_when_canopy_gave_up(w, end):
+    """The record looks the same either way, so only canopy's own word counts."""
+    run = claimed(w, approved(w))
+    spec = {k: v for k, v in run.spec.items() if k != "failed"} | {"lost": {"status": end}}
+    AppJobRun.objects.filter(pk=run.pk).update(spec=spec)
+    run.refresh_from_db()
+    _ended(w, run, status=end)
+    assert _alerts() == []
+    again = claimed(w, approved(w))
+    AppJobRun.objects.filter(pk=again.pk).update(spec=spec, hard_end=timezone.now() - dt.timedelta(minutes=1))
+    jobs.step(again.pk)
+    assert status(again) == end and len(_alerts()) == 1

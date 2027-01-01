@@ -35,6 +35,7 @@ RUN_S = 15 * 60     # then hand over to a fresh start: often, so every burst doe
 START_ROLE, END_ROLE = "ci-burst", "ci-burst-destroy"
 SPARE = 1             # machines each repo keeps ready beyond its jobs
 IDLE_S = 3 * 60       # one with nothing to do for this long, beyond the spare, is ended
+OLD = "GitHub did not answer for every repo, so the numbers of machines and jobs are from an earlier look."
 
 
 class HttpFailed(RuntimeError):
@@ -439,13 +440,26 @@ class Controller:
             self.routed = True
         return self.routed
 
-    def report(self, b: dict, up: int, runners: list[dict], **more) -> None:
+    @staticmethod
+    def told(wrong: str, unseen: str) -> str:
+        """What went wrong, for the page."""
+        return " ".join(filter(None, [OLD if unseen else "", wrong, unseen]))[:400]
+
+    @staticmethod
+    def seen(runners: list[dict], waiting: dict[str, int] | None, unseen: str) -> dict:
+        """What a look at GitHub counted. Nothing when some repo did not answer: the page keeps the last whole count
+        (and `OLD` says so), because a part of it reads as machines lost and jobs gone."""
+        if unseen:
+            return {}
+        return {"online": sum(r["status"] == "online" for r in runners), "busy": sum(r["busy"] for r in runners),
+                **({} if waiting is None else {"waiting": sum(waiting.values())})}
+
+    def report(self, b: dict, up: int, **more) -> None:
         """Numbers for the page."""
         seen = ts(b.get("seen_at"))
         was = b.get("machines_up") or 0   # the time since the last look cost what was up then, not what is up now
         spent = (b.get("machine_minutes") or 0) + (was * (self.now() - seen) / 60 if seen else 0)
-        self.canopy.act("report", machines_up=up, online=sum(r["status"] == "online" for r in runners),
-                        busy=sum(r["busy"] for r in runners), machine_minutes=round(spent, 1), seen_at=iso(self.now()), **more)
+        self.canopy.act("report", machines_up=up, machine_minutes=round(spent, 1), seen_at=iso(self.now()), **more)
 
     # one method per status
 
@@ -470,11 +484,11 @@ class Controller:
             ready = self.send_jobs_here(runners)
         except Exception as e:  # noqa: BLE001 -- shown on the page; retried until START_S
             print("start:", e)
-            self.canopy.act("report", message=str(e)[:400])
+            self.canopy.act("report", message=self.told(str(e) or type(e).__name__, ""))
             return STEP_S
         if ready:
             self.canopy.act("mark_running", started_at=iso(self.now()), ends_at=iso(self.ends(b)))
-        self.report(b, up, runners, message=f"{wrong} {unseen}".strip()[:400])
+        self.report(b, up, message=self.told(wrong, unseen), **self.seen(runners, None, unseen))
         return STEP_S
 
     def running(self, b: dict) -> int:
@@ -493,16 +507,15 @@ class Controller:
             self.send_jobs_here(runners)
         except Exception as e:  # noqa: BLE001 -- said on the page; the burst still ends on time
             print("run:", e)
-            self.canopy.act("report", online=sum(r["status"] == "online" for r in runners),   # what we did see
-                            busy=sum(r["busy"] for r in runners), waiting=sum(waiting.values()), message=str(e)[:400])
+            self.canopy.act("report", message=self.told(str(e) or type(e).__name__, unseen),
+                            **self.seen(runners, waiting, unseen))
             return STEP_S
-        wrong = f"{wrong} {unseen}".strip()
         limits, before = self.stuck(waiting, runners), dict(re.findall(r"(\S+)=([^\s,]+)", b.get("stuck_since") or ""))
         since = {repo: before.get(repo) or iso(self.now()) for repo in limits}   # each repo's own wait
         if late := [repo for repo, most in limits.items() if self.now() - ts(since[repo]) > most]:
             return self.end("failed", f"No machine of ours took the jobs waiting in {', '.join(late)}, so new jobs went "
-                            f"back to GitHub's. Cancel and re-run any job still queued. {wrong}")
-        self.report(b, up, runners, waiting=sum(waiting.values()), message=wrong[:400],
+                            f"back to GitHub's. Cancel and re-run any job still queued. {wrong} {unseen}".strip())
+        self.report(b, up, message=self.told(wrong, unseen), **self.seen(runners, waiting, unseen),
                     stuck_since=", ".join(f"{repo}={at}" for repo, at in since.items()))
         return STEP_S
 
@@ -530,7 +543,7 @@ class Controller:
             return STEP_S
         waiting, runners, unseen = self.look()
         if unseen and not late:   # not knowing is not the same as nothing left
-            self.canopy.act("report", message=unseen[:400])
+            self.canopy.act("report", message=self.told("", unseen))
             return STEP_S
         busy = self.busy(waiting, runners)
         left = sum(waiting.values()) + sum(busy.values())
@@ -543,7 +556,7 @@ class Controller:
         total = int(b["machines"])
         up, wrong = (self.fill(divide(total, waiting, busy, 0), total, self.now()) if self.machines.may_launch()
                      else (len(self.machines.list()), ""))
-        self.report(b, up, runners, waiting=sum(waiting.values()), quiet=quiet, message=wrong[:400])
+        self.report(b, up, quiet=quiet, message=wrong[:400], **self.seen(runners, waiting, unseen))
         return 2 * STEP_S
 
 

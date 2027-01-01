@@ -20,6 +20,7 @@
       "running": {"status": ["asked", "requested", "running", "winding_down"]},
       "approved": {"status": "requested"}, "declined": {"status": "cancelled", "message": "Not approved."},
       "lost": {"status": "failed", "message": "It never said it had finished. Check that the machines and the CI_HEAVY_RUNNER variable are gone."},
+      "failed": {"status": "failed"},
       "approval_field": "approval_url", "note_field": "message", "summary": "{{machines}} test machines for {{repos}}"
     }
   },

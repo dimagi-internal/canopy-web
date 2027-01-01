@@ -483,6 +483,37 @@ def test_an_aws_error_does_not_leave_the_page_with_an_old_count_of_machines():
     assert w.b["status"] == "running" and (w.b["online"], w.b["busy"]) == (0, 0) and w.b["waiting"] > 0
 
 
+def test_when_aws_and_one_repo_do_not_answer_the_last_known_numbers_stay_and_are_called_old():
+    w = World(machines=8, hours=3)
+    w.go(60)
+    w.jobs, w.web_jobs = 10, 2
+    w.go(75)
+    w.busy(w.of("labs")[0], w.of("web")[0])
+    w.go(75)
+    known = {k: w.b[k] for k in ("online", "busy", "waiting", "machines_up")}
+    assert known == {"online": 8, "busy": 2, "waiting": 12, "machines_up": 8}
+    for w.look_error, w.aws_error in (("HTTP 502", "AWS is not answering"), ("HTTP 502", None)):
+        w.go(90)
+        assert {k: w.b[k] for k in known} == known and w.b["status"] == "running"
+        assert w.b["message"].startswith(c.OLD) and "labs: HTTP 502" in w.b["message"]
+        assert w.aws_error is None or w.aws_error in w.b["message"]
+    w.look_error = None
+    w.go(90)
+    assert w.b["message"] == "" and w.b["online"] == 8
+
+
+def test_the_page_promises_no_machines_when_something_went_wrong():
+    """After an AWS error `machines_up` is from an earlier look, so what it leaves over is not "starting"."""
+    page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
+    assert "const starting = b.message ? 0 : Math.max(" in page
+    assert "{b.message ? '' : starting ?" in page and "requested: b.message ?" in page
+    w = World(hours=3)
+    w.go(60)
+    w.list = lambda: (_ for _ in ()).throw(TimeoutError())     # an error with no words of its own
+    w.go(90)
+    assert "TimeoutError" in w.b["message"]
+
+
 def test_the_page_shows_the_machines_that_are_up_beside_those_asked_for():
     page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
     assert '<Stat label="Machines up" value={`${up} of ${b.machines}`}' in page and "const up = b.online || 0" in page

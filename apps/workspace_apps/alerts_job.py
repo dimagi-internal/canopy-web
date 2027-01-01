@@ -1,15 +1,15 @@
 """Alert source `app_job_failed`: an approved job an app ran ended without doing its work.
 
-A failed turn alerts the people on its schedule, and an app's job has no schedule, so nobody heard. The run's own
-record says how it ended: FAILED is the status the manifest's `lost` writes, whether canopy gave the job up or the
-job said so itself. Only a job's newest run counts, so a job has at most one alert, however often it failed (and the
-first tick after a deploy raises no backlog). It goes when a later run ends, which then speaks for itself, or after
-`STANDS`.
+A failed turn alerts the people on its schedule, and an app's job has no schedule, so nobody heard. A run FAILED when
+canopy gave it up, or when its record looks as the manifest's `failed` says. Without a `failed`, what the job itself
+wrote raises nothing: `lost` may be the app's word for a normal end too, and the two cannot be told apart. Only a job's newest run counts, so a job has at most one alert, however often it failed (and
+the first tick after a deploy raises no backlog). It goes when a later run ends, which then speaks for itself, or
+after `STANDS`.
 
 The workspace's steward agent has it first (most are a token, an AWS limit or a fault it can look into) and hands it
 to whoever STARTED the job (an agent's owner, when an agent did). With no steward nobody is mailed: the alert is on the
 screens of those who may act on it. Those are whoever started it and the app's admins, and what the record says is in it
-only when every member may read that record.
+only where every member may read every field it comes from.
 """
 from __future__ import annotations
 
@@ -32,12 +32,18 @@ STANDS = dt.timedelta(days=7)
 
 
 def failed(run: AppJobRun) -> bool:
-    """Did the work end the way the app's `lost` says it does when it is lost?"""
+    """Did canopy give it up (only then does an ended run carry a note), or did the job say that it failed?"""
     if run.record is None:
         return False
-    lost = run.spec["lost"]
-    status = {k: v for k, v in lost.items() if k in run.spec["running"]} or lost
-    return services._matches(run.record.data, status)
+    said = run.spec.get("failed")
+    return bool(run.note or (said and services._matches(run.record.data, said)))
+
+
+def _for_every_member(spec: dict) -> set[str]:
+    """The fields of a collection that every member reads on every record."""
+    if not spec or spec.get("personal") or spec.get("scope") or not services.may_read(spec, {"member"}):
+        return set()
+    return set(services.readable(spec, {"member"}))
 
 
 def _started_by(run: AppJobRun):
@@ -50,11 +56,11 @@ def _started_by(run: AppJobRun):
 
 def _raise(run: AppJobRun) -> Raise:
     inst, data = run.installation, run.record.data
-    spec = inst.manifest["collections"].get(run.record.collection) or {}
-    shown = services.may_read(spec, {"member"}) if spec else False
-    what = services.fill(run.spec["summary"], data) if shown else ""
-    note = run.spec.get("note_field")
-    said = str(data.get(note) or "") if shown and note in services.readable(spec, {"member"}) else ""
+    shown = _for_every_member(inst.manifest["collections"].get(run.record.collection) or {})
+    summary, note = run.spec["summary"], run.spec.get("note_field")
+    what = services.fill(summary, data) if services.placeholders(summary) <= shown else ""
+    said = str(data.get(note) or "") if note in shown else ""
+    why = run.note if not note or note in shown else ""   # canopy writes the same words in the note field
     return Raise(
         subject_key=f"app-job:{run.pk}", workspace=inst.workspace_id,
         title=f"Work started from {inst.name} did not finish as it should"[:300],
@@ -64,7 +70,7 @@ def _raise(run: AppJobRun) -> Raise:
             f"App {inst.workspace_id}/{inst.key}, job {run.spec['job']} of {run.spec['repo']}, run {run.pk}, "
             f"started {run.starts} times, last turn {run.turn_id}.",
             f"Started by {run.requested_by.email}." if run.requested_by else "",
-            f"The app's record says: {said}" if said else "", f"canopy noted: {run.note}" if run.note else ""])),
+            f"The app's record says: {said}" if said else "", f"canopy noted: {why}" if why else ""])),
         url=scoped_path(inst.workspace_id, f"/apps/{inst.key}"), scopes=(f"workspace:{inst.workspace_id}",),
         fingerprint=str(run.pk),
         ask=f"Work started from {inst.name} did not finish. Start it again if it is still needed.")
