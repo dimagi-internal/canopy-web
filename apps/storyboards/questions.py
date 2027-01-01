@@ -36,7 +36,7 @@ def _from_object(d: dict, depth: int) -> list[dict]:
     if not text:
         if any(isinstance(v, (dict, list)) or str(v).strip().endswith("?") for v in d.values()):
             return normalise([v for k, v in d.items() if k != "id"], depth)  # a map of questions by id
-        text = "; ".join(f"{k}: {_word(v)}" for k, v in d.items() if k != "id" and _word(v))
+        text = "; ".join(f"{k}: {_word(v)}" for k, v in sorted(d.items()) if k != "id" and _word(v))
     options = d.get("options")
     options = [w for w in map(_word, options) if w] if isinstance(options, list) else []
     if text and options:

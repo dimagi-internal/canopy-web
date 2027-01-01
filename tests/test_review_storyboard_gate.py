@@ -433,7 +433,7 @@ def test_the_questions_sent_with_a_story_stand_above_its_approve_button(world):
      [("Which? Options: Long; Short.", "Long")]),
     ({"q1": "Which cut first?", "q2": {"question": "Who films?", "proposed_action": "Us"}},
      [("Which cut first?", ""), ("Who films?", "Us")]),
-    ([{"topic": "Cuts", "note": "Two are old"}], [("topic: Cuts; note: Two are old", "")]),
+    ([{"topic": "Cuts", "note": "Two are old"}], [("note: Two are old; topic: Cuts", "")]),
     ([["Which cut first?"], 7, None, "", {}, True], [("Which cut first?", ""), ("7", "")]),
     (["Same?", "Same?"], [("Same?", "")]),
     ([f"Two questions that begin with the very same sixty characters and then differ: {x}?" for x in "ab"],
