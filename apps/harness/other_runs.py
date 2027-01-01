@@ -7,16 +7,18 @@ left. Started again after that, both would push to the same branches. So:
   or one that stopped part way, until a later run that started after the stop has ended well. One that ended well is never
   told: it is open mostly because it waits for a person. A later turn in the run is told only of one working again;
 * any turn in the session of an **earlier** run, in a fork of it or in a child of the same agent it manages, is told of
-  the later ones that started, closed ones too: they may have finished its work.
+  the later ones that started, closed ones too: they may have finished its work. Once that run has ended well, only of
+  one that is working or stopped part way.
 
 `same_work` cannot see this: a schedule's prompt names no pull request. It reads turns alone (`schedule_of`), so a
 deleted schedule's runs count still, and a slot no runner took does not. A run an app starts (`schedule_hooks.owns`) and
-a job, which has no session, are left out. Only runs that everybody in `same_work.readers_of` may read, turn and session
-both, are told.
+a job, which has no session, are left out. Only runs that the agent's own login, which is handed the name, and everybody
+in `same_work.readers_of` may read, turn and session both, are told; an agent with no login is told of none.
 """
 from __future__ import annotations
 
-from django.db.models import OuterRef, Q, Subquery
+from django.db.models import F, OuterRef, Q, Subquery
+from django.db.models.functions import Coalesce
 
 from apps.workspaces import links
 
@@ -46,7 +48,7 @@ def schedule_of(turn: Turn) -> int | None:
 def _run_of(turn: Turn) -> Turn | None:
     """The scheduled run whose session `turn` is in: itself, or the one that started the session, or the one of the same
     agent that the session is a fork or a managed child of (another agent may not read it, whoever asked). One indexed
-    lookup; a child's own run is newer than its parent's."""
+    lookup; a child's own run is newer than its parent's. With how the last turn there before `turn` ended."""
     from apps.canopy_sessions import lineage, ownership  # noqa: PLC0415 — harness ↛ canopy_sessions at import
 
     if schedule_of(turn) is not None:
@@ -56,14 +58,16 @@ def _run_of(turn: Turn) -> Turn | None:
     sessions = [pk for pk in (turn.home_session_id, born.parent_session_id if from_parent else None) if pk]
     if not sessions:
         return None
-    return (Turn.objects.filter(canopy_session_id__in=sessions, agent__isnull=False, agent=turn.acting_agent,
-                                initiator_kind=who.SYSTEM, initiator_via__startswith="schedule:",
-                                origin_ref__schedule_id__isnull=False).order_by("-created_at").first())
+    return (_with_last_turn(Turn.objects, besides=turn.pk)
+            .filter(canopy_session_id__in=sessions, agent__isnull=False, agent=turn.acting_agent,
+                    initiator_kind=who.SYSTEM, initiator_via__startswith="schedule:",
+                    origin_ref__schedule_id__isnull=False).order_by("-created_at").first())
 
 
 def lines_for(turn: Turn, reader=None) -> list[str]:
     """What `turn`'s agent is told of the other runs of its schedule, a line each way; [] for nearly every turn."""
-    if turn.job or not (readers := same_work.readers_of(turn, reader)):
+    login = turn.acting_agent.user if turn.acting_agent is not None else None
+    if turn.job or login is None or not (readers := same_work.readers_of(turn, reader)):
         return []
     run = _run_of(turn)
     pk = schedule_of(run) if run is not None else None
@@ -78,18 +82,22 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
                       initiator_kind=who.SYSTEM, initiator_via__in=_vias(pk), origin_ref__schedule_id=pk)
               .exclude(pk=run.pk).select_related("agent", "canopy_session__runner_binding__runner", "claimed_by",
                                                  "raised_from_task__project").order_by("-created_at")[:LOOKED_AT])
-    others = [o for o in _readable(others, readers) if o.canopy_session_id is None
+    others = [o for o in _readable(others, {login, *readers}) if o.canopy_session_id is None
               or o.canopy_session_id not in (turn.home_session_id, run.canopy_session_id)]
     if not others:
         return []
     from apps.canopy_sessions import session_state  # noqa: PLC0415 — as `_readable`
 
     session_state.prime_working_runners(session_state.prime_state([o.canopy_session for o in others if o.canopy_session]))
-    after = [(o, _working(o)) for o in others if o.created_at > run.created_at]
-    earlier_runs = [(o, _working(o)) for o in others if o.created_at < run.created_at]
-    well = max((o.created_at for o, working in earlier_runs if not working and _ended_well(o)), default=None)
-    before = [(o, working) for o, working in earlier_runs if o.canopy_session.status == "active" and (
-        working or run.pk == turn.pk and not _ended_well(o) and (well is None or o.last_at > well))]
+    runs = [(o, _working(o)) for o in others]
+    well = max((o.created_at for o, working in runs if not working and _ended_well(o)), default=None)
+    unfinished = [(o, working) for o, working in runs if working or not _ended_well(o) and (
+        well is None or _stopped_at(o) > well)]
+    # Its engine's word is no help here: it may be of `turn` itself.
+    run_ended_well = run.pk != turn.pk and run.last_status == Turn.DONE
+    after = [x for x in (unfinished if run_ended_well else runs) if x[0].created_at > run.created_at]
+    before = [(o, working) for o, working in unfinished if o.created_at < run.created_at
+              and o.canopy_session.status == "active" and (working or run.pk == turn.pk)]
     out = []
     if after:
         last, working = next((x for x in after if x[1]), after[0])
@@ -125,15 +133,24 @@ def _working(run: Turn) -> bool:
     return session_state.turn_open(run.canopy_session) or session_state.is_running(run.canopy_session)
 
 
-def _with_last_turn(turns):
-    """Each run with how the last turn in its session ended, and when that turn was made."""
+def _with_last_turn(turns, besides=None):
+    """Each run with how the last turn in its session ended, and when. Not a turn no machine took, nor a message put into
+    a running one (as `runner_leave` and `cap_pause` read it); a run with no session yet is its own last turn."""
     from apps.canopy_sessions import staleness  # noqa: PLC0415 — as `_readable`
 
-    newest = Turn.objects.filter(staleness.driving_q(
-        OuterRef("canopy_session"), OuterRef("canopy_session__agent"),
-        OuterRef("canopy_session__runner_binding__session_key"))).order_by("-created_at")
-    return turns.annotate(last_status=Subquery(newest.values("status")[:1]),
-                          last_at=Subquery(newest.values("created_at")[:1]))
+    newest = Turn.objects.filter(
+        staleness.driving_q(OuterRef("canopy_session"), OuterRef("canopy_session__agent"),
+                            OuterRef("canopy_session__runner_binding__session_key")),
+        claimed_at__isnull=False, rides_turn__isnull=True).exclude(pk=besides).order_by("-created_at")
+    return turns.annotate(
+        last_status=Coalesce(Subquery(newest.values("status")[:1]), F("status")),
+        last_at=Coalesce(Subquery(newest.values(at=Coalesce("finished_at", "created_at"))[:1]), F("created_at")))
+
+
+def _stopped_at(run: Turn):
+    """When `run`, which did not end well, stopped: a laptop's, whose turn was done long before, as it was last seen."""
+    binding = getattr(run.canopy_session, "runner_binding", None)
+    return (binding.live_seen_at if run.last_status == Turn.DONE else None) or run.last_at
 
 
 def _ended_well(run: Turn) -> bool:

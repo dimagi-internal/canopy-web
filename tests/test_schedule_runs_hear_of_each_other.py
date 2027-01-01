@@ -63,8 +63,8 @@ def _starts(w, schedule, hours_ago, status=Turn.RUNNING, *, linked=True, turn=No
 def _wrote(session, user, status=Turn.RUNNING, **kw):
     """A message of `user` starts a turn in `session`."""
     return Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="Go on",
-                               idempotency_key=uuid.uuid4().hex, status=status, claimed_at=timezone.now(),
-                               enqueued_by=user, **{**who.for_user(user, via="chat", assurance=who.SESSION).fields(), **kw})
+                               idempotency_key=uuid.uuid4().hex, status=status, enqueued_by=user,
+                               **{"claimed_at": timezone.now(), **who.for_user(user, via="chat", assurance=who.SESSION).fields(), **kw})
 
 
 def _told(turn, reader=None):
@@ -305,6 +305,91 @@ def test_a_run_in_a_workspace_the_agent_left_is_not_told(w):
                                          created_by=User.objects.create_user("zo", "zo@dimagi.com", "pw"))
     Session.objects.filter(pk=early.canopy_session_id).update(workspace=elsewhere)
     assert _told(_starts(w, s, 2)) == ""
+
+
+def test_a_run_in_a_workspace_the_agents_login_is_not_in_is_not_told(w):
+    """Its person is in both; the agent, which is handed the link, is not. Nor in a fork, or a child of its own."""
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    elsewhere = Workspace.objects.create(slug="elsewhere", display_name="E", created_by=w["owner"])
+    WorkspaceMembership.objects.create(user=w["owner"], workspace=elsewhere, role=WorkspaceMembership.OWNER)
+    born = ({"relation": "fork"}, {"ownership": "managed"})
+    asked = [_wrote(early.canopy_session, w["owner"], status=Turn.DONE)] + [
+        _wrote(Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["owner"],
+                                      parent_session=early.canopy_session, **b), w["owner"]) for b in born]
+    assert all(str(late.canopy_session_id) in _told(t) for t in asked)
+    by_hand = _starts(w, s, 0, turn=run_schedule_now(s, clicked_by=w["owner"]))
+    assert str(late.canopy_session_id) in _told(by_hand)
+    Session.objects.filter(pk__in=[late.canopy_session_id, by_hand.canopy_session_id]).update(workspace=elsewhere)
+    assert [_told(t) for t in asked] == ["", "", ""]
+    Session.objects.filter(pk=early.canopy_session_id).update(workspace=elsewhere)
+    assert _told(by_hand) == ""
+
+
+def test_an_agent_with_no_login_is_told_nothing(w):
+    s = _schedule(w)
+    early, _ = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    Agent.objects.filter(pk=w["hal"].pk).update(user=None)
+    assert _told(_wrote(early.canopy_session, w["owner"])) == ""
+
+
+@pytest.mark.parametrize("state", [Turn.CANCELLED, Turn.MISSED])
+@pytest.mark.parametrize("ended, told", [(Turn.DONE, False), (Turn.CANCELLED, True)])
+def test_a_message_no_machine_took_does_not_say_how_a_run_ended(w, state, ended, told):
+    s = _schedule(w)
+    early = _starts(w, s, 4, ended)
+    _wrote(early.canopy_session, w["owner"], status=state, claimed_at=None)
+    assert ("stopped part way" in _told(_starts(w, s, 2))) is told
+
+
+def test_a_message_put_into_a_running_turn_does_not_say_how_that_ended(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    _wrote(early.canopy_session, w["owner"], status=Turn.DONE, rides_turn=early)
+    assert "stopped part way" in _told(_starts(w, s, 2))
+
+
+@pytest.mark.parametrize("later, told", [(Turn.DONE, ""), (Turn.RUNNING, "is running now"),
+                                         (Turn.CANCELLED, "is not running now")])
+@pytest.mark.parametrize("fork", [False, True])
+def test_a_run_that_ended_well_is_told_only_of_a_later_one_at_work_or_stopped(w, later, told, fork):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.DONE), _starts(w, s, 2, later)
+    chat = (Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["owner"], relation="fork",
+                                   parent_session=early.canopy_session) if fork else early.canopy_session)
+    said = _told(_wrote(chat, w["owner"]))
+    assert (str(late.canopy_session_id) in said and told in said) if told else said == ""
+
+
+def test_a_stopped_run_is_told_of_a_finished_later_one_until_it_has_ended_well_itself(w):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2, Turn.DONE)
+    again = _wrote(early.canopy_session, w["owner"])
+    assert str(late.canopy_session_id) in _told(again)
+    Turn.objects.filter(pk=again.pk).update(status=Turn.DONE)
+    assert _told(_wrote(early.canopy_session, w["owner"])) == ""
+
+
+@pytest.mark.parametrize("stopped_hours_ago, told", [(1, True), (5, False)])
+def test_a_run_cut_off_after_a_later_one_began_is_told_to_the_next(w, stopped_hours_ago, told):
+    """What counts is when it stopped, not when its last turn was made."""
+    s = _schedule(w)
+    early = _starts(w, s, 6, Turn.LOST)
+    Turn.objects.filter(pk=early.pk).update(finished_at=NOW - dt.timedelta(hours=stopped_hours_ago))
+    _starts(w, s, 4, Turn.DONE)
+    assert (str(early.canopy_session_id) in _told(_starts(w, s, 0))) is told
+
+
+def test_a_laptop_run_cut_off_after_a_later_one_began_is_told_to_the_next(w):
+    """Its turn was done as its session was made; its engine was last seen at work after that."""
+    s = _schedule(w)
+    early = _starts(w, s, 6, Turn.DONE)
+    seen = NOW - dt.timedelta(hours=3)
+    laptop = Runner.objects.create(name="mac", kind=Runner.EMDASH, owner=w["owner"], last_heartbeat_at=seen)
+    RunnerBinding.objects.create(session=early.canopy_session, runner=laptop, session_key="fixes",
+                                 agent_status="working", live_seen_at=seen)
+    _starts(w, s, 4, Turn.DONE)
+    assert str(early.canopy_session_id) in _told(_starts(w, s, 0))
 
 
 def test_only_a_run_the_person_asking_may_read_is_told(w):
