@@ -283,6 +283,13 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `cleanup()` from Testing Library in an `afterEach` in every file that renders.
 - `asyncUtilTimeout` is 5 s (`findBy`, `waitFor`) and the test timeout 15 s. A test that needs
   more is slow for a reason worth fixing, not a timeout worth raising.
+- **A `waitFor` callback only looks.** One that clicks, focuses or sets an attribute goes in `actUntil`
+  (`frontend/src/testing/interact.ts`): `waitFor` asks again on every change to the page, so a callback that
+  changes it can ask itself forever, and no timeout gets a turn. `waitForActs.test.ts` holds the rule.
+- **A file that hangs is stopped and named.** A test that loops without giving timers a turn cannot be timed
+  out by vitest. `frontend/scripts/hangWatchdog.ts` counts from the main process: 150 s without news from a
+  running file prints the file, kills the workers and fails the run. `VITEST_HANG_LIMIT_S` changes the limit
+  (0 turns it off); watch mode and a debugger have none.
 
 ### Where tests live
 

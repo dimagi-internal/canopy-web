@@ -6,6 +6,7 @@ import path from 'path'
 import fs from 'node:fs'
 import { VitePWA } from 'vite-plugin-pwa'
 import { navigationMatcher } from './src/pwa/navigation-fallback'
+import { hangWatchdog } from './scripts/hangWatchdog'
 
 /**
  * Fail the BUILD if the emitted service worker would serve the app shell from
@@ -234,6 +235,7 @@ export default defineConfig({
       devOptions: { enabled: false },
     }),
     assertShellIsNotCacheFirst(),
+    hangWatchdog(),
   ],
   build: {
     // Two entries, not one. The widget's IFRAME app is built alongside the SPA

@@ -129,7 +129,8 @@ describe('ContextMenu', () => {
     await waitFor(() => {
       fireEvent.keyDown(document, { key: 'Escape' })
       expect(dismiss).toHaveBeenCalled()
-    })
+      // An element nothing changes: a waitFor that acts on the page it watches can ask itself forever.
+    }, { container: document.createElement('div') })
   })
 })
 
