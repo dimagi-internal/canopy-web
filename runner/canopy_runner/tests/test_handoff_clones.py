@@ -614,6 +614,7 @@ def test_a_shared_copy_whose_origin_is_gone_travels_from_the_real_one(session, o
     scratch = tmp_path / "scratch"
     scratch.mkdir()
     git(scratch, "clone", "-q", "--filter=blob:none", origin.as_uri(), "part")
+    git(scratch / "part", "remote", "set-url", "origin", str(origin))    # as the target is told it, on Windows too
     git(scratch, "clone", "-q", "--shared", "part", "copy")
     say(log, f"cd {scratch} && git clone -q --filter=blob:none {origin.as_uri()} part && git clone --shared part copy", wt)
     git(scratch / "copy", "remote", *how)
