@@ -865,7 +865,10 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         top = _out(worktree, "rev-parse", "--show-toplevel")
     except (SnapshotError, OSError) as exc:
         if not clone and _record(worktree) and not _record(worktree).exists():
-            return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)   # its clone is gone too
+            try:
+                return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)   # its clone is gone too
+            except SnapshotError as more:
+                raise SnapshotError(f"{more}; git's record of it is gone and could not be made again ({exc})") from more
         raise SnapshotError(f"{worktree} is not a git worktree ({exc})") from exc
     worktree = Path(top)
     head = _out(worktree, "rev-parse", "HEAD")
