@@ -202,6 +202,18 @@ function shownAlone(pieces: Piece[], left: Set<Piece>): string | null {
       for (const q of p.block.kind === "item" ? p.block.pieces : [p]) wanted.add(q);
     }
   }
+  // A numbered list counts on from its first item: those between two wanted ones are shown too.
+  const numbered = new Map<string, Piece[]>();
+  for (const p of pieces) {
+    if (p.block.pieces[0] !== p || p.block.kind !== "item" || !ITEM.exec(p.text)?.[1]) continue;
+    const list = `${p.under?.key ?? ""}\0${p.block.indent}`;
+    numbered.set(list, [...(numbered.get(list) ?? []), p]);
+  }
+  for (const list of numbered.values()) {
+    const from = list.findIndex((p) => wanted.has(p));
+    const to = list.findLastIndex((p) => wanted.has(p));
+    for (const p of from < 0 ? [] : list.slice(from, to)) for (const q of p.block.pieces) wanted.add(q);
+  }
   const shown = pieces.filter((p) => wanted.has(p));
   const text = [...new Set(shown.map((p) => p.block))]
     .map((block) => block.indent + block.pieces.filter((p) => wanted.has(p)).map((p) => p.text).join(" "))
