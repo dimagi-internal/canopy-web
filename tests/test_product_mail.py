@@ -33,6 +33,7 @@ from apps.mail.models import (
 )
 from apps.products.models import Product, ProductKey
 from apps.tokens.models import AppCredential
+from tests._speed import limit
 from tests.fixtures.accounts import logged_in, member_named, owned_workspace, user_named
 from tests.fixtures.http_calls import send_json
 
@@ -300,7 +301,7 @@ def test_a_long_style_is_judged_at_once(style):
     """Quadratic, this took 20 seconds and held the whole worker."""
     started = time.process_time()
     product_html._style_ok(style)
-    assert time.process_time() - started < 1
+    assert time.process_time() - started < limit(1)
 
 
 def test_a_refusal_says_where_and_never_quotes_the_message(w):
