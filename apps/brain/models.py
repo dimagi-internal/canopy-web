@@ -18,6 +18,9 @@ INDIVIDUAL, MEMORY, PROJECT, SYSTEM = "individual", "memory", "project", "system
 #: `aggregate`: a person's sessions only ever count toward patterns seen across many people (`apps/brain/aggregate.py`),
 #: never quoted, never cited, never shown as theirs. Agreeing to `system` (which may quote) agrees to this too.
 AGGREGATE = "aggregate"
+#: The class of a learner that asks other learners' questions (`modes`) and holds nothing itself. Not one of `CLASSES`:
+#: nobody agrees to it, so nothing is read or kept under it, only under the class of the learner whose question it is.
+GENERAL = "general"
 CLASSES = (INDIVIDUAL, MEMORY, PROJECT, SYSTEM, AGGREGATE)
 #: A class a consent grants without naming it, because a class it does name allows strictly more.
 IMPLIED_BY = {AGGREGATE: (SYSTEM,)}
@@ -483,6 +486,9 @@ class BrainRun(models.Model):
     #: sources, at}`, the detail scrubbed and about the run, never a session's words. A run cannot emit a finding about
     #: its own reading (a finding quotes a session it read), so this is where that goes.
     problems = models.JSONField(default=list, blank=True, db_default=[])
+    #: For a run that asks several learners' questions (`modes`, `lanes`): which, each `{learner, purpose, subject_type,
+    #: subject, scope}`, fixed as it starts. Empty for a run that asks its own learner's.
+    lanes = models.JSONField(default=list, blank=True, db_default=[])
 
     @property
     def subject_user_id(self) -> int | None:
@@ -574,6 +580,10 @@ class BrainTarget(models.Model):
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
+    #: The person who answers for it: whoever aimed it, or the person an agent did it for (`actor.Actor.person`). A
+    #: workspace's own list is opened only by what both may do (`lanes.may_file`). Null on one aimed before this was kept.
+    created_for = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     #: Its budget (`budget.py`): sessions a run reads and outputs it writes; runs, outputs and tokens per UTC day.
     #: A run stops cleanly at a cap: `brain_read` serves nothing more, `brain_emit` refuses, a fire starts nothing.

@@ -181,7 +181,7 @@ function RunContext({ context }: { context: NonNullable<BrainRun['context']> }):
     ['open findings told', String(context.open_findings_total ?? 0)],
     ['budget', `${context.budget.max_sources_per_run} sessions, ${context.budget.max_outputs_per_run} outputs a run`],
     ['entry', context.entry || '-'],
-    ['emits', (context.output_kinds ?? []).join(', ') || 'nothing'],
+    ['emits', context.lanes?.length ? `in ${context.lanes.map((l) => l.lane).join(', ')}` : (context.output_kinds ?? []).join(', ') || 'nothing'],
   ]
   return (
     <details className="text-xs">

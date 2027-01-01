@@ -26116,7 +26116,8 @@ export interface paths {
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
          *     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
          *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
-         *     refused (422). A `finding` needs its `judgment` (422).
+         *     refused (422). A `finding` needs its `judgment` (422). In a run that asks several learners' questions, `lane` says
+         *     whose finding it is (422 without).
          */
         readonly post: operations["brain_emit"];
         readonly delete?: never;
@@ -73892,6 +73893,11 @@ export interface components {
              * @description What a finding from this session may name in `body.facts` as also about: the projects it is firmly tied to, and the skills of a specialty it loaded.
              */
             readonly may_name?: readonly components["schemas"]["BrainReadNamed"][];
+            /**
+             * Touched
+             * @description For a run that asks several learners' questions: everything canopy knows the session worked with (its agent, the products it opened pull requests in, its projects, the skills it loaded).
+             */
+            readonly touched?: readonly components["schemas"]["BrainReadNamed"][];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
             /**
@@ -74096,6 +74102,12 @@ export interface components {
              * @default
              */
             readonly fix_in: string;
+            /**
+             * Lane
+             * @description Whose finding it is, for a run whose context lists `lanes`: one of those, and then required. Leave it out otherwise.
+             * @default
+             */
+            readonly lane: string;
             /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it, new words leave that question out of date and it is put to nobody. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
@@ -76077,6 +76089,17 @@ export interface components {
             /** Purpose */
             readonly purpose: string;
             /**
+             * Mode
+             * @description How it reads (`brain.modes`): system, project, team, judge, patterns, person, general.
+             * @default
+             */
+            readonly mode: string;
+            /**
+             * Lanes
+             * @description For a run that asks several learners' questions: each it may ask of every session it is served. Every output names one. Empty for a run that asks its own learner's.
+             */
+            readonly lanes?: readonly components["schemas"]["BrainRunContextLane"][];
+            /**
              * Entry
              * @default
              */
@@ -76152,6 +76175,12 @@ export interface components {
         readonly BrainRunContextDismissed: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /** Key */
@@ -76178,6 +76207,12 @@ export interface components {
         readonly BrainRunContextFinding: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /**
@@ -76238,10 +76273,43 @@ export interface components {
              */
             readonly projects: readonly string[];
         };
+        /** BrainRunContextLane */
+        readonly BrainRunContextLane: {
+            /**
+             * Lane
+             * @description What to put in `brain_emit`'s `lane`.
+             */
+            readonly lane: string;
+            /** Learner */
+            readonly learner: string;
+            /** Purpose */
+            readonly purpose: string;
+            /** Subject Type */
+            readonly subject_type: string;
+            /**
+             * Subject
+             * @default
+             */
+            readonly subject: string;
+            /**
+             * Name
+             * @description The project's name, or the workspace.
+             * @default
+             */
+            readonly name: string;
+            /** Output Kinds */
+            readonly output_kinds?: readonly string[];
+        };
         /** BrainRunContextOther */
         readonly BrainRunContextOther: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Learner */
             readonly learner: string;
             /** Kind */
@@ -76266,6 +76334,12 @@ export interface components {
         readonly BrainRunContextPrediction: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /**
              * Title
              * @default

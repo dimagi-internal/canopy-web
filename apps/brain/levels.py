@@ -41,7 +41,7 @@ from apps.events.models import Activity
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import findings, groups, learning_reads, outputs, readers, registry
+from . import findings, groups, learning_reads, modes, outputs, readers, registry
 from .eligibility import covers
 from .models import (
     AGGREGATE,
@@ -408,7 +408,7 @@ def _workspace(w: _World) -> list[dict]:
 
 
 #: The team level's learner: a `project` learner whose purpose is how a project's people and agents work together.
-TEAM = "team"
+TEAM = modes.TEAM
 
 
 def _is_team(cap: BrainCapability) -> bool:

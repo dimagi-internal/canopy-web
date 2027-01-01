@@ -25,6 +25,7 @@ from apps.products.models import Product, ProductArea
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
+from . import registry
 from .knowledge import vocabulary as v
 from .models import BrainSource, SourceLink
 
@@ -97,6 +98,25 @@ def named_in(sources) -> dict[int, list[dict]]:
                  for p, skill in used.get(s.session_id, [])]
         if rows:
             out[s.pk] = rows
+    return out
+
+
+def touched_by(sources, named: dict[int, list[dict]]) -> dict[int, list[dict]]:
+    """source id -> everything its session worked with that canopy knows of, `{object, name}`: the agent, the products whose
+    repositories it opened pull requests in, and the projects and skills it may be `named` with (`named_in`). What a run
+    that asks every question goes through."""
+    sources = [s for s in sources if s.session is not None]
+    agents = dict(Agent.objects.filter(pk__in={s.session.agent_id for s in sources} - {None}).values_list("pk", "slug"))
+    repos = {s.pk: {v.normal_repo(str(pr.get("repo") or "")) for pr in (s.session.activity or {}).get("prs") or []
+                    if isinstance(pr, dict)} - {""} for s in sources}
+    around = {ws: set(registry.chain(ws)) for ws in {s.session.workspace_id for s in sources}}
+    products = list(Product.objects.filter(workspace_id__in=set().union(*around.values()) if around else ()).order_by("slug"))
+    out = {}
+    for s in sources:
+        rows = [{"object": f"{v.AGENT}:{slug}", "name": slug} for slug in [agents.get(s.session.agent_id)] if slug]
+        rows += [{"object": f"{v.REPO}:{r}", "name": p.name} for p in products if p.workspace_id in around[s.session.workspace_id]
+                 for r in sorted({v.normal_repo(x) for x in p.repos or []} & repos[s.pk])]
+        out[s.pk] = rows + named.get(s.pk, [])
     return out
 
 

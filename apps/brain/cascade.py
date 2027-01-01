@@ -44,12 +44,13 @@ from django.utils import timezone
 from apps.canopy_sessions import content_deletion
 from apps.events.models import Event
 
-from . import hcp_store, participants
+from . import hcp_store, lanes, participants
 from .eligibility import covers, rule_denies
 from .models import (
     ABOUT_A_PERSON,
     PROJECT,
     SHARED,
+    BrainCapability,
     BrainOutput,
     BrainRun,
     BrainRunRead,
@@ -255,7 +256,7 @@ def sweep(source_ids=None) -> dict:
         out = outputs.get(oid)
         if out is None:
             continue
-        subject, purpose = out.subject_user_id, out.run.purpose if out.run_id else ""
+        subject, purpose = out.subject_user_id, lanes.purpose_of(out)
         gone = []
         for r in rows:
             if why := lineage_reason(r, out.capability, purpose, subject, seen, memo):
@@ -275,24 +276,31 @@ def sweep(source_ids=None) -> dict:
 def scrub_runs(source_ids=None, memo: dict | None = None) -> int:
     """Delete the conversation of every run that read a source now removed for its feature and subject: what
     `brain_read` served and `brain_emit` was sent sit in its messages, events and transcripts, which cannot be
-    scrubbed source by source. Who is in the source now is the scope, less anyone who joined since
-    (`removed_reason`). Only runs whose conversation is still there are looked at, each distinct (source, feature,
+    scrubbed source by source. A run that asked several learners' questions is judged by each of them. Who is in the
+    source now is the scope, less anyone who joined since (`removed_reason`). Only runs whose conversation is still there are looked at, each distinct (source, feature,
     purpose, subject) once. A run whose turn is still working is left for the next sweep."""
     memo = {} if memo is None else memo
     reads = BrainRunRead.objects.filter(run__session__isnull=False, run__session__content_deleted_at__isnull=True)
     if source_ids is not None:
         reads = reads.filter(source_id__in=list(source_ids))
-    rows = list(reads.values_list("run_id", "source_id", "run__capability_id", "run__capability__purpose_class",
-                                  "run__capability__slug", "run__purpose", "run__subject_type", "run__subject").distinct())
+    rows = list(reads.values_list("run_id", "source_id", "run__capability__purpose_class",
+                                  "run__capability__slug", "run__purpose", "run__subject_type", "run__subject", "run__lanes")
+                .distinct())
     srcs = {s.pk: s for s in BrainSource.objects.filter(pk__in={r[1] for r in rows}).select_related("session")}
     people: dict[int, list[int]] = {}
     seen: dict = {}
     doomed: set[int] = set()
-    for run_id, source_id, cap_id, cls, slug, purpose, subject_type, run_subject in rows:
+    classes = dict(BrainCapability.objects.values_list("slug", "purpose_class"))
+    uses = [(run_id, source_id, c, s, p, person_id(subject_type, run_subject))
+            for run_id, source_id, cls, slug, purpose, subject_type, run_subject, asked in rows
+            # A lane's own learner, and the one that read for it: a rule stopping either reaches the run.
+            for c, s, p in ([(cls, slug, purpose)] if not asked else
+                            [(classes.get(x["learner"], cls), *by) for x in asked
+                             for by in ((x["learner"], x["purpose"]), (slug, purpose))])]
+    for run_id, source_id, cls, slug, purpose, subject in uses:
         if run_id in doomed:
             continue
-        subject = person_id(subject_type, run_subject)
-        key = (source_id, cap_id, purpose, subject)
+        key = (source_id, cls, slug, purpose, subject)
         if key not in seen:
             src = srcs.get(source_id)
             if src is not None and source_id not in people:
