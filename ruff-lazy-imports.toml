@@ -50,6 +50,7 @@
 "apps/canopy_sessions/apps.py" = ["PLC0415"]  # 4
 "apps/canopy_sessions/attachment_storage.py" = ["PLC0415"]  # 3
 "apps/canopy_sessions/autotitle.py" = ["PLC0415"]  # 2
+"apps/canopy_sessions/chat_files.py" = ["PLC0415"]  # 1
 "apps/canopy_sessions/close_review.py" = ["PLC0415"]  # 1
 "apps/canopy_sessions/consumers.py" = ["PLC0415"]  # 6
 "apps/canopy_sessions/control.py" = ["PLC0415"]  # 6
