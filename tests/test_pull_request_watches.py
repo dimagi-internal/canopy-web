@@ -499,6 +499,23 @@ def test_a_conversation_waits_for_no_more_than_ten(w, github):
     _watch(agent, status=409, number=pr_watches.MAX_LIVE + 1)
 
 
+def test_waits_that_are_over_and_only_kept_do_not_count_among_the_ten(w, github):
+    turn = w.turn(w.owner)
+    client = w.login(turn)
+    for number in range(1, 21):
+        github.page(number)
+    for number in range(1, 11):
+        _watch(client, number=number)
+    github.events(*(("merged", timezone.now(), number) for number in range(1, 11)))
+    _tick(5, still_at_work=True)
+    assert PullRequestWatch.objects.filter(ended_at=None, outcome="merged").count() == 10
+    for number in range(11, 21):
+        _watch(client, number=number)
+    _watch(client, number=20)               # one that still goes may be set again
+    github.page(1)
+    _watch(client, status=409, number=1)    # and one that is over would be the eleventh
+
+
 def test_nothing_left_to_wait_for_is_answered_at_once(w, github):
     github.page(state="closed", merged=True, merged_at=timezone.now().isoformat())
     said = _watch(w.login(w.turn(w.owner)))
@@ -678,8 +695,46 @@ def test_a_turn_that_takes_messages_as_it_runs_is_told_at_once(w, github, dispat
     assert len(wakes) == told and all(routing.blocking_turn(t) is None for t in wakes)
 
 
-def test_a_conversation_that_is_never_free_is_told_all_the_same(w, github):
-    turn, _client = _merged_while_at_work(w, github)            # the wait's limit is six hours
+@pytest.mark.parametrize("ahead", ["a message nobody can take", "a move that never ends"])
+def test_what_is_only_queued_there_holds_a_wait_for_minutes(w, github, ahead):
+    """It may never run: a message pinned to a machine that is off held the wait until its limit, a day later."""
+    turn, _client = _merged_while_at_work(w, github)
+    if ahead == "a message nobody can take":
+        off = Runner.objects.create(name="off", kind=Runner.CLOUD, owner=w.owner, workspace=w.ws)
+        stuck = w.turn(w.owner, chat=Session.objects.create(agent=w.hal, workspace=w.ws, created_by=w.owner))
+        Turn.objects.filter(pk=stuck.pk).update(status=Turn.QUEUED, claimed_by=None, pinned_runner=off,
+                                                chat_session=turn.chat_session)
+    else:
+        SessionHandoff.objects.create(session=turn.chat_session, deadline=timezone.now())
+    _tick(9)
+    assert _wakes(turn) == []
+    _tick(11)
+    assert "is merged" in _wakes(turn)[0].prompt
+
+
+def test_a_turn_that_outlasts_the_waits_limit_still_takes_it_back(w, github):
+    turn, client = _merged_while_at_work(w, github)             # the limit is six hours
+    _tick(6 * 60 + 31, still_at_work=True)
+    assert _wakes(turn) == [] and _post(client, "seen", until="merged") is True
+    _tick(6 * 60 + 32)
+    assert _wakes(turn) == []
+
+
+def test_a_wake_that_fails_after_such_a_turn_is_tried_again(w, github, monkeypatch):
+    turn, _client = _merged_while_at_work(w, github)
+    send = pr_watches._send
+    monkeypatch.setattr(pr_watches, "_send", lambda *a: 1 / 0)
+    _tick(8 * 60)
+    assert PullRequestWatch.objects.get().ended_at is None
+    monkeypatch.setattr(pr_watches, "_send", send)
+    _tick(8 * 60 + 1)
+    assert len(_wakes(turn)) == 1
+
+
+def test_a_conversation_where_one_turn_follows_the_other_is_told_all_the_same(w, github):
+    turn, _client = _merged_while_at_work(w, github)
+    _done(turn)
+    w.turn(w.owner, chat=turn.chat_session, claimed_at=timezone.now() + dt.timedelta(hours=5))
     _tick(6 * 60 + 29, still_at_work=True)
     assert _wakes(turn) == []
     _tick(6 * 60 + 31, still_at_work=True)
@@ -1156,6 +1211,24 @@ def test_a_wait_set_from_an_email_wakes_the_session_that_holds_its_messages(w, g
     assert woken.origin_ref["thread_key"] == MAIL           # the box resumes the conversation it kept for the thread
     assert (woken.initiator_user, MAIL in woken.prompt) == (w.owner, True)
     assert "reply on that thread" in woken.prompt
+
+
+@pytest.mark.parametrize("status", [Turn.QUEUED, Turn.RUNNING])
+def test_a_second_mail_on_the_thread_may_see_the_end_of_the_wait_first(w, github, status):
+    """Its turn is the thread's own record's, and works in the session that waits."""
+    turn = _mailed(w, w.owner)
+    _watch(w.login(turn))
+    _done(turn)
+    second = _mailed(w, w.owner, linked=False)
+    Turn.objects.filter(pk=second.pk).update(status=status, **({"claimed_by": None} if status == Turn.QUEUED else {}))
+    github.events(("merged", timezone.now()))
+    _tick(5, still_at_work=True)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()
+    Turn.objects.filter(pk=second.pk).update(status=Turn.RUNNING, claimed_by=w.box)
+    session_sync.record_session(w.hal, MAIL, runner=w.box, session_key="05c619da", turn=second)
+    assert _post(w.login(second), "seen", until="merged") is True
+    _tick(6)
+    assert not Turn.objects.filter(initiator_via=pr_watches.VIA).exists()
 
 
 def test_the_next_wait_of_that_work_still_answers_by_email_until_the_person_writes_in_it(w, github):

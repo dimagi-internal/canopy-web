@@ -15,4 +15,9 @@ class Migration(migrations.Migration):
             name='end_link',
             field=models.CharField(blank=True, db_default='', default='', max_length=500),
         ),
+        migrations.AddField(
+            model_name='pullrequestwatch',
+            name='over_at',
+            field=models.DateTimeField(blank=True, null=True),
+        ),
     ]

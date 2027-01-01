@@ -1519,6 +1519,8 @@ class PullRequestWatch(models.Model):
     expires_at = models.DateTimeField()
     ended_at = models.DateTimeField(null=True, blank=True)
     outcome = models.CharField(max_length=16, blank=True, default="")
+    #: When it was over: before `ended_at`, for one that was kept.
+    over_at = models.DateTimeField(null=True, blank=True)
     #: The failed check or the deploy it ended with.
     end_link = models.CharField(max_length=500, blank=True, default="", db_default="")
     woke = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")

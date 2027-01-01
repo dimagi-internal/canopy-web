@@ -33,11 +33,11 @@ conversation may be started so `MAX_TIMES` a day, so none keeps itself going.
 thread's anchor, which holds none. Whoever asked reads their mail, not that session, so the message names the thread to
 answer on (`_answer_on`). canopy itself mails nobody.
 
-**What the conversation has seen already** starts no turn. A wait that ends while the conversation has a turn running or
-queued is kept (`_must_wait`: `outcome` set, `ended_at` not) until that is over, and the agent may take it back meanwhile,
-by itself (`stop`) or because `canopy wait` read the merge or the deploy (`seen`). Only a turn that takes messages as it runs
-is told at once. Past `KEPT_PAST` its limit a wait is told whatever runs, behind it in the queue. One that ends while another's message is not read yet
-joins that message (`_join`).
+**What the conversation has seen already** starts no turn. A wait that ends while a turn runs in the conversation, or is
+about to, is kept (`_must_wait`: `outcome` and `over_at` set, `ended_at` not) until that is over, and the agent may take it
+back meanwhile, by itself (`stop`) or because `canopy wait` read the merge or the deploy (`seen`). Only a turn that takes
+messages as it runs is told at once. What is queued there may never run, so it holds a wait for `ABOUT_TO` only. One that
+ends while another's message is not read yet joins that message (`_join`).
 
 While a watch is live its conversation is not finished: the turn-end settle, the orphan reaper and the "it went
 quiet" message to a managing conversation leave it alone (`PullRequestWatch.live_in_session`).
@@ -61,7 +61,7 @@ from django.utils.dateparse import parse_datetime
 from apps.common import github_public
 from apps.events import services as events
 from apps.harness import initiator as who
-from apps.harness import mail_anchor, routing, sensitivity, sent_to_fix, triggers, turn_asker
+from apps.harness import mail_anchor, routing, sensitivity, sent_to_fix, shared_lane, triggers, turn_asker
 from apps.harness.caller_context import acting_cap
 from apps.harness.models import AgentSchedule, SentToFix, Turn
 from apps.harness.services import capped_before
@@ -92,7 +92,9 @@ QUEUE_GRACE = dt.timedelta(seconds=90)
 DEPLOY_GRACE = dt.timedelta(minutes=15)
 #: A wake that keeps failing on canopy's side is given up this long after the watch ran out.
 GIVE_UP_AFTER = dt.timedelta(hours=1)
-#: A conversation that is never free is told this long after the watch ran out, behind what runs there.
+#: How long after the end a queued turn, or a move to another machine, may still be about to run.
+ABOUT_TO = dt.timedelta(minutes=5)
+#: A conversation where one turn follows the other is told this long after the watch ran out, behind what runs there.
 KEPT_PAST = dt.timedelta(minutes=30)
 
 EVENTS_EVERY_S, RUNS_EVERY_S, DEPLOYS_EVERY_S, PAGE_EVERY_S = 3 * 60, 3 * 60, 5 * 60, 12 * 60
@@ -249,7 +251,8 @@ def _keep(watch: PullRequestWatch) -> PullRequestWatch:
         Session.objects.select_for_update().get(pk=watch.session_id)
         live = PullRequestWatch.objects.filter(session=watch.session_id, ended_at__isnull=True)
         mine = live.filter(repo=watch.repo, number=watch.number).first()
-        if mine is None and live.count() >= MAX_LIVE:
+        going = live.filter(outcome="")     # not those that are over and only kept
+        if (mine is None or mine.outcome) and going.count() >= MAX_LIVE:
             raise WatchRefused(409, f"this conversation already waits for {MAX_LIVE} things")
         if mine is not None:
             watch.pk, watch.created_at = mine.pk, mine.created_at
@@ -712,18 +715,19 @@ def _end(watch_id: int, end: End | None, *, now) -> bool:
     before and is kept. False when it had ended, or is kept (`_must_wait`).
 
     The conversation's row is held throughout: a send into a closed conversation would open it again, so it must not
-    close between the look and the send."""
+    close between the look and the send. It is locked before the watch, as in `_keep`."""
     with transaction.atomic():
+        session = Session.objects.select_for_update(of=("self",)).filter(pull_request_watches=watch_id).first()
         watch = PullRequestWatch.objects.select_for_update().filter(pk=watch_id, ended_at__isnull=True).first()
         if watch is None or (end.outcome in (TIME_UP, TIMED_OUT) and watch.expires_at > now if end is not None
                              else not watch.outcome):   # moved meanwhile, or set again
             return False
         end = end or End(watch.outcome, watch.end_link)
-        session = Session.objects.select_for_update().get(pk=watch.session_id)
         why = refusal(session, watch.accountable)
-        if why is None and now < watch.expires_at + KEPT_PAST and _must_wait(session, watch):
+        watch.over_at = watch.over_at or now
+        if why is None and _must_wait(session, watch, now):
             watch.outcome, watch.end_link = end.outcome, end.link[:500]
-            watch.save(update_fields=["outcome", "end_link"])
+            watch.save(update_fields=["outcome", "end_link", "over_at"])
             return False
         watch.ended_at, watch.outcome = now, end.outcome
         if why is None:
@@ -734,14 +738,15 @@ def _end(watch_id: int, end: End | None, *, now) -> bool:
             except (ValueError, send_paths.NotInIt) as exc:  # the conversation takes nothing: trying again won't help
                 why = str(exc)
             except Exception:
-                if now < watch.expires_at + GIVE_UP_AFTER:
+                # One that was kept may be past its limit at the first try.
+                if now < watch.expires_at + (GIVE_UP_AFTER if watch.over_at == now else dt.timedelta(hours=MAX_HOURS)):
                     raise
                 logger.exception("gave up waking conversation %s", session.pk)
                 why = "canopy could not start the turn"
         elif session.status == Session.ARCHIVED:
             watch.outcome = SESSION_CLOSED
         watch.not_woken = ownership.one_line(why or "")
-        watch.save(update_fields=["ended_at", "outcome", "woke", "not_woken"])
+        watch.save(update_fields=["ended_at", "outcome", "over_at", "woke", "not_woken"])
     # A closed chat is nobody's surprise. Work asked for by email is: its person is told too (`attention_waits`).
     if why is not None and (watch.outcome != SESSION_CLOSED or mail_work.thread_of(session)):
         _record_not_woken(session, watch)
@@ -756,7 +761,7 @@ def _send(session: Session, watch: PullRequestWatch, text: str) -> Turn:
     return woke
 
 
-def _must_wait(session: Session, watch: PullRequestWatch) -> bool:
+def _must_wait(session: Session, watch: PullRequestWatch, now) -> bool:
     """A message sent now would only wait behind a turn of this conversation, which may see the end of the wait itself.
     Asked as the claim will (`routing.blocking_turn`), so a turn that takes messages as it runs is given it. Not when a
     message that it can join waits there, nor for a parked session, which only a message brings back."""
@@ -764,10 +769,23 @@ def _must_wait(session: Session, watch: PullRequestWatch) -> bool:
     would_be = Turn(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, status=Turn.QUEUED,
                     origin_ref={"thread_key": (binding and binding.thread_key) or str(session.pk)},
                     **who.system(via=VIA, accountable=watch.accountable).fields())
-    if (routing.blocking_turn(would_be) is not None
-            or SessionHandoff.objects.filter(session=session, settled_at__isnull=True).exists()):
-        return True
-    return _unread(session, watch) is None and Turn.objects.filter(chat_session=session, status=Turn.QUEUED).exists()
+    soon = watch.over_at + ABOUT_TO
+    ahead = routing.blocking_turn(would_be)
+    if ahead is not None and ahead.status in routing.EXECUTING:
+        return now < watch.expires_at + KEPT_PAST or (ahead.claimed_at or watch.over_at) < soon
+    if now >= soon:
+        return False
+    return (ahead is not None or SessionHandoff.objects.filter(session=session, settled_at__isnull=True).exists()
+            or (_unread(session, watch) is None and _queued_ahead(would_be)))
+
+
+def _queued_ahead(turn: Turn) -> bool:
+    """A turn waits in the conversation of `turn`, or in the same Claude session from another one, as a mail on its
+    thread's own record does (`shared_lane`)."""
+    session, lane = turn.chat_session, shared_lane.key_of(turn)
+    queued = (Turn.objects.filter(status=Turn.QUEUED, chat_session__agent=session.agent_id)
+              .select_related("chat_session__runner_binding"))
+    return any(t.chat_session_id == session.pk or shared_lane.key_of(t) == lane for t in queued)
 
 
 def _unread(session: Session, watch: PullRequestWatch) -> Turn | None:
