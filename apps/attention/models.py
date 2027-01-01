@@ -95,24 +95,26 @@ class Alert(models.Model):
     handler_since = models.DateTimeField(null=True, blank=True)
     work_started_at = models.DateTimeField(null=True, blank=True)
 
-    # The one question about it that a person has been asked (`alerts.open_question` says whether it still
-    # stands). `question_session`: the conversation that asked, whose readers alone may read the words, unless
-    # it was asked by handing the alert over (`question_to`): those words are in the history already.
-    question = models.CharField(max_length=300, blank=True, default="", db_default="")
-    question_at = models.DateTimeField(null=True, blank=True)
-    question_agent = models.ForeignKey(
-        "agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
-    )
-    question_session = models.ForeignKey(
-        "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
-    )
-    question_to = models.ForeignKey(
-        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
-    )
-
     class Meta:
         constraints = [models.UniqueConstraint(fields=["kind", "subject_key"], name="attention_alert_kind_subject")]
         indexes = [models.Index(fields=["status", "workspace"], name="attention_alert_status_ws")]
+
+
+class AlertQuestion(models.Model):
+    """What a person was asked about an alert (`alerts.open_questions` says which still stand): at most one by handing
+    it to them (`to`), and what a conversation asked beside that. `session`: the conversation that asked, whose
+    readers alone may read the words, unless they are a hand-off's, which are in the history already."""
+
+    alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="questions")
+    at = models.DateTimeField()
+    words = models.CharField(max_length=300, blank=True, default="")
+    agent = models.ForeignKey("agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+")
+    session = models.ForeignKey(
+        "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
 
 
 class AlertEvent(models.Model):

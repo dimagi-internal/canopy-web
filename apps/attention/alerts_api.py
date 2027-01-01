@@ -43,6 +43,8 @@ REQUIRE_PASSKEY = "apps.passkeys.stepup.require_recent_step_up"
 #: And whether the caller reads the conversation a question was asked in, and which one this request is made in.
 READS_SESSION = "apps.canopy_sessions.alert_questions.reads"
 ASKING_SESSION = "apps.canopy_sessions.alert_questions.asking_session"
+#: What a list of alerts reads at once of them.
+QUESTIONS = ("questions__session", "questions__agent")
 
 
 def _users(ids) -> dict:
@@ -158,11 +160,27 @@ def _handed_to_asker(request: HttpRequest):
     for anyone else."""
     on_behalf = import_string(ASKER)(request.user)
     person = on_behalf.user if on_behalf is not None else None
-    qs = Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
+    qs = (Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
+          .prefetch_related(*QUESTIONS))
     if person is None:
         return None, qs.none()
     return person, qs.filter(status=Alert.OPEN, handler_user=person,
                              workspace_id__in=wsvc.user_workspace_slugs(person))
+
+
+def _readable(request: HttpRequest, alert_id: int):
+    """`(whose it is read as, the alert)` for `get_alert`; 404 for who may not read it."""
+    person, theirs = _handed_to_asker(request)
+    alert = theirs.filter(pk=alert_id).first()
+    return (person, alert) if alert is not None else (request.user, _history_visible(request, alert_id))
+
+
+def question_for(request: HttpRequest, alert: Alert | None) -> AlertQuestionOut | None:
+    """`alert`'s open question on a page about its subject: what `get_alert` gives this caller, None when that is a 404."""
+    try:
+        return _question_out(request, alert, alerts.open_question(_readable(request, alert.pk)[1])) if alert else None
+    except ProblemError:
+        return None
 
 
 def _organisation(alert: Alert) -> str:
@@ -199,7 +217,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     def read() -> list[AlertOut]:
         slugs = wsvc.request_workspace_slugs(request)
         qs = (Alert.objects.filter(workspace_id__in=slugs, status=status)
-              .select_related("closed_by", "handler_agent__owner", "handler_user"))
+              .select_related("closed_by", "handler_agent__owner", "handler_user").prefetch_related(*QUESTIONS))
         if status == Alert.DISMISSED:
             qs = qs.filter(closed_at__gte=timezone.now() - DISMISSED_WINDOW)
         roots = wsvc.tree_roots({a.workspace_id for a in qs}) if slugs else {}
@@ -234,11 +252,8 @@ def get_alert(request: HttpRequest, id: int) -> AlertOut:
     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
     with `passkey` is only ever theirs. `question` is set when a person has already been asked about it, by any
     conversation: don't ask them again, tell whoever you are talking to what was asked and since when (and where, when
-    you are given `url`). When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs."""
-    person, theirs = _handed_to_asker(request)
-    alert = theirs.filter(pk=id).first()
-    if alert is None:
-        person, alert = request.user, _history_visible(request, id)
+    you are given `url`). One nobody answered for three days refuses no other. When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs."""
+    person, alert = _readable(request, id)
     return _out(request, alert, person, _organisation(alert), _offered(alert, person) or [])
 
 
@@ -271,8 +286,8 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
     thing they are asked to do, for someone who does not know how canopy works (422 names the words
     to take out); they are told once. `to_email` defaults to the person the
     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
-    with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation has
-    already asked a person about it. A failed turn or a product's problem is
+    with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation asked
+    a person about it in the last three days. A failed turn or a product's problem is
     handed on through its investigation (`hand_off_failure_investigation`)."""
     alert = _visible(request, id)
     if not alerts.held_by(alert, request.user):

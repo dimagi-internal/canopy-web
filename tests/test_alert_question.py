@@ -5,6 +5,7 @@ alert over with its question, and nothing the second read said that a question w
 """
 from __future__ import annotations
 
+import datetime as dt
 import sys
 import types
 
@@ -125,7 +126,7 @@ def test_a_second_chat_sees_that_the_alert_was_handed_over_with_a_question(w):
     assert r.json()["code"] == "already-asked" and WORDS in r.json()["detail"]
     second.session.refresh_from_db()
     assert second.session.handback == ""
-    assert Alert.objects.get(pk=a.pk).question_session == first.session
+    assert a.questions.get().session == first.session
 
 
 def test_a_question_asked_in_a_chat_is_on_the_alert(w, mailoutbox):
@@ -141,7 +142,7 @@ def test_a_question_asked_in_a_chat_is_on_the_alert(w, mailoutbox):
     assert mailoutbox == []  # recording a question tells nobody
     # The chat that asked may put it better, and may hand the alert over.
     assert _ask(first, a, "May the old copy go?").status_code == 200
-    assert Alert.objects.get(pk=a.pk).question == "May the old copy go?"
+    assert a.questions.get().words == "May the old copy go?"
     assert _hand(first, a).status_code == 200
 
 
@@ -219,7 +220,7 @@ def test_an_alert_the_caller_cannot_read_takes_no_question(w):
     chat = _chat(w, agent=w.other)
     assert _ask(chat, a).status_code == 404
     chat.session.refresh_from_db()
-    assert chat.session.handback == "" and Alert.objects.get(pk=a.pk).question_at is None
+    assert chat.session.handback == "" and not a.questions.exists()
 
 
 def test_a_sensitive_conversations_words_are_not_kept(w, monkeypatch):
@@ -227,7 +228,7 @@ def test_a_sensitive_conversations_words_are_not_kept(w, monkeypatch):
     chat = _chat(w)
     monkeypatch.setattr("apps.harness.sensitivity.is_sensitive", lambda obj: obj == chat.session)
     alerts.ask(a, words=WORDS, session=chat.session)
-    assert Alert.objects.get(pk=a.pk).question == "" and alerts.open_question(a) is not None
+    assert a.questions.get().words == "" and alerts.open_question(a) is not None
 
 
 def test_deleting_the_chats_words_deletes_them_here(w):
@@ -237,7 +238,7 @@ def test_deleting_the_chats_words_deletes_them_here(w):
     Turn.objects.update(status=Turn.DONE)
     content_deletion.delete_content(chat.session, by=w.owner)
     a.refresh_from_db()
-    assert a.question == "" and alerts.open_question(a) is None
+    assert a.questions.get().words == "" and alerts.open_question(a) is None
 
 
 # -- when it is over ------------------------------------------------------------------------------
@@ -250,7 +251,7 @@ def test_it_ends_when_the_alert_closes_and_does_not_come_back_with_it(w):
     a = _tick(w)
     _ask(_chat(w), a)
     alerts.resolve(a, reason=Alert.REASON_SOURCE)
-    assert Alert.objects.get(pk=a.pk).question == ""
+    assert not a.questions.exists()
     a = _tick(w)
     assert a.status == Alert.OPEN and not _is_open(a)
     _ask(_chat(w), a)
@@ -341,8 +342,7 @@ def test_a_plain_handback_and_a_login_with_no_turn_work_as_before(w):
     for body in ({"kind": "finished", "alert": a.pk, "question": WORDS}, {"kind": "asks", "alert": a.pk}):
         r = chat.client.post(HANDBACK, {**body, "turn_id": str(chat.turn.pk)}, content_type="application/json")
         assert r.status_code == 422
-    # A stored login says nothing of which chat it is, so it is never taken for a second one.
-    _ask(chat, a)
+    # Nobody has asked: a hand-off from a login that is no turn's works.
     r = logged_in(w.login).post(f"/api/me/alerts/{a.pk}/hand-off", {"what_to_do": WORDS},
                                 content_type="application/json")
     assert r.status_code == 200, r.content
@@ -361,4 +361,132 @@ def test_an_investigations_hand_off_is_the_alerts_question(w, monkeypatch):
     q = alerts.open_question(a)
     assert (q.words, q.session, q.handed) == ("Sign in again.", debug.session, True)
     auto_debug.hand_off(inv, ask="Press Restart.", to=w.owner)  # a person's own hand-off asks nobody anything new
-    assert Alert.objects.get().question == "Sign in again."
+    assert a.questions.get().words == "Sign in again."
+
+
+# -- an investigation's alert ---------------------------------------------------------------------
+
+@pytest.fixture()
+def inv(w, monkeypatch):
+    monkeypatch.setattr(alerts, "SOURCES", ["apps.harness.alerts.turn_failure"])
+    found = FailureInvestigation.objects.create(workspace=w.ws, fingerprint="f", first_seen=timezone.now(),
+                                                last_seen=timezone.now())
+    auto_debug.sync_alert(found)
+    return found
+
+
+INV = "/api/harness/failure-investigations/"
+
+
+def _hand_inv(chat, inv, ask="Sign in again."):
+    r = chat.client.post(f"{INV}{inv.pk}/hand-off", {"ask": ask}, content_type="application/json")
+    assert r.status_code == 200, r.content
+
+
+def test_an_investigation_shows_the_question_by_the_alerts_own_rule(w, inv):
+    a = Alert.objects.get()
+    first, second = _chat(w), _chat(w, discovered=True)
+    assert second.client.get(f"{INV}{inv.pk}").json()["question"] is None
+    assert _ask(first, a).status_code == 200
+    q = second.client.get(f"{INV}{inv.pk}").json()["question"]
+    assert q == _read(second.client, a) and q["agent"] == "helper" and q["asked_at"]
+    assert (q["words"], q["url"]) == ("", "")  # not this login's conversation
+    assert logged_in(w.owner).get(f"{INV}{inv.pk}").json()["question"]["words"] == WORDS
+
+
+def test_an_investigations_question_is_not_shown_to_who_may_not_read_its_alert(w, inv):
+    """A machine's owner has the alert in the machine's workspace, where who handles the investigation may not be."""
+    _ask(_chat(w), Alert.objects.get())
+    side = Workspace.objects.create(slug="side", display_name="Side", created_by=w.bob)
+    Alert.objects.update(workspace=side)
+    r = logged_in(w.owner).get(f"{INV}{inv.pk}")
+    assert r.status_code == 200 and r.json()["question"] is None
+
+
+def test_an_investigations_hand_off_goes_beside_another_chats_question(w, inv):
+    """Never refused: its one turn would end with nobody having it. Both questions then stand on their own."""
+    a = Alert.objects.get()
+    first, debug = _chat(w), _chat(w, discovered=True)
+    assert _ask(first, a).status_code == 200
+    _hand_inv(debug, inv)
+    assert _read(logged_in(w.owner), a)["words"] == "Sign in again."
+    assert _ask(first, a, "May the old copy go?").status_code == 200  # still its own question to reword
+    r = first.client.post(HANDBACK, {"kind": "finished", "turn_id": str(first.turn.pk)}, content_type="application/json")
+    assert r.status_code == 200
+    assert _read(logged_in(w.owner), a)["words"] == "Sign in again."
+
+
+# -- a turn in a session that takes no handback ---------------------------------------------------
+
+def _scheduled(w):
+    chat = _chat(w, discovered=True)
+    Turn.objects.filter(pk=chat.turn.pk).update(origin=Turn.ORIGIN_CANOPY_SCHEDULER, initiator_kind="system",
+                                                initiator_via="schedule")
+    return chat
+
+
+def test_a_session_that_takes_no_handback_still_records_its_question(w):
+    a = _tick(w)
+    chat, second = _scheduled(w), _scheduled(w)
+    r = _ask(chat, a)
+    assert r.status_code == 200 and r.json()["recorded"] is False and "question is on the alert" in r.json()["detail"]
+    chat.session.refresh_from_db()
+    assert chat.session.handback == ""
+    assert _read(logged_in(w.owner), a)["agent"] == "helper"
+    assert _ask(second, a).status_code == 409 and _ask(_chat(w), a).status_code == 409
+    assert _ask(second, a, kind="finished").status_code == 422
+    r = chat.client.post(HANDBACK, {"kind": "finished", "turn_id": str(chat.turn.pk)}, content_type="application/json")
+    assert r.status_code == 200 and r.json()["recorded"] is False and not _is_open(a)
+
+
+# -- a hand-off's question outlives what its chat asks after it -----------------------------------
+
+@pytest.mark.parametrize("end", ["finished", "closed"])
+@pytest.mark.parametrize("same_chat", [True, False])
+def test_a_handed_question_outlives_a_later_one(w, end, same_chat):
+    a = _tick(w)
+    chat = _chat(w)
+    assert _hand(chat, a).status_code == 200
+    if not same_chat:
+        Session.objects.filter(pk=chat.session.pk).update(status=Session.ARCHIVED)
+        chat = _chat(w)
+    assert _ask(chat, a, "Only for this chat?").status_code == 200
+    assert _read(logged_in(w.owner), a)["words"] == "Only for this chat?"
+    assert _read(logged_in(w.bob), a)["words"] == ""  # a chat's words are no hand-off's
+    if end == "finished":
+        r = chat.client.post(HANDBACK, {"kind": "finished", "turn_id": str(chat.turn.pk)},
+                             content_type="application/json")
+        assert r.status_code == 200
+    else:
+        Session.objects.filter(pk=chat.session.pk).update(status=Session.ARCHIVED)
+    assert _read(logged_in(w.bob), a)["words"] == WORDS
+
+
+# -- a conversation canopy does not know ----------------------------------------------------------
+
+def test_a_hand_off_from_an_unknown_conversation_is_refused_while_another_has_asked(w):
+    a = _tick(w)
+    first, mail = _chat(w), _chat(w, discovered=True)
+    Turn.objects.filter(pk=mail.turn.pk).update(canopy_session=None)
+    assert _ask(first, a).status_code == 200
+    assert _hand(mail, a).status_code == 409
+    r = logged_in(w.login).post(f"/api/me/alerts/{a.pk}/hand-off", {"what_to_do": WORDS},
+                                content_type="application/json")
+    assert r.status_code == 409 and Alert.objects.get(pk=a.pk).handler_agent == w.agent
+    Session.objects.filter(pk=first.session.pk).update(status=Session.ARCHIVED)
+    assert _hand(mail, a).status_code == 200
+
+
+# -- an old one -----------------------------------------------------------------------------------
+
+def test_a_question_left_unanswered_refuses_nobody_after_three_days(w, monkeypatch):
+    a = _tick(w)
+    first, second = _chat(w), _chat(w)
+    _ask(first, a)
+    now = timezone.now()
+    monkeypatch.setattr(alerts.timezone, "now", lambda: now + dt.timedelta(days=2, hours=23))
+    assert _hand(second, a).status_code == 409
+    monkeypatch.setattr(alerts.timezone, "now", lambda: now + dt.timedelta(days=3, minutes=1))
+    assert _read(logged_in(w.owner), a)["words"] == WORDS
+    assert "helper asked a person" in alert_work.prompt([a]) and "do not ask again" not in alert_work.prompt([a])
+    assert _hand(second, a).status_code == 200

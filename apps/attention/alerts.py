@@ -57,7 +57,7 @@ from apps.workspaces.links import base_url
 from apps.workspaces.models import WorkspaceMembership
 from apps.workspaces.notifications import _button, _send, _who
 
-from .models import Alert, AlertEvent
+from .models import Alert, AlertEvent, AlertQuestion
 
 logger = logging.getLogger(__name__)
 
@@ -228,7 +228,8 @@ DISMISS = Action("dismiss", "Dismiss", closes=True)
 @dataclass(frozen=True)
 class Question:
     """The question about an alert that a person has now (`open_question`). `words` may be "" (a sensitive
-    conversation's are not kept). `live`: the conversation that asked is still open."""
+    conversation's are not kept). `live`: it refuses a second one (the conversation that asked is still open, and asked
+    within `BLOCKS_FOR`)."""
 
     asked_at: dt.datetime
     agent: str
@@ -236,6 +237,7 @@ class Question:
     session: object | None
     handed: bool
     live: bool
+    pk: int
 
 
 class AlreadyAsked(Exception):  # noqa: N818 — a state the caller reports, like `ActionNotOffered`
@@ -538,8 +540,8 @@ def resolve(alert: Alert, *, reason: str, by=None, payload: dict | None = None) 
             row.resolved_reason = reason
             row.closed_by = by
             row.closed_at = timezone.now()
-            _clear_question(row)
-            row.save(update_fields=["status", "resolved_reason", "closed_by", "closed_at", *_NO_QUESTION])
+            row.save(update_fields=["status", "resolved_reason", "closed_by", "closed_at"])
+            row.questions.all().delete()
             _log(row, AlertEvent.RESOLVED, at=row.closed_at, actor=by,
                  payload={**(payload or {}), "reason": reason})
     _sync(alert, row)
@@ -554,8 +556,8 @@ def dismiss(alert: Alert, user) -> None:
             row.status = Alert.DISMISSED
             row.closed_by = user
             row.closed_at = timezone.now()
-            _clear_question(row)
-            row.save(update_fields=["status", "closed_by", "closed_at", *_NO_QUESTION])
+            row.save(update_fields=["status", "closed_by", "closed_at"])
+            row.questions.all().delete()
             _log(row, AlertEvent.DISMISSED, at=row.closed_at, actor=user)
     _sync(alert, row)
 
@@ -579,42 +581,51 @@ def undismiss(alert: Alert, user) -> None:
 #: Dotted paths: what became of a question asked in a conversation, and what of its words may be kept.
 QUESTION_STATE = "apps.canopy_sessions.alert_questions.state"
 STORABLE = "apps.canopy_sessions.alert_questions.storable"
-_NO_QUESTION = {"question": "", "question_at": None, "question_agent": None, "question_session": None,
-                "question_to": None}
+#: How long one left unanswered refuses a second. After that it is still shown.
+BLOCKS_FOR = dt.timedelta(days=3)
+
+
+def open_questions(alert: Alert) -> list[Question]:
+    """What waits on a person about `alert`, newest first. A question ends when the alert closes, when a person
+    writes in the conversation that asked, and when that conversation is closed: unless it was asked by handing them
+    the alert, which they still have then. Worked out on every read, so nothing has to remember to clear it."""
+    if alert.status != Alert.OPEN:
+        return []
+    found = []
+    for q in sorted(alert.questions.all(), key=lambda q: (q.at, q.pk), reverse=True):
+        state = import_string(QUESTION_STATE)(q.session, q.at) if q.session_id else "closed"
+        handed = q.to_id is not None and q.to_id == alert.handler_user_id
+        if state == "open" or (state == "closed" and handed):
+            live = state == "open" and timezone.now() - q.at <= BLOCKS_FOR
+            found.append(Question(q.at, q.agent.slug if q.agent_id else "", q.words, q.session, handed, live, q.pk))
+    return found
 
 
 def open_question(alert: Alert) -> Question | None:
-    """The question about `alert` that waits on a person, or None. It ends when the alert closes, when a person
-    writes in the conversation that asked, and when that conversation is closed: unless it was asked by handing them
-    the alert, which they still have then. Worked out on every read, so nothing has to remember to clear it."""
-    if alert.status != Alert.OPEN or alert.question_at is None:
-        return None
-    session = alert.question_session if alert.question_session_id else None
-    state = import_string(QUESTION_STATE)(session, alert.question_at) if session is not None else "closed"
-    handed = alert.question_to_id is not None and alert.question_to_id == alert.handler_user_id
-    if state == "answered" or (state == "closed" and not handed):
-        return None
-    agent = alert.question_agent.slug if alert.question_agent_id else ""
-    return Question(alert.question_at, agent, alert.question, session, handed, live=state == "open")
+    """The newest of them, the one readers are told of."""
+    return next(iter(open_questions(alert)), None)
 
 
-def _clear_question(row: Alert) -> None:
-    for name, value in _NO_QUESTION.items():
-        setattr(row, name, value)
+def _asked_in(q: Question, session) -> bool:
+    return session is not None and q.session is not None and q.session.pk == session.pk
 
 
 def _refuse_second(row: Alert, session) -> None:
-    """Under the row lock: `AlreadyAsked` when another conversation that is still open has asked. A conversation may
-    ask again itself, and one that is closed blocks nobody."""
-    q = open_question(row)
-    if q is not None and q.live and session is not None and q.session.pk != session.pk:
-        raise AlreadyAsked(q)
+    """Under the row lock: `AlreadyAsked` when another conversation's question is `live`. A conversation may ask again
+    itself. `session` None is one canopy does not know, so it is taken for another."""
+    live = [q for q in open_questions(row) if q.live]
+    if live and not any(_asked_in(q, session) for q in live):
+        raise AlreadyAsked(live[0])
 
 
 def _keep_question(row: Alert, *, words: str, agent, session, to=None) -> None:
-    row.question = import_string(STORABLE)(session, " ".join(words.split())[:300])
-    row.question_at, row.question_agent, row.question_session, row.question_to = timezone.now(), agent, session, to
-    row.save(update_fields=list(_NO_QUESTION))
+    """Add it, in place of what it replaces. A hand-off's stays beside what a chat asks later (the person still has the
+    alert when that chat is over), and so does another conversation's `live` one."""
+    beside = [q.pk for q in open_questions(row)
+              if (to is None if q.handed else q.live and not _asked_in(q, session))]
+    row.questions.exclude(pk__in=beside).delete()
+    AlertQuestion.objects.create(alert=row, at=timezone.now(), agent=agent, session=session, to=to,
+                                 words=import_string(STORABLE)(session, " ".join(words.split())[:300]))
 
 
 def ask(alert: Alert, *, words: str, session) -> None:
@@ -632,22 +643,22 @@ def ask(alert: Alert, *, words: str, session) -> None:
 
 def note_handed(alert: Alert, *, words: str, agent, session) -> None:
     """A hand-off made where the alert's own work is (an investigation's) asked its person `words`. Never refused:
-    what another conversation has open stays."""
+    the turn that makes it is the only one on it, so it would end with nobody having the alert."""
     with transaction.atomic():
         row = _locked(alert)
-        if row.status == Alert.OPEN and row.handler_user_id is not None and open_question(row) is None:
+        if row.status == Alert.OPEN and row.handler_user_id is not None:
             _keep_question(row, words=words, agent=agent, session=session, to=row.handler_user)
     _sync(alert, row)
 
 
 def withdraw_questions(session) -> None:
     """`session` needs nothing any more. What it asked by handing an alert over is still that person's."""
-    Alert.objects.filter(question_session=session, question_to=None).update(**_NO_QUESTION)
+    AlertQuestion.objects.filter(session=session, to=None).delete()
 
 
 def forget_question_words(session) -> None:
     """`session`'s words are being deleted."""
-    Alert.objects.filter(question_session=session).update(question="")
+    AlertQuestion.objects.filter(session=session).update(words="")
 
 
 # --- actions ----------------------------------------------------------------
@@ -686,7 +697,7 @@ def hand_off(alert: Alert, *, ask: str, to=None, by, session=None) -> Alert:
     """The agent that has an `agent` kind's alert gives it to a person, with the one thing
     they are asked to do. `to` defaults to the source's `default_person`, else the agent's
     owner. They must be able to close it. They are told once; ticks leave it with them. The ask is then the
-    alert's open question; `AlreadyAsked` when a conversation other than `session` (the caller's) has one open."""
+    alert's open question; `AlreadyAsked` when a conversation other than `session` (the caller's, None: not known) has one."""
     ask = " ".join((ask or "").split())
     if not ask:
         raise ValueError("say what they are asked to do: ask must not be empty")

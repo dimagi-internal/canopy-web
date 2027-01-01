@@ -252,8 +252,10 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
 
     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
-    `recorded: false`, which needs nothing from you.
+    `recorded: false`, which needs nothing from you. A question about an `alert` is recorded on the alert all the same.
     """
+    if payload.alert is not None and (payload.kind != "asks" or not payload.question.strip()):
+        raise HttpError(422, "`alert` goes with `kind: asks` and the question itself in `question`")
     session = None
     if payload.turn_id:
         if not payload.session_id and access.own_turn_awaits_session(request.user, payload.turn_id):
@@ -268,10 +270,10 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
             if (own is None or payload.session_id not in ("", str(own.pk))
                     or not _may_see_turn(request, payload.turn_id)):
                 raise
+            _about_alert(request, payload, own)
             return {"session_id": own.pk, "handback": "", "handback_at": None, "recorded": False,
-                    "detail": NO_HANDBACK_HERE}
-    if payload.alert is not None and (payload.kind != "asks" or not payload.question.strip()):
-        raise HttpError(422, "`alert` goes with `kind: asks` and the question itself in `question`")
+                    "detail": f"Your question is on the alert. {NO_HANDBACK_HERE}" if payload.alert is not None
+                    else NO_HANDBACK_HERE}
     now = timezone.now() if payload.kind else None
     with transaction.atomic():
         Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
@@ -280,11 +282,16 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
         turn = (turns.filter(pk=payload.turn_id) if payload.turn_id
                 else turns.filter(pk__in=turns.order_by("-created_at").values("pk")[:1]))
         turn.update(handback=payload.kind)
-        if payload.alert is not None:  # refused: the whole handback rolls back, since it is not theirs to ask twice
-            alerts_api.ask_about(request, payload.alert, session=session, words=payload.question)
-        elif payload.kind != "asks":
-            alerts.withdraw_questions(session)
+        _about_alert(request, payload, session)  # refused: the whole handback rolls back, since it is not theirs to ask twice
     return {"session_id": session.pk, "handback": payload.kind, "handback_at": now}
+
+
+def _about_alert(request: HttpRequest, payload: HandbackIn, session: Session) -> None:
+    """Record the question `payload` puts about an alert, or drop `session`'s when it needs no answer any more."""
+    if payload.alert is not None:
+        alerts_api.ask_about(request, payload.alert, session=session, words=payload.question)
+    elif payload.kind != "asks":
+        alerts.withdraw_questions(session)
 
 
 @router.post("/{session_id}/ownership", response={200: SessionOut, **declared_refusals(422)},

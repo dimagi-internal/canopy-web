@@ -21126,6 +21126,9 @@ export interface paths {
          *     is how the people who debug a failure can still tell one kind of turn from
          *     another.
          *
+         *     `question` is set when a person has already been asked about its alert and has not answered (as on `get_alert`):
+         *     don't ask them the same again.
+         *
          *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; the notes, which
          *     can quote a conversation, are withheld from it unless it may read the turn they came from, and so is what a person
          *     was asked.
@@ -21219,7 +21222,8 @@ export interface paths {
          *     to do) and `found` (what happened), keeping it open. They are notified once; further repeats only count. `to` is
          *     their email (default: the debugger agent's owner): someone who may handle
          *     investigations in its workspace, or the owner of the runner the latest failure
-         *     was on. 409 when it is already resolved.
+         *     was on. 409 when it is already resolved. Another conversation's open question (`question` on
+         *     `get_failure_investigation`) does not stop it, so nobody is left without it: in `ask`, say only what is new to them.
          */
         readonly post: operations["hand_off_failure_investigation"];
         readonly delete?: never;
@@ -21812,7 +21816,7 @@ export interface paths {
          *     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
          *     with `passkey` is only ever theirs. `question` is set when a person has already been asked about it, by any
          *     conversation: don't ask them again, tell whoever you are talking to what was asked and since when (and where, when
-         *     you are given `url`). When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs.
+         *     you are given `url`). One nobody answered for three days refuses no other. When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs.
          */
         readonly get: operations["get_alert"];
         readonly put?: never;
@@ -21863,8 +21867,8 @@ export interface paths {
          *     thing they are asked to do, for someone who does not know how canopy works (422 names the words
          *     to take out); they are told once. `to_email` defaults to the person the
          *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
-         *     with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation has
-         *     already asked a person about it. A failed turn or a product's problem is
+         *     with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation asked
+         *     a person about it in the last three days. A failed turn or a product's problem is
          *     handed on through its investigation (`hand_off_failure_investigation`).
          */
         readonly post: operations["hand_off_alert"];
@@ -22626,7 +22630,7 @@ export interface paths {
          *
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
          *     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
-         *     `recorded: false`, which needs nothing from you.
+         *     `recorded: false`, which needs nothing from you. A question about an `alert` is recorded on the alert all the same.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
@@ -65962,6 +65966,32 @@ export interface components {
             readonly limit: number;
         };
         /**
+         * AlertQuestionOut
+         * @description A question about the alert that a person has already been asked, and has not answered.
+         */
+        readonly AlertQuestionOut: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            readonly asked_at: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Words
+             * @default
+             */
+            readonly words: string;
+            /**
+             * Url
+             * @default
+             */
+            readonly url: string;
+        };
+        /**
          * FailedTurnOut
          * @description One failed turn of an investigation, as the people who debug it may see it:
          *     WHAT failed and in what kind of turn, never what anyone said. No prompt, no
@@ -66116,6 +66146,7 @@ export interface components {
             };
             /** Failed Turns */
             readonly failed_turns?: readonly components["schemas"]["FailedTurnOut"][];
+            readonly question?: components["schemas"]["AlertQuestionOut"] | null;
         };
         /** InvestigationAlertActionOut */
         readonly InvestigationAlertActionOut: {
@@ -67318,32 +67349,6 @@ export interface components {
              * @default false
              */
             readonly overdue: boolean;
-        };
-        /**
-         * AlertQuestionOut
-         * @description A question about the alert that a person has already been asked, and has not answered.
-         */
-        readonly AlertQuestionOut: {
-            /**
-             * Asked At
-             * Format: date-time
-             */
-            readonly asked_at: string;
-            /**
-             * Agent
-             * @default
-             */
-            readonly agent: string;
-            /**
-             * Words
-             * @default
-             */
-            readonly words: string;
-            /**
-             * Url
-             * @default
-             */
-            readonly url: string;
         };
         /** AlertActIn */
         readonly AlertActIn: {

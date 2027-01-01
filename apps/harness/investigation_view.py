@@ -169,6 +169,7 @@ def view(user, inv: FailureInvestigation) -> dict | None:
 _EVENT_WORDS = {
     "raised": "Found", "changed": "Updated", "dismissed": "Dismissed{by}",
     "undismissed": "Put back{by}", "resolved": "Resolved{by}", "reopened": "Reopened: it came back",
+    "asked": "A person was asked about it",
 }
 
 
