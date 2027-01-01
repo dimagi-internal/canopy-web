@@ -142,7 +142,8 @@ the lint, the guards that take seconds, the docs' checks, a published package's 
 machine, where a command may run longer) once another test run on the machine has ended (it waits 30 for that). The
 lint, the version, the size limits, bare time limits in changed tests and the access rules take a second: they run before that wait, and an error there stops the push at once. The
 guards that name a changed file go first, and where more runs than there are cores, one process does it all. It is installed that way
-because git takes no hooks from a repository. `git push --no-verify` goes past it. It also names a changed access rule,
+because git takes no hooks from a repository. It reads the commits pushed; the lint and the guards read the folder, so they are
+left to CI when a branch is pushed that is not checked out. `git push --no-verify` goes past it. It also names a changed access rule,
 whose pull request needs a review in its text (`scripts/access_review.py`), and lets that push go.
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration

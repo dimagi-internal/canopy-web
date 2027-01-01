@@ -254,6 +254,84 @@ def test_a_bare_time_limit_in_a_changed_test_is_told_with_its_line(clone):
     assert pre_push.tight_limits(changed, work) == said
 
 
+BARE = "import time\n\n\ndef test_a():\n    start = time.monotonic()\n    assert time.monotonic() - start < 1\n"
+
+
+@pytest.fixture
+def real(clone, tmp_path, monkeypatch):
+    """The clone with its hook, and a `uv` that runs the real script on it: branches `bare` and `good`, and `main`.
+
+    The lint and the guards, which read the folder, only leave their names."""
+    work, git, _ = clone
+    (tmp_path / "main.py").write_text(
+        f"import sys; sys.path.insert(0, {str(pre_push.ROOT)!r})\n"
+        "from contextlib import nullcontext; from pathlib import Path; from scripts import pre_push as p\n"
+        "git = p._git; p._git = lambda *a, cwd=None, **kw: git(*a, cwd=Path('.'), **kw)\n"
+        "p.run = lambda commands, limit=None: print('RAN', *commands, file=sys.stderr) or ([], [])\n"
+        "p.checks = lambda *a: {'guards': []}; p.access_review.compare = lambda base, head: {}\n"
+        "p.guards.machine_turn = lambda *a, **kw: nullcontext()\n"
+        "sys.exit(p.main())\n")
+    (tmp_path / "bin/uv").write_text(
+        f'#!/bin/sh\nwhile [ "$1" != scripts/pre_push.py ]; do shift; done; shift\nexec "{sys.executable}" "{tmp_path}/main.py" "$@"\n')
+    (tmp_path / "bin/uv").chmod(0o755)
+    git("branch", "-M", "main")
+    git("push", "-q", "origin", "main")
+    git("fetch", "-q", "origin")
+    for name, path, text in (("good", "a.py", ""), ("bare", "tests/test_\u00e9 quick.py", BARE)):
+        git("checkout", "-qb", name, "main")
+        (work / path).parent.mkdir(exist_ok=True)
+        (work / path).write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", name)
+    assert pre_push.install(work)
+    return work, git
+
+
+def test_the_commits_pushed_are_checked_not_the_branch_checked_out(real):
+    work, git = real
+    said = git("push", "origin", "bare")
+    assert said.returncode and "quick.py:6" in said.stderr and "RAN Lint" in said.stderr
+    git("checkout", "-q", "good")
+    for refs in (["bare"], ["bare:other"], ["good", "bare"], ["bare", "good"]):
+        said = git("push", "origin", *refs)
+        assert said.returncode and "quick.py:6" in said.stderr, refs
+    said = git("push", "origin", "good")
+    assert said.returncode == 0 and "RAN guards" in said.stderr
+
+
+def test_a_branch_with_a_bare_limit_checked_out_stops_no_other_push(real):
+    _, git = real
+    said = git("push", "origin", "good")
+    assert said.returncode == 0 and "RAN" not in said.stderr, "the lint and the guards read this folder, which is not pushed"
+    assert "not checked out" in said.stderr
+    git("tag", "released", "main")
+    git("tag", "kept")
+    for args in (["--delete", "good"], ["released"], ["kept"], ["main:refs/heads/again"], ["main"]):
+        said = git("push", "origin", *args)
+        assert said.returncode == 0 and "canopy-web" not in said.stderr, args
+
+
+def test_by_hand_the_branch_checked_out_is_checked_and_nothing_is_waited_for(real, tmp_path):
+    work, git = real
+    # A pipe nobody writes to or closes, as an agent's shell may have.
+    by_hand = subprocess.Popen([sys.executable, str(tmp_path / "main.py")], cwd=work, stdin=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    try:
+        assert by_hand.wait(60) == pre_push.REFUSED and "quick.py:6" in by_hand.stderr.read()
+    finally:
+        by_hand.kill()
+
+
+def test_an_older_checkout_does_not_put_its_own_hook_back(clone):
+    """All worktrees share one hook, and an older install writes over any that has its line."""
+    work, _, _ = clone
+    hook = work / ".git/hooks/pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n# {pre_push.MARKER}\n")
+    assert pre_push.install(work) and pre_push.MARKER not in hook.read_text()
+    assert not pre_push.install(work)
+
+
 def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeypatch, capfd):
     """The pull request's own check was the first to say so, after the push and everything else had passed."""
     monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
