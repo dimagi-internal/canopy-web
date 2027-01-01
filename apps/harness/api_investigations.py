@@ -274,6 +274,8 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
     investigations in its workspace, or the owner of the runner the latest failure
     was on. 409 when it is already resolved."""
     inv = _investigation_or_404(request, investigation_id)
+    from apps.canopy_sessions.alert_questions import asking_session  # noqa: PLC0415 — canopy_sessions imports harness
+
     person = None
     if payload.to:
         person = (get_user_model().objects
@@ -282,6 +284,7 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
             raise HttpError(400, f"{payload.to} cannot be handed this: they neither handle investigations in "
                                  f"{inv.workspace_id} nor own the runner that failed")
     try:
-        return auto_debug.hand_off(inv, ask=payload.ask, found=payload.found, to=person, by=request.user)
+        return auto_debug.hand_off(inv, ask=payload.ask, found=payload.found, to=person, by=request.user,
+                                   session=asking_session(request))
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc

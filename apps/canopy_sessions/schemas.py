@@ -2015,6 +2015,10 @@ class HandbackIn(Schema):
     #: An agent's own live turn in the session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
+    #: With `asks`: the alert your question is about, and the question itself in one line. 409 when another
+    #: conversation has already asked about that alert.
+    alert: int | None = None
+    question: str = Field(default="", max_length=300)
 
 
 class HandbackOut(Schema):

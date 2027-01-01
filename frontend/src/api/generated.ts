@@ -21785,7 +21785,8 @@ export interface paths {
          *     `workspace:<slug>` scope also keeps alerts in any workspace below that one;
          *     other scopes match exactly. `for_asker=true` is for an agent in a turn a person asked for: the
          *     open alerts that person has been handed, with the actions that are theirs, so you can explain one.
-         *     You can't act on those as yourself.
+         *     You can't act on those as yourself. `question` on a row: a person has already been asked about that alert
+         *     (`get_alert`).
          */
         readonly get: operations["list_alerts"];
         readonly put?: never;
@@ -21809,7 +21810,9 @@ export interface paths {
          *     assistant needs to help. When a person sends you an alert's number or link, read it here: in a turn
          *     they asked for, you can read an alert handed to them. Explain it in their words and give them `page`, where the
          *     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
-         *     with `passkey` is only ever theirs. 404 if it is neither yours nor theirs.
+         *     with `passkey` is only ever theirs. `question` is set when a person has already been asked about it, by any
+         *     conversation: don't ask them again, tell whoever you are talking to what was asked and since when (and where, when
+         *     you are given `url`). When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs.
          */
         readonly get: operations["get_alert"];
         readonly put?: never;
@@ -21860,7 +21863,8 @@ export interface paths {
          *     thing they are asked to do, for someone who does not know how canopy works (422 names the words
          *     to take out); they are told once. `to_email` defaults to the person the
          *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
-         *     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+         *     with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation has
+         *     already asked a person about it. A failed turn or a product's problem is
          *     handed on through its investigation (`hand_off_failure_investigation`).
          */
         readonly post: operations["hand_off_alert"];
@@ -22616,6 +22620,10 @@ export interface paths {
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
+         *     When your question is about an alert, name it in `alert` and put the question, in one line, in `question`:
+         *     every other conversation that reads the alert then knows a person has it. 409 `already-asked` means another one
+         *     asked first: nothing is marked, so don't ask; tell your person it is already with them, and hand back without `alert`.
+         *
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
          *     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
          *     `recorded: false`, which needs nothing from you.
@@ -67256,6 +67264,7 @@ export interface components {
              * @default
              */
             readonly handler_email: string;
+            readonly question?: components["schemas"]["AlertQuestionOut"] | null;
             /**
              * Needs You
              * @default no
@@ -67267,6 +67276,32 @@ export interface components {
              * @default false
              */
             readonly overdue: boolean;
+        };
+        /**
+         * AlertQuestionOut
+         * @description A question about the alert that a person has already been asked, and has not answered.
+         */
+        readonly AlertQuestionOut: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            readonly asked_at: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Words
+             * @default
+             */
+            readonly words: string;
+            /**
+             * Url
+             * @default
+             */
+            readonly url: string;
         };
         /** AlertActIn */
         readonly AlertActIn: {
@@ -68320,6 +68355,13 @@ export interface components {
              * @default
              */
             readonly session_id: string;
+            /** Alert */
+            readonly alert?: number | null;
+            /**
+             * Question
+             * @default
+             */
+            readonly question: string;
         };
         /**
          * SessionAttentionOut

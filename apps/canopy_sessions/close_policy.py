@@ -219,15 +219,27 @@ def _person_wrote(session: Session) -> bool:
     canopys, theirs = [], False
     turns = staleness.driving_turns_of(session).select_related("initiator_user__agent_identity").order_by("created_at")
     for i, t in enumerate(turns):
-        person = t.initiator_contact_id or (t.initiator_kind == "user"
-                                            and getattr(t.initiator_user, "agent_identity", None) is None)
-        if i == 0 or not person or t.initiator_via in CANOPYS_OWN_VIAS or t.initiator_via.startswith(_CHILD_NEWS):
+        if i == 0 or not _persons_own(t):
             canopys.append(_prompt_of(t.prompt))
         elif t.created_at >= since:
             theirs = True
     if theirs:
         return True
     return _typed_here(session, canopys, since=since)
+
+
+def _persons_own(turn: Turn) -> bool:
+    """Whether a person wrote what started `turn`, not an agent and not canopy in their name."""
+    person = turn.initiator_contact_id or (turn.initiator_kind == "user"
+                                           and getattr(turn.initiator_user, "agent_identity", None) is None)
+    return bool(person) and turn.initiator_via not in CANOPYS_OWN_VIAS and not turn.initiator_via.startswith(_CHILD_NEWS)
+
+
+def person_wrote_since(session: Session, since) -> bool:
+    """Whether a person wrote in `session` since `since`: a turn they asked for, or a line typed on its machine."""
+    turns = list(staleness.driving_turns_of(session).select_related("initiator_user__agent_identity"))
+    return (any(t.created_at >= since and _persons_own(t) for t in turns)
+            or _typed_here(session, {_prompt_of(t.prompt) for t in turns}, since=since))
 
 
 def _typed_here(session: Session, prompts, *, since=None) -> bool:

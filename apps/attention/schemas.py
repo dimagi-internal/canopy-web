@@ -59,6 +59,16 @@ class AlertActionOut(Schema):
     passkey: bool = False
 
 
+class AlertQuestionOut(Schema):
+    """A question about the alert that a person has already been asked, and has not answered."""
+    asked_at: dt.datetime
+    # The agent that asked.
+    agent: str = ""
+    # What they were asked, and the conversation that asked. Both empty for a reader who may not read them.
+    words: str = ""
+    url: str = ""
+
+
 class AlertOut(Schema):
     id: int
     kind: str
@@ -89,6 +99,8 @@ class AlertOut(Schema):
     # was handed to. Both empty: unassigned, the people who can close it.
     handler_agent: str = ""
     handler_email: str = ""
+    # Set: a person has already been asked about it. Do not ask them again.
+    question: AlertQuestionOut | None = None
     # Whether it needs THIS viewer (`alerts.needs_you`): `now` (handed to you, or nobody has
     # it and it is blocking or your decision), `later` (nobody has it, nothing is stopped),
     # `no` (someone else has it, or it is closed).

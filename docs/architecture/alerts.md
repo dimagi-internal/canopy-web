@@ -45,6 +45,13 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   (on the tick) starts one batched turn per agent for the alerts nothing has started on; its docstring
   has the caps. One not started in `START_WITHIN`, or not closed or handed on in `FINISH_WITHIN`, is
   `overdue`: it stops counting as handled and needs that agent's owner now.
+- **One open question per alert, however many chats look at it** (`alerts.open_question`). A chat that asks its person
+  about an alert names it in its `set_handback` (`alert`, `question`), and a hand-off's ask is recorded the same way. From then on `question` on the row tells
+  every reader a person has been asked, and another conversation's question or hand-off is refused (409 `already-asked`, with
+  the first one). It is over when the alert closes, when a person writes in the chat that asked, when that chat closes or its agent
+  says `finished`. What was asked by handing the alert over is still told once that chat is closed, since the person still has the alert, but it then
+  refuses nobody. Nobody is notified of a question. Its words and link go only to who reads that conversation, and a hand-off's words also
+  to who reads the alert's history; anyone else learns that one is open, since when and by which agent (`alerts_api._question_out`).
 - **`needs_you`** (`alerts.needs_you`, on every row) says whether the alert is THIS viewer's:
   `now` (handed to them, or nobody has it and it is blocking or a decision), `later` (nobody
   has it, nothing is stopped), `no` (an agent or someone else has it). Every count and list

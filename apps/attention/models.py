@@ -95,6 +95,21 @@ class Alert(models.Model):
     handler_since = models.DateTimeField(null=True, blank=True)
     work_started_at = models.DateTimeField(null=True, blank=True)
 
+    # The one question about it that a person has been asked (`alerts.open_question` says whether it still
+    # stands). `question_session`: the conversation that asked, whose readers alone may read the words, unless
+    # it was asked by handing the alert over (`question_to`): those words are in the history already.
+    question = models.CharField(max_length=300, blank=True, default="", db_default="")
+    question_at = models.DateTimeField(null=True, blank=True)
+    question_agent = models.ForeignKey(
+        "agents.Agent", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    question_session = models.ForeignKey(
+        "canopy_sessions.Session", null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+    question_to = models.ForeignKey(
+        settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL, related_name="+"
+    )
+
     class Meta:
         constraints = [models.UniqueConstraint(fields=["kind", "subject_key"], name="attention_alert_kind_subject")]
         indexes = [models.Index(fields=["status", "workspace"], name="attention_alert_status_ws")]
@@ -119,8 +134,11 @@ class AlertEvent(models.Model):
     #: The handler changed (`Alert.handler_agent` / `handler_user`). Payload:
     #: `{"agent": slug|None, "user": id|None, "ask": str}`.
     ASSIGNED = "assigned"
+    #: A conversation put a question about it to its person (`alerts.ask`). Payload: `{"agent": slug|None}`, never the
+    #: words: everyone who sees the alert reads this trail, and the words are that conversation's.
+    ASKED = "asked"
     KIND_CHOICES = [(k, k) for k in (RAISED, CHANGED, ACTED, NOTIFIED, DISMISSED, UNDISMISSED, RESOLVED, REOPENED,
-                                     ASSIGNED)]
+                                     ASSIGNED, ASKED)]
 
     alert = models.ForeignKey(Alert, on_delete=models.CASCADE, related_name="events")
     at = models.DateTimeField()

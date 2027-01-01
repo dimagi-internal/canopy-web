@@ -40,6 +40,7 @@ from django.utils import timezone
 
 from apps.admission.models import AdmissionNotice
 from apps.agents.models import AgentSecretRequest
+from apps.attention.alerts import forget_question_words
 from apps.events.models import SessionUsage
 from apps.harness import runner_requirements as rr
 from apps.harness import sensitivity
@@ -199,6 +200,7 @@ def _drop_words(session, *, binding, turn_ids, now) -> dict:
     own_chat_notes.forget(session)
     schedule_results.forget(session)
     held_reports.forget(session)
+    forget_question_words(session)
     TransferRequest.objects.filter(session=session).update(brief="", note="")
     HandoffArchive.objects.filter(handoff__session=session).delete()
     SessionHandoff.objects.filter(session=session).update(
