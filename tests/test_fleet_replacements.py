@@ -843,7 +843,7 @@ def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
     w.tick()
     assert "1 moved session left work here" in w.row().problem
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
-    assert raised.details == w.row().problem
+    assert raised.details == f"{w.row().problem}\n- {s.pk}: {why}"
     assert '"export-audit"' in raised.body and why in raised.body
     assert f"/sessions/{s.pk}" in raised.body and "Close it anyway" in raised.body
     (left_open,) = alerts_handoff.reconcile(timezone.now())
@@ -907,6 +907,13 @@ def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
     assert "did not copy across. When the chat moved, that code had 1 saved change not yet on GitHub." in raised.body
     assert path not in raised.body and "[{" not in raised.body
+
+    # Could not be packed: the same.
+    raw = "left open: its work could not be packed (/home/x is not a git worktree), so this task holds the only copy"
+    SessionHandoff.objects.update(close_error=raw, restore_report={}, manifest={})
+    (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
+    assert "its work could not be packed\n" in raised.body and "/home/x" not in raised.body
+    assert raw in raised.details, "the agent still has the cause"
 
     SessionHandoff.objects.update(close_status=SessionHandoff.PENDING, close_error="",
                                   restore_status=SessionHandoff.MISMATCH,

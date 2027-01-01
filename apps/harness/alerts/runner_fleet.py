@@ -61,6 +61,18 @@ def _listed(lines: list[str]) -> list[str]:
     return lines[:LISTED] + ([f"- and {more} more"] if more > 0 else [])
 
 
+def _details(r: RunnerFleetReplacement) -> str:
+    """The fault, and the runner's own words for each old copy it is about: the body has neither."""
+    from apps.canopy_sessions.models import SessionHandoff  # noqa: PLC0415 — canopy_sessions imports harness
+
+    if r.status != RunnerFleetReplacement.DRAINING:
+        return r.problem
+    kept = (SessionHandoff.objects.filter(source_runner__fleet=r.fleet, source_runner__instance_id=r.instance_id,
+                                          source_runner__owner_id=r.fleet.owner_id, close_status=SessionHandoff.KEPT)
+            .exclude(close_error="").exclude(source_runner__status=Runner.RETIRED).order_by("created_at"))
+    return "\n".join([r.problem, *_listed([f"- {h.session_id}: {h.close_error}" for h in kept])])
+
+
 def _sessions(r: RunnerFleetReplacement) -> str:
     """Each session keeping the machine, on the fleet owner's own runners, and what
     settles it; "" when the problem is not about sessions."""
@@ -138,7 +150,7 @@ def reconcile(now) -> list[Raise]:
     return [Raise(
         subject_key=f"{KIND}:{r.pk}", workspace=r.fleet.workspace_id,
         title=f"A shared computer cannot be replaced: {machine_label(r.fleet.name, r.instance_id)}",
-        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=r.problem,
+        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=_details(r),
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
         ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows] + _failing_starts(now)
