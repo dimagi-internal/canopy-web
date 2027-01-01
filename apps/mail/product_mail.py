@@ -1,4 +1,5 @@
-"""A product's own automatic mail: one person, a subject and plain text, sent the moment the product asks.
+"""A product's own automatic mail: one person, a subject and plain text, with HTML beside it if the
+product gives it (`product_html`: what that may hold), sent the moment the product asks.
 
 A website cannot hold a mailbox, so it sends through its workspace's mail domain: an admin of the workspace
 that owns the domain turns it on for one product and names the ONE address it sends from (`MailProductSender`).
@@ -33,7 +34,7 @@ from django.utils.crypto import constant_time_compare, salted_hmac
 from apps.agents.models import Agent
 from apps.products.models import Product
 
-from . import domains, ses
+from . import domains, product_html, ses
 from .addresses import header_line, is_address
 from .models import MailDomain, MailProductSend, MailProductSender, MailProductSuppression, MailRoute
 
@@ -69,9 +70,10 @@ def _hashes(value: str) -> list[str]:
     return [_hash(value), *(_hash(value, s) for s in settings.SECRET_KEY_FALLBACKS)]
 
 
-def _message(to: str, subject: str, text: str) -> str:
-    """One string per distinct message: each part's length first, so no two messages run together the same."""
-    return "".join(f"{len(part)}:{part}" for part in (to, subject, text))
+def _message(to: str, subject: str, text: str, html: str | None) -> str:
+    """One string per distinct message: each part's length first, so no two messages run together the same. HTML is a
+    part only when there is some, so a text-only message keeps the hash it always had."""
+    return "".join(f"{len(part)}:{part}" for part in (to, subject, text, html) if part is not None)
 
 
 def hint(address: str) -> str:
@@ -210,7 +212,7 @@ def _claim(sender: MailProductSender, to: str, message: str, key: str) -> Sent |
     return _repeat(sender, prior, message)
 
 
-def _build(sender: MailProductSender, to: str, subject: str, text: str) -> bytes:
+def _build(sender: MailProductSender, to: str, subject: str, text: str, html: str | None) -> bytes:
     msg = EmailMessage()
     msg["From"] = formataddr((header_line(sender.product.name), sender.address))
     msg["To"] = to
@@ -219,19 +221,27 @@ def _build(sender: MailProductSender, to: str, subject: str, text: str) -> bytes
     msg["Subject"] = subject
     msg["Auto-Submitted"] = "auto-generated"
     msg.set_content(text)
+    if html is not None:
+        msg.add_alternative(html, subtype="html")
     return msg.as_bytes()
 
 
-def send(product: Product, *, to: str, subject: str, text: str, idempotency_key: str) -> Sent:
+def send(product: Product, *, to: str, subject: str, text: str, idempotency_key: str,
+         html: str | None = None) -> Sent:
     """Send one message, at most once per key. Raises Refused."""
     sender = _sender(product)
     to = to.strip().lower()
     if not is_address(to):
         raise Refused(422, "bad_recipient", "to is not an email address")
+    if html is not None:
+        try:
+            product_html.check(html)
+        except product_html.NotAllowed as exc:
+            raise Refused(422, "bad_html", f"html, {exc}") from None
     subject = header_line(subject)
-    raw = _build(sender, to, subject, text)
+    raw = _build(sender, to, subject, text, html)
     try:
-        row = _claim(sender, to, _message(to, subject, text), idempotency_key)
+        row = _claim(sender, to, _message(to, subject, text, html), idempotency_key)
     except IntegrityError:  # the same key from two domains' senders at once: the constraint decided
         raise Refused(409, "in_progress", "this message is being sent now") from None
     if isinstance(row, Sent):

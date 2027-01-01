@@ -6,6 +6,8 @@ from pydantic import ConfigDict, Field
 
 from apps.common.schemas import StrictModel
 
+from . import product_html
+
 
 class DnsRecordOut(Schema):
     purpose: str
@@ -333,6 +335,9 @@ class ProductMailIn(StrictModel):
     subject: str = Field(min_length=1, max_length=200, pattern=r"^[^\r\n\x00]*[^\s\x00][^\r\n\x00]*$",
                          description="One line. Mail programs show it in lists, so it holds no link or code.")
     text: str = Field(min_length=1, max_length=10_000, pattern=r"^[^\x00]*$", description="Plain text. Canopy keeps no copy.")
+    html: str | None = Field(None, min_length=1, max_length=product_html.MAX_CHARS, pattern=r"^[^\x00]*$", description=(
+        "The same message as HTML, sent beside `text`. Laid-out text and https links only: an image, script, form, style "
+        "sheet or comment refuses it (`bad_html`). Canopy keeps no copy."))
     idempotency_key: str = Field(min_length=8, max_length=200, pattern=r"^[^\x00]*$", description=(
         "Yours, one per message: the same key never sends twice for 30 days, however often you retry."))
 
