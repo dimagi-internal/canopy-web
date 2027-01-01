@@ -580,6 +580,10 @@ class BrainTarget(models.Model):
     schedule = models.OneToOneField("harness.AgentSchedule", on_delete=models.CASCADE, related_name="brain_target")
     created_by = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
                                    related_name="+")
+    #: The person who answers for it when an agent aimed it (`actor.Actor.person`); null when a person did. A list above
+    #: it is opened only by what both may do (`lanes.may_file`).
+    created_for = models.ForeignKey(settings.AUTH_USER_MODEL, null=True, blank=True, on_delete=models.SET_NULL,
+                                    related_name="+")
     created_at = models.DateTimeField(auto_now_add=True)
     #: Its budget (`budget.py`): sessions a run reads and outputs it writes; runs, outputs and tokens per UTC day.
     #: A run stops cleanly at a cap: `brain_read` serves nothing more, `brain_emit` refuses, a fire starts nothing.

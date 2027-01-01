@@ -70,7 +70,7 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                  .select_related("initiator_user").first())
         accountable = getattr(first, "initiator_user", None)      # a system turn's accountable person
     lim, left = budget.limits(t), (budget.run_left(run) if run.state == BrainRun.OPEN else {"sources": 0, "outputs": 0})
-    each, many = lanes.of(run), lanes.asks_many(run)
+    each, many = lanes.now(run), lanes.asks_many(run)
     total, known = _of_each(each, many, findings.open_for, findings.MAX_OPEN_IN_CONTEXT)
     gone_total, gone = _of_each(each, many, findings.dismissed_for, findings.MAX_DISMISSED_IN_CONTEXT)
     _, others = _of_each(each, many, _others, alike.MAX_TOLD)

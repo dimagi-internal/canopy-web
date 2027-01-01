@@ -363,6 +363,60 @@ def test_a_run_files_in_a_list_above_only_for_someone_who_manages_learning_there
     assert [lanes.name(x) for x in lanes.possible(targets._probe(target))] == [p]
 
 
+def test_a_target_an_agent_aimed_reaches_no_further_than_the_person_it_did_it_for(w):
+    below = _below(w, WorkspaceMembership.OWNER)
+    p = f"project-learning:{w['three'].pk}"
+    login = w["operator"].user                                                  # an admin's login, asked by alice
+    WorkspaceMembership.objects.filter(user=login, workspace=w["ws"]).update(role=WorkspaceMembership.ADMIN)
+
+    def files(target):
+        return [lanes.name(x) for x in lanes.possible(targets._probe(type(target).objects.get(pk=target.pk)))]
+
+    target = aim(w["general-learning"], below, w["three"], by=login, answers=w["alice"])
+    assert target.created_for == w["alice"] and files(target) == [p]
+    type(target).objects.update(created_for=w["owner"])
+    assert files(target) == ["system-learning", p]
+    type(w["owner"]).objects.filter(pk=w["owner"].pk).update(is_active=False)
+    assert files(target) == [p]
+    type(target).objects.update(created_for=None)                               # nobody answers for it
+    assert files(target) == [p]
+
+
+def test_losing_the_role_closes_the_lane_of_a_run_under_way(reading_both):
+    w = reading_both
+    type(w["target"]).objects.update(created_by=w["owner"])
+    run = BrainRun.objects.get(pk=w["run"].pk)
+    assert [x["lane"] for x in context.block(run)["lanes"]] == ["system-learning", w["p"]]
+    made = _finding(run, "system-learning", w["src"])
+    WorkspaceMembership.objects.filter(user=w["owner"]).update(role=WorkspaceMembership.EDITOR)
+    run = BrainRun.objects.get(pk=run.pk)
+    assert [x["lane"] for x in context.block(run)["lanes"]] == [w["p"]] and lanes.holding(run, made.pk) is run
+    with pytest.raises(lanes.NoSuchLaneError):
+        lanes.named(run, "system-learning")
+    assert _finding(run, w["p"], w["src"]).state == BrainOutput.ACTIVE
+
+
+def test_a_run_is_told_only_what_everyone_who_reads_its_lanes_reads(w):
+    """Of the workspace's own list only when that is all it files for; of a project that keeps its learning to its
+    people only when it files for nothing else."""
+    for slug in ("project-learning", "system-learning"):
+        aim(w[slug], w["ws"], w["one"] if slug == "project-learning" else None)
+    aim(w["project-learning"], w["ws"], w["two"])
+    src = _chat(w, w["alice"], "both", project=w["one"])
+    associate.put(src, w["two"], how="declared", tier="core")
+    target = aim(w["general-learning"], w["ws"])
+    run = _start(target)
+    read_page(run)
+    one, two = (f"project-learning:{w[n].pk}" for n in ("one", "two"))
+    made = {x: _finding(run, x, src, key=f"k:{x[:3]}", title=x) for x in ("system-learning", one, two)}
+    assert _told(run) == {made[one].pk, made[two].pk}
+    AgentProject.objects.filter(pk=w["two"].pk).update(learning_people_only=True)
+    assert _told(run) == {made[one].pk}
+    only = BrainRun.objects.get(pk=run.pk)
+    only.lanes = [x for x in only.lanes if x["subject"] == str(w["two"].pk)]
+    assert _told(only) == {made[two].pk}
+
+
 def test_a_run_s_agent_files_only_for_learners_it_operates(w):
     aim(w["system-learning"], w["ws"])
     target = aim(w["general-learning"], w["ws"], w["one"])

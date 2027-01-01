@@ -70,7 +70,10 @@ def _others(run: BrainRun, workspace: str | None):
 def tellable(run: BrainRun, ids) -> set[int]:
     """Those of the outputs `ids` that rest only on sources the run may read now, for what every one of its lanes asks
     (`lanes`; `run` may be one of them): what a run may be told of. One conversation holds all a run is told, so a title
-    taken from a session agreed to for one question is not put beside another's. One resting on nothing is not among them."""
+    taken from a session agreed to for one question is not put beside another's; nor one of a list that not everyone who reads what the run makes may read
+    (`lanes.read_by_every_lane`). One resting on nothing is not among them."""
+    if lanes.is_lane(run) and not lanes.read_by_every_lane(run):
+        return set()
     rests = defaultdict(set)
     for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(i) for i in ids]
                                                  ).values_list("output_id", "source_id"):

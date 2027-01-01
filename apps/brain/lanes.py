@@ -14,8 +14,8 @@ on it (`BrainRun.lanes`). Sessions people agreed to differently, or of other pro
 A project gets a lane only when it already has project learning on, or is what the run is aimed at; aimed at one
 project, a run files for no other. **No lane gives a run a list its own people could not aim the learner at**: the run's
 agent must be one of that learner's operators placed there, and a workspace's system list also needs whoever aimed the
-run to manage learning in that workspace now (`_system_at`). And a run is told only of findings that rest on sessions
-every one of its lanes may read (`alike.tellable`)."""
+run to manage learning in that workspace now (`may_file`). And a run is told only of findings that rest on sessions
+every one of its lanes may read, and that everyone who reads any of its lanes reads too (`alike.tellable`)."""
 from __future__ import annotations
 
 import copy
@@ -75,6 +75,41 @@ def _operates(run: BrainRun, cap: BrainCapability, at: str) -> bool:
     return run.target is not None and not registry.placement_refusal(cap, run.target.operator, at)
 
 
+def may_file(run: BrainRun, cap: BrainCapability, subject_type: str, at: str) -> bool:
+    """May `run` file for `cap` at the workspace `at`, asked now: its agent is one of `cap`'s operators there, and for a
+    workspace's own list whoever aimed it manages learning there, and where an agent did, the person it did it for too."""
+    from . import actor, participants  # noqa: PLC0415 — cycle: actor -> lineage -> lanes
+
+    if not _operates(run, cap, at):
+        return False
+    if subject_type != "system":
+        return True
+    by, answers = run.target.created_by, run.target.created_for
+    if answers is None and participants.is_agent_login(by):
+        return False
+    return all(u is not None and u.is_active and actor.may_manage(u, at) for u in [by, *([answers] if answers else [])])
+
+
+def now(run: BrainRun) -> list[BrainRun]:
+    """The lanes of `run` it may still file in and be told of: `of`, less any that is no longer its to (`may_file`)."""
+    if not asks_many(run):
+        return [run]
+    return [x for x in of(run) if may_file(run, x.capability, x.subject_type, x.scope)]
+
+
+def read_by_every_lane(lane: BrainRun) -> bool:
+    """Does everyone who reads what any other lane of its run makes read `lane`'s findings too? Only then may the run be
+    told of them, for what it is told it may repeat in any lane. True of a run's only lane; else only of a project whose
+    learning its whole workspace reads, beside lanes of that workspace or of the people who manage learning."""
+    rest = [x for x in of(reader_of(lane)) if name(x) != name(lane)]
+    if not rest:
+        return True
+    return (lane.subject_type == "project" and "project_readers" in (lane.capability.audience or [])
+            and all(x.scope == lane.scope for x in rest if x.subject_type == "project")
+            and AgentProject.objects.filter(pk=lane.subject, visibility=AgentProject.WORKSPACE,
+                                            learning_people_only=False).exists())
+
+
 def possible(run: BrainRun) -> list[BrainRun]:
     """Every lane a run of this learner, subject and scope could have, whatever its sessions agreed to."""
     caps = {c.slug: c for c in BrainCapability.objects.filter(slug__in=modes.mode_of(run.capability).asks, enabled=True)}
@@ -82,7 +117,7 @@ def possible(run: BrainRun) -> list[BrainRun]:
     for cap in (caps[s] for s in modes.mode_of(run.capability).asks if s in caps):
         if cap.purpose_class == PROJECT:
             out += [_lane(run, cap, "project", str(p.pk), p.workspace_id) for p in _projects(run, cap)
-                    if _operates(run, cap, p.workspace_id)]
+                    if may_file(run, cap, "project", p.workspace_id)]
         elif at := _system_at(run, cap):
             out.append(_lane(run, cap, "system", at, at))
     return out
@@ -93,13 +128,11 @@ def _system_at(run: BrainRun, cap: BrainCapability) -> str:
     there is one list, not two. With none, the run's own when it is aimed at the whole workspace; a run about one project
     then asks no system question. That list is read by the people who manage learning there, and the run is told of it
     and adds to it, so whoever aimed the run must be one of them today, and its agent an operator of `cap` there."""
-    from . import actor  # noqa: PLC0415 — cycle: actor -> lineage -> lanes
-
     aimed = set(BrainTarget.objects.filter(capability=cap, project=None, group=None, agent=None, person=None)
                 .values_list("workspace_id", flat=True))
     near = next((ws for ws in registry.chain(run.scope) if ws in aimed), "") if run.scope else ""
     at = near or (run.scope if run.subject_type == "system" else "")
-    return at if at and _operates(run, cap, at) and actor.may_manage(run.target.created_by, at) else ""
+    return at if at and may_file(run, cap, "system", at) else ""
 
 
 def _projects(run: BrainRun, cap: BrainCapability) -> list[AgentProject]:
@@ -150,7 +183,7 @@ def named(run: BrainRun, lane: str) -> BrainRun:
         if lane:
             raise NoSuchLaneError("this run asks its own learner's questions: leave `lane` out")
         return run
-    found = {name(x): x for x in of(run)}
+    found = {name(x): x for x in now(run)}
     if lane not in found:
         raise NoSuchLaneError(f"say whose finding this is: `lane` is one of {', '.join(found) or 'none'}")
     return found[lane]
@@ -167,7 +200,7 @@ def holding(run: BrainRun, output_id: int) -> BrainRun:
     out = BrainOutput.objects.filter(pk=output_id).first()
     if out is None:
         return run
-    return next((x for x in of(run) if (x.capability_id, x.subject_type, x.subject)
+    return next((x for x in now(run) if (x.capability_id, x.subject_type, x.subject)
                  == (out.capability_id, out.subject_type, out.subject)), run)
 
 

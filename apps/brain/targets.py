@@ -114,12 +114,12 @@ def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
 
 
 def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None,
-        group: LearningGroup | None = None, agent: Agent | None = None, person=None, by, cron: str = DEFAULT_CRON,
+        group: LearningGroup | None = None, agent: Agent | None = None, person=None, by, answers=None, cron: str = DEFAULT_CRON,
         tz: str = DEFAULT_TZ, operator: str = "") -> BrainTarget:
     """Aim `cap` at `workspace` (or at one thing in it: `project`, a workspace project of it; `group`, a learning group
     of it; `agent`, an agent of it or below it, for a system learner; `person`, a user, for a learner about one person)
     on a schedule of its own, run by `operator` (a slug; else the nearest operator placed there, `choose_operator`). The
-    caller has already checked `by` may manage learning there, and that only a person aims a learner at themselves
+    caller has already checked `by` (and `answers`, the person who answers for it when `by` is an agent's login) may manage learning there, and that only a person aims a learner at themselves
     (`api_manage`)."""
     named = [x for x in (project, group, agent, person) if x is not None]
     if len(named) > 1:
@@ -151,6 +151,7 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
             return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project, group=group,
                                               agent=agent, person=person, schedule=schedule, created_by=by,
+                                              created_for=answers,
                                               **({"max_runs_per_day": a_day} if a_day else {}))
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e

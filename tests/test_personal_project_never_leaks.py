@@ -256,6 +256,7 @@ QUERY_ALLOWLIST = {
     ("apps/brain/associate.py", "seed_missing"): "the tick seeds a signature for workspace-visible projects only; it shows nothing",
     ("apps/brain/findings.py", "acts_for"): "asks may_read_project on the row before saying a member may set the status of a project output they already see",
     ("apps/brain/lanes.py", "_projects"): "workspace-visible projects only, whose own sessions a run reads for that project's learning; nothing of a project is shown",
+    ("apps/brain/lanes.py", "read_by_every_lane"): "only whether a project's learning is open to its workspace, to keep the rest out of a run; nothing of it is shown",
     ("apps/brain/context.py", "_lanes"): "the names of the workspace-visible projects a run files for (lanes._projects), told to that run as its target's is",
     ("apps/brain/reading.py", "in_place"): "reads only the workspace of the project a run is about, to keep its reads to that workspace; nothing of the project is shown",
     ("apps/brain/sources.py", "drop_foreign_links"): "the ids of the projects of a moved session's new workspace, to delete its links to any other; nothing is shown",
