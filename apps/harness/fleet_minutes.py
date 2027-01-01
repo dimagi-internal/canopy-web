@@ -41,7 +41,7 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
         return None
     machines = view.in_service
     rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
-    row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
+    row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE, set_aside=False).first()
     leaving = fleet_replacements.emptying(fleet)
     idle = row is not None and row.reason in (fleet_replacements.Row.IDLE, fleet_replacements.Row.UNJOINED)
     spare = fleet_replacements.spare(view) if not view.starving and row is None else ""

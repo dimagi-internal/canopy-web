@@ -268,7 +268,7 @@ class RunnerFleetReplacement(models.Model):
         (WAITING, "Waiting its turn"), (STARTING, "Its replacement is starting"),
         (DRAINING, "Moving its sessions"), (DELETING, "Being deleted"), (DONE, "Deleted"),
         (CANCELLED, "Cancelled"), (GONE, "Left the fleet by itself")]
-    #: At most one machine of a fleet is in one of these.
+    #: At most one machine of a fleet is in one of these, `set_aside` ones apart.
     ACTIVE = (STARTING, DRAINING, DELETING)
     OPEN = (WAITING, *ACTIVE)
 
@@ -281,6 +281,9 @@ class RunnerFleetReplacement(models.Model):
     asked_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL,
                                  null=True, blank=True, related_name="+")
     status = models.CharField(max_length=10, choices=STATUS_CHOICES, default=WAITING)
+    #: DRAINING, with nothing left to move but work that a person must decide about: it is kept, takes
+    #: nothing new, and the next machine's replacement does not wait for it.
+    set_aside = models.BooleanField(default=False, db_default=False)
     #: What it waits for now, in one sentence; and, when a person should look, what is wrong.
     note = models.CharField(max_length=500, blank=True, default="")
     problem = models.CharField(max_length=500, blank=True, default="")
@@ -305,7 +308,8 @@ class RunnerFleetReplacement(models.Model):
     class Meta:
         ordering = ["-created_at"]
         constraints = [
-            models.UniqueConstraint(fields=["fleet"], condition=models.Q(status__in=["starting", "draining", "deleting"]),
+            models.UniqueConstraint(fields=["fleet"], condition=models.Q(
+                status__in=["starting", "draining", "deleting"], set_aside=False),
                                     name="one_active_replacement_per_fleet"),
             models.UniqueConstraint(fields=["fleet", "instance_id"],
                                     condition=models.Q(status__in=["waiting", "starting", "draining", "deleting"]),

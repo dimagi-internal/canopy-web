@@ -709,6 +709,74 @@ def test_kept_work_holds_only_its_own_machine(w, aws):
     assert not Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists()
 
 
+def _old_keeps_work(w):
+    """OLD is emptied onto NEW but for work only it has. -> (NEW's runners, that work's handoff)"""
+    w.starting()
+    new = w.machine(NEW)
+    w.tick()
+    moved, _ = w.session(new[0], "moved")
+    h = SessionHandoff.objects.create(session=moved, source_runner=w.old[0], target_runner=new[0],
+                                      source_session_key="moved", capture_status=SessionHandoff.FAILED,
+                                      close_status=SessionHandoff.KEPT, settled_at=timezone.now())
+    w.tick()
+    assert w.row().problem and not w.row().set_aside
+    return new, h
+
+
+def test_a_machine_kept_for_work_lets_the_next_be_replaced_and_goes_once_that_is_settled(w, aws):
+    _new, h = _old_keeps_work(w)
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=5))
+    assert w.row(NEW).status == Row.WAITING and not w.row().set_aside, "it may settle by itself"
+    w.tick(dt.timedelta(minutes=11))
+    assert (w.row().set_aside, w.row().status) == (True, Row.DRAINING) and w.row().problem
+    w.tick(dt.timedelta(minutes=11))
+    assert w.row(NEW).status == Row.STARTING and aws.calls[-1] == ("desired", 3)
+
+    third = w.machine(THIRD)
+    w.tick(dt.timedelta(minutes=12))
+    assert w.row(NEW).replacement_instance_id == THIRD
+    w.tick(dt.timedelta(minutes=12))
+    w.hand_over()
+    SessionHandoff.objects.filter(pk=h.pk).update(close_status=SessionHandoff.KEPT)   # OLD's is still undecided
+    w.tick(dt.timedelta(minutes=13))
+    w.hand_over()           # settled while NEW is being deleted: OLD waits for that
+    assert w.row(NEW).status == Row.DELETING and w.row().set_aside
+    assert aws.calls[-2:] == [("protect", NEW, False), ("desired", 2)]
+    assert aws.settle() == [NEW]
+    w.tick(dt.timedelta(minutes=14))
+    assert w.row(NEW).status == Row.DONE
+
+    # The machine it was emptied onto is gone, and it needs none: it does not go back to work.
+    w.tick(dt.timedelta(minutes=15))
+    assert (w.row().status, w.row().set_aside) == (Row.DELETING, False)
+    assert aws.settle() == [OLD]
+    w.tick(dt.timedelta(minutes=16))
+    assert w.row().status == Row.DONE
+    assert {r.instance_id for r in w.fleet.members.exclude(status=Runner.RETIRED)} == {THIRD}
+    assert not RunnerLeave.objects.filter(runner__in=third).exists()
+
+
+def test_a_machine_whose_sessions_cannot_move_still_holds_up_the_next(w, aws, monkeypatch):
+    """It is not only work to decide about: its sessions live there, and go on needing a place."""
+    new, _h = _old_keeps_work(w)
+    w.session(w.old[0], "stays", running=True)
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=11))
+    w.tick(dt.timedelta(minutes=25))
+    assert not w.row().set_aside and w.row(NEW).status == Row.WAITING
+
+
+def test_machines_set_aside_count_among_the_most_a_fleet_may_run(w, aws):
+    _old_keeps_work(w)
+    w.fleet.max_members = 2
+    w.fleet.save(update_fields=["max_members"])
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=11))
+    w.tick(dt.timedelta(minutes=11))
+    assert w.row().set_aside and w.row(NEW).status == Row.WAITING and "all 2 machines" in w.row(NEW).note
+
+
 @pytest.mark.parametrize(("manifest", "goes"), [({"untracked_files": ["a.md"], "skipped": []}, True),
                                                 ({"skipped": [{"path": "big.csv", "why": "over 5 MB"}]}, False)])
 def test_kept_work_canopy_web_holds_whole_keeps_no_machine(w, aws, manifest, goes):
