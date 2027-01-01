@@ -62,7 +62,7 @@ def test_a_branch_never_pushed_still_travels_with_its_commit(lost):
 
 def test_with_its_clone_gone_too_its_files_are_packed(lost, tmp_path):
     wt, _ = lost
-    shutil.rmtree(tmp_path / "session-clone")
+    (tmp_path / "session-clone").rename(tmp_path / "elsewhere")   # Windows does not delete git's read-only files
     _, m = handoff.capture(wt, prove=True)
     assert m["kind"] == "folder" and "README.md" in m["files"] and ".git" not in m["files"]
     assert handoff.own_work(m) and m["proof"]["ok"]
