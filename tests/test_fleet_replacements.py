@@ -22,6 +22,8 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, Vault, VaultKeyWrap
+from apps.attention import alerts
+from apps.attention.models import Alert
 from apps.canopy_sessions import handoff, runner_leave
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, Session, SessionHandoff
 from apps.events.models import Activity
@@ -41,6 +43,7 @@ from apps.harness.models import (
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.realtime import group_messages
+from tests.fixtures.repair_agent import looks_into_failures
 from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, fake_aws
 
 pytestmark = [pytest.mark.django_db]
@@ -211,13 +214,35 @@ def test_the_old_machine_works_on_until_the_new_one_is_ready_for_every_tree(w, a
     assert not RunnerLeave.objects.exists() and aws.calls == [("desired", 2)]
     assert row.problems[0]["problem"] == row.problem
     raised = alert.reconcile(timezone.now() + fleet_replacements.READY_WITHIN + alert.STUCK_AFTER)
-    assert [r.handler_user for r in raised] == [w.jj.pk]
+    assert len(raised) == 1
 
     Runner.objects.filter(pk=other.pk).update(ready=True, ready_note="")
     w.tick()
     assert w.row().status == Row.DRAINING and w.row().problem == ""
     assert RunnerLeave.objects.get(runner=w.old[0]).to_runner_id == home.pk
     assert len(w.row().problems) == 1, "the problem it had is kept"
+
+
+@pytest.mark.parametrize("steward", [True, False])
+def test_the_steward_agent_has_the_alert_first_and_the_owner_only_when_there_is_none(w, aws, steward):
+    """Most are a fault in canopy, which an agent can fix: the owner was mailed about each one."""
+    agent = None
+    if steward:
+        login = User.objects.create_user("steward", "steward@dimagi-ai.com", "pw")
+        WorkspaceMembership.objects.create(workspace=w.ws, user=login, role="editor")
+        agent = looks_into_failures(Agent.objects.create(slug="steward", name="Steward", email=login.email,
+                                                         workspace=w.ws, owner=w.jj, user=login))
+    w.starting()
+    Row.objects.update(problem="AWS refused to delete it", problem_since=timezone.now() - dt.timedelta(hours=1))
+    for _ in range(2):   # the next tick leaves it where it is
+        now = timezone.now()
+        alerts.apply_reconcile(alert.KIND, alert.reconcile(now), now)
+    a = Alert.objects.get(kind=alert.KIND)
+    assert (a.handler_agent, a.handler_user) == ((agent, None) if steward else (None, w.jj))
+    if steward:
+        alerts.hand_off(a, ask="May the old copy go?", by=agent.user)
+        a.refresh_from_db()
+        assert a.handler_user == w.jj, "what needs a person goes to the fleet's owner"
 
 
 def test_a_new_machine_without_the_vault_key_is_not_ready(w):

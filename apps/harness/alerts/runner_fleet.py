@@ -2,8 +2,10 @@
 
 `fleet_replacements` says what is wrong in each open replacement's `problem` (its clean
 machine never got ready, a session cannot move, AWS refused) and keeps the old machine
-until it is settled. One that has stood `STUCK_AFTER` is raised to the fleet's owner, who
-alone can act on the fleet; it resolves itself when the problem goes.
+until it is settled. One that has stood `STUCK_AFTER` is raised; it resolves itself when the
+problem goes. Most are a fault in canopy and the old machine works on meanwhile, so the workspace's
+steward agent has it first and hands the fleet's owner only what needs them. With no steward the
+owner is told at once.
 
 `problem` is one sentence with counts (it is also the fleet page's line). The alert's
 body adds what a person needs to act from the email alone: each session behind a
@@ -27,7 +29,8 @@ from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
 KIND = "runner_fleet"
 SEVERITY = "action"
-HANDLER = "source"
+HANDLER = "agent"
+PERSON_WITHOUT_STEWARD = True   # a machine nobody is told about is kept, and paid for, for good
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("open", "dismiss")
 
@@ -122,7 +125,7 @@ def _failing_starts(now) -> list[Raise]:
                   "no new one can help. Ask your agent to find out why."),
             details=("never joined: " + ", ".join(sorted(late)) + ". Each one's boot log is in canopy-web's own log: "
                      'search it for "never finished starting"'),
-            fingerprint="failing", handler_user=fleet.owner_id,
+            fingerprint="failing",
             ask=f"New computers for {fleet.name} keep failing to start."))
     return out
 
@@ -138,7 +141,6 @@ def reconcile(now) -> list[Raise]:
         url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=r.problem,
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
-        handler_user=r.fleet.owner_id,
         ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows] + _failing_starts(now)
 
 
@@ -152,6 +154,12 @@ def _fleet_of(alert) -> RunnerFleet | None:
         return RunnerFleet.objects.filter(pk=pk).first()
     row = RunnerFleetReplacement.objects.select_related("fleet").filter(pk=pk).first() if prefix == KIND else None
     return row.fleet if row else None
+
+
+def default_person(alert):
+    """The fleet's owner, who alone can act on the fleet."""
+    fleet = _fleet_of(alert)
+    return fleet.owner if fleet is not None else None
 
 
 def actions(alert, user) -> list[Action]:
