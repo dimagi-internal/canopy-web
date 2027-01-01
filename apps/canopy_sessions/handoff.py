@@ -413,11 +413,12 @@ UNFINISHED_NOTE = (
     "it is not done, do it now instead of asking for a go-ahead they already gave. First check what was already "
     "done, and repeat nothing that reached outside this machine (a message sent, a post, a merge). \"Wait\" above "
     "means only: start nothing nobody asked for.\n")
-#: Added for a parked session (`wake`): someone wrote, and that is why it starts now.
+#: Added for a parked session (`wake`): a message came, and that is why it starts now. `wake` runs before the message's
+#: turn exists, and canopy's own messages (a wait over, an approval decided) come the same way, so it names no writer.
 WOKEN_NOTE = (
-    "This conversation was idle when it moved, and it starts here now because someone has "
-    "written in it. Their message reaches you right after this one: once the state above is "
-    "checked, answer it. \"Wait\" above means only: nothing before their message.\n")
+    "This conversation was idle when it moved, and it starts here now because a message has come in it, from a person "
+    "or from canopy itself. The message reaches you right after this one: once the state above is checked, act on it. "
+    "\"Wait\" above means only: nothing before that message.\n")
 #: Added whenever a message waits behind the move. It joins this turn or runs after it, and is answered with where
 #: things stand: said before it too, the person reads one long report twice. Not after a cut-off run (`SAYS_HOW_FAR`).
 MESSAGE_FIRST_NOTE = (
