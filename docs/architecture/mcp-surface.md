@@ -53,7 +53,7 @@ canopy-web publishes over a thousand tools, so Claude Code defers them behind to
 
 * `initialize`'s `instructions` (situational block first, then a short orientation), which the client puts in the system prompt whether or not the tools are deferred;
 * `tools/list`: the matching tools carry `_meta["anthropic/alwaysLoad"]: true` and every registry tool its `anthropic/searchHint` (Claude Code reads both; the instructions are the guarantee, alwaysLoad is best effort);
-* the caller envelope's `situational_tools`, because a laptop session's MCP connection outlives the turn it was opened for; the canopy plugin's prompt hook prints it beside every prompt. It also names the agent's other open sessions on the same pull request, issue or task (`apps/harness/same_work.py::line_for`), only ones the asker may read.
+* the caller envelope's `situational_tools`, because a laptop session's MCP connection outlives the turn it was opened for; the canopy plugin's prompt hook prints it beside every prompt. It also names the agent's other open sessions on the same pull request, issue or task (`apps/harness/same_work.py::line_for`), only ones the asker may read, and the other runs of its schedule (`other_runs.py`).
 
 The turn is resolved from the connection's credential only: a caller token's turn, the turn a per-turn agent login serves, a chat key's session, or an `X-Canopy-Parent-Turn` this login is provably running. Add a tool here only when it is the right move in a moment and easy to miss; a tool for a task the agent sets out to do is found by searching. `apps/mcp/tests/test_situations.py` fails on a registry name that is not an MCP tool.
 

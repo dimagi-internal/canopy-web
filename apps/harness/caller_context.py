@@ -566,6 +566,8 @@ def build(turn, *, reader_user=None) -> dict:
         # tools and an agent never reads a description it did not search for. Additive.
         # Another open session of this agent on the same pull request, issue or task is told here too
         # (`same_work.line_for`), as when to use `canopy_sessions_send`.
+        # So is an unfinished earlier run of this turn's schedule, or a later one (`other_runs.lines_for`), as when to
+        # use `canopy_sessions_get_session`.
         "situational_tools": _situational_tools(turn, cs, reader_user, notes, results, held),
         # WHAT THIS AGENT'S OTHER CHATS WITH THE SAME PERSON LEFT HERE (`canopy_sessions.own_chat_notes`):
         # {written_by, passed_on_by, how_to_treat, notes: [{from_session_id, written_at, passed_on_at, text}]}. The
@@ -667,6 +669,20 @@ def _same_work(turn, reader_user) -> list[dict]:
     return [{"name": "canopy_sessions_send", "use_when": line}] if line else []
 
 
+def _other_runs(turn, reader_user) -> list[dict]:
+    from django.db import transaction
+
+    from . import other_runs  # noqa: PLC0415 — as its neighbours
+
+    try:
+        with transaction.atomic():      # as `_same_work`
+            lines = other_runs.lines_for(turn, reader_user)
+    except Exception:  # noqa: BLE001 — a hint never costs a turn its envelope
+        logger.warning("other runs of turn %s's schedule could not be read", turn.pk, exc_info=True)
+        return []
+    return [{"name": "canopy_sessions_get_session", "use_when": line} for line in lines]
+
+
 def _left_here(turn, reader_user, what: str) -> dict | None:
     """The block of `what` (a module of `canopy_sessions`) waiting for this turn's agent in its chat."""
     from importlib import import_module
@@ -685,7 +701,7 @@ def _situational_tools(turn, cs, reader_user=None, notes=None, results=None, hel
     from apps.canopy_sessions import held_reports, own_chat_notes, schedule_results  # noqa: PLC0415 — as above
 
     block = _tools_that_fit(turn, cs)
-    return {**block, "tools": (own_chat_notes.pointer(notes) + schedule_results.pointer(results)
+    return {**block, "tools": (_other_runs(turn, reader_user) + own_chat_notes.pointer(notes) + schedule_results.pointer(results)
                                + held_reports.pointer(held)
                                + _same_work(turn, reader_user) + block["tools"])}
 

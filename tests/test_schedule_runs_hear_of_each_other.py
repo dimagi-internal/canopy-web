@@ -1,0 +1,257 @@
+"""Two open runs of one schedule hear of each other (`harness.other_runs`).
+
+A machine move stopped a scheduled run; the next run of the schedule took over its pull requests; then the stopped
+one was told to go on, and pushed to the same branches. Each is now told in the context its turn already gets.
+"""
+from __future__ import annotations
+
+import datetime as dt
+import uuid
+
+import pytest
+from django.contrib.auth.models import User
+from django.db import connection
+from django.test.utils import CaptureQueriesContext
+from django.utils import timezone
+
+from apps.agents.models import Agent, AgentGrant
+from apps.canopy_sessions import carry_on
+from apps.canopy_sessions.models import Session
+from apps.canopy_sessions.participants import ensure_participant
+from apps.harness import caller_context, other_runs
+from apps.harness import initiator as who
+from apps.harness.models import AgentSchedule, Turn
+from apps.harness.schedule_turns import fire_schedule, run_schedule_now
+from apps.workspaces.models import Workspace, WorkspaceMembership
+from tests.fixtures.built_once import built_once
+
+pytestmark = pytest.mark.django_db
+NOW = timezone.now().replace(microsecond=0)
+
+
+@built_once
+def w():
+    owner = User.objects.create_user("jj", "jj@dimagi.com", "pw")
+    other = User.objects.create_user("al", "al@dimagi.com", "pw")
+    login = User.objects.create_user("hal", "hal@dimagi-ai.com", "pw")
+    ws = Workspace.objects.create(slug="dimagi", display_name="D", created_by=owner)
+    WorkspaceMembership.objects.create(user=owner, workspace=ws, role=WorkspaceMembership.OWNER)
+    WorkspaceMembership.objects.create(user=other, workspace=ws, role=WorkspaceMembership.EDITOR)
+    WorkspaceMembership.objects.create(user=login, workspace=ws, role=WorkspaceMembership.EDITOR)
+    agent = Agent.objects.create(slug="hal", name="Hal", workspace=ws, owner=owner, user=login)
+    AgentGrant.objects.create(agent=agent, kind=AgentGrant.PERSON, user=other, role="read_write")
+    return {"owner": owner, "other": other, "login": login, "ws": ws, "hal": agent}
+
+
+def _schedule(w, name="fixes", **kw):
+    return AgentSchedule.objects.create(agent=w["hal"], name=name, prompt="/hal:fixes", cron="0 */2 * * *",
+                                        timezone="UTC", created_by=w["owner"], **kw)
+
+
+def _starts(w, schedule, hours_ago, status=Turn.RUNNING, *, linked=True, turn=None):
+    """A run of `schedule` its clock fired `hours_ago`, claimed, in the session its runner made for it."""
+    at = NOW - dt.timedelta(hours=hours_ago)
+    turn = turn or fire_schedule(schedule, at)[0]
+    session = (Session.objects.create(workspace=w["ws"], agent=w["hal"], origin="runner", title="run")
+               if linked else None)
+    Turn.objects.filter(pk=turn.pk).update(status=status, created_at=at, claimed_at=at, canopy_session=session)
+    turn.refresh_from_db()
+    return turn
+
+
+def _wrote(session, user, status=Turn.RUNNING, **kw):
+    """A message of `user` starts a turn in `session`."""
+    return Turn.objects.create(chat_session=session, origin=Turn.ORIGIN_CANOPY_WEB_CHAT, prompt="Go on",
+                               idempotency_key=uuid.uuid4().hex, status=status, claimed_at=timezone.now(),
+                               enqueued_by=user, **{**who.for_user(user, via="chat", assurance=who.SESSION).fields(), **kw})
+
+
+def _told(turn, reader=None):
+    """What `turn`'s caller envelope says of other runs, which the canopy plugin prints beside its prompt."""
+    turn = Turn.objects.get(pk=turn.pk)
+    lines = [t["use_when"] for t in caller_context.build(turn, reader_user=reader)["situational_tools"]["tools"]
+             if t["name"] == "canopy_sessions_get_session"]
+    assert all(len(line) <= 240 for line in lines), "the plugin cuts it there"
+    return " | ".join(lines)
+
+
+def _archive(turn):
+    Session.objects.filter(pk=turn.canopy_session_id).update(status=Session.ARCHIVED)
+
+
+# ---- what happened ----------------------------------------------------------------
+
+def test_a_stopped_run_and_the_one_after_it_hear_of_each_other(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    late = _starts(w, s, 2, linked=False)                     # at its claim it has no session yet
+    told = _told(late)
+    assert f"/w/dimagi/sessions/{early.canopy_session_id}" in told and "earlier run" in told
+    assert "stopped part way" in told and "unfinished" in told
+
+    session = Session.objects.create(workspace=w["ws"], agent=w["hal"], origin="runner", title="run")
+    Turn.objects.filter(pk=late.pk).update(canopy_session=session)
+    # A third chat of the agent tells the stopped one to go on.
+    told = _told(_wrote(early.canopy_session, w["login"]))
+    assert f"/w/dimagi/sessions/{session.pk}" in told and "later run" in told and "is running now" in told
+    assert str(early.canopy_session_id) not in told
+
+
+def test_a_stopped_run_canopy_starts_again_hears_of_the_later_one(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    late = _starts(w, s, 2)
+    again = carry_on.after_cut_off(early.canopy_session, early, ref={})
+    assert "schedule_id" not in again.origin_ref
+    assert str(late.canopy_session_id) in _told(again)
+
+
+def test_a_later_run_that_ended_and_closed_is_still_told_and_said_not_to_run(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    late = _starts(w, s, 2, Turn.DONE)
+    _archive(late)
+    told = _told(_wrote(early.canopy_session, w["owner"]))
+    assert str(late.canopy_session_id) in told and "is not running now" in told
+
+
+def test_a_later_run_with_no_session_yet_is_named_by_its_turn(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    late = _starts(w, s, 2, linked=False)
+    assert f"turn {late.pk}" in _told(_wrote(early.canopy_session, w["owner"]))
+
+
+def test_a_later_slot_nothing_took_is_no_run(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    queued, _ = fire_schedule(s, NOW)
+    assert _told(_wrote(early.canopy_session, w["owner"])) == ""
+    Turn.objects.filter(pk=queued.pk).update(status=Turn.MISSED)
+    assert _told(_wrote(early.canopy_session, w["owner"], status=Turn.DONE)) == ""
+
+
+# ---- its neighbours ---------------------------------------------------------------
+
+def test_an_earlier_run_that_is_closed_is_not_told(w):
+    s = _schedule(w)
+    _archive(_starts(w, s, 4, Turn.DONE))
+    assert _told(_starts(w, s, 2)) == ""
+
+
+def test_an_earlier_run_that_ended_well_and_is_still_open_is_said_to_be_open(w):
+    s = _schedule(w)
+    _starts(w, s, 4, Turn.DONE)
+    told = _told(_starts(w, s, 2))
+    assert "is still open" in told and "stopped" not in told
+
+
+def test_of_several_earlier_runs_the_newest_open_one_is_named_and_the_rest_counted(w):
+    s = _schedule(w)
+    runs = [_starts(w, s, h, Turn.CANCELLED) for h in (10, 8, 6, 4)]
+    _archive(runs[0])
+    told = _told(_starts(w, s, 2))
+    assert str(runs[-1].canopy_session_id) in told and "and 2 more" in told
+
+
+def test_a_later_run_that_is_running_is_named_before_a_newer_one_that_is_not(w):
+    s = _schedule(w)
+    early = _starts(w, s, 8, Turn.CANCELLED)
+    at_work = _starts(w, s, 6, Turn.DONE)
+    _starts(w, s, 4, Turn.DONE)
+    _wrote(at_work.canopy_session, w["owner"])
+    told = _told(_wrote(early.canopy_session, w["owner"]))
+    assert str(at_work.canopy_session_id) in told and "is running now" in told and "and 1 more" in told
+
+
+def test_another_schedule_of_the_agent_is_not_told(w):
+    early = _starts(w, _schedule(w), 4, Turn.CANCELLED)
+    other = _starts(w, _schedule(w, "digest"), 2)
+    assert _told(other) == "" and _told(_wrote(early.canopy_session, w["owner"])) == ""
+
+
+def test_a_one_off_has_no_other_run(w):
+    at = NOW - dt.timedelta(hours=1)
+    s = _schedule(w, run_once_at=at)
+    run = _starts(w, s, 1)
+    assert _told(run) == "" and _told(_wrote(run.canopy_session, w["owner"], status=Turn.DONE)) == ""
+
+
+def test_an_earlier_run_a_person_took_over_is_told_both_ways(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.DONE)
+    ensure_participant(early.canopy_session, w["owner"], "owner")
+    _wrote(early.canopy_session, w["owner"])
+    late = _starts(w, s, 2)
+    assert str(early.canopy_session_id) in _told(late) and "is running now" in _told(late)
+    Turn.objects.filter(chat_session=early.canopy_session).update(status=Turn.DONE)
+    assert str(late.canopy_session_id) in _told(_wrote(early.canopy_session, w["owner"]))
+
+
+def test_the_later_run_hears_of_the_earlier_one_again_only_while_that_is_working(w):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2, Turn.DONE)
+    woken = _wrote(late.canopy_session, w["login"])
+    assert _told(woken) == ""                                 # it was told as it started
+    _wrote(early.canopy_session, w["login"])
+    assert str(early.canopy_session_id) in _told(woken)
+
+
+def test_a_run_started_by_hand_is_a_run_of_its_schedule(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    by_hand = _starts(w, s, 0, turn=run_schedule_now(s, clicked_by=w["owner"]))
+    assert str(early.canopy_session_id) in _told(by_hand)
+    assert str(by_hand.canopy_session_id) in _told(_wrote(early.canopy_session, w["owner"]))
+
+
+def test_runs_of_a_deleted_schedule_still_hear_of_each_other(w):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    s.delete()
+    assert str(late.canopy_session_id) in _told(_wrote(early.canopy_session, w["owner"]))
+
+
+def test_a_run_in_a_workspace_the_agent_left_is_not_told(w):
+    s = _schedule(w)
+    early = _starts(w, s, 4, Turn.CANCELLED)
+    elsewhere = Workspace.objects.create(slug="elsewhere", display_name="E",
+                                         created_by=User.objects.create_user("zo", "zo@dimagi.com", "pw"))
+    Session.objects.filter(pk=early.canopy_session_id).update(workspace=elsewhere)
+    assert _told(_starts(w, s, 2)) == ""
+
+
+def test_only_a_run_the_person_asking_may_read_is_told(w):
+    s = _schedule(w)
+    early, late = _starts(w, s, 4, Turn.CANCELLED), _starts(w, s, 2)
+    ensure_participant(early.canopy_session, w["other"], "editor")
+    assert _told(_wrote(early.canopy_session, w["other"], status=Turn.DONE)) == ""
+    asked = _wrote(early.canopy_session, w["owner"])
+    assert str(late.canopy_session_id) in _told(asked)
+    assert _told(asked, reader=w["other"]) == ""              # nor to somebody else reading the envelope
+    Turn.objects.filter(pk=asked.pk).update(capability="read")
+    assert _told(asked) == ""
+
+
+def test_a_turn_in_no_schedules_session_pays_one_lookup(w):
+    chat = Session.objects.create(workspace=w["ws"], agent=w["hal"], created_by=w["owner"])
+    turn = Turn.objects.get(pk=_wrote(chat, w["owner"]).pk)
+    other_runs.lines_for(turn)                                # loads what the envelope has loaded by then
+    with CaptureQueriesContext(connection) as q:
+        assert other_runs.lines_for(turn) == []
+    assert len(q) == 1
+
+
+def test_many_other_runs_cost_no_more_lookups_than_one(w):
+    s = _schedule(w)
+    first = _starts(w, s, 20, Turn.CANCELLED)
+    asked = Turn.objects.get(pk=_wrote(first.canopy_session, w["owner"]).pk)
+    costs = []
+    for hours in ([18], [16, 14, 12, 10, 8]):
+        for h in hours:
+            _starts(w, s, h, Turn.DONE)
+        other_runs.lines_for(asked)
+        with CaptureQueriesContext(connection) as q:
+            other_runs.lines_for(asked)
+        costs.append(len(q))
+    assert costs[0] == costs[1], costs
