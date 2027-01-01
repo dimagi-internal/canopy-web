@@ -50,6 +50,12 @@ def _part(name: str, improvement: bool = False):
     return of
 
 
+def _place(rows):
+    """Of the real findings, problems and improvements alike, those that name the right place to change."""
+    good, total = zip(_part("place")(rows), _part("place", True)(rows))
+    return sum(good), sum(total)
+
+
 def _real(improvement: bool):
     def of(rows):
         said = [a.verdict for a in _judged(rows, improvement)]
@@ -73,7 +79,7 @@ def _problems(rows):
 
 
 #: From a round's labels: (key, what it is about, whether more is better, how it is counted).
-AUDITED = (("problems", ALL, False, _problems), ("read", ALL, True, _read),
+AUDITED = (("problems", ALL, False, _problems), ("read", ALL, True, _read), ("place", ALL, True, _place),
            ("caught", PROBLEMS, True, _caught(*audits.MATCHED[0])), ("real", PROBLEMS, True, _real(False)),
            ("cause", PROBLEMS, True, _part("cause")), ("fix", PROBLEMS, True, _part("fix")),
            ("imp_caught", IMPROVEMENTS, True, _caught(*audits.MATCHED[1])), ("imp_real", IMPROVEMENTS, True, _real(True)),

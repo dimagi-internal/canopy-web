@@ -390,4 +390,5 @@ they were made (pulse.md).
 **By kind.** Each part says what it is `about`. Problems and improvements are never pooled: an improvement has its own caught,
 real and fix parts, and `imp_helped` (did the number it named as its outcome signal move) where a problem has `held`.
 `progress.found` counts what became of the problems, improvements and project ideas raised in each of the last weeks, over
-the outputs the reader may read; no audit judges an idea. Ada runs a round with her `brain-measure` skill.
+the outputs the reader may read; no audit judges an idea. `place` (does a real finding name the right place to change) is asked of
+both kinds together; a label that was not asked it is counted nowhere. Ada runs a round with her `brain-measure` skill.

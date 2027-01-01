@@ -26467,8 +26467,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Judge an audit drawn for you
-         * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-         *     `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+         * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix` and
+         *     whether it names the right `place`; or how many `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
          *     for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
          *     among them (`match_audit`). It changes no finding: it is how Brain is measured.
          */
@@ -74642,6 +74642,11 @@ export interface components {
              */
             readonly causes: readonly string[];
             /**
+             * Places
+             * @description What the place a real finding names for the fix may be said to be.
+             */
+            readonly places: readonly string[];
+            /**
              * Fixes
              * @description What a real finding's fix may be said to be.
              */
@@ -74702,6 +74707,12 @@ export interface components {
              * @description A session with issues: each kind there was.
              */
             readonly issue_types?: readonly string[];
+            /**
+             * Place
+             * @description A real finding: does it name the right place to change (`places`). Left out: not looked at.
+             * @default
+             */
+            readonly place: string;
             /**
              * Improvements
              * @description A session: how many clear improvements it showed a need for, though nothing broke. Left out: not looked for.
@@ -74787,7 +74798,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            readonly key: "problems" | "read" | "caught" | "real" | "cause" | "fix" | "held" | "imp_caught" | "imp_real" | "imp_fix" | "imp_helped" | "runs";
+            readonly key: "problems" | "read" | "place" | "caught" | "real" | "cause" | "fix" | "held" | "imp_caught" | "imp_real" | "imp_fix" | "imp_helped" | "runs";
             /**
              * About
              * @description Whether it is counted over findings of a problem, of an improvement to something that works, or neither.
