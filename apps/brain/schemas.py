@@ -473,6 +473,9 @@ class BrainReadSource(StrictModel):
     may_name: list[BrainReadNamed] = Field(default_factory=list, description="What a finding from this session may name "
                                            "in `body.facts` as also about: the projects it is firmly tied to, and the "
                                            "skills of a specialty it loaded.")
+    touched: list[BrainReadNamed] = Field(
+        default_factory=list, description="For a run that asks several learners' questions: everything canopy knows the "
+        "session worked with (its agent, the products it opened pull requests in, its projects, the skills it loaded).")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
     whole: bool = Field(False, description="Rows served whole (`whole`), for a closer look at a source already read.")
     provenance: BrainReadProvenance | None = Field(None, description="How the session went: who started it, in "
@@ -628,6 +631,8 @@ class BrainEmitIn(StrictModel):
                         "the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the "
                         "list of that thing, and the run's subject is told it is being handled there. Leave it "
                         "out when none is right or you cannot tell.")
+    lane: str = Field("", max_length=100, description="Whose finding it is, for a run whose context lists `lanes`: one of "
+                      "those, and then required. Leave it out otherwise.")
     judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
                                              "the next step and a prediction a later run marks. Send it too with a repeat "
                                              "of any kind that `asks` a question: without it, new words leave that "
@@ -1190,8 +1195,19 @@ class BrainRunContextPerson(StrictModel):
     name: str = ""
 
 
+class BrainRunContextLane(StrictModel):
+    lane: str = Field(description="What to put in `brain_emit`'s `lane`.")
+    learner: str
+    purpose: str
+    subject_type: str
+    subject: str = ""
+    name: str = Field("", description="The project's name, or the workspace.")
+    output_kinds: list[str] = Field(default_factory=list)
+
+
 class BrainRunContextFinding(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     kind: str
     key: str = ""
     title: str = ""
@@ -1206,6 +1222,7 @@ class BrainRunContextFinding(StrictModel):
 
 class BrainRunContextDismissed(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     kind: str
     key: str
     title: str = ""
@@ -1215,6 +1232,7 @@ class BrainRunContextDismissed(StrictModel):
 
 class BrainRunContextOther(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     learner: str
     kind: str
     title: str = ""
@@ -1222,6 +1240,7 @@ class BrainRunContextOther(StrictModel):
 
 class BrainRunContextPrediction(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     title: str = ""
     status: str = ""
     claim: str
@@ -1245,6 +1264,10 @@ class BrainRunContext(StrictModel):
     learner_name: str
     purpose_class: str
     purpose: str
+    mode: str = Field("", description="How it reads (`brain.modes`): system, project, team, judge, patterns, person, general.")
+    lanes: list[BrainRunContextLane] = Field(
+        default_factory=list, description="For a run that asks several learners' questions: each it may ask of every session "
+        "it is served. Every output names one. Empty for a run that asks its own learner's.")
     entry: str = ""
     output_kinds: list[str] = Field(default_factory=list)
     subject_type: str

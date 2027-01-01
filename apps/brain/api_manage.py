@@ -51,6 +51,7 @@ from . import (
     eligibility,
     groups,
     learning_reads,
+    modes,
     pace,
     participants,
     readers,
@@ -685,8 +686,13 @@ def why_not_read(request: HttpRequest, session_id: uuid.UUID, learner: str = rea
         raise ProblemError(404, "No such learner", type_=TYPE_NOT_FOUND)
     source = sources.existing(session)
     subject = user.pk if cap.purpose_class in ABOUT_A_PERSON else None
-    verdict = (eligibility.explain(source, cap, (cap.purposes or [""])[0], subject) if source is not None
-               else eligibility.Eligibility(False, "no_source"))
+    # A learner that asks others' questions may read what any of those may.
+    asked = list(BrainCapability.objects.filter(slug__in=modes.mode_of(cap).asks).order_by("slug")) if cap.enabled else []
+    verdict = eligibility.Eligibility(False, "no_source")
+    for c in (asked or [cap]) if source is not None else []:
+        verdict = eligibility.explain(source, c, (c.purposes or [""])[0], subject)
+        if verdict.ok:
+            break
     reason, words = _said(verdict.reason, user) if not verdict.ok else ("", "")
     return {"session_id": str(session.pk), "learner": cap.slug, "eligible": verdict.ok, "reason": reason,
             "explanation": words}

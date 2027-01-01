@@ -22,10 +22,11 @@ from __future__ import annotations
 
 import json
 
+from apps.agents.models import AgentProject
 from apps.canopy_sessions import access
 from apps.harness.models import Turn
 
-from . import alike, budget, findings, judgment
+from . import alike, budget, findings, judgment, lanes, modes
 from .models import BRAIN_RUN_KEY, BrainRun
 from .reading import candidates, projects_read, verdicts
 from .schemas import BrainRunContext
@@ -69,11 +70,15 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                  .select_related("initiator_user").first())
         accountable = getattr(first, "initiator_user", None)      # a system turn's accountable person
     lim, left = budget.limits(t), (budget.run_left(run) if run.state == BrainRun.OPEN else {"sources": 0, "outputs": 0})
-    total, known = findings.open_for(run, workspace=run.scope or None)
-    gone_total, gone = findings.dismissed_for(run, workspace=run.scope or None)
+    each, many = lanes.of(run), lanes.asks_many(run)
+    total, known = _of_each(each, many, findings.open_for)
+    gone_total, gone = _of_each(each, many, findings.dismissed_for)
+    _, others = _of_each(each, many, _others)
+    _, marks = _of_each(each, many, _predictions) if run.state == BrainRun.OPEN else (0, [])
     return {
         "version": VERSION,
         "run": run.pk, "state": run.state, "learner": cap.slug, "learner_name": cap.name,
+        "mode": modes.mode_of(cap).slug, "lanes": _lanes(each) if many else [],
         "purpose_class": cap.purpose_class, "purpose": run.purpose, "entry": cap.entry,
         "output_kinds": list(cap.output_kinds or []),
         "subject_type": run.subject_type, "subject": run.subject, "scope": run.scope,
@@ -87,11 +92,11 @@ def block(run: BrainRun, *, accountable=None) -> dict:
         "sessions_due": count, "source_ids_due": ids, "triage": triaged, "lookback_days": budget.lookback_days(t),
         "open_findings_total": total, "open_findings": known,
         "dismissed_findings_total": gone_total, "dismissed_findings": gone,
-        "others_findings": alike.for_run(run, workspace=run.scope or None),
-        "predictions_due": judgment.due_for(run) if run.state == BrainRun.OPEN else [],
+        "others_findings": others,
+        "predictions_due": marks,
         "budget": {"max_sources_per_run": lim.max_sources_per_run, "max_outputs_per_run": lim.max_outputs_per_run,
                    "sources_left": left["sources"], "outputs_left": left["outputs"]},
-        "how": ("Read the sessions due only with brain_read (each read is recorded, and only what everyone in a "
+        "how": (MANY if many else "") + ("Read the sessions due only with brain_read (each read is recorded, and only what everyone in a "
                 "session agreed to is served). Write findings with brain_emit, citing the sources read, with a "
                 "`key` naming what it is so a repeat folds into the open finding. Before you emit, check the open "
                 "findings: when one is the same problem, emit with its key (or `same_as` its id) so it folds (more "
@@ -119,6 +124,41 @@ def block(run: BrainRun, *, accountable=None) -> dict:
                 "budget. Anything else this turn makes in canopy is recorded "
                 "against the sessions it read, so a removal can reach it."),
     }
+
+
+#: What a run that asks several learners' questions is told before the rest.
+MANY = ("This run asks several learners' questions in one reading, listed in `lanes`: everyone in every session it is "
+        "served agreed to all of them. Every brain_emit names its `lane`: whose finding it is, which decides its kinds, "
+        "who reads it and which open findings it may fold into (each listed one names its `lane`). Where the "
+        "rest of this says `this run's subject`, read: the lane's. Each session's `touched` names what it worked with. ")
+
+
+def _of_each(each, many: bool, ask) -> tuple[int, list[dict]]:
+    """What `ask` answers for each lane, together, each row naming its lane when there are several."""
+    total, rows = 0, []
+    for lane in each:
+        n, got = ask(lane, workspace=lane.scope or None)
+        total += n
+        rows += [{**r, "lane": lanes.name(lane)} for r in got] if many else got
+    return total, rows
+
+
+def _others(lane, *, workspace) -> tuple[int, list[dict]]:
+    got = alike.for_run(lane, workspace=workspace)
+    return len(got), got
+
+
+def _predictions(lane, *, workspace) -> tuple[int, list[dict]]:
+    got = judgment.due_for(lane)
+    return len(got), got
+
+
+def _lanes(each) -> list[dict]:
+    projects = {str(p.pk): p.name for p in AgentProject.objects.filter(
+        pk__in=[x.subject for x in each if x.subject_type == "project"])}
+    return [{"lane": lanes.name(x), "learner": x.capability.slug, "purpose": x.purpose, "subject_type": x.subject_type,
+             "subject": x.subject, "name": projects.get(x.subject, x.subject) if x.subject_type == "project" else x.subject,
+             "output_kinds": list(x.capability.output_kinds or [])} for x in each]
 
 
 def _group(run: BrainRun, target) -> dict:
@@ -150,7 +190,11 @@ def prompt_lines(run: BrainRun, *, accountable=None, doc: dict | None = None) ->
              else f"one person's own sessions in {t['workspace']} and below" if t and t["kind"] == "person"
              else f"the workspace {t['workspace']} and the workspaces below it" if t else f"scope {run.scope or 'all'}")
     who = b["accountable"]["email"] if b["accountable"] else "nobody named"
-    return [f"Learner: {b['learner']} ({b['purpose_class']}, purpose {b['purpose']}); it emits {', '.join(b['output_kinds']) or 'nothing'}.",
+    return [f"Learner: {b['learner']} ({b['purpose_class']}, purpose {b['purpose']}); it emits "
+            + (f"{', '.join(b['output_kinds']) or 'nothing'}." if not b["lanes"] else "in the lanes below. Mode: "
+               f"{b['mode']}."),
+            *(f"- lane `{x['lane']}`: {x['learner']} for {x['subject_type']} {x['name']}; it takes "
+              f"{', '.join(x['output_kinds'])}" for x in b["lanes"]),
             f"Target: {where}." + (f" It reads the sessions of {', '.join(group['projects'])} together. Emit only what spans "
                                    "two or more of these projects; each project's own run covers the rest."
                                    + (f" What its people want looked for: {group['about']}" if group["about"] else "")
@@ -194,7 +238,11 @@ def _open_lines(b: dict) -> list[str]:
     head = (f"Open findings already held for this subject ({b['open_findings_total']}, most recently seen first"
             + (f"; the {more} oldest are not listed" if more > 0 else "") + "); reuse a key when it is the same problem:")
     return [head, *(f"- #{f['id']} key `{f['key'] or '(none)'}`: {f['title']} (seen {f['seen']}, last "
-                     f"{f['last_seen_at'][:10]}){_asks(f)}{_said(f)}" for f in known)]
+                     f"{f['last_seen_at'][:10]}{_in(f)}){_asks(f)}{_said(f)}" for f in known)]
+
+
+def _in(f: dict) -> str:
+    return f", lane {f['lane']}" if f.get("lane") else ""
 
 
 def _asks(f: dict) -> str:
@@ -212,7 +260,7 @@ def _others_lines(b: dict) -> list[str]:
     if not others:
         return []
     return ["Open findings of other learners about the same subject; name one with `same_as` when it is the same problem:",
-            *(f"- #{f['id']} ({f['learner']}, {f['kind']}): {f['title']}" for f in others)]
+            *(f"- #{f['id']} ({f['learner']}, {f['kind']}{_in(f)}): {f['title']}" for f in others)]
 
 
 def _said(f: dict) -> str:
@@ -230,4 +278,4 @@ def _dismissed_lines(b: dict) -> list[str]:
     head = (f"Dismissed lately ({b['dismissed_findings_total']}, most recently dismissed first"
             + (f"; the {more} oldest are not listed" if more > 0 else "")
             + "), dismissed — don't re-raise unless something changed:")
-    return [head, *(f"- #{f['id']} key `{f['key']}`: {f['title']} (dismissed {f['dismissed_at'][:10]}){_said(f)}" for f in gone)]
+    return [head, *(f"- #{f['id']} key `{f['key']}`: {f['title']} (dismissed {f['dismissed_at'][:10]}{_in(f)}){_said(f)}" for f in gone)]

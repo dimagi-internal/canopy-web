@@ -29,7 +29,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import eligibility, judgment, needs
+from . import eligibility, judgment, lanes, needs
 from .models import PROJECT, BrainCapability, BrainOutput, BrainRun, BrainRunRead, LookAlike, OutputLineage
 
 #: Of the sessions the finding with fewer cites, how many the other must cite too.
@@ -97,7 +97,7 @@ def may_add(run: BrainRun, out: BrainOutput) -> bool:
     if out.capability_id == run.capability_id:
         return True
     read = set(BrainRunRead.objects.filter(run=run).values_list("source_id", flat=True))
-    ok = eligibility.eligible_sources(out.capability, out.run.purpose if out.run_id else "", among=Q(pk__in=read))
+    ok = eligibility.eligible_sources(out.capability, lanes.purpose_of(out), among=Q(pk__in=read))
     return read <= set(ok.values_list("pk", flat=True))
 
 

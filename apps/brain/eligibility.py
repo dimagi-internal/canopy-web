@@ -238,25 +238,26 @@ def _user(user_id):
 
 # ---- the same question for many sources at once -------------------------------------------------------
 
-def eligible_sources(capability, purpose: str, subject=None, among: Q | None = None):
+def eligible_sources(capability, purpose: str, subject=None, among: Q | None = None, reader=None):
     """The `BrainSource`s `eligible` says yes to, as ONE queryset, for a read that lists (the project
     leg, a feature's reach). The structure is SQL; what is not (a consent's classes and workspaces, a
     standing rule, who is a member where) is judged in Python over the people who consented, once, and
     handed to the query as sets: still nothing cached, and `tests/test_brain_eligible_sources.py` holds it
     to `eligible` over a whole world. A subject is a user (or id) for `individual`/`memory`. `among` narrows it to the
     sources the caller is asking about: pass it when they are few, since each session started by email is asked about
-    in Python (`_live_people_agree`)."""
+    in Python (`_live_people_agree`). `reader`: the learner that does the reading when it asks `capability`'s questions for
+    it (`lanes`): a person's rule stopping either one counts."""
     cap = _capability(capability)
     if (cap is None or not cap.enabled or cap.purpose_class not in CLASSES
             or purpose not in (cap.purposes or [])):
         return BrainSource.objects.none()
-    return _sources(cap.purpose_class, slug=cap.slug, purpose=purpose, kinds=cap.source_kinds or [], subject=subject,
-                    among=among)
+    used_by = [(cap.slug, purpose), *((reader.slug, p) for p in (reader.purposes or [] if reader is not None else []))]
+    return _sources(cap.purpose_class, used_by=used_by, kinds=cap.source_kinds or [], subject=subject, among=among)
 
 
-def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None, among: Q | None = None):
-    """`eligible_sources` once the capability is known to run: `explain`'s rules for class `cls`, with `slug` and
-    `purpose` the capability's, as SQL plus sets judged once in Python."""
+def _sources(cls: str, *, used_by: list[tuple[str, str]], kinds, subject=None, among: Q | None = None):
+    """`eligible_sources` once the capability is known to run: `explain`'s rules for class `cls`, with `used_by` the
+    learners (and the purpose of each) a standing rule may name, as SQL plus sets judged once in Python."""
     none = BrainSource.objects.none()
     on = learning_reads.on_slugs()                                          # "Learning reads", as `explain` asks it
     if not on:
@@ -286,7 +287,7 @@ def _sources(cls: str, *, slug: str, purpose: str, kinds, subject=None, among: Q
         for ws in workspaces:
             denied = (ws not in roles.get(c.user_id, {}) or not covers(c, ws)
                       or any(rule_denies(r, capability=slug, purpose=purpose, cls=cls,
-                                         workspace=ws) for r in (c.standing_rules or [])))
+                                         workspace=ws) for r in (c.standing_rules or []) for slug, purpose in used_by))
             if denied:
                 bad_in.setdefault(ws, set()).add(c.user_id)
     consenting = set(users)

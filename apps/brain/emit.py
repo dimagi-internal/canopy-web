@@ -37,7 +37,7 @@ from apps.attention import plain
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import aggregate, alike, associate, budget, facts, findings, grounding, happened, judgment, learning_reads, outcomes, places, reading, reviewing
+from . import aggregate, alike, associate, budget, facts, findings, grounding, happened, judgment, lanes, learning_reads, outcomes, places, reading, reviewing
 from .eligibility import eligible
 from .knowledge import project as knowledge
 from .models import (
@@ -70,9 +70,11 @@ ONE_PROJECTS = ("update_draft", "contributor_page")
 def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_id: str = "", key: str = "",
          same_as: int | None = None, judged: dict | None = None, fix_in: str = ""):
     """Write one output, or fold a repeat into the open one it matches (`findings`). Returns the output; `folded` on
-    it says which happened."""
+    it says which happened. `run` is the lane it is filed in (`lanes`) when the run asks several learners' questions."""
     cap = run.capability
-    if learning_reads.run_refusal(cap, run.subject, run.scope) or not cap.enabled or run.state != BrainRun.OPEN:
+    reader = lanes.reader_of(run).capability
+    if (learning_reads.run_refusal(cap, run.subject, run.scope) or not cap.enabled or not reader.enabled
+            or run.state != BrainRun.OPEN):
         raise EmitRefusedError("this run may not emit")
     if kind not in (cap.output_kinds or []):
         raise EmitRefusedError(f"{cap.slug} emits {', '.join(cap.output_kinds) or 'nothing'}, not {kind!r}")
@@ -143,7 +145,7 @@ def emit(run: BrainRun, *, kind: str, title: str, body: dict, source_ids, turn_i
             scrubbed = {**scrubbed, outcomes.FIELD: outcomes.check_signal(body[outcomes.FIELD])}
         except ValueError as e:
             raise EmitRefusedError(f"{e}. Nothing was written") from e
-    fingerprint = hashlib.sha256(json.dumps([kind, clean_title, scrubbed, ids], sort_keys=True,
+    fingerprint = hashlib.sha256(json.dumps([kind, clean_title, scrubbed, ids, *([lanes.name(run)] if lanes.is_lane(run) else [])], sort_keys=True,
                                             default=str).encode()).hexdigest()
     try:
         judged = judgment.stated(judged) if judged else None
@@ -247,6 +249,9 @@ def write_lineage(run: BrainRun, out: BrainOutput, *, cited) -> None:
     OutputLineage.objects.filter(**of_out, source_id__in=cited & set(read), cited=False).update(cited=True)
     if run.capability_id != out.capability_id:
         fed_by(OutputLineage.objects.filter(**of_out, source_id__in=read), [[run.capability.slug, run.purpose]])
+    if lanes.is_lane(run):                       # the learner that read for it: a rule stopping that one reaches this too
+        reader = lanes.reader_of(run)
+        fed_by(OutputLineage.objects.filter(**of_out, source_id__in=read), [[reader.capability.slug, reader.purpose]])
 
 
 def add_people(row: OutputLineage, people) -> None:

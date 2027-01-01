@@ -18,6 +18,9 @@ INDIVIDUAL, MEMORY, PROJECT, SYSTEM = "individual", "memory", "project", "system
 #: `aggregate`: a person's sessions only ever count toward patterns seen across many people (`apps/brain/aggregate.py`),
 #: never quoted, never cited, never shown as theirs. Agreeing to `system` (which may quote) agrees to this too.
 AGGREGATE = "aggregate"
+#: The class of a learner that asks other learners' questions (`modes`) and holds nothing itself. Not one of `CLASSES`:
+#: nobody agrees to it, so nothing is read or kept under it, only under the class of the learner whose question it is.
+GENERAL = "general"
 CLASSES = (INDIVIDUAL, MEMORY, PROJECT, SYSTEM, AGGREGATE)
 #: A class a consent grants without naming it, because a class it does name allows strictly more.
 IMPLIED_BY = {AGGREGATE: (SYSTEM,)}
@@ -483,6 +486,9 @@ class BrainRun(models.Model):
     #: sources, at}`, the detail scrubbed and about the run, never a session's words. A run cannot emit a finding about
     #: its own reading (a finding quotes a session it read), so this is where that goes.
     problems = models.JSONField(default=list, blank=True, db_default=[])
+    #: For a run that asks several learners' questions (`modes`, `lanes`): which, each `{learner, purpose, subject_type,
+    #: subject, scope}`, fixed as it starts. Empty for a run that asks its own learner's.
+    lanes = models.JSONField(default=list, blank=True, db_default=[])
 
     @property
     def subject_user_id(self) -> int | None:

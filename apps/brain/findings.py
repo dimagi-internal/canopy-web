@@ -60,7 +60,7 @@ from apps.events import services as events
 from apps.workspaces import services as wsvc
 
 from . import actor as actor_mod
-from . import alike, budget, concerns, evidence, facts, groups, judgment, outcomes, outputs
+from . import alike, budget, concerns, evidence, facts, groups, judgment, lanes, outcomes, outputs
 from .knowledge import project as knowledge
 from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, SYSTEM, BrainOutput, BrainRun, BrainRunRead, BrainTarget, OutputLineage
 
@@ -641,7 +641,7 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
             if o.state != BrainOutput.ACTIVE or o.status == DUPLICATE:
                 raise MergeRefusedError(f"output {o.pk} is not one to merge (withdrawn, stale or merged already)")
         took = {"by_itself": by is None, "status": b.status, "seen": b.seen, "cited": []}
-        crosses, purpose = a.capability_id != b.capability_id, a.run.purpose if a.run_id else ""
+        crosses, purpose = a.capability_id != b.capability_id, lanes.purpose_of(a)
         for row in OutputLineage.objects.filter(output_kind="brain.output", output_id=str(b.pk)).select_related(
                 "source__session"):
             # Both: who was in it when it was read, and who answers for it now (an unattended one has only its owner).
@@ -657,7 +657,7 @@ def merge(keep: BrainOutput, dup: BrainOutput, *, by, acting: dict | None = None
             if not made and row.cited and not got.cited:
                 OutputLineage.objects.filter(pk=got.pk).update(cited=True)
             add_people(got, row.participant_scope or [])
-            own = [[b.capability.slug, b.run.purpose if b.run_id else ""]] if crosses else []
+            own = [[b.capability.slug, lanes.purpose_of(b)]] if crosses else []
             fed_by([got], [*own, *(x for x in row.learners if x[0] != a.capability.slug)])
         body = dict(a.body or {})
         note = {"id": b.pk, "key": b.key, "title": b.title, "seen": b.seen}
