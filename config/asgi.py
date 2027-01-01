@@ -38,6 +38,7 @@ from apps.listen.routing import websocket_urlpatterns as listen_ws_urlpatterns  
 from apps.mcp.server import build_http_app  # noqa: E402
 from apps.mcp.server import warm as _warm_mcp  # noqa: E402
 from apps.realtime.channels_auth import RealtimeAuthMiddleware  # noqa: E402
+from apps.realtime.late_frames import DropLateFrames  # noqa: E402
 from apps.realtime.origin import OriginValidator  # noqa: E402
 from apps.realtime.routing import websocket_urlpatterns as realtime_ws_urlpatterns  # noqa: E402
 from apps.realtime.unknown_path import UnknownPathConsumer  # noqa: E402
@@ -81,9 +82,10 @@ _django_with_ws = ProtocolTypeRouter(
         "http": _django_asgi_app,
         # Origins, not hosts: ALLOWED_HOSTS is `*` here (apps/realtime/origin.py).
         # Each socket gets its own sync thread (apps/common/thread_context.py).
-        "websocket": PerConnectionThread(OriginValidator(
+        # A frame sent after the socket closed is dropped (apps/realtime/late_frames.py).
+        "websocket": DropLateFrames(PerConnectionThread(OriginValidator(
             RealtimeAuthMiddleware(URLRouter(_websocket_urlpatterns))
-        )),
+        ))),
     }
 )
 
