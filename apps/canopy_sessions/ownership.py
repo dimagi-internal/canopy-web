@@ -80,6 +80,8 @@ TAKE_OVER_REASON = "taken over"
 REAPER = "canopy"
 #: Canopy's own sweeps, as an event's `system` (served `system:<name>`).
 SYS_REAPER, SYS_SETTLE, SYS_NUDGE = "reaper", "settle", "nudge"
+#: A schedule's new run closed an earlier one (`schedule_takeover`): one it goes on from, or one that was over.
+SYS_TAKEOVER, SYS_NEXT_RUN = "takeover", "next_run"
 
 
 class OwnershipRefused(ProblemError):

@@ -4,7 +4,7 @@ A run that was stopped (a machine move, say) keeps its open session, and the sch
 left. Started again after that, both would push to the same branches. So:
 
 * a run that **starts** is told of the earlier ones left unfinished, whose session is not closed: one that is working,
-  or one that stopped part way, until a later run that started after the stop has ended well. One that ended well is never
+  or one that stopped part way or that canopy stopped and closed for the new run (`schedule_takeover`), until a later run that started after the stop has ended well. One that ended well is never
   told: it is open mostly because it waits for a person. A later turn in the run is told only of one working again;
 * any turn in the session of an **earlier** run, in a fork of it or in a child of the same agent it manages, is told of
   the later ones that started, closed ones too: they may have finished its work. Once that run has ended well, only of
@@ -113,15 +113,17 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
     from apps.canopy_sessions import session_state  # noqa: PLC0415 — as `_readable`
 
     session_state.prime_working_runners(session_state.prime_state([o.canopy_session for o in others if o.canopy_session]))
-    runs = [(o, _working(o)) for o in others]
+    taken = _taken_over(others)
+    runs = [(o, _working(o) and o.canopy_session_id not in taken) for o in others]
     well = max((o.created_at for o, working in runs if not working and _ended_well(o)), default=None)
-    unfinished = [(o, working) for o, working in runs if working or not _ended_well(o) and (
-        well is None or _stopped_at(o) > well)]
+    unfinished = [(o, working) for o, working in runs if working or (
+        o.canopy_session_id in taken or not _ended_well(o)) and (
+        well is None or (taken.get(o.canopy_session_id) or _stopped_at(o)) > well)]
     # Its engine's word is no help here: it may be of `turn` itself.
     run_ended_well = run.pk != turn.pk and run.last_status == Turn.DONE
     after = [x for x in (unfinished if run_ended_well else runs) if x[0].created_at > run.created_at]
     before = [(o, working) for o, working in unfinished if o.created_at < run.created_at
-              and o.canopy_session.status == "active" and (working or run.pk == turn.pk)]
+              and (o.canopy_session.status == "active" or o.canopy_session_id in taken) and (working or run.pk == turn.pk)]
     out = []
     if after:
         last, working = next((x for x in after if x[1]), after[0])
@@ -130,10 +132,21 @@ def lines_for(turn: Turn, reader=None) -> list[str]:
                          ". Check what it took over before you do anything"))
     if before:
         last, working = next((x for x in before if x[1]), before[0])
-        state = "is running now" if working else "stopped part way"
+        state = ("is running now" if working else "was stopped and closed for you to take over"
+                 if last.canopy_session_id in taken else "stopped part way")
         out.append(_line(last, len(before), f"you start: an earlier run of this schedule {state}: ",
                          ". See what it left unfinished, and settle who does it before you push"))
     return out
+
+
+def _taken_over(runs) -> dict:
+    """{session: when} of those a later run took over and that are closed since."""
+    from apps.canopy_sessions import ownership  # noqa: PLC0415 — as `_readable`
+    from apps.canopy_sessions.models import SessionOwnershipEvent  # noqa: PLC0415 — as `_readable`
+
+    closed = [o.canopy_session_id for o in runs if o.canopy_session and o.canopy_session.status != "active"]
+    return dict(SessionOwnershipEvent.objects.filter(session__in=closed, system=ownership.SYS_TAKEOVER)
+                .order_by("at").values_list("session_id", "at")) if closed else {}
 
 
 def _readable(runs, readers) -> list[Turn]:

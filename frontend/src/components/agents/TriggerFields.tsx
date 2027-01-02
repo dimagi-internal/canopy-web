@@ -120,7 +120,7 @@ export function LimitFields({ limit, setLimit, limitError, gather, setGather, ga
 const CLOSING: { value: string; closes: boolean | null; label: string; says: string }[] = [
   { value: 'auto', closes: null, label: 'Canopy decides', says: 'A run that asks a person first stays open until it has been quiet for days.' },
   { value: 'on', closes: true, label: 'When its work is finished', says: 'A run that asks something stays open. You can still read and reopen a closed one.' },
-  { value: 'off', closes: false, label: 'Only when a person closes it', says: 'Every run stays open until somebody closes it.' },
+  { value: 'off', closes: false, label: 'Only when a person closes it', says: 'A finished run stays open until somebody closes it.' },
 ]
 
 /** Whether each run's session closes itself: the same three choices a session's own info shows. */
@@ -131,6 +131,19 @@ export function ClosingField({ value, onChange }: { value: boolean | null; onCha
       <select value={current.value} className="w-full"
         onChange={(e) => onChange((CLOSING.find((c) => c.value === e.target.value) ?? CLOSING[0]).closes)}>
         {CLOSING.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      </select>
+    </Field>
+  )
+}
+
+/** What a new run does with the earlier ones that are over. One still going is always taken over, and the hint says so. */
+export function PreviousRunsField({ value, onChange }: { value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <Field className="mb-4" label="When a new run starts"
+      hint={`${value ? 'One that asks something, or that somebody wrote in, stays open. ' : ''}A run that is still going is stopped and closed, and the new one takes over from it.`}>
+      <select value={value ? 'close' : 'leave'} className="w-full" onChange={(e) => onChange(e.target.value === 'close')}>
+        <option value="leave">Leave earlier finished runs open</option>
+        <option value="close">Close earlier finished runs</option>
       </select>
     </Field>
   )

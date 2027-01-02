@@ -48295,6 +48295,11 @@ export interface components {
             readonly finish_first: boolean;
             /** Close When Finished */
             readonly close_when_finished?: boolean | null;
+            /**
+             * Close Previous
+             * @default false
+             */
+            readonly close_previous: boolean;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48448,6 +48453,12 @@ export interface components {
              */
             readonly close_when_finished?: boolean | null;
             /**
+             * Close Previous
+             * @description Whether a new run closes the sessions of this schedule's earlier runs that are over. false (the default) leaves them. One that asks a person something, or that a person wrote in, stays open. A run still going when the next one starts is always stopped, closed and taken over, unless `finish_first`.
+             * @default false
+             */
+            readonly close_previous: boolean;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48527,6 +48538,11 @@ export interface components {
              * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
              */
             readonly close_when_finished?: boolean | null;
+            /**
+             * Close Previous
+             * @description Whether a new run closes the sessions of this schedule's earlier runs that are over. false (the default) leaves them. One that asks a person something, or that a person wrote in, stays open. A run still going when the next one starts is always stopped, closed and taken over, unless `finish_first`.
+             */
+            readonly close_previous?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**
@@ -48615,6 +48631,11 @@ export interface components {
             readonly finish_first: boolean;
             /** Close When Finished */
             readonly close_when_finished?: boolean | null;
+            /**
+             * Close Previous
+             * @default false
+             */
+            readonly close_previous: boolean;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48860,6 +48881,12 @@ export interface components {
              */
             readonly close_when_finished?: boolean | null;
             /**
+             * Close Previous
+             * @description Whether a new run closes the sessions of this schedule's earlier runs that are over. false (the default) leaves them. One that asks a person something, or that a person wrote in, stays open. A run still going when the next one starts is always stopped, closed and taken over, unless `finish_first`.
+             * @default false
+             */
+            readonly close_previous: boolean;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48965,6 +48992,11 @@ export interface components {
              * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
              */
             readonly close_when_finished?: boolean | null;
+            /**
+             * Close Previous
+             * @description Whether a new run closes the sessions of this schedule's earlier runs that are over. false (the default) leaves them. One that asks a person something, or that a person wrote in, stays open. A run still going when the next one starts is always stopped, closed and taken over, unless `finish_first`.
+             */
+            readonly close_previous?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**

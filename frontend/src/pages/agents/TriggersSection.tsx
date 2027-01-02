@@ -97,6 +97,7 @@ function Facts({ row, agentName }: { row: Trigger; agentName: string }): JSX.Ele
       )}
       {row.close_when_finished === true && <span className="block">Each run closes itself when finished</span>}
       {row.close_when_finished === false && <span className="block">Runs stay open until a person closes them</span>}
+      {row.close_previous && <span className="block">A new run closes the earlier finished ones</span>}
       {row.report_to_chat && <span className="block">Posts each result to the chat it was set up in</span>}
       {row.stopped && <span className="block text-destructive">Stopped: {row.stopped}</span>}
     </div>

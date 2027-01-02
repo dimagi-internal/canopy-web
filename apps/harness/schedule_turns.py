@@ -69,15 +69,27 @@ def supersede_open_turns(schedule, *, reason: str, spare_executing: bool = False
     grace-release are the same operation at two timescales.
 
     `spare_executing`: leave a turn that is running alone, retire only the queued."""
-    from .services import finish_turn  # services.py imports this module
+    from .services import cancel_turn, finish_turn  # services.py imports this module
 
     open_turns = _occurrences(schedule).filter(
         status__in=[Turn.QUEUED] if spare_executing else list(Turn.NON_TERMINAL))
     count = 0
     for turn in open_turns:
+        if turn.status in EXECUTING:
+            cancel_turn(turn)      # its machine is still at it, and ending the turn here tells it nothing
         finish_turn(turn, status=Turn.MISSED, result_note=reason, allow_queued=True)
         count += 1
     return count
+
+
+def _take_over(schedule, *, reason: str, spare_executing: bool = False) -> None:
+    """Make way for a new run: end the earlier ones' open turns, and close the sessions it takes over or replaces
+    (`canopy_sessions/schedule_takeover.py`)."""
+    from apps.canopy_sessions import schedule_takeover  # noqa: PLC0415 — canopy_sessions imports harness
+
+    earlier = [] if schedule.job else schedule_takeover.earlier_runs(_occurrences(schedule))
+    supersede_open_turns(schedule, reason=reason, spare_executing=spare_executing)
+    schedule_takeover.close(earlier, close_previous=schedule.close_previous)
 
 
 def schedule_initiator(schedule, *, manual: bool = False):
@@ -318,8 +330,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     with transaction.atomic():
         running = _job_running(schedule)
         if not Turn.keyed(key, Turn.scope_for(agent=schedule.agent)).exists():
-            supersede_open_turns(schedule, reason=f"superseded by slot {slot.isoformat()}",
-                                 spare_executing=running)
+            _take_over(schedule, reason=f"superseded by slot {slot.isoformat()}", spare_executing=running)
         turn, created = enqueue_turn(
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
@@ -396,7 +407,7 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE, b
     with transaction.atomic():
         if _job_running(schedule):
             raise JobStillRunning()
-        supersede_open_turns(schedule, reason="superseded by a manual run")
+        _take_over(schedule, reason="superseded by a manual run")
         turn, _created = enqueue_turn(
             agent=schedule.agent,
             origin=Turn.ORIGIN_CANOPY_SCHEDULER,
