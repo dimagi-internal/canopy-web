@@ -38,7 +38,7 @@ from apps.harness.models import Turn
 from .models import BrainTriage, SourceParticipant
 
 #: Bump when what a signal counts or how the score is made changes: older verdicts are then not used.
-VERSION = 3
+VERSION = 4
 #: How many due sessions (newest active first) one ask triages; past them the rest follow newest first.
 MAX = 200
 #: Each signal's weight and the count past which it adds nothing more.

@@ -15,6 +15,7 @@ from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from apps.agents.models import Agent
 from apps.canopy_sessions import transcript_read
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness.models import Runner, Turn
@@ -230,6 +231,18 @@ def test_a_command_a_schedule_sent_is_nobodys_typing_and_a_persons_is():
     s.messages.update(typed=True)
     importlib.import_module("apps.canopy_sessions.migrations.0104_scheduled_commands_not_typed").untype(live_apps, None)
     assert set(s.messages.filter(typed=False)) == {sent}
+
+
+def test_a_schedules_command_is_still_nobodys_typing_once_its_session_is_closed():
+    """A closed session's binding holds no key, so only the turn's own link says what started it."""
+    user, ws, _c = _ctx()
+    s = _web(ws, user, "run", at=T0)
+    agent = Agent.objects.create(slug="ada", name="Ada", email="ada@x.org", workspace=ws)
+    Turn.objects.create(agent=agent, canopy_session=s, origin="canopy_scheduler", prompt="/ada:turn now", idempotency_key="sched:1", workspace=ws)
+    row = _msg(s, 0, Message.USER, _command("ada:turn", "now"), typed=True)
+    importlib.import_module("apps.canopy_sessions.migrations.0105_scheduled_commands_of_closed_sessions").untype(live_apps, None)
+    row.refresh_from_db()
+    assert row.typed is False
 
 
 def test_human_inputs_page_forward_with_a_cursor():
