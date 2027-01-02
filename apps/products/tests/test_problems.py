@@ -793,6 +793,7 @@ def test_a_clean_release_answers_clean_and_one_not_heard_from_never_does(world):
     r = _since(world["viewer"], NEW)
     assert r.status_code == 409 and r.json()["error"] == "release_not_heard"
     assert OLD in r.json()["detail"] and "five minutes" in r.json()["detail"]
+    assert "ask with that release" in r.json()["detail"]       # its commit may have gone out inside a later one
     report(world, release=NEW)
     got = _since(world["viewer"], NEW).json()
     assert (got["problems"], got["since"]["new"], got["state"]) == ([], 0, "reporting")

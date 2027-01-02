@@ -27276,7 +27276,8 @@ export interface paths {
          *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
          *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
          *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not.
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not. A release holds every
+         *     commit before it: when yours went out inside a later one, ask with that one, which the refusal names.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
