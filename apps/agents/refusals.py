@@ -310,6 +310,27 @@ def make(code: str, *, agent=None, session=None, subject: str = "", **facts) -> 
                    _inputs=(agent, session, tuple(sorted(facts.items()))))
 
 
+#: The refusals that mean "the sender may not use this agent here", and what the conversation says of each. An unproven
+#: address reads like one nobody listed: that a line for it exists is the list's business.
+_TO_THE_ROOM = {
+    Code.NOT_ON_ACCESS_LIST: ("the sender of this message does not have access to {slug}", "give them access"),
+    Code.SENDER_NOT_PROVEN: ("the sender of this message does not have access to {slug}", "give them access"),
+    Code.PROFILE_NOT_OPEN: ("the sender's access to {slug} does not cover this conversation", "change that"),
+    Code.SENSITIVE_NOT_OPEN: ("the sender's access to {slug} does not cover this conversation", "change that"),
+}
+
+
+def said_in_conversation(code: str, agent) -> str | None:
+    """A refused message's reason as its conversation shows it, or None when the refusal is not about the sender's
+    access. Everyone in the conversation reads the same line, a site's visitor included, so it says "the sender",
+    not "you", and names roles, never a person or the list."""
+    if agent is None or code not in _TO_THE_ROOM:
+        return None
+    why, fix = _TO_THE_ROOM[Code(code)]
+    slug = agent.slug
+    return f"{why.format(slug=slug)}. {slug}'s owner or an admin of it can {fix}; then send the message again."
+
+
 def cannot_write_message(session, user=None) -> str:
     """What every send path says to someone who may read `session` but not write in it. `user`: the request's, so
     an agent working for someone who may write there is told how to do it as them (`_as_the_asker`), and one whose own

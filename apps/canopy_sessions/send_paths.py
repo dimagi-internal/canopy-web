@@ -25,7 +25,7 @@ from dataclasses import dataclass
 
 from ninja.errors import HttpError
 
-from apps.harness import clis, sensitivity
+from apps.harness import clis, sensitivity, turn_status
 
 from . import caller_conversation, services
 from . import send
@@ -142,3 +142,10 @@ def send_from(
     if spec.inline:
         send.maybe_execute_inline(turn)
     return message, turn
+
+
+def not_run_note(turn) -> str:
+    """What a send's answer says when its sender may not use the agent, so a caller that is not watching the
+    conversation does not wait for a reply that cannot come; "" otherwise."""
+    why = turn_status.not_open_to_sender(turn) if turn is not None else None
+    return f"Not run: {why}" if why else ""

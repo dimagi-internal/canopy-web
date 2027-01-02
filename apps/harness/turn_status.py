@@ -109,7 +109,8 @@ class TurnStatus:
     menu_pending: bool = False
     #: WHY a failed ask failed, in the runner's words (its `result_note`) — for
     #: FAILED, the one state whose cause cannot be inferred from the state itself
-    #: — or, for CANCELLED, the admission rule that rejected it (`rejection`).
+    #: — or, for CANCELLED, the admission rule that rejected it (`rejection`) or
+    #: that its sender may not use the agent (`not_open_to_sender`).
     detail: str | None = None
     #: When the turn reached a terminal state. Lets a client tell a failure that
     #: is still the conversation's last word from one the session has since
@@ -221,6 +222,17 @@ def rejection(turn: Turn) -> str | None:
     if not note.startswith(REJECTED_PREFIX):
         return None
     return note.removeprefix(REJECTED_PREFIX).strip()[:DETAIL_MAX] or None
+
+
+def not_open_to_sender(turn: Turn) -> str | None:
+    """Why this turn was never run, when its sender may not use the agent: refused as it was sent, or at its claim.
+    None for a turn that ended for any other reason."""
+    from apps.agents import refusals  # noqa: PLC0415 — agents imports this package
+
+    stored = getattr(turn, "resolved_context", None) or {}
+    if turn.status != Turn.CANCELLED or stored.get("access") != "refused":
+        return None
+    return refusals.said_in_conversation((stored.get("refusal") or {}).get("code") or "", turn.acting_agent)
 
 
 #: How the runner says why a turn stopped (`canopy_acp/turn.py`): the note's last line, under
@@ -387,7 +399,7 @@ def derive(turn: Turn, *, reach=None, cloud=None, menu_pending: bool = False,
         last_seen_at=turn.claimed_by.last_heartbeat_at if turn.claimed_by_id else None,
         menu_pending=menu_pending,
         detail=(failure(turn) if state == FAILED
-                else rejection(turn) if state == CANCELLED else None),
+                else rejection(turn) or not_open_to_sender(turn) if state == CANCELLED else None),
         finished_at=turn.finished_at if state in TERMINAL else None,
         # Named only when the requirement is what blocks it (`Reach`), so a turn
         # stuck on routing or confinement is not blamed on the requirement.
