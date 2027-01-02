@@ -27276,8 +27276,12 @@ export interface paths {
          *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
          *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
          *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not. A release holds every
-         *     commit before it: when yours went out inside a later one, ask with that one, which the refusal names.
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not. Ask with your own merged
+         *     commit: when it went out inside a later release, the answer is since the first release that holds it
+         *     (`since.release`; `since.for_commit` is then the commit you asked with, and `since.running` says what runs now holds
+         *     it). canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
+         *     `owner/name` in its `repos`) and a recent commit; else the refusal names the live release, to ask with if it holds
+         *     yours.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
@@ -77186,7 +77190,7 @@ export interface components {
             readonly description: string;
             /**
              * Repos
-             * @description Its repositories, if you want them named.
+             * @description Its repositories, if you want them named. A public one as `owner/name` lets `since_release` find the release a commit went out in.
              */
             readonly repos?: readonly string[];
             /**
@@ -77696,6 +77700,11 @@ export interface components {
              * Format: date-time
              */
             readonly first_heard_at: string;
+            /**
+             * For Commit
+             * @default
+             */
+            readonly for_commit: string;
             /** Running */
             readonly running: boolean;
             /** Seen */
