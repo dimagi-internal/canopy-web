@@ -434,7 +434,8 @@ WORTH_KNOWING = "worth_knowing"
 #: only record of a person's yes.
 REASON_BEFORE = "reason_before"
 #: Where it keeps, on `fix_proof` too, why a fix did not hold: `{"why", "at"}` of its last reopening that
-#: said so. A later reason or a later fix never writes over it, so the next fixer reads what the last fix missed (`reopened_why`).
+#: said so. A later reason or a later fix never writes over it, so the next fixer reads what an earlier fix missed (`reopened_why`).
+#: `untold` is when it was set back after that with no reason: a person's next words are then the reason, an agent's are not.
 REOPENED = "reopened"
 #: The work kind of a session asked to fix a finding (`fix_done`, which reads this module).
 FIX_WORK = "brain_finding"
@@ -478,21 +479,26 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
         if same:
             body = row.body if isinstance(row.body, dict) else {}
             before = {k: v for k, v in (row.fix_proof or {}).items() if k in (REASON_BEFORE, REOPENED)}
+            kept = (row.fix_proof or {}).get(REOPENED) or {}
+            if why and not acting and kept.get("untold") and row.status in FOLDS_INTO:
+                before[REOPENED] = {"why": why, "at": kept["untold"]}
+            told = before.get(REOPENED) != (row.fix_proof or {}).get(REOPENED)
             noted = bool(worth_knowing) and body.get(WORTH_KNOWING) != worth_knowing
             BrainOutput.objects.filter(pk=out.pk).update(
-                checked_at=now, **said, **({"status_why": why} if why else {}), **({"fix_proof": {**before, **proof}} if proof else {}),
+                checked_at=now, **said, **({"status_why": why} if why else {}), **({"fix_proof": {**before, **proof}} if proof
+                   else {"fix_proof": {**(row.fix_proof or {}), **before}} if told else {}),
                 **({"body": {**body, WORTH_KNOWING: worth_knowing}} if noted else {}))
         if not same:
             why = why or (row.status_why if status == was else "")     # a faded one kept: the reason still stands
             extra = {"fix_refs": evidence.merged(row.fix_refs, refs)} if refs else {}
             extra |= _with_signal(row, signal)
             failed = (row.fix_proof or {}).get(REOPENED)
-            if was == DONE and status in FOLDS_INTO and why:    # an Undo gives none, and takes none away
-                failed = {"why": why, "at": now.isoformat()}
+            if was == DONE and status in FOLDS_INTO:            # an Undo gives no reason, and takes none away
+                failed = {"why": why, "at": now.isoformat()} if why else {**(failed or {}), "untold": now.isoformat()}
                 extra["fix_proof"] = {**(row.fix_proof or {}), REOPENED: failed}
             if status == DONE:
                 # an earlier fix's proof says nothing of this one; why it failed does
-                extra["fix_proof"] = {**(proof or {}), **({REOPENED: failed} if failed else {})}
+                extra["fix_proof"] = {**(proof or {}), **({REOPENED: failed} if (failed or {}).get("why") else {})}
                 if row.status_why and row.status_why != why:
                     extra["fix_proof"] = {**extra["fix_proof"], REASON_BEFORE: row.status_why}
             if worth_knowing:
@@ -532,12 +538,9 @@ def set_status(out: BrainOutput, status: str, *, by, acting: dict | None = None,
     return out
 
 
-def reopened_why(out: BrainOutput, since=None) -> str:
-    """Why the last fix of `out` did not hold, as whoever set it back said it; "" when nobody said, or before `since`."""
-    kept = (out.fix_proof or {}).get(REOPENED)
-    if not isinstance(kept, dict) or (since is not None and str(kept.get("at") or "") < since.isoformat()):
-        return ""
-    return str(kept.get("why") or "")
+def reopened_why(out: BrainOutput) -> str:
+    """Why a fix of `out` did not hold, as whoever set it back last said it; "" when nobody ever said."""
+    return str(((out.fix_proof or {}).get(REOPENED) or {}).get("why") or "")
 
 
 def reopen(out: BrainOutput, run: BrainRun, *, why: str) -> BrainOutput:

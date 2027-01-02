@@ -56491,7 +56491,7 @@ export interface components {
             readonly reason_before: string;
             /**
              * Reopened Why
-             * @description Why its last fix did not hold, when it was set back from `done` and somebody said: what the next fix has to do differently.
+             * @description Why an earlier fix did not hold, as last said when it was set back from `done`: what the next fix has to do differently.
              * @default
              */
             readonly reopened_why: string;

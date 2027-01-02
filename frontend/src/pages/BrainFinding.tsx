@@ -397,7 +397,7 @@ function FindingDetail({ ws, o }: { ws: string; o: BrainOutput }): JSX.Element {
           </ul>
         </Field>
       )}
-      {live && o.reopened_why && <Field label="Why the last fix did not hold"><q>{o.reopened_why}</q></Field>}
+      {live && o.reopened_why && <Field label="Why an earlier fix did not hold"><q>{o.reopened_why}</q></Field>}
       {!live && o.fix_proof && <Field label={HOW_FIXED[o.fix_proof.how]}>{o.fix_proof.checked}</Field>}
       {statusOf(o) === 'done' && o.reason_before && <Field label="Said before it was fixed"><q>{o.reason_before}</q></Field>}
       {str(body.worth_knowing) && <Field label="Worth knowing">{str(body.worth_knowing)}</Field>}

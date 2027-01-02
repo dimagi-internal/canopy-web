@@ -413,4 +413,27 @@ def test_why_a_fix_did_not_hold_outlives_later_notes_and_the_next_fix(w):
     assert findings.reopened_why(out) == "The plain case still failed on Tuesday."
     out = findings.set_status(findings.set_status(out, "done", by=by), "open", by=by, why="Now the other case fails.")
     assert findings.reopened_why(out) == "Now the other case fails."
-    assert findings.reopened_why(out, since=timezone.now() + dt.timedelta(hours=1)) == ""
+
+
+def test_a_reason_given_a_moment_after_a_finding_was_set_back_is_kept_as_the_reason(w):
+    from apps.brain import fixes, lately  # noqa: PLC0415
+
+    def told():
+        [row] = lately.fixing(BrainOutput.objects.all(), ["acme"], timezone.now() - dt.timedelta(hours=1))["reopened_named"]
+        return row["why"]
+
+    out = BrainOutput.objects.create(capability=w["sys"], kind="finding", workspace=w["ws"], subject_type="system", subject="acme",
+                                     title="Slow page", status="done", status_at=timezone.now() - dt.timedelta(days=2), judgment={
+                                         "scored": [{"held": False, "why": "The check saw it.", "at": timezone.now().isoformat()}]})
+    by, agent = w["owner"], {"agent": "ada"}
+    out = findings.set_status(out, "open", by=by, why="First fix: the plain case failed.")
+    out = findings.set_status(findings.set_status(out, "done", by=by), "open", by=by)            # set back again, no reason yet
+    assert told() == "" and findings.reopened_why(out) == "First fix: the plain case failed."    # no older word is its reason
+    out = findings.set_status(out, "open", by=w["op"].user, acting=agent, why="Built; waits for Monday.")
+    assert findings.reopened_why(out) == "First fix: the plain case failed."                     # an agent's note is no reason
+    out = findings.set_status(out, "open", by=by, why="Second fix: the long case failed.")
+    out = findings.set_status(out, "accepted", by=w["op"].user, acting=agent, why="Built again.")
+    assert told() == findings.reopened_why(out) == "Second fix: the long case failed."           # not what the older check saw
+    assert "did not hold: Second fix: the long case failed." in fixes.brief(out, by, w["op"], fixes.FIX)
+    out = findings.set_status(out, "accepted", by=by, why="Go on.")                              # only the first words after it
+    assert findings.reopened_why(out) == "Second fix: the long case failed."

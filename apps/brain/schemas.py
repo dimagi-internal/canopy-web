@@ -391,8 +391,8 @@ class BrainOutputOut(StrictModel):
                                         "tests, links.")
     fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
     reason_before: str = Field("", description="The `status_why` that stood before it was set done, which `done` replaced.")
-    reopened_why: str = Field("", description="Why its last fix did not hold, when it was set back from `done` and somebody "
-                                              "said: what the next fix has to do differently.")
+    reopened_why: str = Field("", description="Why an earlier fix did not hold, as last said when it was set back from "
+                                              "`done`: what the next fix has to do differently.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")

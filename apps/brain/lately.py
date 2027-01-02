@@ -64,12 +64,15 @@ def reading(user, slugs, since: dt.datetime, now: dt.datetime) -> dict:
 
 
 def _why(out: BrainOutput, since: dt.datetime) -> str:
-    """Why `out`'s fix did not hold: what the check that reopened it saw (its last failed prediction), else what whoever
-    set it back said, else what its status says."""
+    """Why `out`'s fix did not hold, the newest word in the window: what a check that reopened it saw (its last failed
+    prediction), or what whoever set it back said. Neither: what its status says."""
     failed = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("held") is False]
-    said = failed[-1] if failed else {}
-    return str((said.get("why") if str(said.get("at") or "") >= since.isoformat() else "")
-               or findings.reopened_why(out, since) or out.status_why or "")[:600]
+    back = (out.fix_proof or {}).get(findings.REOPENED) or {}
+    said = [(str(s.get("at") or ""), str(s.get("why") or "")) for s in (*failed[-1:], back)]
+    if back.get("untold"):                                  # set back again and nobody said why: no older word is its reason
+        said = [(at, why) for at, why in said if at >= str(back["untold"])]
+    _at, why = max((x for x in said if x[0] >= since.isoformat()), default=("", ""))
+    return (why or out.status_why or "")[:600]
 
 
 def _named(rows, since: dt.datetime | None = None) -> list[dict]:
