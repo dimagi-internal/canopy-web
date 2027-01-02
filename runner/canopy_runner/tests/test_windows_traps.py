@@ -6,7 +6,7 @@ import importlib.util
 import os
 import shutil
 import sys
-from pathlib import Path
+from pathlib import Path, PurePosixPath
 
 import pytest
 from windows_traps import refused_name
@@ -90,7 +90,7 @@ def test_a_marked_test_meets_none(tmp_path):
 @pytest.mark.parametrize("path, bad", [
     ("/tmp/a/b.txt", ""), ("../a/./b", ""), (b"/tmp/ok", ""), (3, ""), ("/dev/null", ""), ("/x/console.log", ""),
     ("/tmp/a:b/c", "a:b"), ("/tmp/a\\b", "a\\b"), ("/tmp/end.", "end."), ("/tmp/end ", "end "), ("/tmp/NUL", "NUL"),
-    ("aux.txt", "aux.txt"), (b"caf\xe9", "caf\udce9"), (Path("x/caf\udce9"), "caf\udce9")])
+    ("aux.txt", "aux.txt"), (b"caf\xe9", "caf\udce9"), (PurePosixPath("x/caf\udce9"), "caf\udce9")])
 def test_which_names_are_refused(path, bad):
     """Windows itself makes some of these without an error, under another name."""
     assert refused_name(path) == bad
