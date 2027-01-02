@@ -95,7 +95,8 @@ keeps its learning to its people no task is made. The task's end never settles t
 to whoever may (`findings.actor_may_set`). `GET …/outputs/?project=<workspace>/<handle>` is one project's findings.
 
 **Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
-(`facts.reopened`): the people saying its fix did not do it.
+(`facts.reopened`): the people saying its fix did not do it. An agent must say `why`. The reason stays
+on `fix_proof` (`findings.REOPENED`) through later reasons and later fixes, and is read as `reopened_why`.
 
 **How the change was started** (`facts.initiative_of`), on the decided and done facts: `unprompted` (an agent in a
 turn no person asked for: a schedule, a learning run, its own work), `asked` (an agent in a turn a person asked for:

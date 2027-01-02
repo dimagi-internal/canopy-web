@@ -653,6 +653,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fix_proof": ({"how": o.fix_proof["how"], "checked": o.fix_proof.get("checked", "")}
                            if (o.fix_proof or {}).get("how") else None),
              "reason_before": (o.fix_proof or {}).get(findings.REASON_BEFORE, ""),
+             "reopened_why": findings.reopened_why(o),
              "task": filed.get(o.pk), "may_add_task": may_file(o),
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
@@ -706,7 +707,8 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-    back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+    back from `done` to open or accepted is reopened: its fix did not do it, and an agent says `why`, which stays on
+    the finding for its next fixer (`reopened_why`). `why` is the person's reason: kept on the
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
@@ -733,6 +735,10 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
         checking = sent is not None and sent.to_check
         if checking and payload.status == findings.OPEN and not (payload.why or "").strip():
             raise ValueError("a check that sets a finding open again says `why`: what you repeated and what happened")
+        if (actor.is_agent and out.status == findings.DONE and payload.status in findings.FOLDS_INTO
+                and not (payload.why or "").strip()):
+            raise ValueError("an agent that sets a finished finding back says `why`: what it saw that shows the fix did "
+                             "not hold. The next fixer reads it")
         fixing = payload.status == findings.DONE and (checking or out.status != findings.DONE)
         if payload.how or payload.checked or (actor.is_agent and fixing):
             if payload.status != findings.DONE:
