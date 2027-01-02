@@ -19,7 +19,8 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
 - `burst.py` sets the variable once every repo has a machine online, usually within 3 minutes of the approval, and
   removes it before ending anything.
 - Each machine takes one job and powers off, which terminates it. `burst.py` asks AWS every 15 seconds which are gone and
-  starts their replacements, four side by side and in turns between the repos, while the jobs it last counted need them. One that is not
+  starts their replacements, in turns between the repos, while the jobs it last counted need them. It starts them one by one:
+  four side by side were up sooner, but ran their first tests at about half the speed. One that is not
   online 8 minutes after it started is ended and replaced.
 - `burst.py` stops every 15 minutes and canopy starts it again within a minute. Machines, running jobs and where new jobs go
   are untouched, so a 30-minute burst tests everything a longer one does.

@@ -10,8 +10,6 @@ import json
 import re
 import subprocess
 import sys
-import threading
-import time
 from pathlib import Path
 
 import pytest
@@ -58,7 +56,7 @@ class World:
         self.jobs, self.boots, self.canopy_down, self.over, self.launch_error = 0, True, False, False, None
         self.strangers, self.down, self.github_down = [], None, False
         self.secrets, self.hung, self.look_error, self.aws_error = {"GITHUB_TOKEN": "t"}, set(), None, None
-        self.web_jobs, self.looks, self.lock, self.starts = 0, 0, threading.Lock(), []
+        self.web_jobs, self.looks, self.starts = 0, 0, []
         self.restart()
 
     def restart(self):
@@ -121,11 +119,10 @@ class World:
         return self.strangers
 
     def new_runner(self, repo):
-        with self.lock:   # machines are started side by side
-            self.n += 1
-            r = {"id": self.n, "name": f"ci-burst-{self.n:010x}", "busy": False, "repo": repo}
-            self.registered[self.n] = r
-            self.starts.append(repo)
+        self.n += 1
+        r = {"id": self.n, "name": f"ci-burst-{self.n:010x}", "busy": False, "repo": repo}
+        self.registered[self.n] = r
+        self.starts.append(repo)
         return {"runner": r, "encoded_jit_config": JIT}
 
     def runners(self, repo):
@@ -252,23 +249,13 @@ def test_a_repo_github_did_not_answer_for_gets_no_guesses_between_looks():
     assert w.starts.count("labs") == made
 
 
-def test_machines_start_side_by_side_in_turns_and_never_more_than_asked_for():
+def test_machines_start_in_turns_and_never_more_than_asked_for():
     w = World(machines=9, hours=3)
     w.go(60)
     w.starts.clear()
     w.jobs = w.web_jobs = 20
-    at_once, most, real = [], [], w.launch
-
-    def slow(*args):
-        at_once.append(1)
-        most.append(len(at_once))
-        time.sleep(0.02)
-        at_once.pop()
-        real(*args)
-    w.launch = slow
     w.go(75)
-    assert len(w.up) == 9 and 1 < max(most) <= c.AT_ONCE
-    assert abs(w.starts[:4].count("labs") - w.starts[:4].count("web")) == 0   # neither repo waits for the other's
+    assert len(w.up) == 9 and w.starts[:4] in (["labs", "web"] * 2, ["web", "labs"] * 2)   # neither waits for the other's
 
 
 def test_a_repo_whose_machines_will_not_start_is_not_tried_for_every_one():
@@ -280,7 +267,7 @@ def test_a_repo_whose_machines_will_not_start_is_not_tried_for_every_one():
     w.t += 60
     w.starts.clear()
     w.controller.tick()
-    assert w.starts.count("labs") <= c.AT_ONCE and len(w.of("web")) == 8 and w.b["message"].count("no capacity") == 1
+    assert w.starts.count("labs") == 1 and len(w.of("web")) == 8 and w.b["message"].count("no capacity") == 1
 
 
 def test_short_waits_that_move_between_repos_do_not_end_a_burst_that_works():

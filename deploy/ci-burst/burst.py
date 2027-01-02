@@ -22,7 +22,6 @@ import time
 import urllib.error
 import urllib.request
 import uuid
-from concurrent.futures import ThreadPoolExecutor
 from itertools import zip_longest
 from pathlib import Path
 
@@ -35,7 +34,6 @@ BOOT_S = 8 * 60       # a machine takes about 75 seconds to come online; one sti
 UNSERVED_S = 10 * 60  # jobs waiting this long with no machine online go back to GitHub
 RUN_S = 15 * 60     # then hand over to a fresh start: often, so every burst does it, and not only the long ones that must
 LOOK_S = 55          # between looks at GitHub: each costs a call for every run that is on, from a person's 5,000 an hour
-AT_ONCE = 4          # machines started side by side; each takes about 4 seconds
 START_ROLE, END_ROLE = "ci-burst", "ci-burst-destroy"
 SPARE = 1             # machines each repo keeps ready beyond its jobs
 IDLE_S = 3 * 60       # one with nothing to do for this long, beyond the spare, is ended
@@ -398,18 +396,16 @@ class Controller:
         minutes = max(5, int((ends + WIND_DOWN_S - self.now()) / 60))
         short = [[repo] * (n - sum(m["repo"] == repo for m in have)) for repo, n in want.items()]
         todo = [repo for turn in zip_longest(*short) for repo in turn if repo]   # in turns: none waits for another's
-        todo = todo[:max(0, total - up)]
-        with ThreadPoolExecutor(AT_ONCE) as pool:
-            while todo:
-                now, todo = todo[:AT_ONCE], todo[AT_ONCE:]
-                for repo, made in [(repo, pool.submit(self.start_one, repo, minutes)) for repo in now]:
-                    try:
-                        made.result()
-                        up += 1
-                    except Exception as e:  # noqa: BLE001 -- shown on the page, and tried again at the next look
-                        print(f"start, {repo}:", e)
-                        wrong[repo] = f"{repo}: {e}"
-                todo = [repo for repo in todo if repo not in wrong]
+        # One by one, about 4 seconds each: machines started side by side were up sooner, but ran their first job at half speed.
+        for repo in todo:
+            if up >= total or repo in wrong:
+                continue
+            try:
+                self.start_one(repo, minutes)
+                up += 1
+            except Exception as e:  # noqa: BLE001 -- shown on the page, and tried again at the next look
+                print(f"start, {repo}:", e)
+                wrong[repo] = f"{repo}: {e}"
         return up, " ".join(wrong.values())
 
     def replace_gone(self, b: dict) -> None:
