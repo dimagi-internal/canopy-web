@@ -20,7 +20,7 @@ from apps.canopy_sessions.models import Session, SessionParticipant
 from apps.harness import claim, dispatch_approval, rider_standing, routing, turn_agent_tokens, turn_asker
 from apps.harness import initiator as who
 from apps.harness import services as harness
-from apps.harness.models import Runner, Turn
+from apps.harness.models import Runner, RunnerLeave, Turn
 from apps.workspaces.models import WorkspaceMembership
 from tests.fixtures.midturn import midturn_ctx
 from tests.token_helpers import bearer_client, pat_client
@@ -144,6 +144,21 @@ def test_work_nobody_asked_for_reaches_work_nobody_asked_for(world):
     client, _ = _sender(world, _schedule())
     message, _ = _send(client, world)
     assert _delivered(world, holder, message)
+
+
+def test_a_machine_that_is_leaving_still_takes_it_and_nothing_else(world):
+    """After the move the turn it was for is over. Everything else waits for the move, as before."""
+    holder = _running(world, _schedule(world.owner))
+    RunnerLeave.objects.create(runner=world.runner, started_by=world.owner)
+    client, _ = _sender(world, _schedule(world.owner))
+    _send(client, world, marked=False)
+    harness.enqueue_turn(initiator=_schedule(world.owner), agent=world.agent, origin=Turn.ORIGIN_API, idempotency_key="new", prompt="x")
+    _send(client, world, session=_middle(world))   # marked, for a conversation with nothing running
+    assert claim.claim_next_turn(world.runner) is None
+
+    message, _ = _send(client, world)
+    assert _delivered(world, holder, message)
+    assert claim.claim_next_turn(world.runner) is None
 
 
 def test_two_marked_messages_both_arrive(world):

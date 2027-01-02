@@ -25,7 +25,7 @@ from apps.harness import clis
 from apps.harness import runner_requirements as rr
 from apps.workspaces import services as wsvc
 
-from . import isolation, low_disk, mail_reading, riders, shared_lane, turn_snapshot
+from . import isolation, low_disk, mail_reading, rider_standing, riders, shared_lane, turn_snapshot
 from .claim_reach import (  # noqa: F401  (the diagnostics live in claim_reach; callers still say `claim.X`)
     LIVE,
     OFFLINE,
@@ -265,10 +265,12 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
     # waits for the move and runs on the target. Only a session the leave could not
     # move stays here, and the box keeps serving it, so nobody's message is stranded.
     # Above the pin like the pause: a pin must not hold a box that is going away.
+    # The one message it takes besides is an agent's for a turn still running here, marked as needed
+    # before that turn ends (`rider_standing.marked_q`): it starts nothing, and after the move is too late.
     leave = RunnerLeave.objects.filter(runner=runner).first()
     staying = leave.staying_session_ids() if leave is not None else None
     if staying is not None and not staying:
-        return None
+        riders_only = True
     # A box whose Claude login is gone runs nothing: every turn it took would come
     # back as the CLI's "Not logged in". Not every not-ready note means that — a box with
     # no Claude desktop CLI still runs turns in emdash — so only this one gates.
@@ -383,7 +385,8 @@ def claim_next_turn(runner: Runner, *, lease_seconds: int = DEFAULT_LEASE_SECOND
         .filter(match_q)
         .filter(profile_q(runner))
         .filter(~Q(job="") if jobs_only else Q())
-        .filter(Q(chat_session_id__in=staying) if staying is not None else Q())
+        .filter(Q(chat_session_id__in=staying) | Q(chat_session_id__in=list(ridable)) & rider_standing.marked_q()
+                if staying is not None else Q())
         .filter(Q(chat_session_id__in=list(ridable)) if riders_only else Q())
         .exclude(chat_session_id__in=busy_sessions)
         # A conversation an agent or project turn is still running in waits for it, unless
