@@ -179,8 +179,8 @@ and ignored files never travel.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
   Only small ones written in the last days, 2 MB in all (`MAX_SCRATCH_*`). An environment, a cache or a database
-  stays whatever its folder is called (`MADE_AGAIN`), and the places go to the chat's own files first, then its
-  helpers' (`helper-…`), some from every folder before many from one: machines are replaced to start clean, and
+  stays whatever its folder is called (`_made_again`), and the places go to scripts and notes before data, and to the
+  chat's own files before its helpers' (`_turn`): machines are replaced to start clean, and
   what has piled up stays behind, in one line to the agent and none to the person. They are working files: they give way to the work and the transcript under the size cap, and one that stays
   behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
   under `/tmp` do not travel, and the agent is told so.

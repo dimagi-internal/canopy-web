@@ -128,6 +128,8 @@ def test_an_environment_or_database_stays_whatever_its_folder_is_called(session)
     packages = pad / "venv-base" / "lib" / "python3.13" / "site-packages" / "anthropic"
     packages.mkdir(parents=True)
     (pad / "venv-base" / "pyvenv.cfg").write_text("home = /usr/bin")
+    (pad / "venv-base" / "CACHEDIR.TAG").write_text("uv writes one")
+    (pad / "venv-base" / "count.py").write_text("beside the environment: mine")
     for folder in (pad / "loose" / "site-packages", pad / "pg" / "base"):
         folder.mkdir(parents=True)
     (pad / "pg" / "PG_VERSION").write_text("16")
@@ -135,22 +137,37 @@ def test_an_environment_or_database_stays_whatever_its_folder_is_called(session)
         for n in range(handoff.MAX_SCRATCH_FILES):
             (folder / f"f{n}").write_text("x")
     found, left = handoff.scratch_files(wt)
-    assert set(found) == {f"{SID}/waits.py"}
-    assert {x["path"] for x in left} == {f"{SID}/venv-base/", f"{SID}/loose/site-packages/", f"{SID}/pg/"}
+    assert set(found) - {f"{SID}/venv-base/pyvenv.cfg", f"{SID}/venv-base/CACHEDIR.TAG"} == {
+        f"{SID}/waits.py", f"{SID}/venv-base/count.py"}
+    assert {x["path"] for x in left} == {f"{SID}/venv-base/lib/", f"{SID}/loose/site-packages/", f"{SID}/pg/"}
 
 
-@pytest.mark.parametrize("where", ["helper-a1b2c3", "kept"])
-def test_many_newer_files_of_a_helper_or_in_one_folder_do_not_push_out_the_chats_own(session, where):
+@pytest.mark.parametrize("where, ending", [("helper-a1b2c3", "py"), ("kept", "json"), (".", "json")])
+def test_many_newer_files_of_a_helper_or_of_data_do_not_push_out_the_chats_own(session, where, ending):
     wt, pad = session
-    (pad / where).mkdir()
+    (pad / where).mkdir(exist_ok=True)
     for n in range(handoff.MAX_SCRATCH_FILES + 50):
-        (pad / where / f"s{n:03}.json").write_text("{}")
-    (pad / "notes").mkdir()
-    for own in ("run.sh", "notes/plan.md"):
-        (pad / own).write_text("mine")
-        os.utime(pad / own, (time.time() - 3600,) * 2)
+        (pad / where / f"s{n:03}.{ending}").write_text("{}")
+    (pad / "helper-scripts").mkdir()
+    own = ("run.sh", "helper-scripts/plan.md")
+    for name in own:
+        (pad / name).write_text("mine")
+        os.utime(pad / name, (time.time() - 3600,) * 2)
     found, _ = handoff.scratch_files(wt)
-    assert {f"{SID}/run.sh", f"{SID}/notes/plan.md"} <= set(found) and len(found) == handoff.MAX_SCRATCH_FILES
+    assert {f"{SID}/{name}" for name in own} <= set(found) and len(found) == handoff.MAX_SCRATCH_FILES
+
+
+@pytest.mark.not_on_windows("a folder is closed with chmod")
+def test_a_folder_that_cannot_be_read_costs_only_itself(session):
+    wt, pad = session
+    (pad / "own.py").write_text("mine")
+    (pad / "pgvol").mkdir()
+    (pad / "pgvol").chmod(0)
+    try:
+        found, left = handoff.scratch_files(wt)
+    finally:
+        (pad / "pgvol").chmod(0o700)
+    assert set(found) == {f"{SID}/own.py"} and "could not be read" in left[0]["why"]
 
 
 def test_under_the_cap_a_current_file_goes_before_smaller_old_ones(session, tmp_root):
