@@ -123,17 +123,18 @@ def test_a_person_whose_place_opens_something_else(world):
 
 
 def test_a_sensitive_conversation_says_it_and_keeps_no_words(world):
-    session = _chat(world, creator=world.reader, **{rr.KEY: [rr.SENSITIVE_DATA], "embed_app": "data-site"})
+    session = _chat(world, creator=world.reader, **{rr.METADATA_KEY: [rr.SENSITIVE_DATA], "embed_app": "data-site"})
     turn = _enqueue(world.reader, session)
     assert turn.status == Turn.CANCELLED and turn.prompt == ""
     _assert_says(NOT_HERE, status_feed.status_for_session(session))
 
 
-def test_a_dispatched_turn_has_no_conversation_and_answers_with_its_reason(world):
-    r = pat_client(world.member).post("/api/w/connect/harness/turns/", content_type="application/json", data={
+def test_a_dispatch_is_refused_where_it_is_asked(world):
+    asker = a_member(world.ws, email="asking-agent@dimagi-ai.com", role=WorkspaceMembership.EDITOR)
+    r = pat_client(asker).post("/api/w/connect/harness/turns/", content_type="application/json", data={
         "agent_slug": "agent", "origin": "api", "idempotency_key": "k", "prompt": "x"})
-    assert r.status_code == 201, r.content
-    assert r.json()["status"] == "cancelled" and "not on agent's access list" in r.json()["result_note"]
+    assert r.status_code == 403 and r.json()["detail"].startswith("You are not on agent's access list.")
+    assert not Turn.objects.exists()
 
 
 # --- when access changes ---------------------------------------------------------------------------------
