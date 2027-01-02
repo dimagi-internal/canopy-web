@@ -76,10 +76,12 @@ def _hosted_without_google(agent, report) -> bool:
 def _never_checked(report) -> bool:
     """The mailbox was not found working only because the machine lacks the agent's code. Whether Google works there is
     then unknown, unless the sign-in itself did not arrive, which needs no code to see."""
-    if report.detail.strip().startswith(NO_CODE):
-        return True
-    delivered = bool(report.gog_client) and report.client_creds_ok
-    return delivered and NOT_TRIED in report.detail
+    return report.detail.strip().startswith(NO_CODE) or not_tried(report)
+
+
+def not_tried(report) -> bool:
+    """The sign-in is on the machine, and no more is known: trying it needs the agent's code, which is not there yet."""
+    return bool(report.gog_client) and report.client_creds_ok and NOT_TRIED in report.detail
 
 
 def _sentence(agent, runner) -> str:

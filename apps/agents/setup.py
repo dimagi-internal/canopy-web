@@ -22,7 +22,7 @@ from apps.harness.routing import ServingFacts, inherited_orders
 from apps.harness.runners import request_refresh
 from apps.workspaces import links as wslinks
 
-from . import mailbox
+from . import google_sign_in, mailbox
 from .credentials import delegations, zk_seal
 from .credentials.oauth_api import GOG_TOKEN_REF
 from .credentials.pat_rotation import CANOPY_PAT_REF
@@ -133,6 +133,7 @@ def _mailbox(agent: Agent, settings: str) -> dict:
     has = token is not None
     proved = next((r.runner_name for r in reports if r.turn_ready), "")
     failing = next((r for r in reports if not r.mailbox_ok and r.turn_ready is not True
+                    and not google_sign_in.not_tried(r)
                     and not (has and r.reported_at < token.updated_at)), None)
     action = {"href": f"{settings}#cred-mailbox", "action": "Connect the mailbox"}
     if proved:
