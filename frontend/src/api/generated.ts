@@ -23412,6 +23412,9 @@ export interface paths {
          * Send a message
          * @description Send a message into a session; the reply streams to it.
          *
+         *     An agent's message that is no use once the session's running turn is over (a warning about what it is about to do):
+         *     send it with `before_turn_ends`.
+         *
          *     409 `caller_conversation`: this session is confined to what one caller may ask of the
          *     agent, and your message would run as the whole agent. Nothing is sent. Continue it as
          *     yourself instead: `POST /api/canopy-sessions/{session_id}/continue`.
@@ -69652,6 +69655,12 @@ export interface components {
              * @default false
              */
             readonly clear_prompt: boolean;
+            /**
+             * Before Turn Ends
+             * @description For an agent's message only: the working agent needs it before its running turn ends. It then reads it at its next step, as another agent's words, also in a scheduled turn when you run that agent and both answer to one person. `queued_behind` in the answer says when it waits all the same.
+             * @default false
+             */
+            readonly before_turn_ends: boolean;
         };
         /**
          * TurnOutMinimal

@@ -133,11 +133,11 @@ def sweep_expired_leases() -> int:
     )
     count = 0
     for turn in expired:
-        # A message its box never put in is not lost with the box: it is queued again,
+        # A message its box never put in (or an agent's marked one) is not lost with the box: it is queued again,
         # whether it or the turn it rode is swept first. Unless a person stopped them.
         holder = turn.rides_turn
         stopped = holder is not None and riders.stopped(turn, holder)
-        if (holder is not None and riders.undelivered(turn) and not stopped
+        if (holder is not None and riders.to_say_again(turn) and not stopped
                 and riders.queue_again(turn, holder, lease_expires_at__lt=now)):
             continue
         # A turn with cancel_requested already in its ledger closes CANCELLED

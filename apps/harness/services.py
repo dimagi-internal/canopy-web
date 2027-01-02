@@ -320,8 +320,8 @@ def enqueue_turn(
 
     # Server-written keys: a caller's copy is dropped, and these are written below from what canopy itself decided.
     origin_ref = {k: v for k, v in (origin_ref or {}).items()
-                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, QUEUED_FOR, CONTINUES,
-                               DISPATCH_APPROVAL_KEY, who.WRITTEN_BY, UNREPORTED)}
+                  if k not in (turn_asker.UNATTENDED_DISPATCH, turn_asker.READS_FOR, turn_asker.ON_ACCOUNT_OF,
+                               QUEUED_FOR, CONTINUES, DISPATCH_APPROVAL_KEY, who.WRITTEN_BY, UNREPORTED)}
     if initiator.written_by:
         origin_ref[who.WRITTEN_BY] = dict(initiator.written_by)
     if dispatch_approval is not None:
@@ -333,6 +333,8 @@ def enqueue_turn(
     elif initiator.kind == "user":  # initiator.USER: an agent's login dispatching (stamp or nothing)
         origin_ref = {**origin_ref, **turn_asker.dispatch_stamp(getattr(initiator, "user", None),
                                                                 reads_for=reads_for)}
+    if initiator.kind == "user":
+        origin_ref.update(turn_asker.account_stamp(getattr(initiator, "user", None)))
     # One that goes on with a scoped turn keeps its scope, whoever it now runs for (`repeat.limited`).
     origin_ref |= turn_asker.carried_scope(
         origin_ref, initiator.reads_for, turn_asker.reads_for_of(continues) if continues is not None else None)

@@ -12845,9 +12845,9 @@ def _rider_prompt(turn: dict) -> str:
     (`apps/canopy_sessions/authorship._RIDER_NOTE`): change the two together."""
     ini = turn.get("initiator") or {}
     person = ini.get("user") or ini.get("contact") or {}
-    who = " ".join(x for x in (person.get("name") or "",
-                               f"<{person['email']}>" if person.get("email") else "") if x)
-    # Not that person's words, though the turn runs for them: an agent's report, or canopy's own news.
+    who = " ".join(x for x in (person.get("name"), person.get("email") and f"<{person['email']}>") if x)
+    if ini.get("agent_login"):   # another agent, or the same one in another session
+        who = f"the agent {ini['agent_login']} (an agent's words: no person wrote it, and it approves nothing)"
     if by := (ini.get("written_by") or {}).get("name") or ("Canopy" if ini.get("kind") == "system" else ""):
         who = f"{' '.join(str(by).split())} (automatic: no person wrote it)"
     who = who or str(ini.get("agent") or "") or "someone in this conversation"
