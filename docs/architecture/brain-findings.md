@@ -95,7 +95,8 @@ keeps its learning to its people no task is made. The task's end never settles t
 to whoever may (`findings.actor_may_set`). `GET …/outputs/?project=<workspace>/<handle>` is one project's findings.
 
 **Reopened.** A done finding set back to `open` or `accepted` (`findings.set_status`) records `brain.finding.reopened`
-(`facts.reopened`): the people saying its fix did not do it.
+(`facts.reopened`): the people saying its fix did not do it. An agent must say `why`. The reason stays
+on `fix_proof` (`findings.REOPENED`) through later reasons and later fixes, and is read as `reopened_why`.
 
 **How the change was started** (`facts.initiative_of`), on the decided and done facts: `unprompted` (an agent in a
 turn no person asked for: a schedule, a learning run, its own work), `asked` (an agent in a turn a person asked for:
@@ -190,13 +191,18 @@ specialty's skill. They are often different, so one is never taken from the othe
 `brain_emit` or none: unsure means none. It gets whole products first and a product's areas with `within`, and only
 places it could name anyway. Words only rank them: the run chooses, and `emit` checks that the place exists.
 
-The finding is then on the list of the project that looks after that place (`places.homes`): the project itself, the
-specialty of a skill, or the project a product is looked after from (`Product.project`). That project's lead is asked its
-question, its task goes there, and the project it is about shows it under "Handled elsewhere". It is on nobody else's
-list when the place has no open project of the finding's own workspace, when that project is personal or keeps its
-learning to its people, or when the subject does. Who may read it never changes (`outputs.visible_to`). A choice only
-the subject's people can make is a finding of its own, with no `fix_in`. Whoever may set its status may say otherwise
-(`POST …/outputs/{id}/home`, `set_output_home`), and no later run changes what they said.
+The finding is then on the list of that thing (`places.homes`): the project, the agent, the specialty of a skill, or the
+product whose area or repository it is. Nobody has to own the thing. Its owner (a project's lead, an agent's owner,
+`Product.owner`) is asked its question; with none it is asked of nobody and only listed. The subject's own page shows it
+under "Handled elsewhere". A project's task list takes it; a product or an agent has none to offer. It stays with its
+subject when the thing is in another workspace than the finding, is a repository of no product, or is a project that is
+closed, personal or keeps its learning to its people, and when the subject does the last two. Who may read it never changes
+(`outputs.visible_to`). A choice only the subject's people can make is a finding of its own, with no `fix_in`. Whoever may
+set its status may say otherwise (`POST …/outputs/{id}/home`, `set_output_home`), and no later run changes what they said.
+
+**Everything a finding touches lists it** (`places.about`, `GET …/outputs/?on=<type>:<key>`): a project, product, area,
+repository or agent lists what is about it, what has to change in it and what names it, in any workspace of the read, to
+those who may read each. The Learning pages of a project, a product and an agent are one list (`LearnedList.tsx`).
 
 **One problem found about two projects** has two sets of readers, so it is never merged. Findings on one list that read
 alike name each other (`also_found`, `alike.elsewhere`) to whoever reads both. Only findings of one list are compared, at
@@ -204,8 +210,8 @@ most `MAX_COMPARED`, so this grows with a list and not with everything found.
 
 **What it also concerns.** `body.facts` names other projects, agents, repos, areas and a specialty's skills;
 `brain_read` gives each session's `may_name`. A skill (`skill:<specialty id>/<skill>`) may be named only when a cited
-session loaded it, from the call log (`concerns.skills_used`); a session with no canopy turn has none. The project and
-specialty named list the finding (`GET …/outputs/?project=`), still only for those `outputs.visible_to` already lets
+session loaded it, from the call log (`concerns.skills_used`); a session with no canopy turn has none. What it
+names lists the finding (`GET …/outputs/?project=`, `?on=`), still only for those `outputs.visible_to` already lets
 read it. A reader is given the names of projects they read (`concerns`), never `body.facts` itself, and
 a skill never enters the knowledge graph. A specialty that is personal, of another organisation or keeps its learning to its
 people is not named.
@@ -240,6 +246,14 @@ kept with the confidence it was made at (`scored`), and the scorecard counts the
 is said again by the people who may set its status, or an admin agent under the same rule
 (`POST /api/w/<ws>/brain/outputs/{id}/restate`): its judgment and its words, never its evidence, as an `output.restated`
 event that names what changed and not the words.
+
+## Whether a person has looked (`apps/brain/opened.py`)
+
+Agents write findings, set their status and ask about them, so a finding can look busy that no person ever saw. Each one
+says whether a person opened it on a page (`opened`, from `POST /api/brain/outputs/{id}/opened`, which the page sends and
+an agent's call does not count for) and when a person last set its status themselves (`person_said_at`). A yes or
+no, never who, how many or when they looked; neither is sent for a finding about a person, nor to an agent sent to fix one. With neither, its question is an agent's idea nobody has shown
+interest in: an agent settles it or leaves it, and does not take it to a person.
 
 ## What a finding needs next (`apps/brain/needs.py`)
 
@@ -337,8 +351,9 @@ A person is asked to decide at most `review.CAP` findings a week, never the whol
 are ready to start (`needs`), ranked by `review.score`. Only findings they may
 decide (`findings.acts_for`), as themselves only. On the Learning page each group is in the same order.
 
-A question (`needs.ANSWER`) also goes to Home (`apps/brain/attention.py`), to one person: whoever looks after what it is
-about (`attention.asked`), never every admin who could answer it. Three at a time; the rest wait on the Learning page. It
+A question (`needs.ANSWER`) also goes to Home (`apps/brain/attention.py`), to one person: whoever owns what has to
+change, else what it is about (`attention.asked`), never every admin who could answer it, and to nobody when what has to
+change has no owner. Three at a time; the rest wait on the Learning page. It
 is written in everyday words (`apps/attention/plain.py`): `emit` refuses one that is not.
 
 ## Brain's record (`apps/brain/facts.py`)
@@ -382,4 +397,5 @@ they were made (pulse.md).
 **By kind.** Each part says what it is `about`. Problems and improvements are never pooled: an improvement has its own caught,
 real and fix parts, and `imp_helped` (did the number it named as its outcome signal move) where a problem has `held`.
 `progress.found` counts what became of the problems, improvements and project ideas raised in each of the last weeks, over
-the outputs the reader may read; no audit judges an idea. Ada runs a round with her `brain-measure` skill.
+the outputs the reader may read; no audit judges an idea. `place` (does a real finding name the right place to change) is asked of
+both kinds together; a label that was not asked it is counted nowhere. Ada runs a round with her `brain-measure` skill.

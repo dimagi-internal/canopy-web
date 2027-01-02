@@ -2,7 +2,7 @@
 
 A turn that needs the page's permission waits for the person's passkey for a while
 (`host_gateway.GRANT_WAIT_SECONDS`), then answers that approval was not given. Their
-question used to be lost there. `keep` marks the turn as that happens; `ask_again` runs
+question would be lost there. `keep` marks the turn as that happens; `ask_again` runs
 when the person confirms, and sends the same words into the same conversation as them.
 
 The approval is exactly as strict. Nothing here confirms, widens or prolongs a grant, and

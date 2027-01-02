@@ -117,6 +117,25 @@ export function LimitFields({ limit, setLimit, limitError, gather, setGather, ga
   )
 }
 
+const CLOSING: { value: string; closes: boolean | null; label: string; says: string }[] = [
+  { value: 'auto', closes: null, label: 'Canopy decides', says: 'A run that asks a person first stays open until it has been quiet for days.' },
+  { value: 'on', closes: true, label: 'When its work is finished', says: 'A run that asks something stays open. You can still read and reopen a closed one.' },
+  { value: 'off', closes: false, label: 'Only when a person closes it', says: 'Every run stays open until somebody closes it.' },
+]
+
+/** Whether each run's session closes itself: the same three choices a session's own info shows. */
+export function ClosingField({ value, onChange }: { value: boolean | null; onChange: (v: boolean | null) => void }) {
+  const current = CLOSING.find((c) => c.closes === value) ?? CLOSING[0]
+  return (
+    <Field className="mb-4" label="Each run closes itself" hint={current.says}>
+      <select value={current.value} className="w-full"
+        onChange={(e) => onChange((CLOSING.find((c) => c.value === e.target.value) ?? CLOSING[0]).closes)}>
+        {CLOSING.map((c) => <option key={c.value} value={c.value}>{c.label}</option>)}
+      </select>
+    </Field>
+  )
+}
+
 /** What a job may do now, in one line. */
 function accessSummary(mail: readonly string[], runs: readonly number[], choices: TriggerChoices): string {
   const names = runs.map((id) => choices.schedules.find((s) => s.id === id)?.name).filter((n) => n !== undefined)

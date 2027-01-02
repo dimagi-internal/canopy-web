@@ -75,7 +75,7 @@ export function HostSitesPage(): JSX.Element | null {
       <PageHeader
         title="Host sites"
         count={apps?.length}
-        subtitle="Websites connected to this workspace. A connected site can show this workspace's agents to its visitors, report how a product is used, or both."
+        subtitle="Websites connected to this workspace. A host site can show this workspace's agents to its visitors, report how a product is used, or both."
         actions={
           isOwner && !!apps?.length && (
             <a href="#connect-site" className={buttonVariants({ variant: 'outline', size: 'sm' })}>Connect a site</a>
@@ -92,7 +92,7 @@ export function HostSitesPage(): JSX.Element | null {
 
       {apps && <SiteHealthTable apps={apps} />}
 
-      <section aria-label="Connected sites" className="space-y-3">
+      <section aria-label="Host sites" className="space-y-3">
         {apps === null && !loadError && <Loading />}
         {apps?.length === 0 && <p className="text-[13px] text-muted-foreground">No sites connected yet.</p>}
         {apps?.map((app) => (

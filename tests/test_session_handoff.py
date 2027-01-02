@@ -280,6 +280,32 @@ def test_newer_runner_code_gets_one_more_try_at_a_pack_that_failed(ctx, before_t
     assert h.close_status == SessionHandoff.KEPT and _due(ctx) == [], "one try for each version"
 
 
+def test_a_later_try_that_fails_says_why_it_failed_this_time(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    _newer_code(ctx)
+    assert _due(ctx)
+    ctx.c.post(f"/api/harness/runners/{ctx.source.id}/handoffs/{h.id}/captured",
+               data={"ok": False, "error": "another reason"}, content_type="application/json")
+    h.refresh_from_db()
+    assert h.close_status == SessionHandoff.KEPT and "another reason" in h.close_error
+
+
+def test_a_pack_that_failed_after_the_move_timed_out_is_tried_again_too(ctx):
+    s = _session(ctx)
+    session_placement.transfer_session(session=s, placement=str(ctx.laptop.id), user=ctx.user)
+    handoff.settle_overdue(now=timezone.now() + handoff.CAPTURE_WAIT + dt.timedelta(seconds=1))
+    h = s.handoffs.get()
+    _could_not_pack(ctx, h)
+    assert h.capture_status == SessionHandoff.TIMED_OUT and h.close_status == SessionHandoff.KEPT
+    assert _due(ctx) == [], "the same code would fail the same way"
+    _newer_code(ctx)
+    (due,) = _due(ctx)
+    assert due["capture"] and due["prove"]
+
+
 CLEAN = {"local_commits": 0, "staged_files": [], "unstaged_files": [], "untracked_files": [], "skipped": []}
 
 
@@ -1046,7 +1072,10 @@ def test_the_session_s_clones_are_described_and_counted_as_its_work():
     assert "`.canopy-clones/canopy`" in text and "**LEFT BEHIND:** the clone `/tmp/s/huge`" in text
     assert "`/tmp/s/ref`" in text
     assert handoff.own_work({"clones": [CLONE]}) and handoff.own_work({"clones_left": [LEFT]})
-    assert not handoff.own_work({"clones": [], "clones_left": [], "clones_clean": [{"path": "x"}]})
+    assert not handoff.own_work({"clones": [], "clones_left": [], "clones_clean": [{"path": "x"}],
+                                 "clones_tests": [{"path": "x", "why": "too big"}]})
+    assert "go with the old machine: `/tmp/t/big`" in "\n".join(
+        handoff._describe_clones({"clones_tests": [{"path": "/tmp/t/big", "why": "too big"}]}))
 
 
 def _captured(ctx, **over):

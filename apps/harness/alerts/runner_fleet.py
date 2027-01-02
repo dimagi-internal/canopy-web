@@ -2,8 +2,10 @@
 
 `fleet_replacements` says what is wrong in each open replacement's `problem` (its clean
 machine never got ready, a session cannot move, AWS refused) and keeps the old machine
-until it is settled. One that has stood `STUCK_AFTER` is raised to the fleet's owner, who
-alone can act on the fleet; it resolves itself when the problem goes.
+until it is settled. One that has stood `STUCK_AFTER` is raised; it resolves itself when the
+problem goes. Most are a fault in canopy and the old machine works on meanwhile, so the workspace's
+steward agent has it first and hands the fleet's owner only what needs them. With no steward the
+owner is told at once.
 
 `problem` is one sentence with counts (it is also the fleet page's line). The alert's
 body adds what a person needs to act from the email alone: each session behind a
@@ -27,7 +29,8 @@ from ..models import Runner, RunnerFleet, RunnerFleetReplacement, RunnerLeave
 
 KIND = "runner_fleet"
 SEVERITY = "action"
-HANDLER = "source"
+HANDLER = "agent"
+PERSON_WITHOUT_STEWARD = True   # a machine nobody is told about is kept, and paid for, for good
 CONFIRM_WITHIN = timedelta(hours=2)
 CLOSING_ACTION_IDS = ("open", "dismiss")
 
@@ -56,6 +59,18 @@ def _link(session) -> str:
 def _listed(lines: list[str]) -> list[str]:
     more = len(lines) - LISTED
     return lines[:LISTED] + ([f"- and {more} more"] if more > 0 else [])
+
+
+def _details(r: RunnerFleetReplacement) -> str:
+    """The fault, and the runner's own words for each old copy it is about: the body has neither."""
+    from apps.canopy_sessions.models import SessionHandoff  # noqa: PLC0415 — canopy_sessions imports harness
+
+    if r.status != RunnerFleetReplacement.DRAINING:
+        return r.problem
+    kept = (SessionHandoff.objects.filter(source_runner__fleet=r.fleet, source_runner__instance_id=r.instance_id,
+                                          source_runner__owner_id=r.fleet.owner_id, close_status=SessionHandoff.KEPT)
+            .exclude(close_error="").exclude(source_runner__status=Runner.RETIRED).order_by("created_at"))
+    return "\n".join([r.problem, *_listed([f"- {h.session_id}: {h.close_error}" for h in kept])])
 
 
 def _sessions(r: RunnerFleetReplacement) -> str:
@@ -122,7 +137,7 @@ def _failing_starts(now) -> list[Raise]:
                   "no new one can help. Ask your agent to find out why."),
             details=("never joined: " + ", ".join(sorted(late)) + ". Each one's boot log is in canopy-web's own log: "
                      'search it for "never finished starting"'),
-            fingerprint="failing", handler_user=fleet.owner_id,
+            fingerprint="failing",
             ask=f"New computers for {fleet.name} keep failing to start."))
     return out
 
@@ -135,10 +150,9 @@ def reconcile(now) -> list[Raise]:
     return [Raise(
         subject_key=f"{KIND}:{r.pk}", workspace=r.fleet.workspace_id,
         title=f"A shared computer cannot be replaced: {machine_label(r.fleet.name, r.instance_id)}",
-        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=r.problem,
+        url=_path(r.fleet), scopes=(f"workspace:{r.fleet.workspace_id}",), body=_body(r), details=_details(r),
         # The wording may carry a count that moves: what started it is the fact.
         fingerprint=f"{r.status}:{r.problem_since.isoformat()}",
-        handler_user=r.fleet.owner_id,
         ask=f"{r.fleet.name} cannot replace one of its computers without you.") for r in rows] + _failing_starts(now)
 
 
@@ -152,6 +166,12 @@ def _fleet_of(alert) -> RunnerFleet | None:
         return RunnerFleet.objects.filter(pk=pk).first()
     row = RunnerFleetReplacement.objects.select_related("fleet").filter(pk=pk).first() if prefix == KIND else None
     return row.fleet if row else None
+
+
+def default_person(alert):
+    """The fleet's owner, who alone can act on the fleet."""
+    fleet = _fleet_of(alert)
+    return fleet.owner if fleet is not None else None
 
 
 def actions(alert, user) -> list[Action]:

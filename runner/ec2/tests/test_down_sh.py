@@ -258,7 +258,7 @@ LOST = {"holdings": [{"agents": ["echo"], "vault": "", "name": "github-token", "
 
 
 def test_what_only_this_machine_can_open_stops_it_before_anything_is_deleted(tmp_path):
-    """The machine used to be destroyed first and its keys with it; nobody was told."""
+    """Destroying the machine destroys its keys with it, so somebody is told first."""
     for i, extra in enumerate(([], ["--keep-runner"])):  # a recycled box has new keys too
         (tmp := tmp_path / str(i)).mkdir()
         state = _setup(tmp)

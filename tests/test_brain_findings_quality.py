@@ -7,6 +7,8 @@ import datetime as dt
 
 import pytest
 
+from django.utils import timezone
+
 from apps.brain import budget, cascade, context, emit, findings, grounding, runs, scorecard, sources
 from apps.brain.models import BrainOutput, BrainRunRead, BrainSource, OutputLineage
 from apps.canopy_sessions.models import Message, Session
@@ -386,7 +388,54 @@ def test_the_reason_that_stood_stays_on_a_finding_set_done(w):
     assert out.fix_proof == {}                                               # an earlier decision's is not this one's
     findings.set_status(out, "open", by=w["owner"], why="It is slow again.")
     out = findings.set_status(out, "done", by=w["owner"], why="Faster now.")
-    assert (out.status_why, out.fix_proof) == ("Faster now.", {"reason_before": "It is slow again."})
+    assert (out.status_why, out.fix_proof["reason_before"]) == ("Faster now.", "It is slow again.")
     cascade.withdraw(BrainOutput.objects.filter(pk=out.pk))
     out.refresh_from_db()
     assert out.fix_proof == {}
+
+
+def test_why_a_fix_did_not_hold_outlives_later_notes_and_the_next_fix(w):
+    from apps.brain import findings, lately  # noqa: PLC0415
+
+    out = BrainOutput.objects.create(capability=w["sys"], kind="finding", workspace=w["ws"], subject_type="system",
+                                     subject="acme", title="Slow page", status="done", status_at=timezone.now() - dt.timedelta(days=2))
+    by = w["owner"]
+    out = findings.set_status(out, "accepted", by=by, why="The plain case still failed on Tuesday.")
+    out = findings.set_status(out, "accepted", by=by, why="Built; waits for Monday's count.")     # a later note
+    assert (out.status_why, findings.reopened_why(out)) == ("Built; waits for Monday's count.", "The plain case still failed on Tuesday.")
+    out = findings.set_status(out, "done", by=by, proof={"how": "prevents", "checked": "Tried the plain case."})
+    assert out.fix_proof["how"] == "prevents" and out.fix_proof["reason_before"] == "Built; waits for Monday's count."
+    out = findings.set_status(out, "done", by=by, proof={"how": "catches", "checked": "Tried it once more."})
+    since = timezone.now() - dt.timedelta(hours=1)
+    got = lately.fixing(BrainOutput.objects.all(), ["acme"], since)
+    assert [x["why"] for x in got["reopened_named"]] == ["The plain case still failed on Tuesday."]
+    out = findings.set_status(out, "open", by=by)                                       # an Undo says nothing
+    assert findings.reopened_why(out) == "The plain case still failed on Tuesday."
+    out = findings.set_status(findings.set_status(out, "done", by=by), "open", by=by, why="Now the other case fails.")
+    assert findings.reopened_why(out) == "Now the other case fails."
+
+
+def test_only_what_was_said_in_setting_a_finding_back_is_why_its_fix_failed(w):
+    from apps.brain import fixes, lately  # noqa: PLC0415
+
+    def told():
+        [row] = lately.fixing(BrainOutput.objects.all(), ["acme"], timezone.now() - dt.timedelta(hours=1))["reopened_named"]
+        return row["why"]
+
+    out = BrainOutput.objects.create(capability=w["sys"], kind="finding", workspace=w["ws"], subject_type="system", subject="acme",
+                                     title="Slow page", status="done", status_at=timezone.now() - dt.timedelta(days=2))
+    by = w["owner"]
+    out = findings.set_status(out, "open", by=by)                                               # an Undo
+    out = findings.set_status(out, "open", by=by, why="Yes, go ahead on the big boards.")
+    assert findings.reopened_why(out) == "" and "did not hold" not in fixes.brief(out, by, w["op"], fixes.FIX)
+    out = findings.set_status(out, "done", by=by, why="Fixed by a new index.")
+    assert told() == ""                                                                          # that is about the new fix
+    BrainOutput.objects.filter(pk=out.pk).update(judgment={
+        "scored": [{"held": False, "why": "The check saw it.", "at": timezone.now().isoformat()}]})
+    out.refresh_from_db()
+    assert told() == "The check saw it."
+    out = findings.set_status(out, "accepted", by=by, why="Second fix: the long case failed.")
+    assert told() == findings.reopened_why(out) == "Second fix: the long case failed."           # the newest word
+    assert "did not hold: Second fix: the long case failed." in fixes.brief(out, by, w["op"], fixes.FIX)
+    out = findings.set_status(out, "done", by=by)
+    assert "did not hold" not in fixes.brief(out, by, w["op"], fixes.CHECK)

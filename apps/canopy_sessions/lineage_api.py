@@ -21,8 +21,9 @@ from apps.agents import refusals
 from apps.api.auth import session_auth
 from apps.api.errors import refusals as declared_refusals
 from apps.api.route_gates import gate
+from apps.attention import alerts, alerts_api
 from apps.harness import initiator as who
-from apps.harness import acting_person, provenance, sensitivity, turn_asker
+from apps.harness import acting_person, provenance, repeat, sensitivity, turn_asker
 from apps.harness.models import Turn
 from apps.workspaces import links
 
@@ -162,8 +163,8 @@ def report_back_to_parent(request: HttpRequest, payload: ReportBackIn):
         if asker is None:
             raise HttpError(409, "reporting back is a person's call, and this turn has no person behind it")
         child = own
-        initiator = who.for_user(asker, via=REPORT_VIA,
-                                 assurance=turn.initiator_assurance or who.INTERNAL)
+        initiator = repeat.limited(who.for_user(asker, via=REPORT_VIA,
+                                                assurance=turn.initiator_assurance or who.INTERNAL), turn)
         writer = who.by_agent(turn.acting_agent)
     else:
         child = _session_by(request, turn_id=payload.turn_id, session_id=payload.session_id)
@@ -245,10 +246,16 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
 
     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
+    When your question is about an alert, name it in `alert` and put the question, in one line, in `question`:
+    every other conversation that reads the alert then knows a person has it. 409 `already-asked` means another one
+    asked first: nothing is marked, so don't ask; tell your person it is already with them, and hand back without `alert`.
+
     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
-    `recorded: false`, which needs nothing from you.
+    `recorded: false`, which needs nothing from you. A question about an `alert` is recorded on the alert all the same.
     """
+    if payload.alert is not None and (payload.kind != "asks" or not payload.question.strip()):
+        raise HttpError(422, "`alert` goes with `kind: asks` and the question itself in `question`")
     session = None
     if payload.turn_id:
         if not payload.session_id and access.own_turn_awaits_session(request.user, payload.turn_id):
@@ -263,8 +270,10 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
             if (own is None or payload.session_id not in ("", str(own.pk))
                     or not _may_see_turn(request, payload.turn_id)):
                 raise
+            _about_alert(request, payload, own)
             return {"session_id": own.pk, "handback": "", "handback_at": None, "recorded": False,
-                    "detail": NO_HANDBACK_HERE}
+                    "detail": f"Your question is on the alert. {NO_HANDBACK_HERE}" if payload.alert is not None
+                    else NO_HANDBACK_HERE}
     now = timezone.now() if payload.kind else None
     with transaction.atomic():
         Session.objects.filter(pk=session.pk).update(handback=payload.kind, handback_at=now)
@@ -273,7 +282,16 @@ def set_handback(request: HttpRequest, payload: HandbackIn):
         turn = (turns.filter(pk=payload.turn_id) if payload.turn_id
                 else turns.filter(pk__in=turns.order_by("-created_at").values("pk")[:1]))
         turn.update(handback=payload.kind)
+        _about_alert(request, payload, session)  # refused: the whole handback rolls back, since it is not theirs to ask twice
     return {"session_id": session.pk, "handback": payload.kind, "handback_at": now}
+
+
+def _about_alert(request: HttpRequest, payload: HandbackIn, session: Session) -> None:
+    """Record the question `payload` puts about an alert, or drop `session`'s when it needs no answer any more."""
+    if payload.alert is not None:
+        alerts_api.ask_about(request, payload.alert, session=session, words=payload.question)
+    elif payload.kind != "asks":
+        alerts.withdraw_questions(session)
 
 
 @router.post("/{session_id}/ownership", response={200: SessionOut, **declared_refusals(422)},
@@ -562,7 +580,10 @@ def work_person(session: Session):
 
 
 def person_behind(turn):
-    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it."""
+    """The person `turn` works for, else its own asker when a person; None when nobody active stands behind it, or
+    it is scoped to one person: whoever moved it is not who its children report to."""
+    if turn_asker.reads_for_of(turn) is not None:
+        return None
     person = turn_asker.accountable_person(turn)
     if (person is None and turn.initiator_user_id
             and ownership.agent_of_login(turn.initiator_user) is None):

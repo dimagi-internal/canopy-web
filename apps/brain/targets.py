@@ -35,8 +35,8 @@ from apps.harness.models import AgentSchedule
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import budget, groups, readers, reading, registry, runs
-from .models import ABOUT_A_PERSON, CANOPY_WIDE, PROJECT, BrainCapability, BrainRun, BrainRunRead, BrainTarget, LearningGroup
+from . import budget, groups, lanes, modes, participants, readers, reading, registry, runs
+from .models import BrainCapability, BrainRun, BrainRunRead, BrainTarget, LearningGroup
 
 logger = logging.getLogger(__name__)
 
@@ -86,23 +86,7 @@ def kind_refusal(cap: BrainCapability, subject: Subject) -> str:
     """Why `cap` may not take this kind of target, or ""."""
     if cap.slug == readers.PROJECT_READERS:
         return "the project readers are built in and never run"
-    if cap.purpose_class in ABOUT_A_PERSON:
-        if subject is None or isinstance(subject, AgentProject | LearningGroup | Agent):
-            return f"{cap.slug} learns about one person: aim it at that person"
-        return ""
-    if subject is not None and not isinstance(subject, AgentProject | LearningGroup | Agent):
-        return f"{cap.slug} does not learn about one person"
-    if isinstance(subject, Agent):
-        return "" if cap.purpose_class in CANOPY_WIDE else f"{cap.slug} takes no agent: only a system learner does"
-    if isinstance(subject, LearningGroup):
-        if cap.purpose_class != PROJECT or (cap.purposes or [""])[0] == reading.JUDGE:
-            return f"{cap.slug} takes no learning group: only a learner that learns for a project's readers does"
-        return ""
-    if cap.purpose_class in CANOPY_WIDE:
-        return ""
-    if cap.purpose_class == PROJECT:
-        return "" if subject is not None else f"{cap.slug} learns for a project's readers: aim it at a project"
-    return f"{cap.slug} learns about one person: aim it at that person"
+    return modes.refusal(cap, subject)
 
 
 def _schedule_name(cap: BrainCapability, workspace: Workspace, subject: Subject) -> str:
@@ -130,12 +114,12 @@ def choose_operator(cap: BrainCapability, workspace: str, slug: str = ""):
 
 
 def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | None = None,
-        group: LearningGroup | None = None, agent: Agent | None = None, person=None, by, cron: str = DEFAULT_CRON,
+        group: LearningGroup | None = None, agent: Agent | None = None, person=None, by, answers=None, cron: str = DEFAULT_CRON,
         tz: str = DEFAULT_TZ, operator: str = "") -> BrainTarget:
     """Aim `cap` at `workspace` (or at one thing in it: `project`, a workspace project of it; `group`, a learning group
     of it; `agent`, an agent of it or below it, for a system learner; `person`, a user, for a learner about one person)
     on a schedule of its own, run by `operator` (a slug; else the nearest operator placed there, `choose_operator`). The
-    caller has already checked `by` may manage learning there, and that only a person aims a learner at themselves
+    caller has already checked `by` (and `answers`, the person who answers for it when `by` is an agent's login) may manage learning there, and that only a person aims a learner at themselves
     (`api_manage`)."""
     named = [x for x in (project, group, agent, person) if x is not None]
     if len(named) > 1:
@@ -159,13 +143,16 @@ def add(cap: BrainCapability, *, workspace: Workspace, project: AgentProject | N
         validate_timezone(tz)
     except ValueError as e:
         raise TargetRefusedError(str(e)) from e
+    a_day = modes.mode_of(cap).runs_a_day
     try:
         with transaction.atomic():
             schedule = AgentSchedule.objects.create(
                 agent=runner, created_by=owner, updated_by=by, name=_schedule_name(cap, workspace, subject),
                 prompt=cap.entry, cron=cron, timezone=tz, grace_minutes=GRACE_MINUTES, always_run=True)
             return BrainTarget.objects.create(capability=cap, workspace=workspace, project=project, group=group,
-                                              agent=agent, person=person, schedule=schedule, created_by=by)
+                                              agent=agent, person=person, schedule=schedule, created_by=by,
+                                              created_for=answers or (None if participants.is_agent_login(by) else by),
+                                              **({"max_runs_per_day": a_day} if a_day else {}))
     except IntegrityError as e:
         raise TargetRefusedError(f"{cap.slug} is already aimed there") from e
 
@@ -287,8 +274,10 @@ def _probe(target: BrainTarget) -> BrainRun:
     cap = target.capability
     subject, scope = subject_of(target)
     subject_type, subject_id = runs.subject_of(cap, subject, scope)
-    return BrainRun(capability=cap, subject_type=subject_type, subject=subject_id, purpose=(cap.purposes or [""])[0],
-                    scope=scope, target=target)
+    run = BrainRun(capability=cap, subject_type=subject_type, subject=subject_id, purpose=(cap.purposes or [""])[0],
+                   scope=scope, target=target)
+    run.lanes = lanes.choose(run)
+    return run
 
 
 def _accountable(target: BrainTarget):
@@ -369,6 +358,36 @@ def carry_on(run: BrainRun) -> BrainRun | None:
     _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {following.pk} carries on from run "
             f"{run.pk}, with sessions still due", run=following.pk, after=run.pk)
     return following
+
+
+def start_finished() -> int:
+    """Start a run for every target whose mode reads a session as soon as it is finished (`modes`), where one is due and
+    none is open. Called by canopy's clock every couple of minutes, because a session can be over with nothing happening
+    to it (its box stopped naming it): the rule is asked (`staleness.finished_q`), no event is waited for. What finishes
+    while a run is open waits for the next, so a busy place is read in batches. After a run that failed or got nothing read
+    the target waits for its schedule's own time, or a fault would start one run after another. Returns how many started."""
+    n = 0
+    slugs = [c.slug for c in BrainCapability.objects.filter(enabled=True) if modes.mode_of(c).when_finished]
+    for target in (BrainTarget.objects.filter(capability__slug__in=slugs, schedule__enabled=True)
+                   .select_related("capability", "project", "group", "person", "agent", "workspace", "schedule__agent",
+                                   "schedule__created_by").order_by("pk")):
+        last = BrainRun.objects.filter(target=target).order_by("-pk").first()
+        if schedule_turns.paused_until(target.schedule) or (last is not None and (
+                last.state != BrainRun.DONE or not BrainRunRead.objects.filter(run=last, received=True).exists())):
+            continue
+        try:
+            # What a removal asked to be read again waits for the schedule: read over and over, it would never let go.
+            if not reading.new_to_it(reading.candidates(_probe(target))).exists():
+                continue
+            run, _why = start(target)
+        except Exception:  # noqa: BLE001 — one target must not stop the rest
+            logger.exception("could not start a run for target %s", target.pk)
+            continue
+        if run is not None:
+            n += 1
+            _record(target, "target.run", f"{target.capability.slug} for {label(target)}: run {run.pk} started, a session "
+                    "is finished", run=run.pk)
+    return n
 
 
 def run_now(target: BrainTarget, *, by) -> BrainRun | None:

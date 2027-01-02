@@ -6,6 +6,7 @@ import { useMemo } from 'react'
 import { getProjectLearning, listProjectFindings, type BrainOutput, type ProjectLearning } from '@/api/brain'
 import type { ProjectDetail } from '@/api/work'
 import { useLoad } from '@/hooks/useLoad'
+import { best, handledIn, isReading, isUnsure } from '@/pages/learning/findingState'
 
 export interface ProjectLearningState {
   /** Null until read, and where it cannot be. */
@@ -21,19 +22,6 @@ export interface ProjectLearningState {
   reload: () => void
 }
 
-/** Whether a finding is only words to read. */
-export const isReading = (o: BrainOutput) => o.needs === 'read'
-/** Whether learning is too unsure of it to ask anyone yet. */
-export const isUnsure = (o: BrainOutput) => o.needs === 'wait'
-/** The other project that looks after a finding of this one, because its fix belongs there; null when it is this one's to
- * decide. Once it is closed it is nobody's to handle. */
-export function handledIn(o: BrainOutput, workspace: string, handle: string) {
-  const list = o.fix_in?.list
-  if (!list || !['open', 'accepted'].includes(o.status || 'open')) return null
-  return list.workspace === workspace && list.handle === handle ? null : list
-}
-const best = (a: BrainOutput, b: BrainOutput) => (b.rank ?? 0) - (a.rank ?? 0) || b.created_at.localeCompare(a.created_at)
-
 export function useProjectLearning(detail: ProjectDetail | null, workspace: string, handle: string): ProjectLearningState {
   const lists = detail !== null && detail.visibility === 'workspace'
   const asks = lists && detail.kind !== 'specialty'
@@ -43,12 +31,13 @@ export function useProjectLearning(detail: ProjectDetail | null, workspace: stri
     { keepData: true })
   const { data: is, error: setupError, loading: setupLoading, reload: reloadSetup } = setup
   const { data: rows, error: foundError, loading: foundLoading, reload: reloadFound } = found
+  const id = detail?.id
   return useMemo(() => {
     const live = [...(rows ?? [])].sort(best)
     return {
       setup: is,
       live,
-      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o) && !isUnsure(o) && !handledIn(o, workspace, handle)),
+      open: live.filter((o) => (o.status || 'open') === 'open' && !isReading(o) && !isUnsure(o) && !handledIn(o, `project:${id}`)),
       offered: lists && (live.length > 0 || Boolean(is && (is.can_manage || is.targets.length > 0))),
       loading: (setupLoading && !is) || (foundLoading && !rows),
       error: setupError?.message ?? foundError?.message ?? '',
@@ -57,5 +46,5 @@ export function useProjectLearning(detail: ProjectDetail | null, workspace: stri
         reloadFound()
       },
     }
-  }, [lists, workspace, handle, is, rows, setupError, foundError, setupLoading, foundLoading, reloadSetup, reloadFound])
+  }, [lists, id, is, rows, setupError, foundError, setupLoading, foundLoading, reloadSetup, reloadFound])
 }

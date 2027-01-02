@@ -136,3 +136,17 @@ def test_an_agents_clone_made_from_a_cut_off_one_gets_the_history_once_the_runne
     assert git("-C", box.folder, "rev-list", "HEAD").split() == [second, first]
     assert git("-C", box.folder, "show", f"{second}^:f") == "one"
     assert box.prepare()["commit"] == second
+
+
+def test_another_conversations_prune_leaves_this_ones_record(box):
+    """A turn sees no conversation's folder but its own, so git there takes every other for deleted."""
+    box.prepare()
+    (box.folder / "f").write_text("unsaved")
+    hidden = box.folder.with_name("hidden")
+    box.folder.rename(hidden)
+    agent_git._git("-C", str(box.clone), "worktree", "prune")
+    hidden.rename(box.folder)
+    assert " M f" in agent_git._git("-C", str(box.folder), "status", "--porcelain")
+    shutil.rmtree(box.folder)                       # and one that is really gone is made again
+    assert box.prepare()["folder"] == "made"
+    assert agent_git.release(box.folder) == {"kept": ""}

@@ -486,6 +486,14 @@ def test_an_agent_working_for_a_projects_lead_sets_a_project_findings_status(pw)
     assert r.json()["fix_refs"] == [{"kind": "pr", "url": pr}]
     out.refresh_from_db()
     assert out.status == "done" and out.status_by == pw["dee"].user
+    for back in ("open", "accepted"):                                  # an agent that undoes a fix says what it saw
+        for why in ({}, {"why": "  "}):
+            r = Client().post(path, {"status": back, **why}, content_type=J, **bearer_headers(token))
+            assert r.status_code == 422 and "did not hold" in r.json()["detail"]
+    r = Client().post(path, {"status": "accepted", "why": "It failed again today."}, content_type=J, **bearer_headers(token))
+    assert r.status_code == 200 and r.json()["reopened_why"] == "It failed again today."
+    r = Client().post(path, {"status": "open"}, content_type=J, **bearer_headers(token))
+    assert r.status_code == 200                                        # not done: no fix to speak of
     other = _login(pw, agent="dee", by="bob")                          # bob reads the project but leads nothing
     assert Client().post(path, {"status": "open"}, content_type=J, **bearer_headers(other)).status_code == 403
 

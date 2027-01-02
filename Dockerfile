@@ -76,13 +76,14 @@ WORKDIR /app
 # copy it into the context and install via uv (which resolves path sources).
 # From uv.lock, exactly: `uv pip install .` ignores the lock and takes the newest
 # release of everything, so the image would run versions CI never tested.
+# --no-default-groups: without it uv adds pyproject.toml's `dev` group, the test tools.
 COPY pyproject.toml uv.lock ./
 COPY packages/ ./packages/
 # The canopy SDK's Python half (`dimagi-canopy`, import `canopy_sdk`) is the same
 # kind of path source: apps/tokens imports the host grant contract from it.
 COPY sdk/python/ ./sdk/python/
 RUN pip install uv \
-    && UV_PROJECT_ENVIRONMENT=/usr/local uv sync --frozen --inexact --no-install-project
+    && UV_PROJECT_ENVIRONMENT=/usr/local uv sync --frozen --inexact --no-install-project --no-default-groups
 
 # Application code. This includes ./canopy when the deploy step has cloned the
 # (private) canopy plugin into the build context — see deploy.sh. apps.system

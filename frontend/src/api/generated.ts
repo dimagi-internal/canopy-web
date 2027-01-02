@@ -1964,10 +1964,10 @@ export interface paths {
         readonly put?: never;
         /**
          * Send one automatic message to one person
-         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
-         *     person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. One person,
+         *     plain text, and if you like `html` beside it for mail programs that show it. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
          *     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
-         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `bad_html`, `daily_limit`,
          *     `domain_limit`, `provider_refused` or `mail_off`.
          */
         readonly post: operations["product_send_mail"];
@@ -4798,7 +4798,7 @@ export interface paths {
          *
          *     `where` is a JSON object: a field or `id` to a value, a list (any of; at most 200 values for a field;
          *     an empty one matches nothing), or a range on a number, a date, `created_at` or `updated_at`:
-         *     `{"due": {"gte": "2026-01-01", "lt": "2026-02-01"}}`.
+         *     `{"due": {"gte": "<date>", "lt": "<date>"}}`, each date as YYYY-MM-DD.
          *     An encrypted collection matches only on `id` and its own times. Needs the
          *     collection's `read` role. `as_public` reads as a visitor would (a maintainer
          *     previewing a public page in a draft).
@@ -21126,6 +21126,9 @@ export interface paths {
          *     is how the people who debug a failure can still tell one kind of turn from
          *     another.
          *
+         *     `question` is set when a person has already been asked about its alert and has not answered (as on `get_alert`):
+         *     don't ask them the same again.
+         *
          *     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; the notes, which
          *     can quote a conversation, are withheld from it unless it may read the turn they came from, and so is what a person
          *     was asked.
@@ -21219,7 +21222,8 @@ export interface paths {
          *     to do) and `found` (what happened), keeping it open. They are notified once; further repeats only count. `to` is
          *     their email (default: the debugger agent's owner): someone who may handle
          *     investigations in its workspace, or the owner of the runner the latest failure
-         *     was on. 409 when it is already resolved.
+         *     was on. 409 when it is already resolved. Another conversation's open question (`question` on
+         *     `get_failure_investigation`) does not stop it, so nobody is left without it: in `ask`, say only what is new to them.
          */
         readonly post: operations["hand_off_failure_investigation"];
         readonly delete?: never;
@@ -21785,7 +21789,8 @@ export interface paths {
          *     `workspace:<slug>` scope also keeps alerts in any workspace below that one;
          *     other scopes match exactly. `for_asker=true` is for an agent in a turn a person asked for: the
          *     open alerts that person has been handed, with the actions that are theirs, so you can explain one.
-         *     You can't act on those as yourself.
+         *     You can't act on those as yourself. `question` on a row: a person has already been asked about that alert
+         *     (`get_alert`).
          */
         readonly get: operations["list_alerts"];
         readonly put?: never;
@@ -21809,7 +21814,9 @@ export interface paths {
          *     assistant needs to help. When a person sends you an alert's number or link, read it here: in a turn
          *     they asked for, you can read an alert handed to them. Explain it in their words and give them `page`, where the
          *     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
-         *     with `passkey` is only ever theirs. 404 if it is neither yours nor theirs.
+         *     with `passkey` is only ever theirs. `question` is set when a person has already been asked about it, by any
+         *     conversation: don't ask them again, tell whoever you are talking to what was asked and since when (and where, when
+         *     you are given `url`). One nobody answered for three days refuses no other. When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs.
          */
         readonly get: operations["get_alert"];
         readonly put?: never;
@@ -21860,7 +21867,8 @@ export interface paths {
          *     thing they are asked to do, for someone who does not know how canopy works (422 names the words
          *     to take out); they are told once. `to_email` defaults to the person the
          *     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
-         *     with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+         *     with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation asked
+         *     a person about it in the last three days. A failed turn or a product's problem is
          *     handed on through its investigation (`hand_off_failure_investigation`).
          */
         readonly post: operations["hand_off_alert"];
@@ -22616,9 +22624,13 @@ export interface paths {
          *
          *     Name your session with your `turn_id` (the caller envelope's) — your agent's own login
          *     may do that for a turn it is running in a chat, on an email, or in a session started to close when finished — or with `session_id` if you may write in it.
+         *     When your question is about an alert, name it in `alert` and put the question, in one line, in `question`:
+         *     every other conversation that reads the alert then knows a person has it. 409 `already-asked` means another one
+         *     asked first: nothing is marked, so don't ask; tell your person it is already with them, and hand back without `alert`.
+         *
          *     `kind: ""` clears it. 409 while canopy does not know your turn's session yet: try again
          *     shortly. In any other session your own turn runs in (a schedule's, work another agent sent) nothing is marked:
-         *     `recorded: false`, which needs nothing from you.
+         *     `recorded: false`, which needs nothing from you. A question about an `alert` is recorded on the alert all the same.
          */
         readonly post: operations["set_handback"];
         readonly delete?: never;
@@ -22901,6 +22913,28 @@ export interface paths {
          *     `stopped: false` when it was not waiting for it.
          */
         readonly post: operations["stop_watching_pull_request"];
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/canopy-sessions/pull-request-watches/seen": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Say that you have seen a pull request merged or deployed
+         * @description Takes back the wait that would only start this conversation again to tell it the same. `merged` leaves a wait for
+         *     the deploy as it is; `deployed` takes back both. `canopy wait` calls it for you. For an agent, from inside its running
+         *     turn. `stopped: false` when there was no such wait.
+         */
+        readonly post: operations["saw_pull_request"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -26085,7 +26119,8 @@ export interface paths {
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
          *     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
          *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
-         *     refused (422). A `finding` needs its `judgment` (422).
+         *     refused (422). A `finding` needs its `judgment` (422). In a run that asks several learners' questions, `lane` says
+         *     whose finding it is (422 without).
          */
         readonly post: operations["brain_emit"];
         readonly delete?: never;
@@ -26296,7 +26331,9 @@ export interface paths {
          *     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
          *     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
          *     what is about that project, with what spans it and others (the learning groups it is in) and what names
-         *     it or, for a specialty, one of its skills. Of a project's update drafts only the newest is listed: an open one that a
+         *     it or, for a specialty, one of its skills. `on` does the same for anything that can have to change: `product:<slug>`
+         *     (with its areas and repositories), `area:<product>/<area>`, `repo:<name>`, `agent:<slug>` or `project:<id>`. It lists
+         *     what is about that thing, what has to change in it and what names it, whoever owns it or nobody. Of a project's update drafts only the newest is listed: an open one that a
          *     newer one replaced is read by its id (`get_output`). An agent that could see nothing here is
          *     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
          *     answers for, or one where it or that person is no owner or admin.
@@ -26329,6 +26366,27 @@ export interface paths {
         readonly get: operations["get_output"];
         readonly put?: never;
         readonly post?: never;
+        readonly delete?: never;
+        readonly options?: never;
+        readonly head?: never;
+        readonly patch?: never;
+        readonly trace?: never;
+    };
+    readonly "/api/brain/outputs/{output_id}/opened": {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly get?: never;
+        readonly put?: never;
+        /**
+         * Record that you opened a finding
+         * @description Sent by the page when you open one, so that agents can tell a finding people look at from one nobody has seen
+         *     (`opened`). Others see that somebody opened it, never who or when. From an agent or any other tool it records nothing.
+         */
+        readonly post: operations["record_output_opened"];
         readonly delete?: never;
         readonly options?: never;
         readonly head?: never;
@@ -26415,8 +26473,8 @@ export interface paths {
         readonly put?: never;
         /**
          * Judge an audit drawn for you
-         * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-         *     `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+         * @description Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix` and
+         *     whether it names the right `place`; or how many `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
          *     for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
          *     among them (`match_audit`). It changes no finding: it is how Brain is measured.
          */
@@ -26491,7 +26549,8 @@ export interface paths {
          *     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
          *     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-         *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+         *     back from `done` to open or accepted is reopened: its fix did not do it, and an agent says `why`, which stays on
+         *     the finding for its next fixer (`reopened_why`). `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
@@ -26565,8 +26624,8 @@ export interface paths {
         /**
          * Say where a finding is to be fixed
          * @description The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
-         *     repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
-         *     it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+         *     repository, a project, an agent or a specialty's skill. The finding is then on that thing's list
+         *     (`fix_in.list`), whether or not anybody owns it, and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
          *     changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
          *     recorded in its workspace's log.
          */
@@ -27030,12 +27089,12 @@ export interface paths {
         readonly options?: never;
         readonly head?: never;
         /**
-         * Change a product: its name, description, repositories, host site, responsible agent or project
+         * Change a product: its name, description, repositories, host site, responsible agent or owner
          * @description Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
          *     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
          *     `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
-         *     `project` is the project of its workspace it is run from, by handle: what Brain finds must be fixed in this product
-         *     is on that project's list; "" for none.
+         *     `owner` is the member of its workspace, by email, who is asked the questions of what Brain finds has to change in it;
+         *     "" for nobody: what was found is then only listed.
          *     Owners and admins of the product's workspace only.
          */
         readonly patch: operations["update_product"];
@@ -27221,7 +27280,12 @@ export interface paths {
          *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
          *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
          *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not.
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not. Ask with your own merged
+         *     commit: when it went out inside a later release, the answer is since the first release that holds it
+         *     (`since.release`; `since.for_commit` is then the commit you asked with, and `since.running` says what runs now holds
+         *     it). What runs now is the release of the latest report, from the website or the worker. canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
+         *     `owner/name` in its `repos`) and a recent commit; else the refusal names the live release, to ask with if it holds
+         *     yours.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
@@ -32600,6 +32664,11 @@ export interface components {
              * @description Plain text. Canopy keeps no copy.
              */
             readonly text: string;
+            /**
+             * Html
+             * @description The same message as HTML, sent beside `text`. Laid-out text and https links only: an image, script, form, style sheet or comment refuses it (`bad_html`). Canopy keeps no copy.
+             */
+            readonly html?: string | null;
             /**
              * Idempotency Key
              * @description Yours, one per message: the same key never sends twice for 30 days, however often you retry.
@@ -48224,6 +48293,8 @@ export interface components {
              * @default false
              */
             readonly finish_first: boolean;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48372,6 +48443,11 @@ export interface components {
              */
             readonly finish_first: boolean;
             /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48446,6 +48522,11 @@ export interface components {
             readonly always_run?: boolean | null;
             /** Finish First */
             readonly finish_first?: boolean | null;
+            /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**
@@ -48532,6 +48613,8 @@ export interface components {
              * @default false
              */
             readonly finish_first: boolean;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48772,6 +48855,11 @@ export interface components {
              */
             readonly finish_first: boolean;
             /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48872,6 +48960,11 @@ export interface components {
             readonly always_run?: boolean | null;
             /** Finish First */
             readonly finish_first?: boolean | null;
+            /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**
@@ -56152,14 +56245,31 @@ export interface components {
         };
         /** BrainOutputList */
         readonly BrainOutputList: {
+            /**
+             * Object
+             * @description `project:<id>`, `product:<slug>` or `agent:<slug>`.
+             */
+            readonly object: string;
             /** Workspace */
             readonly workspace: string;
-            /** Handle */
-            readonly handle: string;
             /** Name */
             readonly name: string;
             /** Url */
             readonly url: string;
+        };
+        /** BrainOutputOpened */
+        readonly BrainOutputOpened: {
+            /**
+             * By A Person
+             * @description Whether any person has opened it on a page. Agents never count.
+             */
+            readonly by_a_person: boolean;
+            /**
+             * Since
+             * Format: date-time
+             * @description Kept from here on: what happened before is not known.
+             */
+            readonly since: string;
         };
         /** BrainOutputOut */
         readonly BrainOutputOut: {
@@ -56242,6 +56352,13 @@ export interface components {
              * @description When somebody last set its status or said it again.
              */
             readonly checked_at?: string | null;
+            /**
+             * Person Said At
+             * @description When a person last set its status themselves. Null: only agents and learning runs have ever acted on it, or it is about a person.
+             */
+            readonly person_said_at?: string | null;
+            /** @description Whether people look at it. With `by_a_person` false and no `person_said_at`, nobody has shown any interest in it: an agent does not take its question to a person, it settles it or leaves it. Null for one about a person. */
+            readonly opened?: components["schemas"]["BrainOutputOpened"] | null;
             /**
              * Recheck Due
              * @description Open or accepted, and a month since it last happened or was last checked, whichever is later: it may be fixed or overtaken by now, so look before acting on it.
@@ -56400,6 +56517,12 @@ export interface components {
              */
             readonly reason_before: string;
             /**
+             * Reopened Why
+             * @description Why an earlier fix did not hold, as last said when it was set back from `done`: what the next fix has to do differently.
+             * @default
+             */
+            readonly reopened_why: string;
+            /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
              */
@@ -56452,7 +56575,7 @@ export interface components {
              * @default
              */
             readonly url: string;
-            /** @description The project on whose list the finding is, because its fix belongs there. Null: nobody's, so it stays with whoever it is about. */
+            /** @description The thing on whose list the finding is, because it has to change: a project, a product or an agent. Null: it stays with whoever it is about. */
             readonly list?: components["schemas"]["BrainOutputList"] | null;
             /**
              * Said
@@ -58321,7 +58444,7 @@ export interface components {
         };
         /**
          * RunnerFleetAddedOut
-         * @description Machines removed because they were no longer needed.
+         * @description Machines removed because there was no work for them.
          */
         readonly RunnerFleetAddedOut: {
             /** Removed */
@@ -58628,6 +58751,11 @@ export interface components {
              * @default 0
              */
             readonly moved: number;
+            /**
+             * Reassigned
+             * @default 0
+             */
+            readonly reassigned: number;
             /**
              * Closed
              * @default 0
@@ -64421,6 +64549,11 @@ export interface components {
              */
             readonly capture: boolean;
             /**
+             * Prove
+             * @default false
+             */
+            readonly prove: boolean;
+            /**
              * Close
              * @default false
              */
@@ -65915,6 +66048,32 @@ export interface components {
             readonly limit: number;
         };
         /**
+         * AlertQuestionOut
+         * @description A question about the alert that a person has already been asked, and has not answered.
+         */
+        readonly AlertQuestionOut: {
+            /**
+             * Asked At
+             * Format: date-time
+             */
+            readonly asked_at: string;
+            /**
+             * Agent
+             * @default
+             */
+            readonly agent: string;
+            /**
+             * Words
+             * @default
+             */
+            readonly words: string;
+            /**
+             * Url
+             * @default
+             */
+            readonly url: string;
+        };
+        /**
          * FailedTurnOut
          * @description One failed turn of an investigation, as the people who debug it may see it:
          *     WHAT failed and in what kind of turn, never what anyone said. No prompt, no
@@ -66069,6 +66228,7 @@ export interface components {
             };
             /** Failed Turns */
             readonly failed_turns?: readonly components["schemas"]["FailedTurnOut"][];
+            readonly question?: components["schemas"]["AlertQuestionOut"] | null;
         };
         /** InvestigationAlertActionOut */
         readonly InvestigationAlertActionOut: {
@@ -67259,6 +67419,7 @@ export interface components {
              * @default
              */
             readonly handler_email: string;
+            readonly question?: components["schemas"]["AlertQuestionOut"] | null;
             /**
              * Needs You
              * @default no
@@ -68323,6 +68484,13 @@ export interface components {
              * @default
              */
             readonly session_id: string;
+            /** Alert */
+            readonly alert?: number | null;
+            /**
+             * Question
+             * @default
+             */
+            readonly question: string;
         };
         /**
          * SessionAttentionOut
@@ -69024,6 +69192,28 @@ export interface components {
             readonly repo: string;
             /** Number */
             readonly number: number;
+        };
+        /** PullRequestSeenIn */
+        readonly PullRequestSeenIn: {
+            /**
+             * Repo
+             * @description owner/name; a public repository
+             */
+            readonly repo: string;
+            /** Number */
+            readonly number: number;
+            /**
+             * Until
+             * @description What you read: it is merged, or a deploy of it went well
+             * @enum {string}
+             */
+            readonly until: "merged" | "deployed";
+            /**
+             * Workflow
+             * @description The deploy workflow's file name, for `deployed`
+             * @default deploy-labs.yml
+             */
+            readonly workflow: string;
         };
         /**
          * WorkflowRunWatchOut
@@ -70272,7 +70462,8 @@ export interface components {
         };
         /**
          * HandoffLatencyOut
-         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far.
+         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far. An idle
+         *     session is packed at once and put back when somebody writes: the time between is not counted.
          */
         readonly HandoffLatencyOut: {
             /** Count */
@@ -73758,6 +73949,11 @@ export interface components {
              * @description What a finding from this session may name in `body.facts` as also about: the projects it is firmly tied to, and the skills of a specialty it loaded.
              */
             readonly may_name?: readonly components["schemas"]["BrainReadNamed"][];
+            /**
+             * Touched
+             * @description For a run that asks several learners' questions: everything canopy knows the session worked with (its agent, the products it opened pull requests in, its projects, the skills it loaded).
+             */
+            readonly touched?: readonly components["schemas"]["BrainReadNamed"][];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
             /**
@@ -73958,10 +74154,16 @@ export interface components {
             readonly same_as?: number | null;
             /**
              * Fix In
-             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of whoever looks after that, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
+             * @description The one thing that has to change to fix this, when that is not the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the list of that thing, and the run's subject is told it is being handled there. Leave it out when none is right or you cannot tell.
              * @default
              */
             readonly fix_in: string;
+            /**
+             * Lane
+             * @description Whose finding it is, for a run whose context lists `lanes`: one of those, and then required. Leave it out otherwise.
+             * @default
+             */
+            readonly lane: string;
             /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it, new words leave that question out of date and it is put to nobody. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
@@ -74518,6 +74720,11 @@ export interface components {
              */
             readonly causes: readonly string[];
             /**
+             * Places
+             * @description What the place a real finding names for the fix may be said to be.
+             */
+            readonly places: readonly string[];
+            /**
              * Fixes
              * @description What a real finding's fix may be said to be.
              */
@@ -74578,6 +74785,12 @@ export interface components {
              * @description A session with issues: each kind there was.
              */
             readonly issue_types?: readonly string[];
+            /**
+             * Place
+             * @description A real finding: does it name the right place to change (`places`). Left out: not looked at.
+             * @default
+             */
+            readonly place: string;
             /**
              * Improvements
              * @description A session: how many clear improvements it showed a need for, though nothing broke. Left out: not looked for.
@@ -74663,7 +74876,7 @@ export interface components {
              * Key
              * @enum {string}
              */
-            readonly key: "problems" | "read" | "caught" | "real" | "cause" | "fix" | "held" | "imp_caught" | "imp_real" | "imp_fix" | "imp_helped" | "runs";
+            readonly key: "problems" | "read" | "place" | "caught" | "real" | "cause" | "fix" | "held" | "imp_caught" | "imp_real" | "imp_fix" | "imp_helped" | "runs";
             /**
              * About
              * @description Whether it is counted over findings of a problem, of an improvement to something that works, or neither.
@@ -75932,6 +76145,17 @@ export interface components {
             /** Purpose */
             readonly purpose: string;
             /**
+             * Mode
+             * @description How it reads (`brain.modes`): system, project, team, judge, patterns, person, general.
+             * @default
+             */
+            readonly mode: string;
+            /**
+             * Lanes
+             * @description For a run that asks several learners' questions: each it may ask of every session it is served. Every output names one. Empty for a run that asks its own learner's.
+             */
+            readonly lanes?: readonly components["schemas"]["BrainRunContextLane"][];
+            /**
              * Entry
              * @default
              */
@@ -76007,6 +76231,12 @@ export interface components {
         readonly BrainRunContextDismissed: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /** Key */
@@ -76033,6 +76263,12 @@ export interface components {
         readonly BrainRunContextFinding: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /**
@@ -76093,10 +76329,43 @@ export interface components {
              */
             readonly projects: readonly string[];
         };
+        /** BrainRunContextLane */
+        readonly BrainRunContextLane: {
+            /**
+             * Lane
+             * @description What to put in `brain_emit`'s `lane`.
+             */
+            readonly lane: string;
+            /** Learner */
+            readonly learner: string;
+            /** Purpose */
+            readonly purpose: string;
+            /** Subject Type */
+            readonly subject_type: string;
+            /**
+             * Subject
+             * @default
+             */
+            readonly subject: string;
+            /**
+             * Name
+             * @description The project's name, or the workspace.
+             * @default
+             */
+            readonly name: string;
+            /** Output Kinds */
+            readonly output_kinds?: readonly string[];
+        };
         /** BrainRunContextOther */
         readonly BrainRunContextOther: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Learner */
             readonly learner: string;
             /** Kind */
@@ -76121,6 +76390,12 @@ export interface components {
         readonly BrainRunContextPrediction: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /**
              * Title
              * @default
@@ -76960,7 +77235,7 @@ export interface components {
             readonly description: string;
             /**
              * Repos
-             * @description Its repositories, if you want them named.
+             * @description Its repositories, if you want them named. A public one as `owner/name` lets `since_release` find the release a commit went out in.
              */
             readonly repos?: readonly string[];
             /**
@@ -76989,10 +77264,10 @@ export interface components {
              */
             readonly responder?: string | null;
             /**
-             * Project
-             * @description The project of its workspace it is run from, by handle: what Brain finds must be fixed in this product is on that project's list. "" for none.
+             * Owner
+             * @description Who is asked the questions of what Brain finds has to change in it, by email: a member of its workspace. "" for nobody.
              */
-            readonly project?: string | null;
+            readonly owner?: string | null;
         };
         /**
          * ProductConnectionOut
@@ -77442,7 +77717,11 @@ export interface components {
             readonly responder: components["schemas"]["ProblemAgentOut"] | null;
             /** Responder Chosen */
             readonly responder_chosen: boolean;
-            readonly project?: components["schemas"]["ProductProjectOut"] | null;
+            /**
+             * Owner
+             * @default
+             */
+            readonly owner: string;
             /** Open */
             readonly open: number;
             /** Fixed */
@@ -77457,13 +77736,6 @@ export interface components {
             /** Problems */
             readonly problems: readonly components["schemas"]["ProductProblemOut"][];
         };
-        /** ProductProjectOut */
-        readonly ProductProjectOut: {
-            /** Handle */
-            readonly handle: string;
-            /** Name */
-            readonly name: string;
-        };
         /** SinceReleaseOut */
         readonly SinceReleaseOut: {
             /** Release */
@@ -77473,6 +77745,11 @@ export interface components {
              * Format: date-time
              */
             readonly first_heard_at: string;
+            /**
+             * For Commit
+             * @default
+             */
+            readonly for_commit: string;
             /** Running */
             readonly running: boolean;
             /** Seen */
@@ -109603,6 +109880,30 @@ export interface operations {
             };
         };
     };
+    readonly saw_pull_request: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path?: never;
+            readonly cookie?: never;
+        };
+        readonly requestBody: {
+            readonly content: {
+                readonly "application/json": components["schemas"]["PullRequestSeenIn"];
+            };
+        };
+        readonly responses: {
+            /** @description OK */
+            readonly 200: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/json": components["schemas"]["PullRequestWatchStoppedOut"];
+                };
+            };
+        };
+    };
     readonly watch_workflow_run: {
         readonly parameters: {
             readonly query?: never;
@@ -113924,6 +114225,7 @@ export interface operations {
                 readonly status?: string;
                 readonly limit?: number;
                 readonly project?: string;
+                readonly on?: string;
             };
             readonly header?: never;
             readonly path?: never;
@@ -113988,6 +114290,35 @@ export interface operations {
                 content: {
                     readonly "application/problem+json": components["schemas"]["Problem"];
                 };
+            };
+            /** @description Not Found */
+            readonly 404: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content: {
+                    readonly "application/problem+json": components["schemas"]["Problem"];
+                };
+            };
+        };
+    };
+    readonly record_output_opened: {
+        readonly parameters: {
+            readonly query?: never;
+            readonly header?: never;
+            readonly path: {
+                readonly output_id: number;
+            };
+            readonly cookie?: never;
+        };
+        readonly requestBody?: never;
+        readonly responses: {
+            /** @description No Content */
+            readonly 204: {
+                headers: {
+                    readonly [name: string]: unknown;
+                };
+                content?: never;
             };
             /** @description Not Found */
             readonly 404: {

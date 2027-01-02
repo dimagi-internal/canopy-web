@@ -23,6 +23,7 @@ const setLearningReads = vi.fn<typeof BrainApi.setLearningReads>()
 const configureLearner = vi.fn<typeof BrainApi.configureLearner>()
 const acknowledgeFlag = vi.fn<typeof BrainApi.acknowledgeFlag>()
 const setOutputStatus = vi.fn<typeof BrainApi.setOutputStatus>()
+const recordOutputOpened = vi.fn<typeof BrainApi.recordOutputOpened>(async () => undefined)
 const setTargetBudget = vi.fn<typeof BrainApi.setTargetBudget>()
 const whyNotRead = vi.fn<typeof BrainApi.whyNotRead>()
 const getBrainScorecard = vi.fn<typeof BrainApi.getBrainScorecard>()
@@ -35,7 +36,7 @@ vi.mock(import('@/api/brain'), () => ({
   getBrainScorecard, getFixPlan, askFix, getBrainAutonomy, getBrainLately, setBrainLevel, getBrainProgress,
   getBrainState, getBrainLinks, getBrainRuns, listBrainOutputs, getBrainOutput, runTargetNow, addTarget, removeTarget, setLearningReads,
   listLearningGroups, createLearningGroup, deleteLearningGroup,
-  configureLearner, acknowledgeFlag, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
+  configureLearner, acknowledgeFlag, recordOutputOpened, setOutputStatus, setTargetBudget, whyNotRead, OUTPUTS_READ: 500 as const,
 }))
 
 const { BrainPage } = await import('./BrainPage')
@@ -529,6 +530,16 @@ describe('BrainPage', () => {
     expect(within(card).getByText(/80% sure when learning saw it, 40% now/)).toBeTruthy()
   })
 
+  it('says that you opened a finding when you open it, and not for being in the list', async () => {
+    recordOutputOpened.mockClear()
+    serve([finding(43, { title: 'Seen or not', needs: 'start' })])
+    setup(true, '/w/dimagi/brain?tab=findings&group=start')
+    const card = await screen.findByRole('listitem', { name: 'Seen or not' })
+    expect(recordOutputOpened).not.toHaveBeenCalled()
+    fireEvent.click(within(card).getByRole('button', { name: /Seen or not/ }))
+    await waitFor(() => expect(recordOutputOpened).toHaveBeenCalledWith('dimagi', 43))
+  })
+
   it('shows a question older than its finding as out of date, and puts it to nobody', async () => {
     serve([finding(42, { title: 'The lists are ready', needs: 'wait', question_out_of_date: true,
       judgment: { route: 'owner', question: 'Hold the lists back?', confidence: 0.8 } })])
@@ -660,6 +671,16 @@ describe('BrainPage', () => {
     cleanup()
     setup(true, '/w/dimagi/brain?tab=findings&group=closed')
     expect(within(await openFinding('A fixed one')).getByText('Yes, on the big boards only.')).toBeTruthy()
+  })
+
+  it('shows on a finding set back why an earlier fix did not hold, and not once it is fixed again', async () => {
+    const reopened_why = 'The plain case still failed on Tuesday.'
+    serve([{ ...OUTPUTS[0], reopened_why }, { ...OUTPUTS[0], id: 90, title: 'A fixed one', status: 'done', needs: 'closed', reopened_why }])
+    setup(true, '/w/dimagi/brain?tab=findings&group=start')
+    expect(within(await openFinding('The runner idles without a delegation')).getByText(reopened_why)).toBeTruthy()
+    cleanup()
+    setup(true, '/w/dimagi/brain?tab=findings&group=closed')
+    expect(within(await openFinding('A fixed one')).queryByText(reopened_why)).toBeNull()
   })
 
   it('closes a question on no, and starts nothing', async () => {

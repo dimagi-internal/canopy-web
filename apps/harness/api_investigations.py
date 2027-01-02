@@ -29,12 +29,14 @@ from apps.agents.models import Agent
 from apps.api.auth import session_auth
 from apps.api.pagination import Page, clamp_limit, clamp_offset, paginate
 from apps.api.route_gates import gate
+from apps.attention import alerts_api
+from apps.attention.models import Alert
 from apps.canopy_sessions import faults
 from apps.canopy_sessions.models import Session
 from apps.workspaces import services as wsvc
 
 from . import auto_debug, investigation_fixer, investigation_subjects, own_release
-from .alerts import left_over
+from .alerts import left_over, turn_failure
 from . import investigation_view as investigation_view_mod
 from .models import FailureInvestigation, Turn
 from .schemas import (
@@ -106,12 +108,19 @@ def get_failure_investigation(request: HttpRequest, investigation_id: int):
     is how the people who debug a failure can still tell one kind of turn from
     another.
 
+    `question` is set when a person has already been asked about its alert and has not answered (as on `get_alert`):
+    don't ask them the same again.
+
     An agent dispatched to fix this one (`enqueue_turn`'s `fixes`) reads it inside that turn; the notes, which
     can quote a conversation, are withheld from it unless it may read the turn they came from, and so is what a person
     was asked."""
     inv, sent = _readable_or_404(request, investigation_id)
     inv.failed_turns = _failed_turns(inv)
-    return investigation_fixer.shown(request.user, inv) if sent else inv
+    if sent:
+        return investigation_fixer.shown(request.user, inv)
+    inv.question = alerts_api.question_for(request, Alert.objects.filter(
+        kind=turn_failure.KIND, subject_key=turn_failure.subject_key(inv)).first())
+    return inv
 
 
 @router.get("/{investigation_id}/view", response=InvestigationViewOut,
@@ -272,8 +281,11 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
     to do) and `found` (what happened), keeping it open. They are notified once; further repeats only count. `to` is
     their email (default: the debugger agent's owner): someone who may handle
     investigations in its workspace, or the owner of the runner the latest failure
-    was on. 409 when it is already resolved."""
+    was on. 409 when it is already resolved. Another conversation's open question (`question` on
+    `get_failure_investigation`) does not stop it, so nobody is left without it: in `ask`, say only what is new to them."""
     inv = _investigation_or_404(request, investigation_id)
+    from apps.canopy_sessions.alert_questions import asking_session  # noqa: PLC0415 — canopy_sessions imports harness
+
     person = None
     if payload.to:
         person = (get_user_model().objects
@@ -282,6 +294,7 @@ def hand_off_failure_investigation(request: HttpRequest, investigation_id: int,
             raise HttpError(400, f"{payload.to} cannot be handed this: they neither handle investigations in "
                                  f"{inv.workspace_id} nor own the runner that failed")
     try:
-        return auto_debug.hand_off(inv, ask=payload.ask, found=payload.found, to=person, by=request.user)
+        return auto_debug.hand_off(inv, ask=payload.ask, found=payload.found, to=person, by=request.user,
+                                   session=asking_session(request))
     except ValueError as exc:
         raise HttpError(409, str(exc)) from exc

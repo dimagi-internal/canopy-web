@@ -1,6 +1,5 @@
 """A machine says which adapter its turns start and which one its code pins (`adapter_status`)."""
 import json
-import os
 
 import pytest
 
@@ -28,7 +27,7 @@ def test_another_version_is_a_mismatch_naming_both(tmp_path):
     assert "0.109.1" in got["detail"] and ADAPTER_VERSION in got["detail"]
 
 
-@pytest.mark.skipif(os.name == "nt", reason="a symlink needs a privilege on Windows")
+@pytest.mark.not_on_windows("a symlink needs a privilege on Windows")
 def test_the_command_on_path_is_followed_to_its_package(tmp_path, monkeypatch):
     """The shared toolchain's bin is a link to a link into node_modules."""
     entry = _install(tmp_path, "0.109.1")

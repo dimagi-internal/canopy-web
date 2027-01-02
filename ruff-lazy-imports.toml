@@ -50,6 +50,7 @@
 "apps/canopy_sessions/apps.py" = ["PLC0415"]  # 4
 "apps/canopy_sessions/attachment_storage.py" = ["PLC0415"]  # 3
 "apps/canopy_sessions/autotitle.py" = ["PLC0415"]  # 2
+"apps/canopy_sessions/chat_files.py" = ["PLC0415"]  # 1
 "apps/canopy_sessions/close_review.py" = ["PLC0415"]  # 1
 "apps/canopy_sessions/consumers.py" = ["PLC0415"]  # 6
 "apps/canopy_sessions/control.py" = ["PLC0415"]  # 6
@@ -112,7 +113,6 @@
 "apps/embedding/embed_apps.py" = ["PLC0415"]  # 5
 "apps/embedding/host_sites_api.py" = ["PLC0415"]  # 4
 "apps/embedding/jwks.py" = ["PLC0415"]  # 2
-"apps/events/activity.py" = ["PLC0415"]  # 1
 "apps/events/analytics.py" = ["PLC0415"]  # 8
 "apps/events/api.py" = ["PLC0415"]  # 1
 "apps/events/audit.py" = ["PLC0415"]  # 8
@@ -129,7 +129,6 @@
 "apps/harness/api_runner_pairings.py" = ["PLC0415"]  # 1
 "apps/harness/api_runners.py" = ["PLC0415"]  # 1
 "apps/harness/api_runners_credentials.py" = ["PLC0415"]  # 6
-"apps/harness/api_runners_fleet.py" = ["PLC0415"]  # 1
 "apps/harness/api_runners_holds.py" = ["PLC0415"]  # 1
 "apps/harness/api_runners_lifecycle.py" = ["PLC0415"]  # 2
 "apps/harness/api_runners_mints.py" = ["PLC0415"]  # 3
@@ -152,7 +151,7 @@
 "apps/harness/device_key_out.py" = ["PLC0415"]  # 2
 "apps/harness/device_keys.py" = ["PLC0415"]  # 9
 "apps/harness/dispatch.py" = ["PLC0415"]  # 1
-"apps/harness/drills.py" = ["PLC0415"]  # 8
+"apps/harness/drills.py" = ["PLC0415"]  # 5
 "apps/harness/initiator.py" = ["PLC0415"]  # 1
 "apps/harness/ledger.py" = ["PLC0415"]  # 4
 "apps/harness/local_turns.py" = ["PLC0415"]  # 4
@@ -171,7 +170,7 @@
 "apps/harness/schemas/runners.py" = ["PLC0415"]  # 3
 "apps/harness/schemas/turns.py" = ["PLC0415"]  # 3
 "apps/harness/sensitivity.py" = ["PLC0415"]  # 3
-"apps/harness/services.py" = ["PLC0415"]  # 16
+"apps/harness/services.py" = ["PLC0415"]  # 15
 "apps/harness/session_sync.py" = ["PLC0415"]  # 22
 "apps/harness/sign_in_requests.py" = ["PLC0415"]  # 1
 "apps/harness/signals.py" = ["PLC0415"]  # 2
@@ -184,7 +183,7 @@
 "apps/harness/turn_status.py" = ["PLC0415"]  # 7
 "apps/harness/views.py" = ["PLC0415"]  # 6
 "apps/host_grants/client_identity.py" = ["PLC0415"]  # 2
-"apps/host_grants/host_gateway.py" = ["PLC0415"]  # 23
+"apps/host_grants/host_gateway.py" = ["PLC0415"]  # 22
 "apps/host_grants/host_grants.py" = ["PLC0415"]  # 3
 "apps/host_grants/live_probe.py" = ["PLC0415"]  # 11
 "apps/host_grants/outbound.py" = ["PLC0415"]  # 3
@@ -284,7 +283,7 @@
 "apps/walkthroughs/models.py" = ["PLC0415"]  # 1
 "apps/walkthroughs/timeline.py" = ["PLC0415"]  # 1
 "apps/workspaces/access_requests.py" = ["PLC0415"]  # 2
-"apps/workspaces/api.py" = ["PLC0415"]  # 4
+"apps/workspaces/api.py" = ["PLC0415"]  # 3
 "apps/workspaces/departure.py" = ["PLC0415"]  # 1
 "apps/workspaces/login_gate.py" = ["PLC0415"]  # 1
 "apps/workspaces/permissions.py" = ["PLC0415"]  # 5

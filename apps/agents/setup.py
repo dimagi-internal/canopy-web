@@ -16,13 +16,17 @@ session in the agent's repo, so the step carries the prompt that starts one.
 """
 from __future__ import annotations
 
+import datetime as dt
+
+from django.utils import timezone
+
 from apps.harness import machine_names
 from apps.harness.models import Runner, RunnerAssignment, RunnerDeviceKey, Turn, agent_turns_q
 from apps.harness.routing import ServingFacts, inherited_orders
 from apps.harness.runners import request_refresh
 from apps.workspaces import links as wslinks
 
-from . import mailbox
+from . import google_sign_in, mailbox
 from .credentials import delegations, zk_seal
 from .credentials.oauth_api import GOG_TOKEN_REF
 from .credentials.pat_rotation import CANOPY_PAT_REF
@@ -92,6 +96,11 @@ def _github(agent: Agent, settings: str) -> dict:
         href=f"{settings}#cred-github", action="Add a GitHub token")
 
 
+#: A machine reports every half hour or so. A failure it has not repeated for this long is of a machine that is gone or
+#: off, and no longer says that the mailbox needs signing in.
+FAILURE_COUNTS_FOR = dt.timedelta(days=7)
+
+
 def _mailbox(agent: Agent, settings: str) -> dict:
     if not agent.email:
         return _step("mailbox", "Connect its mailbox", OPTIONAL,
@@ -133,6 +142,7 @@ def _mailbox(agent: Agent, settings: str) -> dict:
     has = token is not None
     proved = next((r.runner_name for r in reports if r.turn_ready), "")
     failing = next((r for r in reports if not r.mailbox_ok and r.turn_ready is not True
+                    and not google_sign_in.not_tried(r) and r.reported_at > timezone.now() - FAILURE_COUNTS_FOR
                     and not (has and r.reported_at < token.updated_at)), None)
     action = {"href": f"{settings}#cred-mailbox", "action": "Connect the mailbox"}
     if proved:
@@ -159,7 +169,7 @@ def _mailbox(agent: Agent, settings: str) -> dict:
                      **action)
     if has:
         return _step("mailbox", "Connect its mailbox", DONE,
-                     f"Signed in as {agent.email}. No machine has checked it yet.", **action)
+                     f"Signed in as {agent.email}. No machine has checked it lately.", **action)
     return _step("mailbox", "Connect its mailbox", TODO,
                  f"Sign {agent.email} in with Google so it can send and read mail.", **action)
 

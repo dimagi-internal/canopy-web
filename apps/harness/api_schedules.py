@@ -95,11 +95,12 @@ def _duplicate_name(name: str) -> ProblemError:
 
 
 def _changes(payload: SchedulePatch) -> dict:
-    """The fields a PATCH changes. A null is dropped: the validators let one past, and only
-    `paused_until`, where it ends the pause, is a nullable column a PATCH may clear."""
+    """The fields a PATCH changes. A null is dropped: the validators let one past, and only `paused_until`, where it
+    ends the pause, and `close_when_finished`, where canopy decides, are nullable columns a PATCH may clear."""
     fields = payload.dict(exclude_unset=True, exclude_none=True)
-    if "paused_until" in payload.model_fields_set:
-        fields["paused_until"] = payload.paused_until
+    for clearable in ("paused_until", "close_when_finished"):
+        if clearable in payload.model_fields_set:
+            fields[clearable] = getattr(payload, clearable)
     return fields
 
 

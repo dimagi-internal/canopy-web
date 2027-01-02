@@ -29,6 +29,7 @@ from channels.db import database_sync_to_async
 from channels.generic.websocket import AsyncWebsocketConsumer
 
 from apps.realtime.channels_auth import still_signed_in
+from apps.realtime.late_frames import DeafAfterClose
 
 from . import services
 from .models import ROLES, ListenSession
@@ -45,7 +46,7 @@ UNAUTHENTICATED, BAD_REQUEST, NOT_YOURS = 4001, 4000, 4003
 TOO_MUCH, ROLE_TAKEN = 4008, 4009
 
 
-class ListenConsumer(AsyncWebsocketConsumer):
+class ListenConsumer(DeafAfterClose, AsyncWebsocketConsumer):
     async def connect(self):
         self._holding = False
         self._ended = False

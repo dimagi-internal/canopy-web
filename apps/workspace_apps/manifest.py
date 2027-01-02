@@ -1397,15 +1397,16 @@ _JOB = re.compile(r"[a-z0-9][a-z0-9_-]{0,63}")
 _ROLE_NAME = re.compile(r"[a-z0-9][a-z0-9-]{0,63}")
 MAX_JOB_HOURS = 8
 _JOB_KEYS = {"agent", "repo", "job", "collection", "role", "hours_field", "max_hours", "vault_project", "aws", "running",
-             "approved", "declined", "lost", "approval_field", "note_field", "summary"}
+             "approved", "declined", "lost", "failed", "approval_field", "note_field", "summary"}
 
 
 def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
     """Work outside canopy an action asks for and an owner approves (`jobs.py`): {name: {agent, repo, job (in
     that repo's .canopy/jobs.yaml), collection, role (the job's own, on its one record), hours_field, max_hours,
     vault_project?, aws? {while_approved: [role], until_done: [role]}, running (the record while the work is on),
-    approved / declined / lost (what canopy sets then), approval_field, note_field? (where canopy says why the job
-    could not start), summary}}."""
+    approved / declined / lost (what canopy sets then), failed? (how the record looks when the job itself says it
+    failed: that raises an alert, `alerts_job.py`), approval_field, note_field? (where canopy says why the job could
+    not start), summary}}."""
     asked = {a["job"] for a in actions.values() if a.get("job") is not None}
     if raw in (None, {}):
         if asked:
@@ -1466,6 +1467,9 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
 
         if not still(sets["approved"]) or still(sets["declined"]) or still(sets["lost"]):
             _fail(f"{where}.running", "holds once approved, and no longer once declined or lost")
+        failed = _validate_where(f"{where}.failed", spec.get("failed"), fields)
+        if failed and still(failed):
+            _fail(f"{where}.failed", "must give a field `running` uses a value that says the work is over")
         starters = [a for a in actions.values() if a.get("job") == name]
         if not starters or any(a["collection"] != coll or not still(a["set"]) for a in starters):
             _fail(where, "needs an action with this `job` that creates its record, already matching `running`")
@@ -1473,7 +1477,7 @@ def _validate_jobs(raw, roles: dict, collections: dict, actions: dict) -> dict:
                      "role": spec["role"], "hours_field": spec["hours_field"], "max_hours": hours,
                      "vault_project": project, "aws": aws, "running": running, **sets,
                      "approval_field": spec["approval_field"], "summary": summary,
-                     **({"note_field": note} if note else {})}
+                     **({"note_field": note} if note else {}), **({"failed": failed} if failed else {})}
     if asked - set(out):
         _fail("jobs", f"does not declare {', '.join(sorted(map(str, asked - set(out))))}")
     return out

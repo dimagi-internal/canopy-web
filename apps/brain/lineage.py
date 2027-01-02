@@ -33,7 +33,7 @@ from apps.canopy_sessions.models import Message
 from apps.harness import turn_asker
 from apps.harness.models import Turn
 
-from . import participants
+from . import lanes, participants
 from .cascade import lineage_reason
 from .models import BrainRun, BrainRunArtifact, BrainRunRead, BrainSource, OutputLineage
 
@@ -252,9 +252,12 @@ def sweep(source_ids=None, memo: dict | None = None) -> dict:
         art = arts.get(aid)
         if art is None:
             continue
-        cap, purpose = art.run.capability, art.run.purpose
-        subject = art.run.subject_user_id
-        why = next((r for r in (lineage_reason(x, cap, purpose, subject, seen, memo) for x in lineage) if r), "")
+        # A run that asked several learners' questions is judged by each, and by the learner that read for them.
+        read_for = [] if not lanes.asks_many(art.run) else [[art.run.capability.slug, art.run.purpose]]
+        for x in lineage:
+            x.learners = [*(x.learners or []), *read_for]
+        why = next((r for r in (lineage_reason(x, lane.capability, lane.purpose, lane.subject_user_id, seen, memo)
+                                for lane in lanes.of(art.run) for x in lineage) if r), "")
         if why:
             state = undo(art, f"a session it came from was removed ({why})")
             done["withdrawn" if state == BrainRunArtifact.WITHDRAWN else "flagged"] += 1

@@ -14,7 +14,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import carry_on, handoff, handoff_report, placement, runner_leave, send, staleness
+from apps.canopy_sessions import carry_on, closed_work, handoff, handoff_report, placement, runner_leave, send, staleness
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, SessionHandoff
 from apps.harness import claim, services
 from apps.harness.models import Runner, RunnerLeave, Turn
@@ -79,7 +79,7 @@ def test_writing_in_it_puts_the_work_in_first_then_runs_the_message(ctx):
     h.refresh_from_db()
     first = claim.claim_next_turn(ctx.new)
     assert first.pk == h.turn_id and first.origin_ref["handoff"]["id"] == str(h.pk)
-    assert "Your work came with it." in first.prompt and "someone has written in it" in first.prompt
+    assert "Your work came with it." in first.prompt and "a message has come in it" in first.prompt
     assert h.restore_status == SessionHandoff.PENDING
     close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
     assert claim.claim_next_turn(ctx.new).pk == msg.pk
@@ -93,7 +93,7 @@ def test_a_resumable_conversation_is_resumed_when_it_wakes(ctx):
     _write(s, ctx.user)
     h.refresh_from_db()
     assert h.resume_planned and h.turn.origin_ref["handoff"]["resume"]
-    assert "someone has written in it" in h.turn.origin_ref["handoff"]["cold_prompt"]
+    assert "a message has come in it" in h.turn.origin_ref["handoff"]["cold_prompt"]
     assert RunnerBinding.objects.get(session=s).transcript_id == "t-task-1"
 
 
@@ -160,18 +160,51 @@ def _age(days, **handoff_fields):
     return HandoffArchive.objects.exists()
 
 
-def test_saved_work_outlasts_the_72_hours_a_quiet_chat_stays_open(ctx):
-    _parked(ctx)
-    assert _age(6, parked_at=1, settled_at=1)
-
-
-def test_saved_work_is_deleted_after_a_week_and_the_agent_is_told(ctx):
+def test_saved_work_has_no_time_limit_and_its_person_is_told_once_the_chat_is_closed(ctx):
     s, h = _parked(ctx)
-    assert not _age(8, parked_at=1, settled_at=1)
+    assert _age(400, parked_at=1, settled_at=1)
+    assert not list(closed_work.saved(ctx.user)), "still open: it is in their list as it is"
+    type(s).objects.filter(pk=s.pk).update(status=type(s).ARCHIVED)
+    assert list(closed_work.saved(ctx.user)) == [h]
+    SessionHandoff.objects.update(close_forced=True)     # its person gave it up
+    assert not _age(8)
+
+
+def test_a_snapshot_with_nothing_of_its_own_goes_after_a_week_and_the_agent_is_told(ctx):
+    s, h = _parked(ctx, untracked_files=[])
+    assert _age(6, parked_at=1, settled_at=1) and not _age(8, parked_at=1, settled_at=1)
     _write(s, ctx.user)
     h.refresh_from_db()
-    assert "NO SNAPSHOT" in h.turn.prompt and "7 days" in h.turn.prompt
+    assert "NO SNAPSHOT" in h.turn.prompt and "no unpushed work was in it" in h.turn.prompt
     assert "handoff" not in h.turn.origin_ref
+
+
+@pytest.mark.parametrize("held", [
+    {}, {"local_commits": 0, "files": {}, "clones": []}, {"local_commits": 2}, {"staged_files": ["a"]},
+    {"unstaged_files": ["a"]}, {"files": {"a": {}}}, {"clones": [{"path": "/x"}]}, {"held": ["ada/x"]}])
+def test_the_rule_in_the_database_is_own_work(ctx, held):
+    _parked(ctx, untracked_files=[], **held)
+    assert SessionHandoff.objects.filter(handoff.undecided_q()).exists() is handoff.own_work(held)
+
+
+def test_a_snapshot_that_did_not_unpack_where_it_was_packed_keeps_its_machine_until_it_is_back(ctx):
+    s = _session(ctx)
+    _leave(ctx.old, ctx.new, ctx.user)
+    assert [d["prove"] for d in handoff.due_for(ctx.old)] == [True]
+    h = _pack(s, proof={"ok": False, "why": "its own folder: git status"})
+    assert h.parked and h.close_status == SessionHandoff.KEPT and "git status" in h.close_error
+    assert runner_leave.owes(ctx.old)[1] and not handoff.due_for(ctx.old)
+    _write(s, ctx.user)
+    h.refresh_from_db()
+    handoff.record_restore(h, {"ok": True, "restored": True})
+    assert [d["close"] for d in handoff.due_for(ctx.old)] == [True]
+
+
+@pytest.mark.parametrize("manifest", [
+    {"proof": {"ok": True, "why": ""}}, {"untracked_files": [], "proof": {"ok": False, "why": "x"}}])
+def test_a_proven_snapshot_or_one_with_nothing_to_lose_lets_the_machine_go(ctx, manifest):
+    _parked(ctx, **manifest)
+    assert [d["close"] for d in handoff.due_for(ctx.old)] == [True]
 
 
 def test_a_restore_that_has_just_begun_keeps_its_work_and_a_verified_one_lets_it_go(ctx):
@@ -206,11 +239,14 @@ def test_a_message_to_a_chat_parked_on_a_box_retired_for_good_is_not_held(ctx):
     assert _turns(s).get().pk == msg.pk
 
 
-def test_undecided_work_is_held_for_a_month(ctx):
+def test_undecided_work_is_held_and_lets_its_machine_go_only_when_proven(ctx):
     _parked(ctx)
     SessionHandoff.objects.update(close_status=SessionHandoff.KEPT, quiet=False)
-    assert _age(29, settled_at=None)
-    assert not _age(31, settled_at=None)
+    assert _age(90, settled_at=None) and not runner_leave.owes(ctx.old)[1]
+    h = SessionHandoff.objects.get()
+    h.manifest["proof"] = {"ok": False, "why": "x"}
+    h.save()
+    assert runner_leave.owes(ctx.old)[1]
 
 
 @pytest.mark.parametrize(("ref", "wakes"), [({}, False), ({"thread_key": "agent-run"}, False), ({"thread_key": "alarm"}, True), ({"thread_id": "m1"}, True)])
@@ -239,6 +275,15 @@ def test_a_moved_chat_does_not_report_its_unfinished_work_ahead_of_the_message_t
     h.refresh_from_db()
     for prompt in (h.turn.prompt, h.turn.origin_ref["handoff"]["cold_prompt"]):
         assert handoff.MESSAGE_FIRST_NOTE in prompt and handoff.UNFINISHED_NOTE not in prompt
+
+
+def test_a_parked_chat_canopy_itself_wakes_is_not_told_that_somebody_wrote(ctx):
+    """It held a deploy back for a person's message that was canopy saying its wait was over."""
+    s, h = _parked(ctx)
+    newest = _write(s, ctx.user, text="Automatic message from canopy: the wait you set here is over.")
+    h.refresh_from_db()
+    assert newest.pk != h.turn.pk and handoff.WOKEN_NOTE in h.turn.prompt
+    assert "someone has written" not in h.turn.prompt and "or from canopy itself" in h.turn.prompt
 
 
 def test_a_moved_chat_no_message_waits_in_still_says_what_is_unfinished(ctx):

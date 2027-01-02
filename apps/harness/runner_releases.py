@@ -11,6 +11,7 @@ minutes, so ~100 MB installers never stream through the app.
 """
 from __future__ import annotations
 
+import json
 import logging
 import re
 
@@ -58,7 +59,6 @@ def _client():
 
 
 def _fetch_manifest(sha: str):
-    import json
 
     return json.loads(_client().get_object(Bucket=bucket(), Key=f"{prefix()}{sha}/manifest.json")["Body"].read())
 

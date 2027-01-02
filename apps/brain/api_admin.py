@@ -13,7 +13,7 @@ from django.utils import timezone
 from ninja import Router, Status
 
 from apps.agents.models import Agent, AgentProject
-from apps.agents.services.projects import may_read_project
+from apps.agents.services.projects import may_read_project, project_read_q
 from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError, refusals
 from apps.api.route_gates import gate
@@ -21,6 +21,7 @@ from apps.canopy_sessions import access
 from apps.canopy_sessions.models import Session
 from apps.common import redact
 from apps.harness import initiator as who
+from apps.products.models import Product
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.gates import membership_or_404
@@ -41,6 +42,7 @@ from . import (
     happened,
     judgment,
     needs,
+    opened,
     opinions,
     outcomes,
     outputs,
@@ -314,15 +316,31 @@ def _about_project(request: HttpRequest, address: str) -> Q:
                            detail=f"`project` is the address of one you read, `<workspace>/<handle>`: {address[:99]!r}")
     in_groups = LearningGroupMember.objects.filter(
         project=found, left_at__isnull=True).values_list("group_id", flat=True)
-    return (concerns.naming(found) | places.on_list_of(found) | Q(subject_type="project", subject=str(found.pk))
-            | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+    return (places.about(f"project:{found.pk}") | Q(subject_type="group", subject__in=[str(pk) for pk in in_groups]))
+
+
+def _about_thing(request: HttpRequest, thing: str) -> Q:
+    """What has to do with `thing`, one the caller may be told of. Anything else is a 422 that says no more than that."""
+    typ, _, key = thing.strip().partition(":")
+    slugs = wsvc.user_workspace_slugs(request.user)
+    if typ == "project" and key.isdecimal():
+        p = AgentProject.objects.filter(project_read_q(request.user), pk=int(key)).first()
+        return _about_project(request, p.address if p is not None else "")
+    held = (Product.objects.filter(slug=key.partition("/")[0].lower(), workspace_id__in=slugs).exists()
+            if typ in ("product", "area") else Agent.objects.filter(slug=key, workspace_id__in=slugs).exists()
+            if typ == "agent" else typ == "repo" and bool(key.strip()))
+    if not held:
+        raise ProblemError(422, "No such thing", type_=TYPE_VALIDATION,
+                           detail="`on` is one you may open: `product:<slug>`, `area:<product>/<area>`, `repo:<name>`, "
+                                  "`agent:<slug>` or `project:<id>`")
+    return places.about(thing)
 
 
 @router.get("/brain/outputs/", response={200: list[BrainOutputOut], **refusals(403, 422)},
             summary="What learning produced, for you")
 @gate("authenticated")  # visible_to: its class's audience, never wider
 def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = "", status: str = "",
-                 limit: int = 100, project: str = "") -> list[dict]:
+                 limit: int = 100, project: str = "", on: str = "") -> list[dict]:
     """The learning outputs you may read: about you, about people you coach or manage (outputs, never
     transcripts; the manager's only as yourself, never through an agent or a turn), about projects you may read, and
     canopy's system findings where you own or administer the workspace a run was started for (or one above it),
@@ -333,7 +351,9 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
     last checked: look whether it still holds; the longest open first); any other word is refused (422), as is
     a `subject_type` that is not person, project, group, agent or system. `project` (`<workspace>/<handle>`) narrows to
     what is about that project, with what spans it and others (the learning groups it is in) and what names
-    it or, for a specialty, one of its skills. Of a project's update drafts only the newest is listed: an open one that a
+    it or, for a specialty, one of its skills. `on` does the same for anything that can have to change: `product:<slug>`
+    (with its areas and repositories), `area:<product>/<area>`, `repo:<name>`, `agent:<slug>` or `project:<id>`. It lists
+    what is about that thing, what has to change in it and what names it, whoever owns it or nobody. Of a project's update drafts only the newest is listed: an open one that a
     newer one replaced is read by its id (`get_output`). An agent that could see nothing here is
     refused with the reason (403), never an empty list: a learning run's own turn, a stored token, a turn no person
     answers for, or one where it or that person is no owner or admin.
@@ -358,6 +378,8 @@ def list_outputs(request: HttpRequest, subject_type: str = "", subject: str = ""
         qs = qs.filter(subject=subject)
     if project:
         qs = qs.filter(_about_project(request, project))
+    if on:
+        qs = qs.filter(_about_thing(request, on))
     if status == _RECHECK:
         return outputs_out(request.user, recheck.due_among(qs, max(1, min(limit, 500))), as_person=as_person, acting=acting)
     qs = qs.filter(status__in=_STATUS_SETS.get(status, (status,))) if status else qs.exclude(status=findings.DUPLICATE)
@@ -391,6 +413,25 @@ def get_output(request: HttpRequest, output_id: int) -> dict:
         _refuse_if_closed_to_it(request, readable, acting, why)
         raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
     return outputs_out(request.user, [out], as_person=as_person, acting=acting)[0]
+
+
+@router.post("/brain/outputs/{output_id}/opened", response={204: None, **refusals(404)},
+             summary="Record that you opened a finding")
+# visible_to, as for reading it; only a person's own open is kept, and it changes nothing on the finding
+@gate("authenticated", kind="telemetry")
+def record_output_opened(request: HttpRequest, output_id: int) -> Status:
+    """Sent by the page when you open one, so that agents can tell a finding people look at from one nobody has seen
+    (`opened`). Others see that somebody opened it, never who or when. From an agent or any other tool it records nothing."""
+    as_person = manager_leg_open(request)
+    acting = None if as_person else actor_mod.resolve(request)[0]
+    out = (outputs.visible_to(request.user, as_person=as_person,
+                              acting=acting if acting is not None and acting.is_agent else None)
+           .filter(workspace_id__in=wsvc.request_member_slugs(request), pk=output_id).first())
+    if out is None:
+        raise ProblemError(404, "No such output", type_=TYPE_NOT_FOUND)
+    if as_person:
+        opened.record(out, request.user)
+    return Status(204, None)
 
 
 @router.get("/brain/review", response=BrainReviewOut, summary="The findings you should decide this week")
@@ -472,7 +513,7 @@ def my_audits(request: HttpRequest, limit: int = 200) -> dict:
     me = _auditor(request)
     rows = [] if me is None else [a for a in audits.pending(me)[:max(1, min(limit, 500))]
                                   if a.output_id or a.source.session_id]
-    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES),
+    return {"pending": [_audit_out(a) for a in rows], "types": list(audits.TYPES), "causes": list(audits.CAUSES), "places": list(audits.PLACES),
             "fixes": list(audits.FIXES)}
 
 
@@ -489,15 +530,15 @@ def _my_audit(request: HttpRequest, audit_id: int) -> BrainAudit:
              summary="Judge an audit drawn for you")
 @gate("self", kind="telemetry")  # the labeller only (audits.label); a measurement, never a finding's status
 def label_audit(request: HttpRequest, audit_id: int, payload: BrainAuditLabelIn):
-    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix`; or how many
-    `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
+    """Say whether a drawn finding is `right`, `wrong` or `unsure`, and when it is right its `cause` and `fix` and
+    whether it names the right `place`; or how many `issues` a drawn session had and their `issue_types`, or `none`; and either way how many `improvements` it showed a need
     for. Once. When a session had any, the answer then shows what the learner had `found` there: say how many of yours are
     among them (`match_audit`). It changes no finding: it is how Brain is measured."""
     a = _my_audit(request, audit_id)
     try:
         a = audits.label(a, by=a.labeller, verdict=payload.verdict, issue_types=payload.issue_types,
                          issues=payload.issues, cause=payload.cause, fix=payload.fix,
-                         improvements=payload.improvements)
+                         improvements=payload.improvements, place=payload.place)
     except audits.AuditError as e:
         raise ProblemError(422, "Not a label this audit takes", type_=TYPE_VALIDATION, detail=str(e)) from e
     wait = audits.waits_for_match(a)
@@ -559,6 +600,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
     sure = {o.pk: judgment.sure_now(o, happened_at.get(o.pk), now) for o in rows}
     after, tried = opinions.after(rows, now), opinions.tried(rows)
     filed, lists = to_task.tasks_of(user, rows), to_task.lists_of(rows)
+    looked = opened.shown(rows)
     record = opinions.records(user, rows, as_person=as_person, acting=acting)
     memo_fixer: dict = {}
     fixer = {}
@@ -586,6 +628,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "body": concerns.without_facts(o.body), "state": o.state, "status": o.status, "status_at": o.status_at,
              "status_by": getattr(o.status_by, "email", "") or "", "status_why": o.status_why, "key": o.key, "seen": o.seen,
              "last_seen_at": o.last_seen_at, "happened_at": happened_at.get(o.pk), "created_at": o.created_at,
+             "person_said_at": None if opened.about_a_person(o) else o.person_said_at, "opened": looked[o.pk],
              "checked_at": o.checked_at, "recheck_due": recheck.due(o, happened_at.get(o.pk), now),
              "faded": faded[o.pk], "merged_into": o.merged_into_id,
              "recurs_of": o.recurs_of_id, "came_back": o.recurs_of_id is not None,
@@ -610,6 +653,7 @@ def outputs_out(user, rows, *, as_person: bool, acting=None) -> list[dict]:
              "fix_proof": ({"how": o.fix_proof["how"], "checked": o.fix_proof.get("checked", "")}
                            if (o.fix_proof or {}).get("how") else None),
              "reason_before": (o.fix_proof or {}).get(findings.REASON_BEFORE, ""),
+             "reopened_why": findings.reopened_why(o),
              "task": filed.get(o.pk), "may_add_task": may_file(o),
              "tried": tried.get(o.pk, []),
              "outcome": moved.get(o.pk),
@@ -663,7 +707,8 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-    back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+    back from `done` to open or accepted is reopened: its fix did not do it, and an agent says `why`, which stays on
+    the finding for its next fixer (`reopened_why`). `why` is the person's reason: kept on the
     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
@@ -690,6 +735,10 @@ def set_output_status(request: HttpRequest, output_id: int, payload: BrainOutput
         checking = sent is not None and sent.to_check
         if checking and payload.status == findings.OPEN and not (payload.why or "").strip():
             raise ValueError("a check that sets a finding open again says `why`: what you repeated and what happened")
+        if (actor.is_agent and out.status == findings.DONE and payload.status in findings.FOLDS_INTO
+                and not (payload.why or "").strip()):
+            raise ValueError("an agent that sets a finished finding back says `why`: what it saw that shows the fix did "
+                             "not hold. The next fixer reads it")
         fixing = payload.status == findings.DONE and (checking or out.status != findings.DONE)
         if payload.how or payload.checked or (actor.is_agent and fixing):
             if payload.status != findings.DONE:
@@ -758,15 +807,15 @@ def add_output_task(request: HttpRequest, output_id: int) -> dict:
 @gate("brain.manage", "self", kind="action")  # its audience's actors, as for its status (findings.actor_may_set)
 def set_output_home(request: HttpRequest, output_id: int, payload: BrainOutputHomeIn) -> dict:
     """The one thing that has to change to fix it, when that is not what the finding is about: a product's area, a
-    repository, a project, an agent or a specialty's skill. The finding is then on the list of the project that looks after
-    it (`fix_in.list`), and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
+    repository, a project, an agent or a specialty's skill. The finding is then on that thing's list
+    (`fix_in.list`), whether or not anybody owns it, and whoever it is about sees that it is handled there. "" says they fix it themselves. No later run
     changes it. Who may read the finding stays the same. Yours by the rule that sets its status (`set_output_status`), and
     recorded in its workspace's log."""
     actor = actor_mod.of(request)
     out = _settable_or_refuse(request, actor, output_id)
     if out.capability.purpose_class != PROJECT:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION,
-                           detail="only a finding about a project or a learning group is on a project's list")
+                           detail="only a finding about a project or a learning group is on another thing's list")
     try:
         out = places.put(out, payload.fix_in, by=actor.user, acting=actor.record() if actor.is_agent else None,
                          why=" ".join(payload.why.split()))

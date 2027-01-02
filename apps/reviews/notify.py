@@ -23,6 +23,7 @@ from django.db.models.functions import Lower
 
 from apps.reviews.models import ReviewRequest
 from apps.reviews.titles import narrative_title
+from apps.workspaces import services as wsvc
 
 log = logging.getLogger(__name__)
 
@@ -48,7 +49,6 @@ def _one_line(name: str | None) -> str:
 def _recipients(review: ReviewRequest) -> list[str]:
     """The watchers with a login somewhere in the review's organisation; with none there, its owner.
     Another organisation's reviews are not a watcher's to read, and its owner is who can act on them."""
-    from apps.workspaces import services as wsvc
 
     named = {a.strip().lower(): a for a in (getattr(settings, "REVIEW_SUGGESTION_NOTIFY_TO", None) or []) if a.strip()}
     if review.workspace_id:

@@ -19,7 +19,7 @@ from apps.products.schemas import ProductUsageOut
 from apps.tokens import kinds
 
 from . import emit as emit_mod
-from . import findings, health, judgment, learning_reads, lineage, places, reading
+from . import findings, health, judgment, lanes, learning_reads, lineage, places, reading
 from .models import BRAIN_RUN_KEY, BrainRun
 from .schemas import (
     BrainEmitIn,
@@ -119,6 +119,11 @@ def brain_run_area_usage(request: HttpRequest, weeks: int = 8) -> list[dict]:
     return [product_usage(p, weeks) for p in products_services.owned_by_tree(run.scope)] if run.scope else []
 
 
+def _for_places(run: BrainRun) -> BrainRun:
+    """Where a fix may belong is looked for as the run's system lane does, in its whole workspace, when it has one."""
+    return next((x for x in lanes.now(run) if x.subject_type == "system"), run)
+
+
 @router.post("/brain/run/places", response={200: BrainPlacesOut, **refusals(403, 404)},
              summary="What the fix for a finding may belong in")
 @gate("caller-token", kind="action")  # the caller token of a turn in a brain run only; reads canopy's records, writes nothing
@@ -131,7 +136,7 @@ def brain_places(request: HttpRequest, payload: BrainPlacesIn) -> dict:
     `body.facts`, not here. Read from canopy's own records, never from other runs' findings."""
     run, _turn = _run_of(request)
     return {"places": [{"object": p.object, "type": p.type, "name": p.name, "about": p.about[:300]}
-                       for p in places.near(run, payload.about, within=payload.within)]}
+                       for p in places.near(_for_places(run), payload.about, within=payload.within)]}
 
 
 @router.post("/brain/run/emit", response={200: BrainEmitOut, **refusals(403, 404, 422)}, summary="Write what this run learned")
@@ -145,14 +150,19 @@ def brain_emit(request: HttpRequest, payload: BrainEmitIn) -> dict:
     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
-    refused (422). A `finding` needs its `judgment` (422)."""
+    refused (422). A `finding` needs its `judgment` (422). In a run that asks several learners' questions, `lane` says
+    whose finding it is (422 without)."""
     run, turn = _run_of(request)
+    try:
+        lane = lanes.named(run, payload.lane.strip())
+    except lanes.NoSuchLaneError as e:
+        raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=f"{e}. Nothing was written") from e
     if payload.kind == findings.FINDING and payload.judgment is None:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
             "a finding carries a judgment: {confidence 0-1, basis, stakes low|high, route act|digest|hold|owner, "
             "prediction {claim, check_by}}; nothing was written, add it and emit again"))
     try:
-        out = emit_mod.emit(run, kind=payload.kind, title=payload.title, body=payload.body,
+        out = emit_mod.emit(lane, kind=payload.kind, title=payload.title, body=payload.body,
                             source_ids=payload.sources, turn_id=str(turn.pk), key=payload.key,
                             same_as=payload.same_as, fix_in=payload.fix_in,
                             judged=payload.judgment.model_dump(mode="json") if payload.judgment else None)
@@ -171,7 +181,7 @@ def brain_link_fix(request: HttpRequest, payload: BrainLinkIn) -> dict:
     marked done meanwhile. Its words, sources and judgment stay as they are and no sighting is counted. The ids are in this run's `open_findings`
     (`who_is_asking`) if you no longer have them."""
     run, _turn = _run_of(request)
-    out = findings.add_link(run, payload.output, payload.link)
+    out = findings.add_link(lanes.holding(run, payload.output), payload.output, payload.link)
     if out is None:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=(
             f"output {payload.output} is not a finding this run was the last to see, or it was dismissed or withdrawn: "
@@ -187,7 +197,7 @@ def brain_mark_prediction(request: HttpRequest, payload: BrainMarkIn) -> dict:
     `predictions_due` in the run's context). How often each band of confidence is right is on its target's scorecard."""
     run, _turn = _run_of(request)
     try:
-        out = judgment.mark(run, payload.output, held=payload.held, why=payload.why, because=payload.because,
+        out = judgment.mark(lanes.holding(run, payload.output), payload.output, held=payload.held, why=payload.why, because=payload.because,
                             sources=payload.sources)
     except judgment.JudgmentError as e:
         raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e

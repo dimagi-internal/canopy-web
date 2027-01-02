@@ -25,8 +25,8 @@ def test_only_the_required_check_runs_it_on_a_change():
 def test_every_file_its_suites_can_fail_on_makes_a_pr_wait():
     """Its suites are all of the runner's, so what any file of theirs breaks would otherwise hold up the next PR."""
     paths = ci_scope.REAL_MACHINES["windows"]
-    tracked = subprocess.run(["git", "ls-files", "runner/canopy_runner", "runner/canopy_acp", "runner/packaging/windows"],
-                             cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
+    tracked = subprocess.run(["git", "ls-files", "runner/canopy_runner", "runner/canopy_acp", "runner/testing",
+                              "runner/packaging/windows"], cwd=ROOT, capture_output=True, text=True, check=True).stdout.splitlines()
     assert len(tracked) > 100
     assert [f for f in (WORKFLOW, *tracked) if not any(fnmatch(f, p) for p in paths)] == []
     assert [p for p in paths if not any(fnmatch(f, p) for f in ci_scope._tracked())] == []

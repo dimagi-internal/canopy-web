@@ -61,7 +61,11 @@ so.
 `GET /api/products/{slug}/problems?since_release=<commit>` answers "what is wrong since this release": every problem that
 happened since it was first heard from, of any status, with `new_since_release` for those it or a later release brought
 (`problems.is_new_since`): an error of the release before that arrives late is not new. A release canopy has not heard from is 409 `release_not_heard`, never an empty list, and
-`since.running` says whether it is what the site runs now. Same readers and same fields as the list without it.
+`since.running` says whether it is what the site runs now. A commit that was never a release itself but went out inside one
+is answered since the first release heard from that holds it, with `since.for_commit` the commit asked with and
+`since.running` whether what runs now holds it (`apps/products/release_commits.py`: GitHub's public list of the live
+release's last 200 commits, for canopy itself or a product whose `repos` names one as `owner/name`). Where that cannot be
+known it is the same 409, which names the live release. Same readers and same fields as the list without it.
 
 ## Who works on it
 

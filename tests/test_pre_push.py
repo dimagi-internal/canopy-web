@@ -180,9 +180,19 @@ def test_a_published_package_changed_without_a_new_version_is_told_before_the_pu
     assert not pre_push.unbumped(base, changed, work)
 
 
+RULES = ("test_time_limits.py", "test_claude_md_budget.py", "test_runner_size.py")
+
+
+def _with_the_rules(work):
+    (work / "tests").mkdir(exist_ok=True)
+    for name in RULES:
+        (work / "tests" / name).write_bytes((pre_push.ROOT / "tests" / name).read_bytes())
+
+
 def test_a_file_over_its_size_limit_is_told_with_how_much_has_to_go(clone):
     """One push was refused three times for it, after more than a minute each."""
     work, git, _ = clone
+    _with_the_rules(work)
     doc, runner = "docs/architecture/runners.md", "runner/ec2/cloud_runner.py"
 
     def commit(**files):
@@ -236,6 +246,140 @@ def test_stale_api_types_stop_a_push_and_a_machine_that_cannot_tell_does_not(clo
     assert not pre_push.api_types(["apps/agents/api.py"])
 
 
+def test_a_bare_time_limit_in_a_changed_test_is_told_with_its_line(clone):
+    """A busy machine cut the guards off before this one, and the pull request failed in CI on it alone."""
+    work, git, _ = clone
+    _with_the_rules(work)
+    bare = "import time\n\n\ndef test_a():\n    start = time.monotonic()\n    assert time.monotonic() - start < 1\n"
+    texts = {"tests/test_pre_push.py": bare, "runner/ec2/tests/test_turn_adoption.py": bare.replace("< 1", "< 20"),
+             "tests/test_guards_command.py": bare.replace("< 1", "< limit(1)"), "tests/test_ci_local.py": "def (", "scripts/guards.py": bare}
+    for path, text in texts.items():
+        (work / path).parent.mkdir(parents=True, exist_ok=True)
+        (work / path).write_text(text, encoding="utf-8")
+    git("add", "-A")
+    git("commit", "-qm", "x")
+    changed = [*texts, "tests/test_deleted.py"]
+    said = pre_push.tight_limits(changed, work)
+    assert len(said) == 1 and said[0].startswith("tests/test_pre_push.py:6") and "limit(3)" in said[0]
+    (work / "tests/test_pre_push.py").write_text("")  # what is pushed counts, not the file as it is now
+    assert pre_push.tight_limits(changed, work) == said
+
+
+BARE = "import time\n\n\ndef test_a():\n    start = time.monotonic()\n    assert time.monotonic() - start < 1\n"
+
+
+@pytest.fixture
+def real(clone, tmp_path, monkeypatch):
+    """The clone with its hook, and a `uv` that runs the real script on it: branches `bare` and `good`, and `main`.
+
+    The lint and the guards, which read the folder, only leave their names."""
+    work, git, _ = clone
+    (tmp_path / "main.py").write_text(
+        f"import sys; sys.path.insert(0, {str(pre_push.ROOT)!r})\n"
+        "from contextlib import nullcontext; from pathlib import Path; from scripts import pre_push as p\n"
+        "git = p._git; p._git = lambda *a, cwd=None, **kw: git(*a, cwd=Path('.'), **kw)\n"
+        "p.run = lambda commands, limit=None: print('RAN', *commands, file=sys.stderr) or ([], [])\n"
+        "p.checks = lambda *a: {'guards': []}; p.access_review.compare = lambda base, head: {}\n"
+        "p.guards.machine_turn = lambda *a, **kw: nullcontext()\n"
+        "sys.exit(p.main())\n")
+    (tmp_path / "bin/uv").write_text(
+        f'#!/bin/sh\nwhile [ "$1" != scripts/pre_push.py ]; do shift; done; shift\nexec "{sys.executable}" "{tmp_path}/main.py" "$@"\n')
+    (tmp_path / "bin/uv").chmod(0o755)
+    _with_the_rules(work)
+    git("add", "-A")
+    git("commit", "-qm", "the rules")
+    git("branch", "-M", "main")
+    git("push", "-q", "origin", "main")
+    git("fetch", "-q", "origin")
+    for name, path, text in (("good", "a.py", ""), ("bare", "tests/test_\u00e9 quick.py", BARE)):
+        git("checkout", "-qb", name, "main")
+        (work / path).write_text(text, encoding="utf-8")
+        git("add", "-A")
+        git("commit", "-qm", name)
+    assert pre_push.install(work)
+    return work, git
+
+
+def test_the_commits_pushed_are_checked_not_the_branch_checked_out(real):
+    work, git = real
+    said = git("push", "origin", "bare")
+    assert said.returncode and "quick.py:6" in said.stderr and "RAN Lint" in said.stderr
+    git("checkout", "-q", "good")
+    for refs in (["bare"], ["bare:other"], ["good", "bare"], ["bare", "good"]):
+        said = git("push", "origin", *refs)
+        assert said.returncode and "quick.py:6" in said.stderr, refs
+    said = git("push", "origin", "good")
+    assert said.returncode == 0 and "RAN guards" in said.stderr
+
+
+def test_a_branch_with_a_bare_limit_checked_out_stops_no_other_push(real):
+    _, git = real
+    said = git("push", "origin", "good")
+    assert said.returncode == 0 and "RAN" not in said.stderr, "the lint and the guards read this folder, which is not pushed"
+    assert "Not checked out here, so the lint and the guards are left to CI: good." in said.stderr
+    git("tag", "released", "main")
+    git("tag", "kept")
+    for args in (["--delete", "good"], ["released"], ["kept"], ["main:refs/heads/again"], ["main"]):
+        said = git("push", "origin", *args)
+        assert said.returncode == 0 and "canopy-web" not in said.stderr, args
+
+
+@pytest.mark.parametrize("rule, old, new, path, text", [
+    ("test_claude_md_budget.py", "\nCEILING = 60_000", "\nCEILING = 70_000", "CLAUDE.md", "x" * 60_005),
+    ("test_time_limits.py", "\nLOOSE = 15", "\nLOOSE = 0", "tests/test_quick.py", BARE),
+])
+def test_a_branch_that_changes_a_rule_with_its_file_is_not_held_to_the_folders_rule(real, rule, old, new, path, text):
+    """CI takes the limit from the commit too. The commit's own rule is code, which is not run here."""
+    work, git = real
+    git("checkout", "-qb", "raised", "main")
+    guard = work / "tests" / rule
+    assert old in guard.read_text()
+    guard.write_text(guard.read_text().replace(old, new))
+    (work / path).write_text(text)
+    git("add", "-A")
+    git("commit", "-qm", "raised")
+    for folder in ("good", "raised"):  # the rule is the one of the script that runs, whatever is checked out
+        git("checkout", "-q", folder)
+        said = git("push", "origin", f"raised:from-{folder}")
+        assert said.returncode == 0 and path in said.stderr and f"tests/{rule}" in said.stderr and "left to CI" in said.stderr
+
+
+def test_the_branches_that_got_no_lint_and_no_guards_are_named(real):
+    _, git = real
+    git("checkout", "-q", "good")
+    git("branch", "second", "main")
+    git("checkout", "-q", "second")
+    git("commit", "-q", "--allow-empty", "-m", "nothing changed")
+    git("checkout", "-qb", "third")
+    (real[0] / "b.py").write_text("")
+    git("add", "-A")
+    git("commit", "-qm", "third")
+    said = git("push", "origin", "good", "second", "third", "good:copy")
+    assert said.returncode == 0 and "RAN guards" in said.stderr
+    assert "Not checked out here, so the lint and the guards are left to CI: good, copy." in said.stderr
+
+
+def test_by_hand_the_branch_checked_out_is_checked_and_nothing_is_waited_for(real, tmp_path):
+    work, git = real
+    # A pipe nobody writes to or closes, as an agent's shell may have.
+    by_hand = subprocess.Popen([sys.executable, str(tmp_path / "main.py")], cwd=work, stdin=subprocess.PIPE,
+                               stderr=subprocess.PIPE, text=True)
+    try:
+        assert by_hand.wait(60) == pre_push.REFUSED and "quick.py:6" in by_hand.stderr.read()
+    finally:
+        by_hand.kill()
+
+
+def test_an_older_checkout_does_not_put_its_own_hook_back(clone):
+    """All worktrees share one hook, and an older install writes over any that has its line."""
+    work, _, _ = clone
+    hook = work / ".git/hooks/pre-push"
+    hook.parent.mkdir(exist_ok=True)
+    hook.write_text(f"#!/bin/sh\n# {pre_push.MARKER}\n")
+    assert pre_push.install(work) and pre_push.MARKER not in hook.read_text()
+    assert not pre_push.install(work)
+
+
 def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeypatch, capfd):
     """The pull request's own check was the first to say so, after the push and everything else had passed."""
     monkeypatch.setattr(pre_push, "_git", lambda *args, **kw: "apps/agents/access.py")
@@ -247,6 +391,7 @@ def test_a_push_that_changes_an_access_rule_says_its_text_needs_a_review(monkeyp
     assert pre_push.main() == 0  # the text is not written yet: said, never refused
     said = capfd.readouterr().err
     assert "apps/agents/access.py may_read" in said and "scripts/access_review.py" in said
+    assert "don't queue it" in said  # a version queued before its review had a gap the review then found
     monkeypatch.setattr(pre_push.access_review, "compare", lambda base, head: {})
     assert pre_push.main() == 0 and "access_review" not in capfd.readouterr().err
 
@@ -317,6 +462,12 @@ def test_a_file_over_its_limit_stops_the_push_without_waiting_or_running_the_gua
     monkeypatch.setattr(pre_push, "oversized", lambda *args: ["runners.md: 5 over"])
     code, said, guards_ran = push(CLEAN)
     assert code == pre_push.REFUSED and "runners.md: 5 over" in said and "WAITING" not in said and not guards_ran
+
+
+def test_a_bare_time_limit_stops_the_push_without_waiting_or_running_the_guards(push, held, monkeypatch):
+    monkeypatch.setattr(pre_push, "tight_limits", lambda *args: ["tests/test_a.py:6"])
+    code, said, guards_ran = push(CLEAN)
+    assert code == pre_push.REFUSED and "tests/test_a.py:6" in said and "WAITING" not in said and not guards_ran
 
 
 def test_with_the_lint_clean_the_guards_still_wait_their_turn(push, held, monkeypatch):

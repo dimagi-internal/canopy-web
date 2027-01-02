@@ -26,6 +26,8 @@ NO_CODE = "repo:"
 #: What it notes when the sign-in was delivered but could not be tried, for want of that same code (a fleet machine
 #: is given an agent's sign-in before the agent's first turn there brings its code).
 NOT_TRIED = "verify: no .claude-plugin/plugin.json"
+#: What it notes beside that when the sign-in it was given is no good, which shows without the code.
+NO_GOOD = ("token: gog auth tokens import failed", "is revoked and turns still")
 
 
 def warnings(agent, runners) -> dict:
@@ -76,10 +78,13 @@ def _hosted_without_google(agent, report) -> bool:
 def _never_checked(report) -> bool:
     """The mailbox was not found working only because the machine lacks the agent's code. Whether Google works there is
     then unknown, unless the sign-in itself did not arrive, which needs no code to see."""
-    if report.detail.strip().startswith(NO_CODE):
-        return True
-    delivered = bool(report.gog_client) and report.client_creds_ok
-    return delivered and NOT_TRIED in report.detail
+    return report.detail.strip().startswith(NO_CODE) or not_tried(report)
+
+
+def not_tried(report) -> bool:
+    """The sign-in is on the machine, and no more is known: trying it needs the agent's code, which is not there yet."""
+    return (bool(report.gog_client) and report.client_creds_ok and NOT_TRIED in report.detail
+            and report.turn_ready is not False and not any(said in report.detail for said in NO_GOOD))
 
 
 def _sentence(agent, runner) -> str:

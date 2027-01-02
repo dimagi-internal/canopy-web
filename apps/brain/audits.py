@@ -57,6 +57,8 @@ TYPES = tuple(t for t in budget.FADE_BY_TYPE if t != IMPROVEMENT)
 #: What a finding's cause and fix may be said to be.
 CAUSES = ("right", "wrong", "none", "unsure")
 FIXES = ("right", "weak", "wrong", "none", "unsure")
+#: Does a real finding name the right place to change (its `fix_belongs`); `none`: it names no place.
+PLACES = ("right", "wrong", "none", "unsure")
 
 
 class AuditError(ValueError):
@@ -206,9 +208,9 @@ def _claim(audit: BrainAudit, by) -> None:
 
 
 def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 0, cause: str = "",
-          fix: str = "", improvements: int | None = None) -> BrainAudit:
+          fix: str = "", improvements: int | None = None, place: str = "") -> BrainAudit:
     """`by` (the labeller, only) judges a finding (`right`, `wrong` or `unsure`, and when it is right its `cause` and
-    `fix`), or says how many `issues` a session had, and of which types, or that it had `none`; and either way
+    `fix`, and whether it names the right `place` to change, where "" was not asked and is counted nowhere), or says how many `issues` a session had, and of which types, or that it had `none`; and either way
     how many `improvements` it showed a need for (None: not asked, and counted nowhere). Once: a label is a
     measurement, not an opinion to revise."""
     _claim(audit, by)
@@ -217,12 +219,16 @@ def label(audit: BrainAudit, *, by, verdict: str, issue_types=(), issues: int = 
             raise AuditError("a finding audit's verdict is one of right, wrong, unsure")
         if verdict == BrainAudit.RIGHT and (cause not in CAUSES or fix not in FIXES):
             raise AuditError(f"a real problem also takes cause ({', '.join(CAUSES)}) and fix ({', '.join(FIXES)})")
+        if place and place not in PLACES:
+            raise AuditError(f"place is one of {', '.join(PLACES)}")
         if improvements is not None:
             raise AuditError("`improvements` is said of a session, not of a finding")
-        kinds, answers = [], {"cause": cause, "fix": fix} if verdict == BrainAudit.RIGHT else {}
+        kinds, answers = [], {"cause": cause, "fix": fix, **({"place": place} if place else {})} if verdict == BrainAudit.RIGHT else {}
     else:
         if verdict not in (BrainAudit.ISSUES, BrainAudit.NONE):
             raise AuditError("a session audit's verdict is one of issues, none")
+        if place:
+            raise AuditError("`place` is said of a finding, not of a session")
         kinds = sorted(set(issue_types or ())) if verdict == BrainAudit.ISSUES else []
         if verdict == BrainAudit.ISSUES and (not kinds or any(k not in TYPES for k in kinds)
                                              or not len(kinds) <= issues <= MAX_ISSUES):

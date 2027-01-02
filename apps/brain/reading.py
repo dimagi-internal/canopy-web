@@ -35,12 +35,12 @@ from django.db.models.functions import Cast, Coalesce
 from django.utils import timezone
 
 from apps.agents.models import AgentProject, AgentTask
-from apps.canopy_sessions import provenance, transcript_read
-from apps.canopy_sessions.models import Message
+from apps.canopy_sessions import provenance, staleness, transcript_read
+from apps.canopy_sessions.models import Message, Session
 from apps.common import redact
 from apps.workspaces import services as wsvc
 
-from . import budget, concerns, groups, learning_reads, readers, triage
+from . import budget, concerns, groups, lanes, learning_reads, modes, readers, triage
 from .eligibility import eligible_sources
 from .models import (
     PROJECT,
@@ -75,7 +75,7 @@ ONE_READING = ("system", "agent")
 #: The purpose of a run that decides which project sessions belong to (layer 3 of `associate`): it is served
 #: the title and the person's opening lines only (the core read's `opening` view), and the project's outcome and
 #: open tasks beside them.
-JUDGE = "judge"
+JUDGE = modes.JUDGE
 JUDGE_LINES, JUDGE_LINE_CHARS = transcript_read.OPENING_LINES, transcript_read.OPENING_LINE_CHARS
 #: How many rows a session must have grown past where a clean read of it stopped before it is due again (a few turns
 #: of work): a session that keeps going is learned from again, from there on, and one that ticked is not re-read.
@@ -142,9 +142,8 @@ def all_ties_settled(run: BrainRun) -> bool:
             and not SourceLink.objects.filter(**_weak_ties(run.subject)).exists())
 
 
-def eligible_for(run: BrainRun):
-    """The eligible sources of this run's feature, subject and scope (no window, nothing left out for having been read)."""
-    cap = run.capability
+def in_place(run: BrainRun) -> Q:
+    """The sources of the subject and scope a run is about, whatever anyone agreed to, as a filter."""
     qs = BrainSource.objects.all()
     if run.subject_type == "project" and run.purpose == JUDGE:
         qs = qs.filter(**{f"links__{field}": value for field, value in _weak_ties(run.subject).items()})
@@ -161,7 +160,35 @@ def eligible_for(run: BrainRun):
         qs = qs.filter(session__workspace__in=LearningGroup.objects.filter(pk=run.subject).values("workspace_id"))
     if run.scope:
         qs = qs.filter(session__workspace_id__in=subtree(run.scope))
-    return eligible_sources(cap, run.purpose, run.subject_user_id, among=Q(pk__in=qs.values("pk")))
+    return Q(pk__in=qs.values("pk"))
+
+
+def eligible_for(run: BrainRun, within: Q | None = None):
+    """The eligible sources of this run's feature, subject and scope (no window, nothing left out for having been read),
+    only those `within` when given. A run with several lanes: those that may be asked every one of its lanes' questions."""
+    place = in_place(run) if within is None else in_place(run) & within
+    if not lanes.asks_many(run):
+        return eligible_sources(run.capability, run.purpose, run.subject_user_id, among=place,
+                                reader=lanes.reading_for(run))
+    each = lanes.of(run)
+    qs = BrainSource.objects.filter(place) if each else BrainSource.objects.none()
+    for lane in each:
+        qs = qs.filter(pk__in=eligible_for(lane, within=place).values("pk"))
+    return qs
+
+
+def of_its_mode(run: BrainRun, qs):
+    """`qs` (the run's eligible sources) as its mode reads them: only finished sessions, where it waits for that; and
+    with several lanes, none that may be asked one more question than this run asks. That one is another run's, which
+    asks it everything, or it would be read here and the question never put."""
+    if modes.mode_of(run.capability).when_finished:
+        qs = qs.filter(session__in=Session.objects.filter(staleness.finished_q()))
+    if lanes.asks_many(run):
+        mine = {lanes.name(x) for x in lanes.of(run)}
+        for lane in lanes.possible(run):
+            if lanes.name(lane) not in mine:
+                qs = qs.exclude(pk__in=eligible_for(lane, within=in_place(run)).values("pk"))
+    return qs
 
 
 def candidates(run: BrainRun):
@@ -169,7 +196,7 @@ def candidates(run: BrainRun):
     active in its window, not yet read by this run, and not learned: a CLEAN run of this feature read them for this subject (`_clean_reads`), no removal
     asked for them again (`_redo`) and they have not grown since. Annotated `_active` (the last activity) and `_resume` (the row a re-read
     starts after, or None to read it whole)."""
-    qs = eligible_for(run).filter(has_rows()).annotate(_active=activity())
+    qs = of_its_mode(run, eligible_for(run)).filter(has_rows()).annotate(_active=activity())
     since = window_start(run)
     if since is not None:
         qs = qs.filter(_active__gte=since)
@@ -247,18 +274,42 @@ def _clean_reads(run: BrainRun):
     """What a clean run of this feature read for this subject AND showed it received (`acknowledge`): a source served
     whose answer never arrived is not learned, so it stays due. A workspace's run and one about an agent there read
     the same sessions for the same thing (`ONE_READING`), so what either read, both have; another workspace's run does
-    not count, because what it finds is seen there."""
+    not count, because what it finds is seen there. For a run with several lanes, only a run that asked all of them: a
+    session tied to one more project since is read again, for that one."""
     subject = ({"run__subject_type__in": ONE_READING, "run__scope": run.scope} if run.subject_type in ONE_READING
                else {"run__subject_type": run.subject_type, "run__subject": run.subject})
+    if lanes.asks_many(run):
+        past = BrainRun.objects.filter(capability_id=run.capability_id, state=BrainRun.DONE)
+        past = (past.filter(subject_type__in=ONE_READING, scope=run.scope) if run.subject_type in ONE_READING
+                else past.filter(subject_type=run.subject_type, subject=run.subject))
+        subject["run__in"] = [pk for pk, asked in past.values_list("pk", "lanes") if all(x in asked for x in run.lanes)]
     return BrainRunRead.objects.filter(run__capability_id=run.capability_id, run__state=BrainRun.DONE, received=True,
                                        **subject)
+
+
+def rederivations(run: BrainRun):
+    """The open requests to derive an output again that are this run's to answer: its feature's for its subject. A run
+    that asks several learners' questions answers only for what runs like it filed in its lanes; the rest is the work of the
+    learner that made it, whose sessions this one may not reach."""
+    ours = Q(pk__in=[])
+    for lane in lanes.of(run):
+        ours |= Q(output__capability_id=lane.capability_id, output__subject_type=lane.subject_type,
+                  output__subject=lane.subject)
+    if lanes.asks_many(run):
+        ours &= Q(output__run__capability_id=run.capability_id, output__run__subject_type=run.subject_type,
+                  output__run__subject=run.subject)
+    return RederiveRequest.objects.filter(ours, done_at__isnull=True)
+
+
+def new_to_it(due):
+    """Of `candidates`, those not there only because a removal asked for them again."""
+    return due.filter(Q(_read=False) | Q(_redo=False))
 
 
 def _redo(run: BrainRun):
     """The sources a removal asked to be derived again: the remaining sources of a `stale` output with an open
     `RederiveRequest`."""
-    redo_outputs = (RederiveRequest.objects.filter(done_at__isnull=True, output__capability_id=run.capability_id,
-                                                   output__subject_type=run.subject_type, output__subject=run.subject)
+    redo_outputs = (rederivations(run)
                     .annotate(key=Cast("output_id", CharField())).values("key"))
     return OutputLineage.objects.filter(output_kind="brain.output", output_id__in=redo_outputs).values("source_id")
 
@@ -286,8 +337,12 @@ def tied_to(run: BrainRun, source: BrainSource) -> list[str]:
 
 
 def view_of(run: BrainRun) -> str:
-    """The view this run reads a source in: its feature's scope, and never wider than `opening` for a judge."""
+    """The view this run reads a source in: its feature's scope, and never wider than `opening` for a judge.
+    One that asks other learners' questions reads no more than any of them may."""
+    run = lanes.reader_of(run)
     scope = run.capability.scope or transcript_read.FULL
+    for lane in lanes.of(run):
+        scope = transcript_read.narrower(scope, lane.capability.scope or transcript_read.FULL)
     return transcript_read.narrower(scope, transcript_read.OPENING) if run.purpose == JUDGE else scope
 
 
@@ -316,10 +371,11 @@ def _brief(run: BrainRun, session, room: int):
     return transcript_read.ReadResult(transcript_read.OPENING, messages, False, chars, None, messages[-1]["index"])
 
 
-def _directives(source: BrainSource, cls: str) -> list[str]:
+def _directives(run: BrainRun, source: BrainSource) -> list[str]:
+    classes = {lane.capability.purpose_class for lane in lanes.of(run)}
     users = list(source.participants.filter(user__isnull=False).values_list("user_id", flat=True))
     rows = LearningConsent.objects.filter(user_id__in=users, revoked_at__isnull=True)
-    return sorted({d for c in rows if agrees(c.classes, cls) for d in (c.directives or [])})
+    return sorted({d for c in rows if any(agrees(c.classes, cls) for cls in classes) for d in (c.directives or [])})
 
 
 def sent_size(row: dict) -> int:
@@ -450,7 +506,7 @@ def read_whole(run: BrainRun, *, source: int, index: int | None = None, after: i
             "sources": [{"source": src.pk, "kind": src.kind, "workspace": src.workspace_id,
                          "title": redact.redact_text(src.session.title or "")[0], "started_at": src.session.created_at,
                          "messages": got.messages, "truncated": got.truncated, "next_index": got.next_after,
-                         "whole": True, "directives": _directives(src, run.capability.purpose_class),
+                         "whole": True, "directives": _directives(run, src),
                          "projects": tied_to(run, src), "provenance": provenance.of(src.session)}]}
 
 
@@ -556,16 +612,21 @@ def read_next(run: BrainRun, *, after: int = 0, limit: int = MAX_SOURCES, turn_i
                            "triage": ({"score": verdict.score, "reason": verdict.reason} if verdict is not None
                                       else None),
                            "projects": tied_to(run, source), "provenance": provenance.of(source.session),
-                           "directives": _directives(source, run.capability.purpose_class)})
+                           "directives": _directives(run, source)})
             if got.truncated:                           # larger than a call: the rest of it comes next call
                 next_index = got.next_after
                 page = page[:i + 1]
                 break
         revoked = _deliver_revocations(run)
-    shared = run.capability.purpose_class in (PROJECT, SYSTEM) and run.purpose != JUDGE
+    many = lanes.asks_many(run)
+    shared = (many or run.capability.purpose_class in (PROJECT, SYSTEM)) and run.purpose != JUDGE
     may_name = concerns.named_in(page) if shared and served else {}
     for row in served:
         row["may_name"] = may_name.get(row["source"], [])
+    if many and served:
+        touched = concerns.touched_by(page, may_name)
+        for row in served:
+            row["touched"] = touched.get(row["source"], [])
     if next_index is not None:
         last = page[-1].pk - 1                          # read on in the same source
     else:

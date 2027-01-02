@@ -254,7 +254,7 @@ def test_a_spare_switched_on_does_not_bring_the_count_it_was_stopped_with(box):
 
 
 def test_a_new_failure_does_not_take_an_older_machines_count(box):
-    """Only a machine of the same fleet that was still saying so until now passes its count on."""
+    """Only a machine of the same fleet that was still saying so a moment ago passes its count on."""
     fleet = _fleet(box)
     old, new = _member(box, fleet, "fleet-1-a"), _member(box, fleet, "fleet-1-b")
     _beat(box, SETUP, runner=old)

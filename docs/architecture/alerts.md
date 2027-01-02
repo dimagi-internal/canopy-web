@@ -45,6 +45,20 @@ the `Alert` / `AlertEvent` docstrings in `models.py`.
   (on the tick) starts one batched turn per agent for the alerts nothing has started on; its docstring
   has the caps. One not started in `START_WITHIN`, or not closed or handed on in `FINISH_WITHIN`, is
   `overdue`: it stops counting as handled and needs that agent's owner now.
+- **One open question per alert, however many chats look at it** (`alerts.open_questions`, rows in `AlertQuestion`). A chat
+  that asks its person about an alert names it in its `set_handback` (`alert`, `question`), also in a session that takes no
+  handback (a schedule's), and a hand-off's ask is recorded the same way. `question` on the row, and on
+  `get_failure_investigation`, then tells every reader a person has been asked, and another conversation's question or hand-off
+  is refused (409 `already-asked`, with the first one); so is one from a conversation canopy does not know.
+  - It refuses for three days (`alerts.BLOCKS_FOR`); one left unanswered longer is still shown, but refuses nobody.
+  - **An investigation's hand-off is never refused**: nothing starts a second debug turn on an open investigation, so a
+    refused one would leave it with nobody. Both questions are kept, the newest shown.
+  - It is over when the alert closes, when a person writes in the chat that asked, when that chat closes or its agent says
+    `finished`. What was asked by handing the alert over outlives that, and anything a chat asks later, since the person still
+    has the alert; once its chat is closed it refuses nobody.
+  - Nobody is notified of a question. Its words and link go only to who reads that conversation, and a hand-off's words also
+    to who reads the alert's history; anyone else who reads the alert learns that one is open, since when, and by which agent if they may see it
+    (`alerts_api._question_out`).
 - **`needs_you`** (`alerts.needs_you`, on every row) says whether the alert is THIS viewer's:
   `now` (handed to them, or nobody has it and it is blocking or a decision), `later` (nobody
   has it, nothing is stopped), `no` (an agent or someone else has it). Every count and list
@@ -158,7 +172,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **A rule for what is not worth an alert is asked again at every reconcile**, of facts kept on the record
   (`refused_login.nothing_to_do`), so changing the rule closes the open alerts it would no longer raise. A new
   source that raises from recorded events does the same.
-- **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
+- **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop, and a laptop that goes to sleep keeps the alert it has; runner code behind stays `runner_code`'s.
 - **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box (a nearly full disk an hour, because a fleet machine starts with an empty one and never lasts a day), a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`; a fleet's new machine goes on from the count of the one it replaces, and a machine not in service counts nothing: a spare starts from zero when it is switched on. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
 - **`agents_out_of_usage` says that agents wait for a computer's usage limit to reset** (`apps/harness/alerts/out_of_usage.py`):
   every computer they may use is down and at least one paused itself at its Claude usage cap. One alert per computer, the
@@ -166,6 +180,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
   running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
   main did not pass, or, for a weekly one (`WEEKLY`), whose last run on main did not, one started by hand included. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
+  The scheduled workflows of ace-web, canopy and connect-labs (`OTHER_REPOS`) are watched the same way, with no list to keep.
 - **`runner_release` tells the same agent that the deployed laptop version has no build for some platform**
   (`apps/harness/alerts/runner_release.py`), an hour and a half after the first release that lacked it. A newer release does not restart that clock
   (`RunnerReleaseGap`), and only one that has the platform closes it.

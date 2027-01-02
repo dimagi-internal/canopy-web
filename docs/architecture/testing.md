@@ -123,8 +123,10 @@ Declared in `pyproject.toml`:
 
 ### Running locally
 
-pytest is in the `dev` extra, so each command names it: a plain `uv run pytest` in a fresh clone
-fails with `Failed to spawn: pytest`. The same command, from the top of the repo or from the part's own folder, runs a test
+The test tools are the `dev` extra. At the top of the repo uv installs it by default (the `dev` group in
+`pyproject.toml` names the extra), so a plain `uv run pytest` works in a fresh clone too; in a part's own folder only
+`--extra dev` does, so the commands here say it. The image leaves it out: the `Dockerfile` passes `--no-default-groups`
+(`tests/test_image_installs_the_lock.py`). The same command, from the top of the repo or from the part's own folder, runs a test
 in any part of it (`runner/`, `packages/`, `sdk/`), one part in each run: each has a `dev` extra (`tests/test_first_test_run.py`). A Python without the
 packages is told so, with the command.
 
@@ -140,9 +142,11 @@ PYTEST_SHARD=2/4 uv run --extra dev pytest -n 4 -p randomly --randomly-seed=<see
 the lint, the guards that take seconds, the docs' checks, a published package's version and (where
 `frontend/node_modules` is there) up to 10 changed frontend tests with late answers, 80 seconds at most (150 on a cloud
 machine, where a command may run longer) once another test run on the machine has ended (it waits 30 for that). The
-lint, the version, the size limits and the access rules take a second: they run before that wait, and an error there stops the push at once. The
+lint, the version, the size limits, bare time limits in changed tests and the access rules take a second: they run before that wait, and an error there stops the push at once. The
 guards that name a changed file go first, and where more runs than there are cores, one process does it all. It is installed that way
-because git takes no hooks from a repository. `git push --no-verify` goes past it. It also names a changed access rule,
+because git takes no hooks from a repository. It reads the commits pushed; the lint and the guards read the folder, so they are
+left to CI when a branch is pushed that is not checked out, and it names that branch. A size or time limit is left to CI too where the
+commit pushed holds another version of its guard file than the folder. `git push --no-verify` goes past it. It also names a changed access rule,
 whose pull request needs a review in its text (`scripts/access_review.py`), and lets that push go.
 
 `--nomigrations` is the default (`addopts`): without it every worker would replay the migration
@@ -203,6 +207,13 @@ A test that walks every doc is marked `guard`, so it runs on every PR.
 **A PR that changes what a runner's root broker runs waits for that broker on a real systemd** (`BROKERS` in
 `scripts/ci_scope.py`; about a minute). **One that changes the runner's code waits for its suites on real
 Windows** (`REAL_MACHINES`, about 4 minutes), and one that changes its installer for that too (about 12). For any other PR those jobs are skipped, which takes no machine.
+
+**What Windows refuses fails in those suites on Linux and macOS too** (`runner/testing/windows_traps`), when a test
+itself does it: a file name it cannot make, `os.getuid()`, `import fcntl`, deleting a read-only file, a file mode
+compared with a number, a folder's `as_uri()` taken for its path by `normalize_remote`. A test that is not about Windows says why:
+`@pytest.mark.not_on_windows("POSIX file modes")`. One that names the platform (`sys.platform`, `os.name`, a `skipif` on
+them) meets no trap. Not seen before the push: what the runner's code does, a path over 260 characters, `/` against `\`,
+text read or written without `encoding=`, what a child process or sqlite3 makes.
 
 **A failure main already has is named as main's** (`scripts/ci_new_failures.py` runs the failed files again on
 the commit the PR was merged onto). Don't copy its fix into your branch: find the open PR, or open one alone.
@@ -283,6 +294,13 @@ They need Node 22 or later, as CI and the `Dockerfile` use (`vite.config.ts` ref
   `cleanup()` from Testing Library in an `afterEach` in every file that renders.
 - `asyncUtilTimeout` is 5 s (`findBy`, `waitFor`) and the test timeout 15 s. A test that needs
   more is slow for a reason worth fixing, not a timeout worth raising.
+- **A `waitFor` callback only looks.** One that clicks, focuses or sets an attribute goes in `actUntil`
+  (`frontend/src/testing/interact.ts`): `waitFor` asks again on every change to the page, so a callback that
+  changes it can ask itself forever, and no timeout gets a turn. `waitForActs.test.ts` holds the rule.
+- **A file that hangs is stopped and named.** A test that loops without giving timers a turn cannot be timed
+  out by vitest. `frontend/scripts/hangWatchdog.ts` counts from the main process: 150 s without news from a
+  running file prints the file, kills the workers and fails the run. `VITEST_HANG_LIMIT_S` changes the limit
+  (0 turns it off); watch mode and a debugger have none.
 
 ### Where tests live
 

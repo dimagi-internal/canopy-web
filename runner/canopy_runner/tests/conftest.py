@@ -16,6 +16,7 @@ import sys
 import time
 
 import pytest
+from windows_traps import *  # noqa: F403 — what fails on Windows fails here too
 
 if _missing := [name for name in ("canopy_transcript", "canopy_cron", "canopy_sdk") if importlib.util.find_spec(name) is None]:
     raise SystemExit(f"This Python has no {', '.join(_missing)}. Run the tests with: uv run --extra dev pytest")

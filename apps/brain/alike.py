@@ -29,7 +29,7 @@ from django.db import transaction
 from django.db.models import Q
 from django.utils import timezone
 
-from . import eligibility, judgment, needs
+from . import eligibility, judgment, lanes, needs
 from .models import PROJECT, BrainCapability, BrainOutput, BrainRun, BrainRunRead, LookAlike, OutputLineage
 
 #: Of the sessions the finding with fewer cites, how many the other must cite too.
@@ -67,16 +67,28 @@ def _others(run: BrainRun, workspace: str | None):
     return (qs.filter(workspace_id=workspace) if workspace else qs).exclude(kind__in=needs.READING)
 
 
-def _open_to(run: BrainRun, outs) -> list[BrainOutput]:
-    """Those of `outs` whose every source the run's learner may read now."""
+def tellable(run: BrainRun, ids) -> set[int]:
+    """Those of the outputs `ids` that rest only on sources the run may read now, for what every one of its lanes asks
+    (`lanes`; `run` may be one of them): what a run may be told of. One conversation holds all a run is told, so a title
+    taken from a session agreed to for one question is not put beside another's; nor one of a list that not everyone who reads what the run makes may read
+    (`lanes.read_by_every_lane`). One resting on nothing is not among them."""
+    if lanes.is_lane(run) and not lanes.read_by_every_lane(run):
+        return set()
     rests = defaultdict(set)
-    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(o.pk) for o in outs]
+    for oid, src in OutputLineage.objects.filter(output_kind="brain.output", output_id__in=[str(i) for i in ids]
                                                  ).values_list("output_id", "source_id"):
         rests[int(oid)].add(src)
     every = {s for srcs in rests.values() for s in srcs}
-    ok = set(eligibility.eligible_sources(run.capability, run.purpose, among=Q(pk__in=every))
-             .values_list("pk", flat=True)) if every else set()
-    return [o for o in outs if rests[o.pk] and rests[o.pk] <= ok]
+    ok = every
+    for lane in lanes.of(lanes.reader_of(run)):
+        ok = ok & set(eligibility.eligible_sources(lane.capability, lane.purpose, lane.subject_user_id, among=Q(pk__in=ok),
+                                                   reader=lanes.reading_for(lane)).values_list("pk", flat=True)) if ok else ok
+    return {oid for oid, srcs in rests.items() if srcs <= ok}
+
+
+def _open_to(run: BrainRun, outs) -> list[BrainOutput]:
+    may = tellable(run, [o.pk for o in outs])
+    return [o for o in outs if o.pk in may]
 
 
 def for_run(run: BrainRun, *, workspace: str | None) -> list[dict]:
@@ -97,7 +109,7 @@ def may_add(run: BrainRun, out: BrainOutput) -> bool:
     if out.capability_id == run.capability_id:
         return True
     read = set(BrainRunRead.objects.filter(run=run).values_list("source_id", flat=True))
-    ok = eligibility.eligible_sources(out.capability, out.run.purpose if out.run_id else "", among=Q(pk__in=read))
+    ok = eligibility.eligible_sources(out.capability, lanes.purpose_of(out), among=Q(pk__in=read))
     return read <= set(ok.values_list("pk", flat=True))
 
 
@@ -229,14 +241,14 @@ def elsewhere(visible, rows, at: dict) -> dict[int, list[BrainOutput]]:
     if not rows:
         return {}
     q = Q(fix_in__in={o.fix_in for o in rows})
-    for project in {p.pk: p for p in at.values()}.values():
-        q |= places.on_list_of(project)
+    for thing in {h.object for o in rows if (h := at.get(o.pk)) is not None}:
+        q |= places.fixed_in(thing)
     others = list(visible.filter(q, status__in=_LIVE).exclude(kind__in=needs.READING).select_related("capability")
                   .order_by("-last_seen_at", "-pk")[:MAX_COMPARED])
     home, words = places.homes(others), {o.pk: _words(o) for o in [*rows, *others]}
 
     def place(o, homes_) -> object:
-        return homes_[o.pk].pk if o.pk in homes_ else o.fix_in
+        return homes_[o.pk].object if o.pk in homes_ else o.fix_in
 
     out = {}
     for a in rows:

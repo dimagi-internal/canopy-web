@@ -22,11 +22,12 @@ from apps.api.auth import session_auth
 from apps.api.errors import TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, ProblemError
 from apps.api.route_gates import gate
 from apps.workspaces import services as wsvc
+from apps.workspaces.links import scoped_path
 
 from . import alerts
 from .models import Alert, AlertEvent
 from .plain import refuse_jargon, refuse_relay
-from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertHandOffIn, AlertOut
+from .schemas import AlertActIn, AlertActionOut, AlertEventOut, AlertHandOffIn, AlertOut, AlertQuestionOut
 
 logger = logging.getLogger(__name__)
 
@@ -39,6 +40,11 @@ DISMISSED_WINDOW = dt.timedelta(days=7)
 ASKER = "apps.harness.turn_asker.asked_by"
 IS_BROWSER = "apps.passkeys.stepup.is_browser"
 REQUIRE_PASSKEY = "apps.passkeys.stepup.require_recent_step_up"
+#: And whether the caller reads the conversation a question was asked in, and which one this request is made in.
+READS_SESSION = "apps.canopy_sessions.alert_questions.reads"
+ASKING_SESSION = "apps.canopy_sessions.alert_questions.asking_session"
+#: What a list of alerts reads at once of them.
+QUESTIONS = ("questions__session", "questions__agent")
 
 
 def _users(ids) -> dict:
@@ -78,7 +84,20 @@ def _dismiss_offered(alert: Alert, user) -> bool:
         return False
 
 
-def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) -> AlertOut:
+def _question_out(request: HttpRequest, alert: Alert, q: alerts.Question | None) -> AlertQuestionOut | None:
+    """What the CALLER may know of it, never the person an agent reads for: that somebody was asked, when and by which
+    agent, if they may see that agent; the words and the link only if they read that conversation. What a hand-off asked is in the alert's history,
+    so whoever reads that reads the words."""
+    if q is None:
+        return None
+    in_chat = q.session is not None and import_string(READS_SESSION)(request, q.session)
+    words = q.words if in_chat or (q.handed and _reads_history(request, alert)) else ""
+    url = scoped_path(q.session.workspace_id, f"/sessions/{q.session.pk}") if in_chat else ""
+    agent = q.agent if in_chat or q.agent_workspace in wsvc.request_member_slugs(request) else ""
+    return AlertQuestionOut(asked_at=q.asked_at, agent=agent, words=words, url=url)
+
+
+def _out(request: HttpRequest, alert: Alert, user, organisation: str, actions: list[alerts.Action]) -> AlertOut:
     return AlertOut(
         id=alert.pk, kind=alert.kind, severity=alert.severity, title=alert.title, body=alert.body,
         details=alert.details, url=alert.url, page=alerts.page_path(alert), workspace=alert.workspace_id, organisation=organisation, scopes=list(alert.scopes),
@@ -90,7 +109,7 @@ def _out(alert: Alert, user, organisation: str, actions: list[alerts.Action]) ->
         handler_agent=alert.handler_agent.slug if alert.handler_agent_id and alert.handler_agent else "",
         handler_email=alert.handler_user.email if alert.handler_user_id and alert.handler_user else "",
         needs_you=(alerts.needs_you(alert, user, actions) if alert.status == Alert.OPEN else alerts.NO),
-        overdue=alerts.overdue(alert),
+        overdue=alerts.overdue(alert), question=_question_out(request, alert, alerts.open_question(alert)),
     )
 
 
@@ -128,17 +147,41 @@ def _history_visible(request: HttpRequest, alert_id: int) -> Alert:
     raise ProblemError(404, "Alert not found", type_=TYPE_NOT_FOUND)
 
 
+def _reads_history(request: HttpRequest, alert: Alert) -> bool:
+    try:
+        _history_visible(request, alert.pk)
+    except ProblemError:
+        return False
+    return True
+
+
 def _handed_to_asker(request: HttpRequest):
     """`(person, their open alerts)` for an agent working for a person now (the login canopy-web
     issued for their running turn proves it): only what was handed to that person. `(None, none)`
     for anyone else."""
     on_behalf = import_string(ASKER)(request.user)
     person = on_behalf.user if on_behalf is not None else None
-    qs = Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
+    qs = (Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user")
+          .prefetch_related(*QUESTIONS))
     if person is None:
         return None, qs.none()
     return person, qs.filter(status=Alert.OPEN, handler_user=person,
                              workspace_id__in=wsvc.user_workspace_slugs(person))
+
+
+def _readable(request: HttpRequest, alert_id: int):
+    """`(whose it is read as, the alert)` for `get_alert`; 404 for who may not read it."""
+    person, theirs = _handed_to_asker(request)
+    alert = theirs.filter(pk=alert_id).first()
+    return (person, alert) if alert is not None else (request.user, _history_visible(request, alert_id))
+
+
+def question_for(request: HttpRequest, alert: Alert | None) -> AlertQuestionOut | None:
+    """`alert`'s open question on a page about its subject: what `get_alert` gives this caller, None when that is a 404."""
+    try:
+        return _question_out(request, alert, alerts.open_question(_readable(request, alert.pk)[1])) if alert else None
+    except ProblemError:
+        return None
 
 
 def _organisation(alert: Alert) -> str:
@@ -159,11 +202,12 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     `workspace:<slug>` scope also keeps alerts in any workspace below that one;
     other scopes match exactly. `for_asker=true` is for an agent in a turn a person asked for: the
     open alerts that person has been handed, with the actions that are theirs, so you can explain one.
-    You can't act on those as yourself."""
+    You can't act on those as yourself. `question` on a row: a person has already been asked about that alert
+    (`get_alert`)."""
     user = request.user
     if for_asker:
         person, theirs = _handed_to_asker(request)
-        return [_out(a, person, _organisation(a), _offered(a, person) or [])
+        return [_out(request, a, person, _organisation(a), _offered(a, person) or [])
                 for a in theirs.order_by("-first_seen_at", "pk")]
     # A parent's screen (Topology) shows its divisions' problems too.
     subtree: set[str] | None = None
@@ -174,7 +218,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
     def read() -> list[AlertOut]:
         slugs = wsvc.request_workspace_slugs(request)
         qs = (Alert.objects.filter(workspace_id__in=slugs, status=status)
-              .select_related("closed_by", "handler_agent__owner", "handler_user"))
+              .select_related("closed_by", "handler_agent__owner", "handler_user").prefetch_related(*QUESTIONS))
         if status == Alert.DISMISSED:
             qs = qs.filter(closed_at__gte=timezone.now() - DISMISSED_WINDOW)
         roots = wsvc.tree_roots({a.workspace_id for a in qs}) if slugs else {}
@@ -190,7 +234,7 @@ def list_alerts(request: HttpRequest, scope: str | None = None,
                 if not _dismiss_offered(a, user):
                     continue
                 actions = []
-            out.append((a, _out(a, user, roots.get(a.workspace_id, a.workspace_id), actions)))
+            out.append((a, _out(request, a, user, roots.get(a.workspace_id, a.workspace_id), actions)))
         return out
 
     rows = {a.pk: o for a, o in wsvc.each_organisation(request, read)}  # a row in two reads is one row
@@ -207,12 +251,11 @@ def get_alert(request: HttpRequest, id: int) -> AlertOut:
     assistant needs to help. When a person sends you an alert's number or link, read it here: in a turn
     they asked for, you can read an alert handed to them. Explain it in their words and give them `page`, where the
     buttons are. To press one for them, get their permission with `create_act_as_request`; an action
-    with `passkey` is only ever theirs. 404 if it is neither yours nor theirs."""
-    person, theirs = _handed_to_asker(request)
-    alert = theirs.filter(pk=id).first()
-    if alert is None:
-        person, alert = request.user, _history_visible(request, id)
-    return _out(alert, person, _organisation(alert), _offered(alert, person) or [])
+    with `passkey` is only ever theirs. `question` is set when a person has already been asked about it, by any
+    conversation: don't ask them again, tell whoever you are talking to what was asked and since when (and where, when
+    you are given `url`). One nobody answered for three days refuses no other. When you ask first, name the alert in your `set_handback`, or `hand_off_alert` if you have it. 404 if it is neither yours nor theirs."""
+    person, alert = _readable(request, id)
+    return _out(request, alert, person, _organisation(alert), _offered(alert, person) or [])
 
 
 @router.post("/{id}/act", response=AlertOut, summary="Do one of an alert's actions")
@@ -244,7 +287,8 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
     thing they are asked to do, for someone who does not know how canopy works (422 names the words
     to take out); they are told once. `to_email` defaults to the person the
     alert is most likely for, else your owner; they must be able to close it. 404 unless it is
-    with you; 422 says why it cannot be handed to them. A failed turn or a product's problem is
+    with you; 422 says why it cannot be handed to them; 409 `already-asked` when another open conversation asked
+    a person about it in the last three days. A failed turn or a product's problem is
     handed on through its investigation (`hand_off_failure_investigation`)."""
     alert = _visible(request, id)
     if not alerts.held_by(alert, request.user):
@@ -258,12 +302,27 @@ def hand_off_alert(request: HttpRequest, id: int, payload: AlertHandOffIn) -> Al
     try:
         refuse_jargon(payload.what_to_do)
         refuse_relay(payload.what_to_do, alert.handler_agent)
-        alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user)
+        alerts.hand_off(alert, ask=payload.what_to_do, to=to, by=request.user,
+                        session=import_string(ASKING_SESSION)(request))
+    except alerts.AlreadyAsked as e:
+        raise _already_asked(request, alert, e.question) from e
     except alerts.ActionNotOffered as e:
         raise _not_offered(str(e)) from e
     except ValueError as e:
         raise ProblemError(422, "Not handed off", detail=str(e)) from e
     return _after(request, alert)
+
+
+def ask_about(request: HttpRequest, alert_id: int, *, session, words: str) -> None:
+    """`set_handback`'s half: the caller's conversation asks its person about an alert the caller can read."""
+    _, theirs = _handed_to_asker(request)
+    alert = theirs.filter(pk=alert_id).first() or _visible(request, alert_id)
+    try:
+        alerts.ask(alert, words=words, session=session)
+    except alerts.AlreadyAsked as e:
+        raise _already_asked(request, alert, e.question) from e
+    except alerts.ActionNotOffered as e:
+        raise _not_offered(str(e)) from e
 
 
 @router.post("/{id}/undismiss", response=AlertOut, summary="Put a dismissed alert back")
@@ -300,6 +359,17 @@ def _confirm_person(request: HttpRequest, alert: Alert) -> None:
     import_string(REQUIRE_PASSKEY)(request)
 
 
+def _already_asked(request: HttpRequest, alert: Alert, question: alerts.Question) -> ProblemError:
+    q = _question_out(request, alert, question)
+    said = f' They were asked: "{q.words}"' if q.words else ""
+    where = f" Where: {q.url}" if q.url else ""
+    return ProblemError(
+        409, "Already asked", type_=TYPE_CONFLICT,
+        detail=f"{q.agent or 'Somebody'} asked a person about alert {alert.pk} at {q.asked_at:%Y-%m-%d %H:%M} UTC and waits for the "
+               f"answer, so nothing was recorded. Don't ask again: say it is already with them.{said}{where}",
+        members={"code": "already-asked", "question": q.model_dump(mode="json")})
+
+
 def _not_offered(detail: str) -> ProblemError:
     return ProblemError(409, "Action not offered", type_=TYPE_CONFLICT, detail=detail,
                         members={"code": "action-not-offered"})
@@ -308,4 +378,4 @@ def _not_offered(detail: str) -> ProblemError:
 def _after(request: HttpRequest, alert: Alert) -> AlertOut:
     """The alert as it now stands, with what the caller may still do on it."""
     alert = Alert.objects.select_related("closed_by", "handler_agent__owner", "handler_user").get(pk=alert.pk)
-    return _out(alert, request.user, _organisation(alert), _offered(alert, request.user) or [])
+    return _out(request, alert, request.user, _organisation(alert), _offered(alert, request.user) or [])

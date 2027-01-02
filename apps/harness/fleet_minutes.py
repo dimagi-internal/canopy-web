@@ -41,7 +41,7 @@ def note(fleet: RunnerFleet, now: dt.datetime, *, view, desired: int, want: int,
         return None
     machines = view.in_service
     rooms = {i: view.rooms[i] for i in machines if i in view.rooms}
-    row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE).first()
+    row = fleet.replacements.filter(status__in=fleet_replacements.Row.ACTIVE, set_aside=False).first()
     leaving = fleet_replacements.emptying(fleet)
     idle = row is not None and row.reason in (fleet_replacements.Row.IDLE, fleet_replacements.Row.UNJOINED)
     spare = fleet_replacements.spare(view) if not view.starving and row is None else ""
@@ -214,7 +214,7 @@ def _late_starts(ran, rows: list[RunnerFleetMinute], reader=None) -> dict:
 
 
 def _added(fleet: RunnerFleet, since: dt.datetime, until: dt.datetime) -> dict:
-    """The machines removed because the fleet no longer needed them, and how many of those never
+    """The machines removed because the fleet had no work for them, and how many of those never
     ran anything: they were started for work that had passed by the time they were up."""
     gone = set(fleet.replacements.filter(
         reason=RunnerFleetReplacement.IDLE, status=RunnerFleetReplacement.DONE,

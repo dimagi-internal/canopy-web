@@ -335,6 +335,9 @@ def enqueue_turn(
                                                                 reads_for=reads_for)}
     if initiator.kind == "user":
         origin_ref.update(turn_asker.account_stamp(getattr(initiator, "user", None)))
+    # One that goes on with a scoped turn keeps its scope, whoever it now runs for (`repeat.limited`).
+    origin_ref |= turn_asker.carried_scope(
+        origin_ref, initiator.reads_for, turn_asker.reads_for_of(continues) if continues is not None else None)
     from apps.threads import guard as thread_guard
 
     from . import provenance

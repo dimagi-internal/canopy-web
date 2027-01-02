@@ -193,8 +193,8 @@ Any other field refuses the whole report: the message and the data stay with you
 
 ## 6. Send its own mail
 
-A product can send one plain-text message to one person, at once: a link to set a password, a confirmation. Not
-newsletters, HTML, attachments or several people. An owner or admin of its workspace turns it on in canopy, under
+A product can send one message to one person, at once: a link to set a password, a confirmation. Not
+newsletters, attachments or several people. An owner or admin of its workspace turns it on in canopy, under
 **Settings › Email › Product mail** on the workspace's own domain, and names the address it sends from and its daily limit.
 
 ```python
@@ -202,7 +202,7 @@ client.mail_ready()       # {"ready": true, "code": "", "from_address": "games@e
 client.send_mail("pat@example.org", "Set a new password", "Open this link: ...", idempotency_key="reset-81f2c0")
 ```
 
-Or `POST /mail`, signed like every other call, with exactly these fields; `GET /mail` checks the set-up:
+Or `POST /mail`, signed like every other call, with exactly these fields and, if you like, `html`; `GET /mail` checks the set-up:
 
 ```json
 {"to": "pat@example.org", "subject": "Set a new password", "text": "Open this link: ...", "idempotency_key": "reset-81f2c0"}
@@ -211,7 +211,23 @@ Or `POST /mail`, signed like every other call, with exactly these fields; `GET /
 The answer is `{"status": "sent", "duplicate": false, "sent_today": 1, "daily_limit": 50}`. **Use one `idempotency_key` per
 message** (8 to 200 characters) and the same one when you retry, with a freshly signed request: it never sends twice for 30
 days. The subject is one line of up to 200 characters and holds no link or code; the text is up to 10,000. canopy keeps no
-copy of either.
+copy of either, nor of the HTML.
+
+**`html` is optional**: the same message for mail programs that show HTML, so a link can be a button. `text` stays required
+and goes beside it, for those that do not. Up to 50,000 characters, and canopy sends it as you wrote it or refuses it
+(`bad_html`, with the line and the reason):
+
+- Allowed: headings, paragraphs, lists, tables, links, and `style` attributes with plain declarations. A link starts with
+  `https://` or `mailto:`.
+- Refused: images of any kind, scripts, forms (`<button>` too: a button is a link with a background), `<style>`, `url()`,
+  comments, and anything else a mail program would fetch or run.
+
+```html
+<p>Choose a new password.</p>
+<p><a href="https://games.example.org/reset?token=..." style="background:#1a56db;color:#fff;padding:12px 20px">Set a password</a></p>
+```
+
+The `html` is part of the message: the same key with other HTML, or with none, is `key_reused`.
 
 | Code | HTTP | |
 |---|---|---|
@@ -222,6 +238,7 @@ copy of either.
 | `outcome_unknown` | 409, 502 | it may have been sent; this key will not send again |
 | `domain_suspended`, `domain_not_verified` | 409 | the domain may not send now |
 | `bad_recipient` | 422 | `to` is not an email address |
+| `bad_html` | 422 | `html` holds something that may not be sent; the answer says where |
 | `daily_limit`, `domain_limit` | 429 | this product's limit, or what the domain gives to products, for 24 hours |
 | `provider_refused` | 502 | nothing was sent; retry with the same key |
 | `mail_off` | 503 | mail is turned off on this canopy |

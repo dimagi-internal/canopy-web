@@ -56,6 +56,15 @@ export async function listProjectFindings(ws: string, handle: string, status: 'l
   return unwrap(res, 'Could not load what learning found') as BrainOutput[]
 }
 
+/** What learning found about one thing, whatever it is (`product:<slug>`, `agent:<slug>`, `repo:<name>`, …): about it, to
+ *  change in it, or naming it, in `ws` and the workspaces below it. */
+export async function listFindingsOn(ws: string, thing: string, status: 'live' | 'closed'): Promise<BrainOutput[]> {
+  const res = await apiV2.GET('/api/brain/outputs/', {
+    params: { query: { limit: OUTPUTS_READ, status, on: thing } }, headers: pin(ws),
+  })
+  return unwrap(res, 'Could not load what learning found') as BrainOutput[]
+}
+
 /** Put something learned about a project on that project's task list; the task it already is, asked again. */
 export async function addOutputTask(ws: string, id: number): Promise<BrainOutput> {
   const res = await apiV2.POST('/api/brain/outputs/{output_id}/task', { params: { path: { output_id: id } }, headers: pin(ws) })
@@ -91,6 +100,11 @@ export async function listUnsureSessions(ws: string, handle: string): Promise<Pr
 export async function getBrainOutput(ws: string, id: number): Promise<BrainOutput> {
   const res = await apiV2.GET('/api/brain/outputs/{output_id}', { params: { path: { output_id: id } }, headers: pin(ws) })
   return unwrap(res, 'Could not load that finding') as BrainOutput
+}
+
+/** Say that you opened a finding, so agents can tell one people look at from one nobody has seen. Never breaks the page. */
+export async function recordOutputOpened(ws: string, id: number): Promise<void> {
+  await apiV2.POST('/api/brain/outputs/{output_id}/opened', { params: { path: { output_id: id } }, headers: pin(ws) })
 }
 
 export type BrainAutonomy = components['schemas']['BrainAutonomyOut']

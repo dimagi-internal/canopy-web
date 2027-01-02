@@ -345,7 +345,7 @@ function AlertRow({ alert, busy, onAct }: { alert: Alert; busy: boolean; onAct: 
 
 const EVENT_LABEL: Record<string, string> = {
   raised: 'Raised', changed: 'Changed', acted: 'Acted on', notified: 'Notified', dismissed: 'Dismissed',
-  undismissed: 'Put back', resolved: 'Resolved', reopened: 'Came back', assigned: 'Handed to',
+  undismissed: 'Put back', resolved: 'Resolved', reopened: 'Came back', assigned: 'Handed to', asked: 'Question asked',
 }
 
 /** The expanded alert: facts, what to do in everyday words, the technical side folded,

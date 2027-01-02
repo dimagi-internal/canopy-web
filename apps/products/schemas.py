@@ -52,7 +52,9 @@ class ProductIn(StrictModel):
     slug: str = Field(max_length=64, description="Kebab-case, unique across canopy, and never changed.")
     name: str = Field(max_length=100)
     description: str = Field("", max_length=500)
-    repos: list[str] = Field(default_factory=list, max_length=20, description="Its repositories, if you want them named.")
+    repos: list[str] = Field(default_factory=list, max_length=20,
+                             description="Its repositories, if you want them named. A public one as `owner/name` lets "
+                                         "`since_release` find the release a commit went out in.")
     site: str = Field("", max_length=100, description="The host site it reports as (Settings › Host sites), by "
                                                       "name; empty for none.")
 
@@ -65,9 +67,8 @@ class ProductPatchIn(StrictModel):
                                                                "\"\" unlinks it.")
     responder: str | None = Field(None, max_length=64, description="The agent its problems go to, by slug; \"\" is "
                                                                    "canopy's default.")
-    project: str | None = Field(None, max_length=60, description="The project of its workspace it is run from, by "
-                                "handle: what Brain finds must be fixed in this product is on that project's list. "
-                                "\"\" for none.")
+    owner: str | None = Field(None, max_length=254, description="Who is asked the questions of what Brain finds has to "
+                              "change in it, by email: a member of its workspace. \"\" for nobody.")
 
 
 class ProductConnectionOut(StrictModel):
@@ -465,21 +466,18 @@ class ProductPartOut(StrictModel):
 
 
 class SinceReleaseOut(StrictModel):
-    # The release asked about, in full, and when its first report arrived. Every report after it, an empty one too, says
-    # it was still looking: compare `last_report_at`.
+    # The release asked about, in full (with `for_commit`, the first one that holds that commit), and when its first
+    # report arrived. Every report after it, an empty one too, says it was still looking: compare `last_report_at`.
     release: str
     first_heard_at: dt.datetime
-    # It is what the product's site or worker runs now. False: it was replaced, or only an installed copy has it, so a
-    # short list says little.
+    # The commit asked with, when it was not a release itself but went out inside one; "" otherwise.
+    for_commit: str = ""
+    # It is what the product's site or worker runs now (with `for_commit`: what runs now holds that commit). False: it
+    # was replaced, or only an installed copy has it, so a short list says little.
     running: bool
     # How many kinds of error happened since, and how many of them canopy had never seen before.
     seen: int
     new: int
-
-
-class ProductProjectOut(StrictModel):
-    handle: str
-    name: str
 
 
 class ProductProblemsOut(StrictModel):
@@ -500,8 +498,8 @@ class ProductProblemsOut(StrictModel):
     responder: ProblemAgentOut | None
     # A manager chose it, rather than canopy's default.
     responder_chosen: bool
-    # The project whose list what Brain finds to fix in it goes on; null when none was chosen.
-    project: ProductProjectOut | None = None
+    # Who is asked the questions of what Brain finds has to change in it, by email; "" when nobody is.
+    owner: str = ""
     open: int
     fixed: int
     ignored: int

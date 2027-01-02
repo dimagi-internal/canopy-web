@@ -20,7 +20,6 @@ from django.http import HttpRequest
 from django.utils import timezone
 from ninja import Query, Router, Status
 
-from apps.agents.services.projects import may_read_project
 from apps.api.auth import session_auth
 from apps.api.errors import (TYPE_CONFLICT, TYPE_FORBIDDEN, TYPE_NOT_FOUND, TYPE_VALIDATION, ProblemError,
                              refusals)
@@ -32,7 +31,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 
 from . import manifest as mf
-from . import page_routes, problem_work, problems, services, usage
+from . import page_routes, problem_work, problems, release_commits, services, usage
 from .models import AreaChange, AreaWeek, ErrorFeed, Product, ProductArea, ProductKey, ProductProblem
 from .schemas import (AreaChangeOut, AreaUsageIn, AreaUsageStoredOut,
                       ManifestImportIn, ManifestImportOut, PageViewsIn, PageViewsOut, ProductAreaIn, ProductAreaOut,
@@ -48,12 +47,6 @@ def _product(request: HttpRequest, slug: str) -> Product:
     if p is None or not perms.can(request.user, p.workspace_id, perms.READ):
         raise ProblemError(404, "No such product", type_=TYPE_NOT_FOUND)
     return p
-
-
-def _project_ref(request: HttpRequest, product: Product) -> dict | None:
-    """The project it is run from, for a caller who reads that project."""
-    p = product.project
-    return {"handle": p.handle, "name": p.name} if p is not None and may_read_project(request.user, p) else None
 
 
 def _manager(request: HttpRequest, product: Product):
@@ -147,14 +140,14 @@ def create_product(request: HttpRequest, payload: ProductIn) -> Status:
 
 
 @router.patch("/products/{slug}", response={200: ProductOut, **refusals(403, 404, 422)},
-              summary="Change a product: its name, description, repositories, host site, responsible agent or project")
+              summary="Change a product: its name, description, repositories, host site, responsible agent or owner")
 @gate("brain.manage", setting=True)
 def update_product(request: HttpRequest, slug: str, payload: ProductPatchIn) -> dict:
     """Only what is given changes. `site` links a host site of the product's workspace: requests that site signs
     with its own key may then report for this product and read its areas and numbers back; "" unlinks it, at once.
     `responder` is the agent canopy gives the product's problems to, one of its organisation; "" is canopy's default.
-    `project` is the project of its workspace it is run from, by handle: what Brain finds must be fixed in this product
-    is on that project's list; "" for none.
+    `owner` is the member of its workspace, by email, who is asked the questions of what Brain finds has to change in it;
+    "" for nobody: what was found is then only listed.
     Owners and admins of the product's workspace only."""
     p = _product(request, slug)
     _manager(request, p)
@@ -358,20 +351,29 @@ def list_product_problems(request: HttpRequest, slug: str,
     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-    list with `since.running` is a clean one; a product reports every five minutes, errors or not."""
+    list with `since.running` is a clean one; a product reports every five minutes, errors or not. Ask with your own merged
+    commit: when it went out inside a later release, the answer is since the first release that holds it
+    (`since.release`; `since.for_commit` is then the commit you asked with, and `since.running` says what runs now holds
+    it). What runs now is the release of the latest report, from the website or the worker. canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
+    `owner/name` in its `repos`) and a recent commit; else the refusal names the live release, to ask with if it holds
+    yours."""
     p = _product(request, slug)
     feed = ErrorFeed.objects.filter(product=p).first()
     rows = ProductProblem.objects.filter(product=p)
     counts = dict(rows.values_list("status").annotate(n=Count("pk")).order_by())
-    since = None
+    since = holding = None
     if since_release:
         since = problems.release_heard(feed, since_release)
+        if since is None and (holding := release_commits.first_holding(p, feed, since_release)):
+            since = holding.release, holding.heard
         if since is None:
             raise ProblemError(
                 409, f"{p.name} has not reported from release {since_release}", type_=TYPE_CONFLICT,
                 detail=f"The latest release it reported from is {feed.release if feed and feed.release else 'unknown'}. "
-                       "It reports every five minutes, so just after a deploy ask again in a few; otherwise that release "
-                       "is not running, or its name was cut too short to tell.",
+                       "Commits merged together go out as one release, so yours may be in that one: if `git merge-base "
+                       "--is-ancestor <your commit> <that release>` says so, ask with that release. It reports every five "
+                       "minutes, so just after a deploy ask again in a few; otherwise that release is not running, or its "
+                       "name was cut too short to tell.",
                 members={"error": "release_not_heard"})
         shown = problems.seen_since(p, feed, *since)
     else:
@@ -386,12 +388,13 @@ def list_product_problems(request: HttpRequest, slug: str,
             "last_report_at": feed.last_report_at if feed else None,
             "last_test_at": feed.last_test_at if feed else None, "release": feed.release if feed else "",
             "responder": _agent_ref(agent), "responder_chosen": bool(agent and p.responder_id == agent.pk),
-            "project": _project_ref(request, p),
+            "owner": p.owner.email if p.owner_id else "",
             "open": counts.get("open", 0), "fixed": counts.get("fixed", 0), "ignored": counts.get("ignored", 0),
             "full": not counts.get("fixed") and sum(counts.values()) >= problems.MOST_PROBLEMS,
             "quiet_days": problems.shown_quiet_days(feed), "problems": listed,
             "since": since and {"release": since[0], "first_heard_at": since[1],
-                                "running": feed.release == since[0], "seen": len(shown),
+                                "for_commit": since_release if holding else "",
+                                "running": holding.running if holding else feed.release == since[0], "seen": len(shown),
                                 "new": sum(problems.is_new_since(row, feed, *since) for row in shown)}}
 
 

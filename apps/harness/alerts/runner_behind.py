@@ -11,6 +11,9 @@ already wrong; a laptop sleeps and lags, so a week.
 
 Only a box that is heartbeating raises it (`live_status` online, degraded or paused),
 for the reason `runner_code` gives: a quiet box's version is only its last report.
+A laptop that goes quiet KEEPS the alert it has (open or dismissed) for `ASLEEP`: it
+sleeps many times a day, and closing each time would bring the alert back at every wake,
+to whoever handles it or has dismissed it.
 `action`: the box still runs turns. One fix, the runner's page (its Refresh, its
 `canopy.cli` check), plus Dismiss for a box someone means to leave as it is. The
 fingerprint is the version the box runs, so each new release is not news; the box
@@ -21,7 +24,10 @@ from __future__ import annotations
 import uuid
 from datetime import timedelta
 
+from django.db.models import Q
+
 from apps.attention.alerts import DISMISS, Action, Raise
+from apps.attention.models import Alert
 
 from .. import runner_behind
 from ..models import HEARTBEAT_ONLINE_WINDOW, Runner
@@ -38,6 +44,9 @@ CLOSING_ACTION_IDS = ("open", "dismiss")
 #: How long a live box may stay behind the canopy release before it is a problem, by kind.
 THRESHOLDS = {Runner.CLOUD: timedelta(hours=24)}
 LAPTOP_THRESHOLD = timedelta(days=7)
+
+#: How long a laptop that stopped reporting keeps the alert it already has.
+ASLEEP = timedelta(days=7)
 
 LIVE = (Runner.ONLINE, Runner.DEGRADED, Runner.PAUSED)
 
@@ -85,12 +94,18 @@ def _raise(runner, behind: runner_behind.Behind, now) -> Raise:
 
 def reconcile(now) -> list[Raise]:
     fresh = now - HEARTBEAT_ONLINE_WINDOW
+    held = set(Alert.objects.filter(kind=KIND, status__in=[Alert.OPEN, Alert.DISMISSED])
+               .values_list("subject_key", flat=True))
     rows = (Runner.objects.exclude(status=Runner.RETIRED)
-            .filter(workspace_id__isnull=False, last_heartbeat_at__gte=fresh,
-                    canopy_behind_since__isnull=False))
+            .filter(Q(last_heartbeat_at__gte=fresh)
+                    | (Q(last_heartbeat_at__gte=now - ASLEEP) & ~Q(kind=Runner.CLOUD)),
+                    workspace_id__isnull=False, canopy_behind_since__isnull=False))
     out: list[Raise] = []
     for runner in rows:
-        if runner.live_status not in LIVE or now - runner.canopy_behind_since < threshold(runner):
+        asleep = runner.live_status not in LIVE
+        if asleep and (runner.kind == Runner.CLOUD or f"{KIND}:{runner.pk}" not in held):
+            continue
+        if now - runner.canopy_behind_since < threshold(runner):
             continue
         behind = runner_behind.signal(runner)
         if behind is None or not any(p.name == runner_behind.CANOPY and p.since for p in behind.parts):

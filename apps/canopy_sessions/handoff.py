@@ -42,7 +42,6 @@ from __future__ import annotations
 
 import dataclasses
 import datetime as dt
-import hashlib
 import logging
 from pathlib import PurePosixPath
 
@@ -56,7 +55,7 @@ from apps.harness import initiator as who
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from . import authorship, carry_on, lifecycle, person_wrote, services, transcript_ingest
+from . import authorship, carry_on, handoff_store, lifecycle, person_wrote, services, transcript_ingest
 from .models import HandoffArchive, Message, RunnerBinding, Session, SessionHandoff, TransferRequest
 
 logger = logging.getLogger(__name__)
@@ -66,13 +65,9 @@ CAPTURE_WAIT = dt.timedelta(minutes=3)
 #: And when nobody is waiting for it: a quiet move, or a run stopped to be moved, whose files
 #: matter more than minutes. While the source still answers.
 PATIENT_WAIT = dt.timedelta(minutes=15)
-#: How long canopy-web holds a snapshot nobody has restored. Longer than a quiet chat stays
-#: open (`SESSION_QUIET_CLOSE_AFTER`, 72 h), so one written in just after it closed has its files.
+#: How long canopy-web holds a snapshot nobody has restored, when it holds nothing that is not on a
+#: remote. One that does is the only copy of someone's work and has no time limit (`undecided_q`).
 ARCHIVE_KEEP = dt.timedelta(days=7)
-#: And one holding work that never reached its session (KEPT), or a closed session's
-#: (`closed_work.py`): until a person decides. Its
-#: machine does not wait for them (`held_here_q`), so this is then the only copy.
-KEPT_KEEP = dt.timedelta(days=30)
 #: And one whose work is verified on the target: only a requeued transfer turn reads it again.
 RESTORED_KEEP = dt.timedelta(days=1)
 #: How long a transferred-away task stays out of its old box's session list.
@@ -150,9 +145,25 @@ def _initiator_from(fields: dict | None, user):
                          agent_slug=fields.get("agent_slug") or "", written_by=fields.get("written_by") or None)
 
 
-def _canopys(initiator) -> who.Initiator:
-    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes."""
-    return dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY)
+def _last_run(h: SessionHandoff) -> Turn | None:
+    """The run `h`'s session goes on from: the one cut off to move it, else the newest that ran there. The move took the
+    source's key off the binding, and each move of the session kept the one it took; a key is used again, so it counts
+    only on that machine, before that move, for a run of no other session. One that never started says nothing."""
+    if h.carries_on_from_id:
+        return h.carries_on_from
+    ran = Q(chat_session=h.session_id) | Q(canopy_session=h.session_id)
+    if h.session.agent_id is not None:
+        for move in h.session.handoffs.exclude(source_session_key=""):
+            ran |= Q(agent=h.session.agent_id, session_key=move.source_session_key, claimed_by=move.source_runner_id,
+                     created_at__lte=move.created_at, canopy_session__isnull=True)
+    started = Q(claimed_at__isnull=False) | Q(claimed_by__isnull=False)     # its runner may be gone since
+    return Turn.objects.filter(ran & started).order_by("-created_at").first()
+
+
+def _canopys(initiator, h: SessionHandoff) -> who.Initiator:
+    """`initiator`, for a turn whose words canopy wrote: nothing in it is that person's yes, and it is scoped to one
+    person when the run `h` goes on from was (`repeat.limited`)."""
+    return repeat.limited(dataclasses.replace(initiator, written_by=initiator.written_by or who.BY_CANOPY), _last_run(h))
 
 
 def begin(*, session: Session, binding: RunnerBinding, source, target, brief: str, user,
@@ -334,6 +345,9 @@ def _describe_clones(manifest: dict) -> list[str]:
     for c in manifest.get("clones_left") or []:
         lines.append(f"- **LEFT BEHIND:** the clone `{c.get('path')}` ({c.get('repo') or 'no origin'}): {c.get('why')}. "
                      "Its work is only on the old machine.")
+    if tests := manifest.get("clones_tests"):
+        lines.append("- Test copies of repos, in the temporary folder and with nowhere to push to, that could not be packed "
+                     f"stayed behind and go with the old machine: {_names(c.get('path') for c in tests)}.")
     if clean := manifest.get("clones_clean"):
         lines.append(f"- Clones with nothing unpushed did not travel; clone them again if you need them: "
                      f"{_names(c.get('path') for c in clean)}.")
@@ -414,11 +428,12 @@ UNFINISHED_NOTE = (
     "it is not done, do it now instead of asking for a go-ahead they already gave. First check what was already "
     "done, and repeat nothing that reached outside this machine (a message sent, a post, a merge). \"Wait\" above "
     "means only: start nothing nobody asked for.\n")
-#: Added for a parked session (`wake`): someone wrote, and that is why it starts now.
+#: Added for a parked session (`wake`): a message came, and that is why it starts now. `wake` runs before the message's
+#: turn exists, and canopy's own messages (a wait over, an approval decided) come the same way, so it names no writer.
 WOKEN_NOTE = (
-    "This conversation was idle when it moved, and it starts here now because someone has "
-    "written in it. Their message reaches you right after this one: once the state above is "
-    "checked, answer it. \"Wait\" above means only: nothing before their message.\n")
+    "This conversation was idle when it moved, and it starts here now because a message has come in it, from a person "
+    "or from canopy itself. The message reaches you right after this one: once the state above is checked, act on it. "
+    "\"Wait\" above means only: nothing before that message.\n")
 #: Added whenever a message waits behind the move. It joins this turn or runs after it, and is answered with where
 #: things stand: said before it too, the person reads one long report twice. Not after a cut-off run (`SAYS_HOW_FAR`).
 MESSAGE_FIRST_NOTE = (
@@ -571,16 +586,18 @@ def _where(runner, *, same_fleet: bool) -> str:
 
 #: Why a scratch folder was left that nobody misses: it is made again by an install or a build.
 _REMADE = "dependencies, caches or build output"
+#: And what a move leaves on purpose (`canopy_runner.handoff.PILED_UP`). The agent is told of both.
+_BY_DESIGN = (_REMADE, "large or old scratch files stay behind")
 
 
 def _left_behind(manifest: dict, limit: int = 3) -> str:
     """The clones and working files the old machine could not send, by name, for the person's one
-    line; "" when all came. Installed or built folders are not counted: nobody's work is in them."""
+    line; "" when all came. What stays by design is not counted: nobody's work is in it."""
     scratch = manifest.get("scratch") or {}
     listed = scratch.get("left") or []
     # `<Claude session>/<path>`: the session's id says nothing to a person.
     files = [str(x.get("path") or "").partition("/")[2] or "a scratch folder"
-             for x in listed if x.get("why") != _REMADE]
+             for x in listed if x.get("why") not in _BY_DESIGN]
     clones = [f"the clone {PurePosixPath(str(c.get('path') or '')).name}" for c in manifest.get("clones_left") or []]
     names = clones + files
     # Past the runner's own cap on names the rest are only counted.
@@ -689,7 +706,11 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
     if not resumed:
         prompt += conversation_recap(h.session, initiator=initiator)
     if h.brief.strip():
-        prompt = f"{prompt}\n{h.brief.strip()}\n"
+        cut = ""
+        if h.brief in (carry_on.WROTE_BRIEF, carry_on.TYPED_BRIEF, carry_on.WITHDRAWN_BRIEF):   # made after the stop
+            cut = carry_on.what_was_cut(h.carries_on_from, stopped=(h.initiator or {}).get("via") != "cap_pause",
+                                        goes_on=h.brief == carry_on.WROTE_BRIEF)
+        prompt = f"{prompt}\n{h.brief.strip()}{cut}\n"
     return prompt
 
 
@@ -821,7 +842,7 @@ def _launch(h: SessionHandoff, session: Session, binding: RunnerBinding) -> Sess
             turn = enqueue("" if h.carry_on or not h.carries_on_from_id else ":report", {**origin_ref, **held},
                            # canopy's words, whatever brief they carry
                            enqueued_by=h.requested_by, **goes_on,
-                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by)))
+                           initiator=_canopys(_initiator_from(h.initiator, h.requested_by), h))
         h.turn, h.settled_at, h.resume_planned, h.quiet = turn, timezone.now(), resume, False
         if captured:
             h.restore_status = SessionHandoff.PENDING
@@ -919,8 +940,8 @@ def wake(session_id) -> SessionHandoff | None:
         if (h.capture_status == SessionHandoff.CAPTURED
                 and not HandoffArchive.objects.filter(handoff=h).exists()):
             h.capture_status = SessionHandoff.FAILED
-            h.capture_note = (f"its saved work was deleted after {(KEPT_KEEP if h.closed_session else ARCHIVE_KEEP).days} days with "
-                              "nobody writing in this conversation")
+            h.capture_note = (f"its saved copy was deleted after {ARCHIVE_KEEP.days} days with nobody writing in this "
+                              "conversation; no unpushed work was in it")
         binding.transferred_at = timezone.now()
         binding.save(update_fields=["transferred_at", "updated_at"])
         return _launch(h, Session.objects.get(pk=session_id), binding)
@@ -1005,13 +1026,24 @@ def settle_overdue(now=None) -> int:
     return n
 
 
+def undecided_q() -> Q:
+    """For SessionHandoff: its snapshot holds work that is on no remote, and nobody has decided about it.
+    It is kept until someone does: writing in the session, or restoring it, puts the work back;
+    "close it anyway" or deleting the conversation gives it up. Never by time: an idle chat is
+    closed after 72 hours, so a limit would delete work its person was never asked about."""
+    work = Q(manifest__local_commits__gt=0) | (Q(manifest__files__isnull=False) & ~Q(manifest__files={}))
+    for k in ("staged_files", "unstaged_files", "untracked_files", "clones", "held"):
+        work |= Q(**{f"manifest__{k}__0__isnull": False})
+    return (work & Q(close_forced=False)
+            & ~Q(restore_status=SessionHandoff.RESTORED) & ~Q(close_status=SessionHandoff.SUPERSEDED))
+
+
 def drop_old_archives(now) -> None:
     """Counted from the pack, or from the wake of a parked session (its `settled_at`): a
     restore that has just begun must not lose its snapshot."""
     (HandoffArchive.objects.filter(created_at__lt=now - ARCHIVE_KEEP)
      .exclude(handoff__quiet=False, handoff__settled_at__gte=now - ARCHIVE_KEEP)
-     .exclude(handoff__close_status=SessionHandoff.KEPT, created_at__gte=now - KEPT_KEEP)
-     .exclude(handoff__closed_session=True, created_at__gte=now - KEPT_KEEP)
+     .exclude(handoff__in=SessionHandoff.objects.filter(undecided_q()))
      .delete())
     HandoffArchive.objects.filter(handoff__restore_status=SessionHandoff.RESTORED,
                                   handoff__restored_at__lt=now - RESTORED_KEEP).delete()
@@ -1024,16 +1056,20 @@ def repack_q(runner) -> Q:
     the code it runs now. The packer is that code, so a newer one may manage it; each
     version gets one try, or a pack that cannot work would be asked for on every poll."""
     code_at = dt.datetime.fromtimestamp(runner.code_committed_at or 0, tz=dt.UTC)
-    return (Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.FAILED)
-            & (Q(pack_failed_at__lt=code_at) | Q(pack_failed_at__isnull=True, settled_at__lt=code_at)))
+    # A pack that failed after the move had gone without it is not FAILED: that move timed out.
+    return Q(close_status=SessionHandoff.KEPT) & (
+        Q(pack_failed_at__lt=code_at) & ~Q(capture_status__in=(SessionHandoff.CAPTURED, SessionHandoff.NOTHING))
+        | Q(capture_status=SessionHandoff.FAILED, pack_failed_at__isnull=True, settled_at__lt=code_at))
 
 
 def held_here_q() -> Q:
     """KEPT tasks whose work canopy-web holds whole: packed too late to ride the move, still
-    stored, nothing named as left behind, and no restore of it has gone wrong. Their machine may go; the person who decides about the work restores it from
-    here (`restore_late`) as long as `KEPT_KEEP`."""
+    stored, nothing named as left behind, not found wanting when it was tried out (`proof`), and no restore
+    of it has gone wrong. Their machine may go; the person who decides about the work restores it from
+    here (`restore_late`)."""
     whole = ((Q(manifest__skipped__isnull=True) | Q(manifest__skipped=[]))
-             & (Q(manifest__clones_left__isnull=True) | Q(manifest__clones_left=[])))
+             & (Q(manifest__clones_left__isnull=True) | Q(manifest__clones_left=[]))
+             & (Q(manifest__proof__isnull=True) | Q(manifest__proof__ok=True)))
     return Q(close_status=SessionHandoff.KEPT, capture_status=SessionHandoff.CAPTURED,
              restore_status="", archive__isnull=False) & whole
 
@@ -1080,6 +1116,8 @@ def due_for(runner) -> list[dict]:
                 "id": str(h.id), "session_id": str(h.session_id),
                 "session_key": h.source_session_key, "project": h.source_project,
                 "transcript": h.want_transcript, "capture": capture, "close": not capture,
+                # Nobody unpacks it before this box may close its copy (`close_due`).
+                "prove": capture and (h.quiet or h.settled_at is not None),
                 "close_error": h.close_error,
             })
     return out
@@ -1095,7 +1133,8 @@ def close_due(h: SessionHandoff) -> bool:
         return False
     if h.close_forced or h.restore_status == SessionHandoff.RESTORED:
         return True
-    # A late snapshot (the transfer already went without it): held here, so safe.
+    # A parked session's, or one packed after its transfer went without it: held here, and the source
+    # unpacked it to check before it said so (`record_capture` keeps the task when that went wrong).
     return h.capture_status == SessionHandoff.CAPTURED and h.restore_status == ""
 
 
@@ -1107,16 +1146,13 @@ def receive_part(h: SessionHandoff, *, part: int, parts: int, data: bytes) -> in
         h = SessionHandoff.objects.select_for_update().get(pk=h.pk)
         if h.capture_status == SessionHandoff.CAPTURED:
             raise ValueError("this snapshot was already received")
-        archive, _ = HandoffArchive.objects.select_for_update().get_or_create(handoff=h)
         if part == 0:
-            archive.data, h.parts_received = b"", 0
+            handoff_store.start(h.pk)
         elif part != h.parts_received:
             raise ValueError(f"expected part {h.parts_received}, got {part}")
-        body = bytes(archive.data) + data
-        if len(body) > MAX_ARCHIVE_BYTES:
+        if handoff_store.size(h.pk) + len(data) > MAX_ARCHIVE_BYTES:
             raise ValueError(f"snapshot over the {MAX_ARCHIVE_BYTES // (1024 * 1024)} MB cap")
-        archive.data = body
-        archive.save(update_fields=["data"])
+        handoff_store.append(h.pk, data)
         h.parts_received = part + 1
         h.save(update_fields=["parts_received"])
         return h.parts_received
@@ -1135,10 +1171,8 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
             return h
         now = timezone.now()
         if ok:
-            archive = HandoffArchive.objects.filter(handoff=h).first()
-            data = bytes(archive.data) if archive else b""
             want = (manifest or {}).get("sha256") or ""
-            if not data or hashlib.sha256(data).hexdigest() != want:
+            if not want or handoff_store.sha256(h.pk) != want:
                 ok, error = False, "the uploaded snapshot did not match its checksum"
         late = h.settled_at is not None
         if not ok and nothing:
@@ -1155,7 +1189,7 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                               if late and not h.parked else "")
             if h.close_status == SessionHandoff.KEPT:
                 # Packed at last, after the session moved on without it. Nothing of its own in
-                # it: the task may close. Otherwise a person decides, before the snapshot expires.
+                # it: the task may close. Otherwise a person decides.
                 if own_work(manifest or {}):
                     h.close_error = ("left open: it holds work that never reached the session. It is packed "
                                      "now: restore it into the session, or close it if it is not needed")
@@ -1165,6 +1199,12 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                 # No restore will say so before the source closes (`close_due`; a quiet move's
                 # restore waits for the next message): what was left is only on the source.
                 h.close_status, h.close_error = SessionHandoff.KEPT, _left_note(manifest)
+            elif ((late or h.quiet) and h.close_status == SessionHandoff.PENDING and own_work(manifest or {})
+                  and not ((manifest or {}).get("proof") or {"ok": True}).get("ok")):
+                # Nor will a restore say that this snapshot does not unpack. (No `proof`: older runner code.)
+                h.close_status = SessionHandoff.KEPT
+                h.close_error = ("left open: its saved copy did not give the same work back when it was tried out "
+                                 f"({manifest['proof'].get('why')})")[:500]
         else:
             HandoffArchive.objects.filter(handoff=h).delete()
             h.pack_failed_at = now
@@ -1172,7 +1212,8 @@ def record_capture(h: SessionHandoff, *, ok: bool, manifest: dict | None, error:
                 h.capture_status = SessionHandoff.FAILED
                 h.capture_note = f"{h.source_runner.name if h.source_runner else 'the source'} " \
                                  f"could not pack its work: {error}"[:500]
-            if h.close_status == SessionHandoff.PENDING:
+            # A later try too: newer runner code may fail for another reason, and the first one told nobody that.
+            if h.close_status in OPEN_CLOSES:
                 h.close_status = SessionHandoff.KEPT
                 h.close_error = (f"left open: its work could not be packed ({error}), so this "
                                  "task holds the only copy")[:500]
@@ -1343,7 +1384,8 @@ def fetch_late_clones() -> int:
                     prompt=LATE_CLONES_PROMPT.format(names=_clone_names(missing), missing=_names(missing)),
                     origin_ref={"thread_key": session.runner_binding.thread_key or str(session.id),
                                 "chat_session_id": str(session.id)},
-                    enqueued_by=h.requested_by, initiator=_canopys(_initiator_from(h.initiator, h.requested_by)),
+                    enqueued_by=h.requested_by,
+                    initiator=_canopys(_initiator_from(h.initiator, h.requested_by), h),
                     parent={"session": session})
                 if opened:
                     services._merge_metadata(session, {OPENED_FOR_CLONES_KEY: str(turn.pk)})
@@ -1426,7 +1468,7 @@ def restore_late(h: SessionHandoff, *, user, initiator=None, retried_by=None, re
                     "chat_session_id": str(session.id),
                     "handoff": {"id": str(h.id), "resume": False}},
         enqueued_by=user, pinned_runner=binding.runner,
-        initiator=_canopys(placement._initiator(initiator, user, "transfer")),
+        initiator=_canopys(placement._initiator(initiator, user, "transfer"), h),
         parent={"session": session},
     )
     # Who asked for it: the turn runs as `user`, which for a retry by a box's

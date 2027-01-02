@@ -51,6 +51,9 @@ const AgentMailSection = lazySection(() =>
 const AgentHuddlesSection = lazySection(() =>
   import('./AgentHuddlesSection').then((m) => ({ default: m.AgentHuddlesSection })),
 )
+const AgentLearningSection = lazySection(() =>
+  import('./AgentLearningSection').then((m) => ({ default: m.AgentLearningSection })),
+)
 const AgentHistorySection = lazySection(() =>
   import('./AgentHistorySection').then((m) => ({ default: m.AgentHistorySection })),
 )
@@ -76,6 +79,8 @@ export const agentRouteChildren: RouteObject[] = [
   { path: 'turns', element: <LazySection><AgentTurnsSection /></LazySection> },
   { path: 'triggers', element: <LazySection><TriggersSection /></LazySection> },
   { path: 'huddles', element: <LazySection><AgentHuddlesSection /></LazySection> },
+  // What Canopy Brain found about it, or has to change in it.
+  { path: 'learning', element: <LazySection><AgentLearningSection /></LazySection> },
   { path: 'mail', element: <LazySection><AgentMailSection /></LazySection> },
   // Cloud capabilities it declares, and the workspace admin's grants.
   { path: 'capabilities', element: <LazySection><AgentCapabilitiesSection /></LazySection> },

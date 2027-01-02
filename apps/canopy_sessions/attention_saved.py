@@ -1,7 +1,8 @@
 """Work canopy saved from a closed session of yours when its computer was replaced (`closed_work.py`).
 
-You are told what there is and how to get it back, until you write in the session (which brings it
-back), hide the row, or the copy expires. A snapshot with nothing of its own in it is not listed.
+Also of an idle one that moved with its computer and was closed since. You are told what there is and how
+to get it back, until you write in the session (which brings it back) or hide the row. The copy is kept
+until then, with no time limit (`handoff.undecided_q`). A snapshot with nothing of its own in it is not listed.
 """
 from __future__ import annotations
 
@@ -39,7 +40,7 @@ def items(request, *, slugs: set[str]) -> list[AttentionRow]:
             reason="Work saved from a closed session",
             title=("A private conversation" if private else (s.title or "A closed session"))[:200],
             body=(f"It was closed with {what} that had not been pushed, and its computer has been replaced. canopy keeps "
-                  f"a copy until {closed_work.expires(h):%-d %B %Y}. Write in the session to get it back."),
+                  "a copy. Write in the session to get it back, or delete the session if you do not need it."),
             workspace=s.workspace_id,
             url=scoped_path(s.workspace_id, f"/sessions/{s.pk}"),
             last_activity_at=h.captured_at or h.created_at,

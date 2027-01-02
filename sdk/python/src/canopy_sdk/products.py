@@ -250,11 +250,13 @@ class ProductClient:
         The shape is ``canopy_sdk.errors.check_report``'s; a report sent twice (same ``report_id``) counts once."""
         return self._call("POST", ERRORS, {**report, "product": self.product})
 
-    def send_mail(self, to: str, subject: str, text: str, *, idempotency_key: str) -> dict:
-        """Send one plain-text message to one person, from the address an admin named in canopy. The same
+    def send_mail(self, to: str, subject: str, text: str, *, idempotency_key: str, html: str | None = None) -> dict:
+        """Send one message to one person, from the address an admin named in canopy: plain ``text``, and ``html``
+        beside it if given (laid-out text and https links only, else ``bad_html``). The same
         ``idempotency_key`` never sends twice, so retry with it. A ``ProductError``'s ``code`` says why not:
         ``not_enabled``, ``suppressed``, ``daily_limit``, ``outcome_unknown`` …"""
-        return self._call("POST", MAIL, {"to": to, "subject": subject, "text": text, "idempotency_key": idempotency_key})
+        message = {"to": to, "subject": subject, "text": text, "idempotency_key": idempotency_key}
+        return self._call("POST", MAIL, message if html is None else {**message, "html": html})
 
     def mail_ready(self) -> dict:
         """Whether ``send_mail`` would be accepted now, sending nothing: ``{ready, code, reason, from_address, …}``."""

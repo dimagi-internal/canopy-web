@@ -128,12 +128,9 @@ def test_work_found_is_saved_the_session_stays_closed_and_its_person_is_told(abl
     assert _report(able)["done"]
     row, = _saved_for(able.user)
     assert "2 commits" in row.body and "Write in the session" in row.body and str(s.pk) in row.url
-    # Kept a month, not the week an idle chat's snapshot is.
-    HandoffArchive.objects.update(created_at=timezone.now() - dt.timedelta(days=20))
-    handoff.drop_old_archives(timezone.now())
-    assert HandoffArchive.objects.exists()
-    handoff.drop_old_archives(timezone.now() + dt.timedelta(days=11))
-    assert not HandoffArchive.objects.exists() and not _saved_for(able.user)
+    # Kept until someone decides, not the week a snapshot with nothing in it is.
+    handoff.drop_old_archives(timezone.now() + dt.timedelta(days=400))
+    assert HandoffArchive.objects.exists() and _saved_for(able.user)
 
 
 @pytest.mark.parametrize("how", ["error", "cannot tell", "silent", "older code"])

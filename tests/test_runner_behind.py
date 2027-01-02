@@ -172,6 +172,36 @@ def test_a_quiet_box_raises_nothing(box):
     assert src.reconcile(timezone.now()) == []
 
 
+def test_a_sleeping_laptop_keeps_the_alert_it_has(box):
+    """It sleeps many times a day: a nap neither closes the alert nor undoes a Dismiss."""
+    def heard(**ago):
+        Runner.objects.filter(pk=box["runner"].pk).update(last_heartbeat_at=timezone.now() - timedelta(**ago))
+        alerts.tick(timezone.now())
+        return Alert.objects.filter(kind=src.KIND).first()
+
+    Runner.objects.filter(pk=box["runner"].pk).update(kind=Runner.EMDASH)
+    box["runner"].refresh_from_db()
+    _beat(box, health=_health("0.2.931"))
+    _since(box, days=8)
+    assert heard(hours=3) is None  # asleep: nothing new is raised
+    assert heard(seconds=0).status == Alert.OPEN
+    assert heard(hours=3).status == Alert.OPEN
+    alerts.act(Alert.objects.get(kind=src.KIND), box["jj"], "dismiss")
+    assert heard(hours=3).status == Alert.DISMISSED
+    assert heard(seconds=0).status == Alert.DISMISSED
+    assert heard(days=8).status == Alert.RESOLVED
+
+
+def test_a_cloud_box_switched_off_closes_its_alert(box):
+    _beat(box, health=_health("0.2.931"))
+    _since(box, days=2)
+    alerts.tick(timezone.now())
+    assert Alert.objects.get(kind=src.KIND).status == Alert.OPEN
+    Runner.objects.filter(pk=box["runner"].pk).update(last_heartbeat_at=timezone.now() - timedelta(hours=3))
+    alerts.tick(timezone.now())
+    assert Alert.objects.get(kind=src.KIND).status == Alert.RESOLVED
+
+
 # --- a refresh says what is still on its way ----------------------------------
 
 def test_a_refresh_whose_code_has_not_arrived_reads_updating(box):

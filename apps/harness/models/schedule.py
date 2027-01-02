@@ -142,10 +142,15 @@ class AgentSchedule(models.Model):
         "within LATE_SLOT_WINDOW_MINUTES of its time is skipped as MISSED, so a "
         "laptop reopened after a day away does not fire every schedule at once.",
     )
-    # A slot that comes due while the last run is still executing starts nothing: that run is
-    # let finish (up to `grace_minutes`) instead of being superseded. For work that a run picks
-    # up from where the last one left it, where cutting one off loses what it was doing.
+    # A slot that comes due while the last run is still at work (executing, carried on after a cut,
+    # being moved, or waiting to be woken) starts nothing: that run is let finish (up to
+    # `grace_minutes`) instead of being superseded. For work that a run picks up from where the
+    # last one left it, where cutting one off loses what it was doing.
     finish_first = models.BooleanField(default=False, db_default=False)
+    # Whether each run's session closes itself (`canopy_sessions/close_policy.py`): True once its agent says it
+    # finished, in manual mode too; False only when a person closes it; None as canopy decides for any session.
+    # A cron trigger's that runs an agent: a plain job opens no session, and mail's conversation is its sender's.
+    close_when_finished = models.BooleanField(null=True, blank=True)
     notify = models.JSONField(
         default=_default_notify, blank=True,
         help_text='Channel ids resolved through the notify registry, e.g. ["inbox"].',

@@ -23,6 +23,7 @@ from django.contrib.auth import get_user_model
 from pydantic import BaseModel, ValidationError
 
 from apps.agents.models import Agent
+from apps.contacts.services import user_for_verified_email
 from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -269,7 +270,6 @@ def user_by_email(email: str):
 def account_email(email: str) -> str:
     """The main address of the account `email` is a confirmed address of, lowercased; else `email` itself.
     Approvals compare people by it, so a person named by another of their addresses is still that person."""
-    from apps.contacts.services import user_for_verified_email
 
     email = (email or "").strip().lower()
     user = user_by_email(email) or (user_for_verified_email(email) if email else None)

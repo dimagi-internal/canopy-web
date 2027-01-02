@@ -206,12 +206,28 @@ REPORT_TO_CHAT = (
     "and you cannot read that chat. If it is refused, say so and give the result in your closing message.")
 
 
+#: Said to a run whose session closes itself. Its `finished` is what closes it, and only a session set to close takes
+#: one (`access.own_handback_session`), so a run is told rather than left to find out.
+CLOSES_ITSELF = (
+    "(canopy adds this too.) This run's session closes itself once you say it is finished. As your last step, call "
+    "canopy's `set_handback` with your turn's id: `finished` when the work is done and you need nothing from anybody, "
+    "`asks` when a person must answer or approve something first, a draft included. It stays open until you say so.")
+
+
+def _closing(schedule):
+    """What the run's session is born with (`close_policy.Setting`); None for a job, which opens no session."""
+    from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return None if schedule.job else close_policy.Setting(schedule.close_when_finished)
+
+
 def _prompt(schedule) -> str:
     """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
     command is read from the first one."""
     if schedule.job:
         return ""
-    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else [])]
+    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else []),
+            *([CLOSES_ITSELF] if schedule.close_when_finished else [])]
     return "\n\n".join(said)
 
 
@@ -264,8 +280,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     A slot an app knows has nothing to do (`schedule_hooks.nothing_to_do`: a coaching pass with nobody enrolled) is
     consumed and recorded, and returns (None, False). Run now always starts a turn.
 
-    A `finish_first` schedule whose last run is still executing starts nothing: the
-    slot is consumed and that run returned (a run past `grace_minutes` is released
+    A `finish_first` schedule whose last run is still executing, or still at work in its
+    session (`other_runs.still_at_work`: carried on, being moved, waiting to be woken),
+    starts nothing: the slot is consumed and that run returned (a run past `grace_minutes` is released
     as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
     from .sent_to_fix import of_schedule  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services -> this
@@ -288,6 +305,10 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
         return None, False
     if schedule.finish_first and not schedule.run_once_at:
         busy = _occurrences(schedule).filter(status__in=EXECUTING).order_by("-created_at").first()
+        if busy is None:
+            from .other_runs import still_at_work  # noqa: PLC0415 — cycle: other_runs -> same_work -> services -> this
+
+            busy = still_at_work(schedule, timezone.now())
         if busy is not None:
             if schedule.last_slot is None or slot > schedule.last_slot:
                 schedule.last_slot = slot
@@ -317,6 +338,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # for it (spec D3), recorded so a later phase can bound the turn.
             initiator=schedule_initiator(schedule),
             ownership=own(schedule.agent),
+            closing=_closing(schedule),
             # The one finding it checks. Not on Run now: somebody pressed that.
             fixes=of_schedule(schedule),
         )
@@ -388,6 +410,7 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE, b
             requested_cli=schedule.cli,
             initiator=schedule_initiator(schedule, manual=True),
             ownership=ownership or own(schedule.agent),
+            closing=_closing(schedule),
             # The schedule's creator is who it is FOR; this is who pressed the
             # button, which is the reason it ran now.
             provenance_extra={"clicked_by": (f"job {by_job.job}" if by_job is not None

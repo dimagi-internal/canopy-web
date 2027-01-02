@@ -185,7 +185,8 @@ class HandoffOut(Schema):
 
 
 class HandoffLatencyOut(Schema):
-    """Seconds from a transfer's start (`created_at`), over the transfers that got that far."""
+    """Seconds from a transfer's start (`created_at`), over the transfers that got that far. An idle
+    session is packed at once and put back when somebody writes: the time between is not counted."""
     count: int
     median_seconds: float | None = None
     p90_seconds: float | None = None
@@ -1082,6 +1083,12 @@ class PullRequestWatchIn(PullRequestIn):
                           description="The deploy workflow's file name, for `deployed`")
     hours: int = Field(default=6, ge=1, le=24, description="Start the conversation again after this long whatever "
                                                            "happened")
+
+
+class PullRequestSeenIn(PullRequestIn):
+    until: Literal["merged", "deployed"] = Field(description="What you read: it is merged, or a deploy of it went well")
+    workflow: str = Field(default="deploy-labs.yml", max_length=100,
+                          description="The deploy workflow's file name, for `deployed`")
 
 
 class PullRequestWatchOut(Schema):
@@ -2020,6 +2027,10 @@ class HandbackIn(Schema):
     #: An agent's own live turn in the session (the caller envelope's `turn_id`). Tried first.
     turn_id: str = ""
     session_id: str = ""
+    #: With `asks`: the alert your question is about, and the question itself in one line. 409 when another
+    #: conversation has already asked about that alert.
+    alert: int | None = None
+    question: str = Field(default="", max_length=300)
 
 
 class HandbackOut(Schema):

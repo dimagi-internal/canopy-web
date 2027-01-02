@@ -118,6 +118,34 @@ describe("what only the earlier version says", () => {
     expect(folds()[0].contains(screen.getByTestId("sent-back-only"))).toBe(false);
   });
 
+  it.each([
+    ["numbered item under a bold heading", "**What happens next:**\n\n1. The pump is ordered, and the shop calls when it arrives. ", "\n2. Sam fits it on the same day.", /What happens next:.*The pump is ordered.*I will then run it once\./s],
+    ["bullet under a # heading", "## What happens next\n\n- The pump is ordered, and the shop calls when it arrives. ", "\n- Sam fits it on the same day.", /What happens next.*The pump is ordered.*I will then run it once\./s],
+    ["item inside an item", "**What happens next:**\n\n- The pump is ordered from the shop.\n  - The shop calls when it arrives. ", "\n- Sam fits it on the same day.", /What happens next:.*The pump is ordered.*The shop calls.*I will then run it once\./s],
+    ["item under a line that leads in", "These steps are left, in this order:\n\n1. The pump is ordered, and the shop calls when it arrives. ", "\n2. Sam fits it on the same day.", /These steps are left.*The pump is ordered.*I will then run it once\./s],
+  ])("folds when only a later sentence differs, and shows what it stands under: %s", (_, before, after, shown) => {
+    const report = (first: string, second: string) =>
+      `The garden export is not finished. ${first}\n\n**What is done**\n\n${BODY}\n\n${before}${second}${after}`;
+    show([ask(), sentBack(report("It waits for a part.", "I will then run it once.")), say(report("It waits for the pump.", "I will then run it twice."))]);
+    expect(folds()).toHaveLength(1);
+    expect(only()).toContain("It waits for a part.");
+    expect(only()).toMatch(shown);
+    expect(only()).not.toContain("Sam fits it");
+  });
+
+  it.each([
+    ["under a heading", "**What happens next:**\n\n", ""],
+    ["inside an item", "- What happens next in the garden.\n", "  "],
+  ])("shows the numbered items between two that differ, so each keeps its number: %s", (_, before, indent) => {
+    const report = (first: string, third: string) =>
+      `The garden export is not finished.\n\n${BODY}\n\n${before}${indent}1. ${first}\n${indent}2. Sam fits the pump on the same day.\n` +
+      `${indent}3. Then the gate is closed. ${third}\n${indent}4. The key goes back to the shop.`;
+    show([ask(), sentBack(report("The pump is ordered.", "I will run it once.")), say(report("The pump is paid for.", "I will run it twice."))]);
+    expect(folds()).toHaveLength(1);
+    expect(only()).toMatch(/What happens next.*The pump is ordered.*Sam fits the pump.*the gate is closed.*I will run it once\./s);
+    expect(only()).not.toContain("The key goes back");
+  });
+
   it("is nothing when every piece is said again, however its lines are spaced", () => {
     show([ask(), sentBack(BODY), say(`${BODY.replaceAll("\n", "  \n\n")}\n\nPriya can fill them in.`)]);
     expect(folds()).toHaveLength(1);
@@ -151,6 +179,10 @@ describe("what only the earlier version says", () => {
     ["items that changed places", "Failed:\n- the night check\n\nPassed:\n- the day check",
       "Failed:\n- the day check\n\nPassed:\n- the night check",
       "Failed:\n\n- the night check\n\nPassed:\n\n- the day check"],
+    ["a step in each of two lists", "## Now\n\n1. Open it\n2. Turn it\n\n---\n\n1. Close it\n2. Lock it", "## Now\n\n2. Turn it\n\n---\n\n1. Close it",
+      "## Now\n\n1. Open it\n\n2. Lock it"],
+    ["steps left with a gap between them", "Do this:\n1. Open it\n2. Turn it\n3. Close it", "Do this:\n2. Turn it",
+      "Do this:\n\n1. Open it\n\n2. Turn it\n\n3. Close it"],
     ["a numbered step", "Do this:\n1. Open the gate\n2. Turn the pump off\n3. Close it", "Do this:\n1. Open the gate\n3. Close it",
       "Do this:\n\n2. Turn the pump off"],
     ["an item under its parent", "## Now\n- Pump\n  - runs\n  - leaks\n- Shed", "## Now\n- Pump\n  - runs\n- Shed", "## Now\n\n- Pump\n\n  - leaks"],
@@ -160,7 +192,6 @@ describe("what only the earlier version says", () => {
   });
 
   it.each<[string, string, string, Partial<Message>?]>([
-    ["steps left with a gap between them", "1. Open it\n2. Turn it\n3. Close it", "2. Turn it"],
     ["steps all numbered 1", "1. Open it\n1. Turn it\n1. Close it", "1. Open it\n1. Close it"],
     ["a sentence that would be drawn as a list by itself", "The night check ran and failed. - Next thing to do now.", "The night check ran and failed."],
     ["a quote", "> Sam must sign", ""],

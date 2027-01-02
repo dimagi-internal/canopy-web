@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 import { act, cleanup, fireEvent, screen, waitFor } from '@testing-library/react'
-import { clickClosed, openMenu } from '@/testing/interact'
+import { actUntil, clickClosed, openMenu } from '@/testing/interact'
 import { useLocation } from 'react-router-dom'
 
 import type { AgentOut, AgentPinnableRunnerOut } from '@/api/agents'
@@ -528,7 +528,7 @@ describe('ChatSessionsPanel — close a session', () => {
  *  closed, so an open menu is never toggled shut. */
 async function openTransferMenu(id: string) {
   await screen.findByTestId(`transfer-session-${id}`)
-  await waitFor(() => {
+  await actUntil(() => {
     clickClosed(screen.getByTestId(`transfer-session-${id}`))
     expect(screen.getByTestId('transfer-runner-select')).toBeTruthy()
   })

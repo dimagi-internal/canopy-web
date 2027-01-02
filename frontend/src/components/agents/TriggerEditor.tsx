@@ -6,7 +6,7 @@ import { previewCron } from '@/api/schedules'
 import type { JobAccess, Trigger, TriggerChoices, TriggerKind } from '@/api/triggers'
 import { createTrigger, deleteTrigger, listTriggerChoices, updateTrigger } from '@/api/triggers'
 import { cliLabel, type Cli } from '@/lib/clis'
-import { AddressField, JobAccessFields, KindField, LimitFields, MailFields, ScheduleFields } from './TriggerFields'
+import { AddressField, ClosingField, JobAccessFields, KindField, LimitFields, MailFields, ScheduleFields } from './TriggerFields'
 import { TriggerModeField, type OwnRules, type TurnMode } from './TriggerModeField'
 import { tomorrowNineAm, wallClock } from './triggerTime'
 
@@ -74,6 +74,7 @@ export function TriggerEditor({
   const knowsMode = !trigger || t?.turn_mode !== undefined
   const cliChoices = (agentClis ?? []).length > 1 ? (agentClis ?? []) : []
   const [cli, setCli] = useState<'' | Cli>((schedule?.cli ?? '') as '' | Cli)
+  const [closes, setCloses] = useState<boolean | null>(schedule?.close_when_finished ?? null)
   // null: not typed yet, so what the address suggests.
   const [typedName, setName] = useState<string | null>(schedule?.name ?? null)
   const name = typedName ?? (mailbox && address ? `Mail to ${address}` : '')
@@ -203,6 +204,8 @@ export function TriggerEditor({
     const onCli = cliChoices.length > 0 ? { cli } : {}
     // A job runs no agent, so nothing it could ask first.
     const mode = runsJob || !knowsMode ? {} : { turn_mode: turnMode }
+    // Only a schedule that runs the agent has sessions of its own to close.
+    const closing = runsJob || mail || closes === (schedule?.close_when_finished ?? null) ? {} : { close_when_finished: closes }
     // A job sends its name and repo and no prompt; turning a job back into an ordinary
     // schedule clears them. An ordinary schedule sends neither.
     const what = runsJob
@@ -210,13 +213,13 @@ export function TriggerEditor({
       : { prompt, ...(wasJob ? { job: '', job_repo: '' } : {}) }
     try {
       if (schedule) {
-        await updateTrigger(agentSlug, schedule.id, { name, ...what, ...fields, ...mode, ...onCli })
+        await updateTrigger(agentSlug, schedule.id, { name, ...what, ...fields, ...mode, ...closing, ...onCli })
       } else {
         // enabled / routing / grace_minutes / notify are omitted deliberately:
         // the server's schema owns those defaults, and restating them here would
         // fork them. Not exposed as knobs yet — a trigger you can't reason
         // about is worse than one with fewer knobs.
-        await createTrigger(agentSlug, { kind, name, ...what, ...fields, ...mode, ...onCli })
+        await createTrigger(agentSlug, { kind, name, ...what, ...fields, ...mode, ...closing, ...onCli })
       }
       onSaved()
     } catch (err) {
@@ -365,6 +368,8 @@ export function TriggerEditor({
               runOnceError={says.runOnce} pausedUntil={pausedUntil} setPausedUntil={setPausedUntil}
               preview={preview} previewError={previewError} />
           )}
+
+          {!mail && !runsJob && <ClosingField value={closes} onChange={setCloses} />}
 
           {cliChoices.length > 0 && !runsJob && (
             <Field className="mb-4" label="Agent CLI">

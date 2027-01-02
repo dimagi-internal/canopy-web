@@ -373,7 +373,7 @@ class _CdpLoopClient:
         self.heartbeats.append({"degraded": degraded, "note": note,
                                 "ready": ready, "ready_note": ready_note,
                                 "code_version": code_version, "code_sha": code_sha,
-                                "projects": projects})
+                                "projects": projects, "health": health})
 
     def report_sessions(self, runner_id, sessions, archived=None, complete=False):
         pass
@@ -463,6 +463,25 @@ def test_cdp_unhealthy_skips_claim_and_burns_nothing(monkeypatch, tmp_path):
     assert run_once(_cdp_loop_cfg(tmp_path), client) == "cdp_down"
     assert client.claims == 0  # nothing claimed -> nothing burned
     assert client.heartbeats[-1]["degraded"] is True  # surfaced as degraded, every tick
+
+
+def test_cdp_unhealthy_heartbeat_still_reports_health(monkeypatch, tmp_path):
+    """A refresh finishes with emdash down too; unreported, the server keeps the old canopy
+    version and asks for the same refresh again. A new report goes out at once."""
+    _stub_cdp(monkeypatch, healthy=False)
+    health = {"canopy_version": "0.2.1", "bootstrapped_at": 1.0, "checked_at": 1.0, "checks": []}
+    monkeypatch.setattr(main_mod, "_laptop_health", lambda cfg: dict(health))
+    client, cfg = _CdpLoopClient(), _cdp_loop_cfg(tmp_path)
+    run_once(cfg, client)
+    assert client.heartbeats[-1]["degraded"] is True
+    assert client.heartbeats[-1]["health"] == health
+    health["checked_at"] = 2.0  # only looked again: nothing to say before the cadence
+    run_once(cfg, client)
+    assert len(client.heartbeats) == 1
+    health.update(canopy_version="0.2.2", bootstrapped_at=2.0)
+    run_once(cfg, client)
+    assert len(client.heartbeats) == 2
+    assert client.heartbeats[-1]["health"]["canopy_version"] == "0.2.2"
 
 
 def test_cdp_unhealthy_heartbeat_reports_not_ready(monkeypatch, tmp_path):

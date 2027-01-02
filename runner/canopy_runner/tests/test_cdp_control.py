@@ -1,6 +1,5 @@
 """Wrapper-level tests for the emdash CDP control (the sidecar itself needs a live
 emdash on the debug port — validated separately)."""
-import sys
 import json
 import urllib.error
 from pathlib import Path
@@ -623,7 +622,7 @@ def test_all_dim_structure_falls_back_to_a_collision_not_a_send():
     assert r["typed"] == "something already here"
 
 
-@pytest.mark.skipif(sys.platform == "win32", reason="pwd/os.getuid are POSIX-only")
+@pytest.mark.not_on_windows("pwd/os.getuid are POSIX-only")
 def test_host_id_account_comes_from_the_uid_not_logname(monkeypatch, tmp_path):
     """A session launched with LOGNAME=root must not pin `root@…`."""
     monkeypatch.setattr(cdp_control, "HOST_ID_PATH", tmp_path / "host-id")

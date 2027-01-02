@@ -163,6 +163,12 @@ much of a session its runs read, a view of the core read (`transcript_read.VIEWS
 change is an event (`brain.capability`) on each of its operators' workspaces. The built-in
 `project-readers` (migration `0005`) is the purpose a project's readers read a session under.
 
+## Modes: how a learner reads
+
+What a run reads, when one starts and whose questions it asks is its learner's **mode** (`apps/brain/modes.py`). `general`
+asks several learners' questions in one reading of each finished session, each finding filed under the learner it answers:
+[brain-modes.md](brain-modes.md).
+
 ## Who sees what it produced (`apps/brain/outputs.py`)
 
 Outputs (`BrainOutput`) are read by their learner's audience (`outputs.visible_to`, `GET /api/brain/outputs/`): each leg
@@ -527,6 +533,8 @@ schedule, `brain_read`, the learned set and `brain_emit`'s fold by key are those
   learner, no code.
 - **The same lens somewhere new** (another workspace or a project): `POST /api/brain/targets` (`add_learning_target`),
   with its own schedule and budget. Run now to check it.
+- **The same questions read another way** (several learners' at once, or started by something else): a row in
+  `modes.MODES` and a learner for it, registered dark. Compare it with the mode it would replace before it is switched on.
 - **A new lens** (a new subject, purpose or output kind): a canopy admin registers a `BrainCapability` (`POST
   /api/brain/capabilities/`, or a row in `registry.LEARNERS` for a built-in one; dark until enabled), its audience its
   class's or narrower; then its lens row and paragraph in `brain-learn` (the kinds it emits, each body's shape, what not

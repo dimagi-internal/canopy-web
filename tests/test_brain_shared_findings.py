@@ -375,7 +375,7 @@ def test_a_run_is_told_of_the_other_learners_finding_and_adds_to_it(w):
     a = _emit(_run(w, "project-learning", w["water"]), "The export stops", "task", SAY)
     team = _run(w, "team-learning", w["water"])
     assert context.document(team)["others_findings"] == [
-        {"id": a.pk, "learner": "project-learning", "kind": "task", "title": "The export stops"}]
+        {"id": a.pk, "lane": "", "learner": "project-learning", "kind": "task", "title": "The export stops"}]
     assert any(f"#{a.pk} (project-learning, task)" in line for line in context.prompt_lines(team))
     got = _emit(team, "Export stops", "risk", "other words", same_as=a.pk,
                 facts=[{"predicate": "about", "object": "agent:ada"}])

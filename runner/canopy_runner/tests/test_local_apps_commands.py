@@ -15,6 +15,7 @@ from pathlib import Path
 import pytest
 
 pytest.importorskip("fcntl")
+pytestmark = pytest.mark.not_on_windows("local apps are macOS only")
 
 from canopy_runner import main as main_mod  # noqa: E402
 from canopy_runner.client import Client  # noqa: E402

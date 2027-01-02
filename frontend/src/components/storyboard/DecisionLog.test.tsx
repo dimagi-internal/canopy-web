@@ -53,6 +53,22 @@ describe('groupDecisions', () => {
     expect(groups[0].rows.map((r) => r.id)).toEqual(['n', 'm'])
   })
 
+  it('keeps what a review left open above the row that approves it', () => {
+    const groups = groupDecisions([
+      row({ id: 'open', review_ask: 'recommended-confirmation', needed_by: '', editable: false, options: [] }),
+      row({ id: 'gate', review_ask: 'required-before', needed_by: 'next-run' }),
+    ])
+    expect(groups.map((g) => [g.title, g.open, g.rows.map((r) => r.id)]))
+      .toEqual([['Please confirm', true, ['open', 'gate']]])
+  })
+
+  it('breaks a long web address instead of widening the page on a phone', () => {
+    const url = `https://example.org/${'a'.repeat(200)}`
+    const board = { slug: 'b', acts: [], decisions: [row({ id: 'a', plain_question: url })] } as unknown as Storyboard
+    render(<DecisionLog board={board} canEdit={false} />)
+    expect(screen.getAllByText(url)[0].closest('li')?.className).toContain('[overflow-wrap:anywhere]')
+  })
+
   it('omits empty groups', () => {
     expect(groupDecisions([row({ id: 'a', review_ask: '', needed_by: '' })]).map((g) => g.title))
       .toEqual(['What the agent assumed'])

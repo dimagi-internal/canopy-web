@@ -535,6 +535,25 @@ def test_it_ends_after_the_wait_too_when_the_sender_lost_the_right(w, pull):
     _nothing(w, otto)
 
 
+def test_only_waits_of_one_errand_come_as_one_message(w, pull):
+    """The turn that reads the message is sent to the record: no wait that had nothing to do with it joins."""
+    first = _sent(w, "finding", w["finding"], _unasked(w))
+    session = _in_conversation(w, first)
+    plain = asked_turn(w["alice"], chat_session=session, status=Turn.DONE, claimed_by=w["box"])
+    Turn.objects.filter(pk=first.pk).update(status=Turn.DONE)
+    for number, turn in ((7, first), (8, first), (9, plain)):
+        PullRequestWatch.objects.create(session=session, turn=turn, accountable=w["otto"].user, repo="acme/site",
+                                        number=number, expires_at=timezone.now())
+    pr_watches.tick()
+    told = Turn.objects.get(initiator_via="pr_watch")
+    assert "pull/7" in told.prompt and "pull/8" in told.prompt and "pull/9" not in told.prompt
+    assert _set(_login(w, _running(told, w)), w["finding"]).status_code == 200
+    Turn.objects.filter(pk=told.pk).update(status=Turn.DONE)
+    pr_watches.tick()
+    other = Turn.objects.exclude(pk=told.pk).get(initiator_via="pr_watch")
+    assert "pull/9" in other.prompt and not SentToFix.objects.filter(turn=other).exists()
+
+
 @pytest.mark.parametrize("by", ["a person", "another agent", "canopy's news"])
 def test_a_message_in_the_same_conversation_carries_nothing(w, pull, by):
     """Not the turn it starts, nor the one canopy starts when THAT turn's wait is over."""

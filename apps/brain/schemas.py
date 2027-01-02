@@ -260,8 +260,8 @@ class BrainRecord(StrictModel):
 
 
 class BrainOutputList(StrictModel):
+    object: str = Field(description="`project:<id>`, `product:<slug>` or `agent:<slug>`.")
     workspace: str
-    handle: str
     name: str
     url: str
 
@@ -271,8 +271,8 @@ class BrainOutputPlace(StrictModel):
     object: str
     name: str
     url: str = ""
-    list: BrainOutputList | None = Field(None, description="The project on whose list the finding is, because its fix "
-                                         "belongs there. Null: nobody's, so it stays with whoever it is about.")
+    list: BrainOutputList | None = Field(None, description="The thing on whose list the finding is, because it has to "
+                                         "change: a project, a product or an agent. Null: it stays with whoever it is about.")
     said: bool = Field(False, description="Somebody said so (`set_output_home`), rather than the run.")
 
 
@@ -289,6 +289,11 @@ class BrainOutputElsewhere(StrictModel):
     id: int
     title: str
     about: str
+
+
+class BrainOutputOpened(StrictModel):
+    by_a_person: bool = Field(description="Whether any person has opened it on a page. Agents never count.")
+    since: dt.datetime = Field(description="Kept from here on: what happened before is not known.")
 
 
 class BrainOutputOut(StrictModel):
@@ -316,6 +321,12 @@ class BrainOutputOut(StrictModel):
     faded: bool = Field(False, description="Open or accepted, but no run re-saw it within its target's fade window: "
                         "listed below the fresh ones and not shown to runs; setting it open or accepted keeps it.")
     checked_at: dt.datetime | None = Field(None, description="When somebody last set its status or said it again.")
+    person_said_at: dt.datetime | None = Field(None, description="When a person last set its status themselves. Null: "
+                                               "only agents and learning runs have ever acted on it, or it is about a person.")
+    opened: BrainOutputOpened | None = Field(None, description="Whether people look at it. With `by_a_person` false and no "
+                                             "`person_said_at`, nobody has shown any interest in it: an agent does "
+                                             "not take its question to a person, it settles it or leaves it. Null for "
+                                             "one about a person.")
     recheck_due: bool = Field(False, description="Open or accepted, and a month since it last happened or was last "
                               "checked, whichever is later: it may be fixed or overtaken by now, so look before "
                               "acting on it.")
@@ -380,6 +391,8 @@ class BrainOutputOut(StrictModel):
                                         "tests, links.")
     fix_proof: BrainFixProof | None = Field(None, description="How that stops the problem, and what was tried.")
     reason_before: str = Field("", description="The `status_why` that stood before it was set done, which `done` replaced.")
+    reopened_why: str = Field("", description="Why an earlier fix did not hold, as last said when it was set back from "
+                                              "`done`: what the next fix has to do differently.")
     tried: list[BrainFixRef] = Field(default_factory=list, description="For an open or accepted finding fixed before (it "
                                      "was reopened, or repeats a done one): what those fixes were. The next one "
                                      "should be different.")
@@ -462,6 +475,9 @@ class BrainReadSource(StrictModel):
     may_name: list[BrainReadNamed] = Field(default_factory=list, description="What a finding from this session may name "
                                            "in `body.facts` as also about: the projects it is firmly tied to, and the "
                                            "skills of a specialty it loaded.")
+    touched: list[BrainReadNamed] = Field(
+        default_factory=list, description="For a run that asks several learners' questions: everything canopy knows the "
+        "session worked with (its agent, the products it opened pull requests in, its projects, the skills it loaded).")
     triage: BrainReadTriage | None = Field(None, description="Why it was served when it was: its triage verdict.")
     whole: bool = Field(False, description="Rows served whole (`whole`), for a closer look at a source already read.")
     provenance: BrainReadProvenance | None = Field(None, description="How the session went: who started it, in "
@@ -615,8 +631,10 @@ class BrainEmitIn(StrictModel):
                                 "problem as: it folds into that one (more evidence, `seen` + 1) whatever its key.")
     fix_in: str = Field("", max_length=300, description="The one thing that has to change to fix this, when that is not "
                         "the run's own subject: an `object` from `brain_places` or a session's `may_name`. It goes on the "
-                        "list of whoever looks after that, and the run's subject is told it is being handled there. Leave it "
+                        "list of that thing, and the run's subject is told it is being handled there. Leave it "
                         "out when none is right or you cannot tell.")
+    lane: str = Field("", max_length=100, description="Whose finding it is, for a run whose context lists `lanes`: one of "
+                      "those, and then required. Leave it out otherwise.")
     judgment: BrainJudgmentIn | None = Field(None, description="Required for a `finding`: how sure you are, the stakes, "
                                              "the next step and a prediction a later run marks. Send it too with a repeat "
                                              "of any kind that `asks` a question: without it, new words leave that "
@@ -1179,8 +1197,19 @@ class BrainRunContextPerson(StrictModel):
     name: str = ""
 
 
+class BrainRunContextLane(StrictModel):
+    lane: str = Field(description="What to put in `brain_emit`'s `lane`.")
+    learner: str
+    purpose: str
+    subject_type: str
+    subject: str = ""
+    name: str = Field("", description="The project's name, or the workspace.")
+    output_kinds: list[str] = Field(default_factory=list)
+
+
 class BrainRunContextFinding(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     kind: str
     key: str = ""
     title: str = ""
@@ -1195,6 +1224,7 @@ class BrainRunContextFinding(StrictModel):
 
 class BrainRunContextDismissed(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     kind: str
     key: str
     title: str = ""
@@ -1204,6 +1234,7 @@ class BrainRunContextDismissed(StrictModel):
 
 class BrainRunContextOther(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     learner: str
     kind: str
     title: str = ""
@@ -1211,6 +1242,7 @@ class BrainRunContextOther(StrictModel):
 
 class BrainRunContextPrediction(StrictModel):
     id: int
+    lane: str = Field("", description="The lane it is in, for a run with several.")
     title: str = ""
     status: str = ""
     claim: str
@@ -1234,6 +1266,10 @@ class BrainRunContext(StrictModel):
     learner_name: str
     purpose_class: str
     purpose: str
+    mode: str = Field("", description="How it reads (`brain.modes`): system, project, team, judge, patterns, person, general.")
+    lanes: list[BrainRunContextLane] = Field(
+        default_factory=list, description="For a run that asks several learners' questions: each it may ask of every session "
+        "it is served. Every output names one. Empty for a run that asks its own learner's.")
     entry: str = ""
     output_kinds: list[str] = Field(default_factory=list)
     subject_type: str
@@ -1561,6 +1597,7 @@ class BrainAuditsOut(StrictModel):
     pending: list[BrainAuditOut]
     types: list[str] = Field(description="The problem types a session audit may name.")
     causes: list[str] = Field(description="What a real finding's cause may be said to be.")
+    places: list[str] = Field(description="What the place a real finding names for the fix may be said to be.")
     fixes: list[str] = Field(description="What a real finding's fix may be said to be.")
 
 
@@ -1573,6 +1610,7 @@ class BrainAuditLabelIn(StrictModel):
     fix: str = Field(default="", description="A real finding: would its fix stop the problem (`fixes`).")
     issues: int = Field(default=0, ge=0, description="A session with issues: how many separate problems.")
     issue_types: list[str] = Field(default_factory=list, description="A session with issues: each kind there was.")
+    place: str = Field(default="", description="A real finding: does it name the right place to change (`places`). Left out: not looked at.")
     improvements: int | None = Field(None, ge=0, description="A session: how many clear improvements it showed a need for, "
                                      "though nothing broke. Left out: not looked for.")
 
@@ -1607,7 +1645,7 @@ class BrainProgressWeek(BrainProgressShare):
 
 
 class BrainProgressPart(StrictModel):
-    key: Literal["problems", "read", "caught", "real", "cause", "fix", "held", "imp_caught", "imp_real", "imp_fix",
+    key: Literal["problems", "read", "place", "caught", "real", "cause", "fix", "held", "imp_caught", "imp_real", "imp_fix",
                  "imp_helped", "runs"]
     about: Literal["problems", "improvements", "all"] = Field(
         description="Whether it is counted over findings of a problem, of an improvement to something that works, or neither.")

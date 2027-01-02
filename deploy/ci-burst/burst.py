@@ -22,6 +22,8 @@ import time
 import urllib.error
 import urllib.request
 import uuid
+from concurrent.futures import ThreadPoolExecutor
+from itertools import zip_longest
 from pathlib import Path
 
 ORG, REGION = "dimagi-internal", "us-east-1"
@@ -31,10 +33,13 @@ MAX_MACHINES, MAX_HOURS = 16, 8    # at once; about $4.50 an hour if all are up.
 START_S, WIND_DOWN_S, STUCK_S, STEP_S = 15 * 60, 45 * 60, 4 * 60, 15
 BOOT_S = 8 * 60       # a machine takes about 75 seconds to come online; one still absent after this is replaced
 UNSERVED_S = 10 * 60  # jobs waiting this long with no machine online go back to GitHub
-RUN_S = 110 * 60    # then hand over to a fresh start, before canopy's two-hour limit on a job
+RUN_S = 15 * 60     # then hand over to a fresh start: often, so every burst does it, and not only the long ones that must
+LOOK_S = 55          # between looks at GitHub: each costs a call for every run that is on, from a person's 5,000 an hour
+AT_ONCE = 4          # machines started side by side; each takes about 4 seconds
 START_ROLE, END_ROLE = "ci-burst", "ci-burst-destroy"
 SPARE = 1             # machines each repo keeps ready beyond its jobs
 IDLE_S = 3 * 60       # one with nothing to do for this long, beyond the spare, is ended
+OLD = "GitHub did not answer for every repo, so the numbers of machines and jobs are from an earlier look."
 
 
 class HttpFailed(RuntimeError):
@@ -49,8 +54,8 @@ class Over(Exception):
 
 def http(method: str, url: str, token: str, body: dict | None = None, header: str = "Authorization"):
     req = urllib.request.Request(url, method=method, data=None if body is None else json.dumps(body).encode(), headers={
-        header: f"Bearer {token}" if header == "Authorization" else token, "Content-Type": "application/json", "Accept": "application/json",
-        "User-Agent": "ci-burst"})
+        "Content-Type": "application/json", "Accept": "application/json", "User-Agent": "ci-burst",
+        **({header: f"Bearer {token}" if header == "Authorization" else token} if token else {})})
     try:
         with urllib.request.urlopen(req, timeout=20) as r:
             raw = r.read()
@@ -316,6 +321,8 @@ class Controller:
         self.canopy, self.machines, self.github, self.now = canopy, machines, github, now
         self.gh, self.until, self._release = None, None, None
         self.idle: dict[str, float] = {}   # a machine with nothing to do: since when
+        self.jobs: dict[str, int] = {}     # by repo, running and waiting: what the last look counted
+        self.listed: dict[str, str] = {}   # the machines AWS last listed: {name: repo}
         self.routed = False   # whether THIS process has sent jobs here; a fresh one says it again
 
     def tick(self) -> int:
@@ -363,6 +370,7 @@ class Controller:
         """`finish` comes last: canopy locks everything the moment it is said."""
         wrong = self.unroute()
         self.clear()
+        self.canopy.act("report", machines_up=0, online=0, busy=0)
         self.canopy.act("finish", status="failed" if wrong else status, message=f"{wrong} {message}".strip()[:500],
                         finished_at=iso(self.now()))
         return 0
@@ -385,17 +393,35 @@ class Controller:
         """Launch what is missing, never past `total`: how many machines are up or coming, and what went wrong.
         A repo that cannot get a machine never keeps another from getting its own."""
         have = self.machines.list()
-        up, wrong = len(have), []
+        self.listed = {m["name"]: m["repo"] for m in have}
+        up, wrong = len(have), {}
         minutes = max(5, int((ends + WIND_DOWN_S - self.now()) / 60))
-        for repo, n in want.items():
-            try:
-                for _ in range(min(n - sum(m["repo"] == repo for m in have), total - up)):
-                    self.start_one(repo, minutes)
-                    up += 1
-            except Exception as e:  # noqa: BLE001 -- shown on the page, and tried again at the next look
-                print(f"start, {repo}:", e)
-                wrong.append(f"{repo}: {e}")
-        return up, " ".join(wrong)
+        short = [[repo] * (n - sum(m["repo"] == repo for m in have)) for repo, n in want.items()]
+        todo = [repo for turn in zip_longest(*short) for repo in turn if repo]   # in turns: none waits for another's
+        todo = todo[:max(0, total - up)]
+        with ThreadPoolExecutor(AT_ONCE) as pool:
+            while todo:
+                now, todo = todo[:AT_ONCE], todo[AT_ONCE:]
+                for repo, made in [(repo, pool.submit(self.start_one, repo, minutes)) for repo in now]:
+                    try:
+                        made.result()
+                        up += 1
+                    except Exception as e:  # noqa: BLE001 -- shown on the page, and tried again at the next look
+                        print(f"start, {repo}:", e)
+                        wrong[repo] = f"{repo}: {e}"
+                todo = [repo for repo in todo if repo not in wrong]
+        return up, " ".join(wrong.values())
+
+    def replace_gone(self, b: dict) -> None:
+        """Between two looks at GitHub: a machine AWS no longer lists has done its job, so start the one that takes its
+        place now, for the jobs the last look counted. AWS is asked, and not GitHub, whose calls are limited."""
+        before, self.listed = self.listed, {m["name"]: m["repo"] for m in self.machines.list()}
+        gone = [repo for name, repo in before.items() if name not in self.listed and repo in self.jobs]
+        for repo in gone:
+            self.jobs[repo] = max(0, self.jobs[repo] - 1)
+        if gone:
+            total = int(b["machines"])
+            self.fill(divide(total, self.jobs, dict.fromkeys(self.jobs, 0), SPARE), total, b["until"])
 
     def drop_idle(self, want: dict[str, int], runners: list[dict]) -> None:
         """End machines a repo no longer has jobs for: they cost money, and may hold a place another repo needs.
@@ -438,12 +464,26 @@ class Controller:
             self.routed = True
         return self.routed
 
-    def report(self, b: dict, up: int, runners: list[dict], **more) -> None:
+    @staticmethod
+    def told(wrong: str, unseen: str) -> str:
+        """What went wrong, for the page."""
+        return " ".join(filter(None, [OLD if unseen else "", wrong, unseen]))[:400]
+
+    @staticmethod
+    def seen(runners: list[dict], waiting: dict[str, int] | None, unseen: str) -> dict:
+        """What a look at GitHub counted. Nothing when some repo did not answer: the page keeps the last whole count
+        (and `OLD` says so), because a part of it reads as machines lost and jobs gone."""
+        if unseen:
+            return {}
+        return {"online": sum(r["status"] == "online" for r in runners), "busy": sum(r["busy"] for r in runners),
+                **({} if waiting is None else {"waiting": sum(waiting.values())})}
+
+    def report(self, b: dict, up: int, **more) -> None:
         """Numbers for the page."""
         seen = ts(b.get("seen_at"))
-        spent = (b.get("machine_minutes") or 0) + (up * (self.now() - seen) / 60 if seen else 0)
-        self.canopy.act("report", machines_up=up, online=sum(r["status"] == "online" for r in runners),
-                        busy=sum(r["busy"] for r in runners), machine_minutes=round(spent, 1), seen_at=iso(self.now()), **more)
+        was = b.get("machines_up") or 0   # the time since the last look cost what was up then, not what is up now
+        spent = (b.get("machine_minutes") or 0) + (was * (self.now() - seen) / 60 if seen else 0)
+        self.canopy.act("report", machines_up=up, machine_minutes=round(spent, 1), seen_at=iso(self.now()), **more)
 
     # one method per status
 
@@ -468,38 +508,42 @@ class Controller:
             ready = self.send_jobs_here(runners)
         except Exception as e:  # noqa: BLE001 -- shown on the page; retried until START_S
             print("start:", e)
-            self.canopy.act("report", message=str(e)[:400])
+            self.canopy.act("report", message=self.told(str(e) or type(e).__name__, ""))
             return STEP_S
         if ready:
             self.canopy.act("mark_running", started_at=iso(self.now()), ends_at=iso(self.ends(b)))
-        self.report(b, up, runners, message=f"{wrong} {unseen}".strip()[:400])
+        self.report(b, up, message=self.told(wrong, unseen), **self.seen(runners, None, unseen))
         return STEP_S
 
     def running(self, b: dict) -> int:
         if self.now() >= self.ends(b):
             self.canopy.act("mark_ending")
             return STEP_S
-        if self.routed and self.now() - ts(b.get("seen_at")) < 55:   # each look costs calls: once a minute
+        if self.routed and self.now() - ts(b.get("seen_at")) < LOOK_S:
+            self.replace_gone(b)
             return STEP_S
         waiting, runners, unseen = self.look()
         try:
             self.drop_hung(runners)
-            want = divide(int(b["machines"]), waiting, self.busy(waiting, runners), SPARE)
+            busy = self.busy(waiting, runners)
+            self.jobs = {repo: n + busy[repo] for repo, n in waiting.items()}
+            want = divide(int(b["machines"]), waiting, busy, SPARE)
             self.drop_idle(want, runners)
             up, wrong = self.fill(want, int(b["machines"]), b["until"])
             # A fresh start cannot know that jobs still come here: canopy may have ended the last one early.
             self.send_jobs_here(runners)
         except Exception as e:  # noqa: BLE001 -- said on the page; the burst still ends on time
             print("run:", e)
-            self.canopy.act("report", message=str(e)[:400])
+            self.canopy.act("report", message=self.told(str(e) or type(e).__name__, unseen),
+                            **self.seen(runners, waiting, unseen))
             return STEP_S
-        wrong = f"{wrong} {unseen}".strip()
-        stuck, since = self.stuck(waiting, runners), b.get("stuck_since") or ""
-        if stuck and since and self.now() - ts(since) > max(stuck.values()):
-            return self.end("failed", f"No machine of ours took the jobs waiting in {', '.join(stuck)}, so new jobs went "
-                            f"back to GitHub's. Cancel and re-run any job still queued. {wrong}")
-        self.report(b, up, runners, waiting=sum(waiting.values()), message=wrong[:400],
-                    stuck_since=(since or iso(self.now())) if stuck else "")
+        limits, before = self.stuck(waiting, runners), dict(re.findall(r"(\S+)=([^\s,]+)", b.get("stuck_since") or ""))
+        since = {repo: before.get(repo) or iso(self.now()) for repo in limits}   # each repo's own wait
+        if late := [repo for repo, most in limits.items() if self.now() - ts(since[repo]) > most]:
+            return self.end("failed", f"No machine of ours took the jobs waiting in {', '.join(late)}, so new jobs went "
+                            f"back to GitHub's. Cancel and re-run any job still queued. {wrong} {unseen}".strip())
+        self.report(b, up, message=self.told(wrong, unseen), **self.seen(runners, waiting, unseen),
+                    stuck_since=", ".join(f"{repo}={at}" for repo, at in since.items()))
         return STEP_S
 
     @staticmethod
@@ -526,7 +570,7 @@ class Controller:
             return STEP_S
         waiting, runners, unseen = self.look()
         if unseen and not late:   # not knowing is not the same as nothing left
-            self.canopy.act("report", message=unseen[:400])
+            self.canopy.act("report", message=self.told("", unseen))
             return STEP_S
         busy = self.busy(waiting, runners)
         left = sum(waiting.values()) + sum(busy.values())
@@ -539,7 +583,7 @@ class Controller:
         total = int(b["machines"])
         up, wrong = (self.fill(divide(total, waiting, busy, 0), total, self.now()) if self.machines.may_launch()
                      else (len(self.machines.list()), ""))
-        self.report(b, up, runners, waiting=sum(waiting.values()), quiet=quiet, message=wrong[:400])
+        self.report(b, up, quiet=quiet, message=wrong[:400], **self.seen(runners, waiting, unseen))
         return 2 * STEP_S
 
 

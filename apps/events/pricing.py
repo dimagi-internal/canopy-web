@@ -38,7 +38,7 @@ _FABLE_5_2, _FABLE_5_1, _FABLE_5 = _p("8", "40", "0.20"), _p("10", "50", "0.25")
 _OPUS_5_5, _OPUS_5 = _p("4", "20", "0.20"), _p("5", "25", "0.50")
 _SONNET_5_5, _SONNET_5, _SONNET_4 = _p("2", "10", "0.10"), _p("2", "10", "0.20"), _p("3", "15", "0.30")
 
-#: (the first day it holds, {model: price}), oldest first. As published on 2026-12-29.
+#: (the first day it holds, {model: price}), oldest first. As Anthropic publishes them.
 _LISTS: tuple[tuple[dt.date, dict[str, Price]], ...] = (
     (dt.date(2026, 1, 1), {
         "claude-fable-5-2": _FABLE_5_2, "claude-mythos-5-2": _FABLE_5_2,

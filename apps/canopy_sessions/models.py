@@ -1491,7 +1491,8 @@ class SessionSweepSwitch(models.Model):
 class PullRequestWatch(models.Model):
     """A conversation waiting for a pull request, or its deploy (`pr_watches.py`). canopy starts its next turn once,
     when the wait ends: `ended_at` and `outcome` say when and how, `woke` which turn, and `not_woken` why there was
-    none. Set only by the agent's own running turn."""
+    none. `outcome` without `ended_at`: it is over, and its conversation is told once it is free. Set only by the agent's
+    own running turn."""
 
     MERGED, DEPLOYED = "merged", "deployed"
     #: A workflow run, whose id is `number` (`pr_watches.register_run`).
@@ -1518,6 +1519,10 @@ class PullRequestWatch(models.Model):
     expires_at = models.DateTimeField()
     ended_at = models.DateTimeField(null=True, blank=True)
     outcome = models.CharField(max_length=16, blank=True, default="")
+    #: When it was over: before `ended_at`, for one that was kept.
+    over_at = models.DateTimeField(null=True, blank=True)
+    #: The failed check or the deploy it ended with.
+    end_link = models.CharField(max_length=500, blank=True, default="", db_default="")
     woke = models.ForeignKey("harness.Turn", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
     not_woken = models.CharField(max_length=300, blank=True, default="")
 

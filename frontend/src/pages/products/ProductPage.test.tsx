@@ -5,20 +5,25 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
 
 import type { ProductProblemOut, ProductProblemsOut } from '@/api/products'
 import { ProductPage } from './ProductPage'
-import type * as WorkApi from '@/api/work'
+import type * as BrainApi from '@/api/brain'
 import type * as ProductsApi from '@/api/products'
 import type * as AgentsApi from '@/api/agents'
-import { partial } from '@/testing/partial'
+import { openMenu } from '@/testing/interact'
+import { partial, type DeepPartial } from '@/testing/partial'
 
 const api = vi.hoisted(() => ({
   getProductProblems: vi.fn<typeof ProductsApi.getProductProblems>(),
   decideProblem: vi.fn<typeof ProductsApi.decideProblem>(), setProductAgent: vi.fn<typeof ProductsApi.setProductAgent>(),
-  setProductProject: vi.fn<typeof ProductsApi.setProductProject>(),
+  setProductOwner: vi.fn<typeof ProductsApi.setProductOwner>(),
 }))
+const listFindingsOn = vi.hoisted(() => vi.fn<typeof BrainApi.listFindingsOn>())
+vi.mock(import('@/api/brain'), async (orig) => ({ ...(await orig()), listFindingsOn }))
+vi.mock(import('@/workspace/WorkspaceProvider'), async (orig) => ({ ...(await orig()), useWorkspace: () => partial({
+  loading: false, workspaces: [{ slug: 'acme', parent: 'org' }, { slug: 'org', parent: null }] }) }))
+vi.mock(import('@/components/work/useDirectory'), async (orig) => ({ ...(await orig()), useDirectory: () => partial({
+  people: [{ user_id: 1, email: 'sam@example.com' }] }) }))
 vi.mock(import('@/api/products'), () => api)
 vi.mock(import('@/api/agents'), () => ({ listAgents: vi.fn<typeof AgentsApi.listAgents>(async () => partial({ items: [{ slug: 'keeper', name: 'Keeper' }] })) }))
-vi.mock(import('@/api/work'), () => ({ listProjects: vi.fn<typeof WorkApi.listProjects>(async () => [
-  partial({ workspace: 'acme', handle: 'upkeep', name: 'Upkeep', visibility: 'workspace' }), partial({ workspace: 'acme', handle: 'mine', name: 'Mine', visibility: 'personal' })]) }))
 vi.mock('@/pages/pulse/ProductConnection', () => ({ ProductConnection: () => null }))
 
 const PROBLEM: ProductProblemOut = {
@@ -33,7 +38,7 @@ const SECOND: ProductProblemOut = { ...PROBLEM, id: 5, type: 'KeyError', functio
 const PAGE: ProductProblemsOut = {
   product: 'shop', name: 'Shop', workspace: 'acme', may_manage: true, state: 'reporting', built_in: false, parts: [],
   last_report_at: '2026-12-22T00:00:00Z', last_test_at: null, release: 'r2', responder: { slug: 'keeper', name: 'Keeper' },
-  responder_chosen: true, open: 1, fixed: 2, ignored: 0, full: false, quiet_days: [], problems: [PROBLEM],
+  responder_chosen: true, owner: '', open: 1, fixed: 2, ignored: 0, full: false, quiet_days: [], problems: [PROBLEM],
 }
 
 /** An answer the test gives when it chooses. */
@@ -48,10 +53,13 @@ function Address() {
   return <p data-testid="address">{pathname + search}</p>
 }
 
-function open(search = '') {
+function open(at = '') {
   render(
-    <MemoryRouter initialEntries={[`/w/acme/products/shop${search}`]}>
-      <Routes><Route path="/w/:workspace/products/:slug" element={<ProductPage />} /></Routes>
+    <MemoryRouter initialEntries={[`/w/acme/products/shop${at}`]}>
+      <Routes>
+        <Route path="/w/:workspace/products/:slug" element={<ProductPage />} />
+        <Route path="/w/:workspace/products/:slug/learning" element={<ProductPage tab="learning" />} />
+      </Routes>
       <Address />
     </MemoryRouter>)
 }
@@ -285,16 +293,39 @@ describe('ProductPage', () => {
     })
   })
 
-  it('says which project looks after it, chosen from the workspace’s own', async () => {
-    api.setProductProject.mockResolvedValue(undefined)
-    api.getProductProblems.mockResolvedValueOnce(PAGE).mockResolvedValue({ ...PAGE, project: { handle: 'upkeep', name: 'Upkeep' } })
-    open()
-    fireEvent.click(await screen.findByRole('button', { name: 'Change the project' }))
-    const pick = await screen.findByRole<HTMLSelectElement>('combobox', { name: 'Project' })
-    expect([...pick.options].map((o) => o.text)).toEqual(['No project', 'Upkeep'])
-    fireEvent.change(pick, { target: { value: 'upkeep' } })
-    fireEvent.click(button('Save'))
-    expect((await screen.findByRole('link', { name: 'Upkeep' })).getAttribute('href')).toBe('/w/acme/projects/upkeep')
-    expect(api.setProductProject).toHaveBeenCalledWith('shop', 'upkeep')
+  describe('what was learned about it', () => {
+    const list = { object: 'product:shop', workspace: 'acme', name: 'Shop', url: '/w/acme/products/shop' }
+    const finding = (id: number, title: string, over: DeepPartial<BrainApi.BrainOutput> = {}) => partial<BrainApi.BrainOutput>({
+      id, title, subject_type: 'project', subject: '3', may_set_status: true, kind: 'task', needs: 'do', status: 'open', workspace: 'acme', body: {}, created_at: '2026-12-20T00:00:00Z', rank: 1, concerns: [],
+      fix_in: { type: 'area', object: 'area:shop/reports', name: 'Shop: Reports', url: '', said: false, list }, ...over,
+    } as DeepPartial<BrainApi.BrainOutput>)
+
+    it('is listed by part though nobody owns it, read from the top of the organisation', async () => {
+      listFindingsOn.mockResolvedValue([finding(1, 'Export stops'), finding(2, 'Slow everywhere', { fix_in: null }),
+        finding(3, 'Names a part', { fix_in: null, concerns: [{ type: 'area', object: 'area:shop/sign-in', name: 'Shop: Sign-in', url: '' }] }),
+        finding(4, 'Water’s own to fix', { fix_in: { object: 'project:7', list: { ...list, object: 'project:7', name: 'Water', url: '/w/acme/projects/water' } } })])
+      api.getProductProblems.mockResolvedValue(PAGE)
+      open('/learning')
+      expect(within(await screen.findByRole('region', { name: 'Reports' })).getByText('Export stops')).toBeTruthy()
+      expect(within(screen.getByRole('region', { name: 'Sign-in' })).getByText('Names a part')).toBeTruthy()
+      expect(within(screen.getByRole('region', { name: 'The whole product' })).getByText('Slow everywhere')).toBeTruthy()
+      expect(screen.queryByText('Water’s own to fix')).toBeNull()
+      expect(listFindingsOn).toHaveBeenCalledWith('org', 'product:shop', 'live')
+      expect(screen.getByTestId('product-owner').textContent).toContain('Nobody')
+      fireEvent.click(tab(/^Handled elsewhere/))
+      expect((await screen.findByRole('link', { name: 'Water' })).getAttribute('href')).toBe('/w/acme/projects/water/learning?finding=4')
+      expect(screen.queryByRole('button', { name: /^Decide it here/ })).toBeNull()
+    })
+
+    it('can be given an owner', async () => {
+      listFindingsOn.mockResolvedValue([])
+      api.setProductOwner.mockResolvedValue(undefined)
+      api.getProductProblems.mockResolvedValueOnce(PAGE).mockResolvedValue({ ...PAGE, owner: 'sam@example.com' })
+      open('/learning')
+      await openMenu(within(await screen.findByTestId('product-owner')).getByRole('button'))
+      fireEvent.click(await screen.findByRole('menuitem', { name: /sam@example.com/ }))
+      await waitFor(() => expect(screen.getByTestId('product-owner').textContent).toContain('is asked the questions below'))
+      expect(api.setProductOwner).toHaveBeenCalledWith('shop', 'sam@example.com')
+    })
   })
 })
