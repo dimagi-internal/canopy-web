@@ -124,6 +124,14 @@ MAX_SCRATCH_FILES = 200
 MAX_SCRATCH_FILE_BYTES = 256 * 1024
 MAX_SCRATCH_BYTES = 2 * 1024 * 1024
 MAX_SCRATCH_AGE = 3 * 24 * 3600.0
+#: A scratch folder with one of these in it is an environment, a cache or a database, whatever it is called
+#: (`venv-base`, `pg`): made again, never carried. And the name packages are installed under.
+MADE_AGAIN = ("pyvenv.cfg", "CACHEDIR.TAG", "PG_VERSION")
+PACKAGES = frozenset({"site-packages", "dist-packages"})
+#: One folder's files take their places this many at a time, so a download does not push out the notes beside it.
+SCRATCH_ROUND = 20
+#: How canopy names the folder of each helper agent in the session's scratch folder (canopy `helper_folder.py`).
+HELPER_PREFIX = "helper-"
 #: The seconds looking at them may take.
 SCRATCH_SECONDS = 20.0
 #: Why the rest stays: on purpose, so canopy-web does not tell the person about it (`handoff._BY_DESIGN`).
@@ -494,8 +502,8 @@ def why_not_whole(manifest: dict) -> str:
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     """The loose files of the session's scratch folders that a move takes, as {`<Claude session>/<path>`:
-    file}, and what stays with why. Small ones written lately: what the session works on now, then what an
-    earlier move brought, the newest first. A clone in there travels as a clone, but one with no commit yet
+    file}, and what stays with why. Small ones written lately: what the session works on now, then its helpers'
+    files, then what an earlier move brought; of each the newest, some from every folder first. A clone in there travels as a clone, but one with no commit yet
     has nothing to pack it against: its files are loose ones. Of a file in both places, the one written last."""
     folder = Path(folder)
     seen: dict[str, tuple[bool, float, int, Path]] = {}     # brought by an earlier move, age, size, where
@@ -517,7 +525,7 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                 p = here / d
                 if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
                     continue
-                if d in FOLDER_SKIP_DIRS:
+                if d in FOLDER_SKIP_DIRS or d in PACKAGES or any((p / m).is_file() for m in MADE_AGAIN):
                     left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
                 else:
                     keep.append(d)
@@ -536,7 +544,8 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                     seen[rel] = (brought, now - st.st_mtime, st.st_size, p)
     found: dict[str, Path] = {}
     piled, room = [], MAX_SCRATCH_BYTES
-    for rel, (_, age, size, p) in sorted(seen.items(), key=lambda x: (x[1][:2], x[0])):
+    for rel in _in_turn(seen):
+        _, age, size, p = seen[rel]
         if (size > min(room, MAX_SCRATCH_FILE_BYTES) or age > MAX_SCRATCH_AGE or len(found) >= MAX_SCRATCH_FILES):
             piled.append((size, rel))
         else:
@@ -547,6 +556,18 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
         more = f" and {len(piled) - 5} more" if len(piled) > 5 else ""
         left.append({"path": f"{names}{more}, {sum(n for n, _ in piled) / 1048576:.1f} MB", "why": PILED_UP})
     return found, left
+
+
+def _in_turn(seen: dict[str, tuple[bool, float, int, Path]]) -> list[str]:
+    """`scratch_files`' files in the order they take their places."""
+    taken: dict[tuple[str, ...], int] = {}
+    order = []
+    for rel, (brought, age, *_) in sorted(seen.items(), key=lambda x: (x[1][:2], x[0])):
+        group = PurePosixPath(rel).parts[:-1][:2]       # the conversation, and the folder in its scratch folder
+        nth = taken[group] = taken.get(group, -1) + 1
+        helpers = len(group) > 1 and group[1].startswith(HELPER_PREFIX)
+        order.append((brought, helpers, nth // SCRATCH_ROUND, age, rel))
+    return [rel for *_, rel in sorted(order)]
 
 
 def _has_a_commit(checkout: Path) -> bool:
