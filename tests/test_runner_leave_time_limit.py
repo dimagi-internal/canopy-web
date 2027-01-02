@@ -514,6 +514,7 @@ def test_a_message_written_during_the_move_comes_before_the_work(
     h.turn.refresh_from_db()
     assert not h.carry_on and h.turn.status == Turn.QUEUED and h.turn.created_at != said.created_at
     assert carry_on.WROTE_BRIEF in h.turn.prompt and "carry on with it and finish it.\n\nFirst" in h.turn.prompt
+    assert carry_on.NOT_A_REFUSAL in h.turn.prompt, "they may ask for nothing else, and then it goes on"
     assert "Nobody asked for the work to stop: carry on" not in h.turn.prompt
     said.refresh_from_db()
     assert said.status == Turn.QUEUED, "and their message still runs"

@@ -201,7 +201,7 @@ def move_one(runner: Runner, session: Session) -> dict | None:
                {"initiator": who.for_user(owner, via="cap_pause", assurance="")})
     until = f"{runner.unpause_at:%Y-%m-%d %H:%M} UTC"
     brief = (BRIEF.format(source=runner.name, until=until) if cut is None else
-             CARRY_BRIEF.format(source=runner.name, until=until)
+             CARRY_BRIEF.format(source=runner.name, until=until) + carry_on.what_was_cut(cut)
              + (f"\n\nThe run had been asked:\n\n{asked}" if (asked := carry_on.request_of(cut)) else ""))
     try:
         with lifecycle.acting(reason=f"{runner.name} hit its Claude usage cap"):

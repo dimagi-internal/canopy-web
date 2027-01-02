@@ -65,8 +65,9 @@ not break:
   went away) carries on where it is.
 - **A session that was cut off carries on, for whoever it was for** (`apps/canopy_sessions/carry_on.py`,
   `SessionHandoff.carry_on`): its turn on the target says the run was stopped part way and to check what
-  was already done before repeating an outside step. It names what stopped with it (steps, background commands,
-  subagents: `carry_on.under_way`), and that no person refused the last step, as the CLI records a stop. It keeps the stopped run's asker, access profile,
+  was already done before repeating an outside step. It names the steps and subagents the stop cut off, which no person
+  refused though the CLI records it so, and apart from them what ran in the background (`carry_on._named_cut`); every
+  other brief only counts them, as a prompt is shown where tool rows are hidden (`carry_on.what_was_cut`). It keeps the stopped run's asker, access profile,
   trigger and agent task (`carry_on.as_run`), never the authority of whoever started the leave. It is not
   another occurrence of a schedule, a stopped run raises no failure and no debugger, and what ends with a
   turn must ask `harness.services.cut_off_for_move` first (an agent task and a brain run do). An idle
