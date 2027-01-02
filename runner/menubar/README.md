@@ -4,13 +4,11 @@ A native macOS menu-bar control surface for the runner daemon. Swift/AppKit, ~1 
 
 ## Why native (not Python/pyobjc)
 
-The previous menu-bar app was pyobjc, launched via a bundle that `exec`'d framework
-Python. macOS saw a generic **`Python.app`** identity and refused to host its status
-item — the icon orphaned to the screen corner (x=0,y=0) instead of the menu bar. This
-was proven from the app's own startup log: `applicationDidFinishLaunching` completed
-cleanly, the item reported `isVisible=true`, but its window never entered the bar. A
-real compiled Mach-O in a real signed bundle gets a real identity, so macOS hosts the
-status item like any other app.
+A pyobjc app whose bundle `exec`s framework Python has the generic **`Python.app`**
+identity, and macOS does not host its status item: the item reports `isVisible=true`, but
+the icon sits in the screen corner (x=0,y=0), never in the menu bar. A real compiled
+Mach-O in a real signed bundle gets a real identity, so macOS hosts the status item like
+any other app.
 
 ## What it does
 
@@ -25,8 +23,11 @@ status item like any other app.
   zero duplicated components. Authenticated seamlessly by minting a session from the
   runner's PAT (the credential it shares with the daemon), so there's no separate login.
 - **Right-click → local controls**: Pause/Resume (writes the `PAUSED` sentinel the
-  daemon honors), Start/Stop daemon (launchctl), Settings…, Open Supervisor in browser,
-  Reload, Open Log, Quit.
+  daemon honors), Start/Stop daemon (launchctl), Take one turn (even while paused),
+  Opens on (the page the window opens at), Settings…, Open Supervisor in browser, Reload panel,
+  Force refresh (clears the cache, keeps you signed in), Open Log, Quit.
+- **Unreleased apps** (right-click submenu): the local apps installed on this Mac
+  (`docs/architecture/local-apps.md`), to start, stop and watch.
 - **View → Reload (⌘R)** reloads the page showing in the window, where you are;
   **Reload panel (⇧⌘R)** goes back to the home page and re-mints the session.
 - **Settings…** (right-click, and ⌘, in the app menu): opens this runner's own page on
@@ -60,7 +61,7 @@ the page hands each passkey moment to your default browser through `window.open`
 (routed to `NSWorkspace` by the `WKUIDelegate`), then follows the result: an act-as
 approval, a page's act-as-you permission (`/confirm/page-permission/<id>`), or a
 step-up-gated action redone in the browser. `frontend/src/auth/passkeyHere.ts` holds
-the logic; `/api/me/`'s `passkeys_here` covers an app built before the marker.
+the logic; `/api/me/`'s `passkeys_here` says the same of an app with no marker.
 
 **Any other host of canopy's pages needs the same two things** — a Windows tray app on
 WebView2 included: put `CanopyRunner/` in the user agent
@@ -72,13 +73,12 @@ WebView2 included: put `CanopyRunner/` in the user agent
 WebKit cannot load a custom scheme, so the app hands a page's `slack://` or `mailto:`
 navigation to macOS (`decidePolicyFor`; never one from a framed document). The page also
 sends its Slack links through `window.open` when it sees `CanopyRunner/`
-(`frontend/src/lib/slackLinks.ts`), so they work in an app built before this.
+(`frontend/src/lib/slackLinks.ts`), so they work in an older app that does not hand them over.
 
 ## Relationship to the daemon
 
 Deliberately a **separate process** from the Python runner daemon (`canopy_runner`):
-the daemon must run headless (launchd, cloud Fargate, SSH) — fusing a GUI in would kill
-the cloud-runner path. They **share** the credential (`~/.canopy/runner.json` →
+the daemon must run headless (launchd, Windows, SSH), and restarts without the window. They **share** the credential (`~/.canopy/runner.json` →
 the workbench PAT) and the state dir (`~/.canopy/`). Shared data, separate processes.
 
 ## Build

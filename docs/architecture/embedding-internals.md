@@ -47,8 +47,8 @@ and `sdk/python`. `canopy-widget` is **not published**: canopy builds and serves
 Import name `canopy_sdk`; modules `.contract`, `.host`, `.consumer`, `.django`
 (app label `canopy_host`), `.conformance` — each module's docstring says what it is for.
 
-- **canopy-web imports `.contract` / `.consumer`** in
-  `apps/tokens/{assertions,client_identity}.py` and `apps/host_grants/{host_grants,host_gateway}.py` — never
+- **canopy-web imports `.contract` / `.consumer`** (`apps/embedding/assertions.py`,
+  `apps/host_grants/{client_identity,host_grants,host_gateway}.py` and others) — never
   keep a copy of a contract value in canopy-web. `tests/test_sdk_round_trip.py`
   runs the SDK's real host half against canopy's real arrival, redemption and
   `site_call`, so the two halves cannot drift.

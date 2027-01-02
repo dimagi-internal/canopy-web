@@ -77,8 +77,10 @@ not break:
   again on the target.
 - **Never cut off**: a sensitive conversation (its files are never packed), a plain job, and a turn with no
   open session. They run to their end and the box waits.
-- **Closing is the housekeeping's call, never the leave's**: a session the orphan reaper or the turn-end
-  settle would close now is closed by them; one with a message waiting is always moved.
+- **Closing is the housekeeping's call, not the leave's**: a session the orphan reaper or the turn-end
+  settle would close now is closed by them; one with a message waiting is always moved. The one exception
+  is asked for: a leave with `close_quiet_after_days` closes a session nothing drives that has been quiet
+  longer than that (`runner_leave._close_if_quiet`).
 - **A session that cannot move is refused once and kept**, with the reason, and the box keeps serving it;
   starting the leave again retries it (and keeps `started_at`). A leave to any runner with none online
   right now waits rather than refuses.
@@ -103,7 +105,7 @@ Every path that retires a runner calls `retirement.retire`: the retire route (`d
 fleet member whose instance left its group (`fleets._retire_gone`), a computer's key holder. What it
 does to each table pointing at a runner or its device key is one list, `retirement.RULES`: what the
 runner could reach or be routed goes (assignments and workspace orders, vault attachments, its keys'
-vault copies, keeper refusals, access tokens, its turns' logins); work waiting on it is cancelled (a
+vault copies, keeper refusals, access tokens, its turns' and machine logins); work waiting on it is cancelled (a
 pinned turn, a pending transfer onto it) and, for a gone machine, what it was running is requeued; its
 identity stays (device keys, credential list, admins, flags), so `unretire` brings back the same
 runner, and history stays. `tests/test_runner_retirement.py` fails for a table that points at either

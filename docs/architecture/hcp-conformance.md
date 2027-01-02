@@ -1,6 +1,6 @@
 # HCP v1 conformance self-audit
 
-> **Owner:** Jonathan Jackson. **Start here before touching HCP** (the design is
+> **Start here before touching HCP** (the design is
 > `hcp-service.md`; CLAUDE.md points here). `tests/test_hcp_docs_evidence.py` resolves
 > every symbol, test, path, route, event and figure this page cites, so a change to the
 > code this page depends on fails there until the page is true again.

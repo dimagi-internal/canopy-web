@@ -3,8 +3,8 @@
 Pulse answers, for any workspace, the question analytics does not: **what is Canopy doing for us, and is it
 getting better?** Analytics counts activity (turns, tokens, sessions). Activity is the cost, not the value, so
 every Pulse number answers one of three questions, and activity appears only labelled for what it is or as the
-denominator of a share. Page: `/w/:workspace/pulse`; the superusers' view of every organisation is a tab of
-`/system`.
+denominator of a share. Page: `/w/:workspace/pulse`; the superusers' view of every organisation is the flat
+`/pulse`.
 
 ## Rule
 
@@ -98,15 +98,10 @@ the one place its event happens:
   (brain-findings.md § A finding's lifecycle).
 
 Brain facts carry the learner, its purpose class and the finding's type word (`brain.budget.finding_type`, a
-closed vocabulary) and never a finding's title or body. `manage.py backfill_activity --only tasks,findings` seeds
-all three from the history that exists, and the deploy runs it once through a data migration
-(`apps/pulse/migrations/0001_seed_task_and_finding_facts.py`). A finding's first decision is not kept apart
-from its latest status, so a backfilled decision is the status the finding has now, at `status_at`. A decided or
-done fact recorded before facts carried an initiative gets one from `backfill_activity --only initiative`
-(`apps/pulse/migrations/0003_seed_finding_initiative.py`), `unknown` where the logged change does not say. A done fact
-recorded without an outcome signal gets the one its finding is checked by from `backfill_activity --only signals`
-(`signal_derived` when read from `fix_belongs.agent`), and every logged change of a finding from done back to open or
-accepted gets its reopened fact from `--only reopened` (`apps/pulse/migrations/0004_seed_fix_signals_and_reopened.py`).
+closed vocabulary) and never a finding's title or body. `manage.py backfill_activity` fills in facts older than the
+code that records them (its help lists the parts for `--only`). Two things to know when reading a backfilled fact: a
+decision is the finding's latest status, at `status_at`, since its first is not kept apart; and an initiative the
+logged change does not state is `unknown`.
 
 ## Is Brain working? (the Learning lens)
 
@@ -142,7 +137,7 @@ fact in one module) through `counts._count_brain`:
 
 Whoever sees the `builder` lens also gets `areas` (`apps/pulse/areas.py::busy`), over the same workspaces: the parts
 of the system whose week was far busier, or far quieter, than the weeks before it. Nothing else in canopy notices an
-agent that goes from 25 runs a week to 142 from four people. An area is:
+agent whose runs jump from one week to the next. An area is:
 
 - an **agent**: its runs (`turn.enqueued`, by `agent_slug`) and its failed or lost runs (`turn.finished`);
 - an **MCP tool family**: canopy's own MCP tool calls (`mcp.call`) folded by `areas.tool_family`. It drops a client's

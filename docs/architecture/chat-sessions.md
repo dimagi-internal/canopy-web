@@ -339,10 +339,10 @@ turn in flight.
 
 ## Push: only about your Feed
 
-- One rule, `apps/canopy_sessions/feed.py` (its docstring and `held`), decides whether a
-  session is on a person's supervisor Feed: `needs_next_prompt` and not `held`
-  (`not_yours`, `parked`, `auto`). `auto` is `staleness.ran_on_its_own`, the same rule
-  the cloud retire leg uses.
+- One rule, `apps/canopy_sessions/feed.py` (its docstring, `on_feed` and `held`), decides
+  whether a session is on a person's supervisor Feed: its move is `yours` and it is theirs to
+  act in. Auto or manual is how it started, never a hold: an unattended run that finished
+  stays off because housekeeping settles it.
 - **Every card on the Feed is one you can answer and close.** `not_yours` starts with
   `feed.may_act`, the session ACL's own `access.can_write` (what Close and Send ask), so a
   chat a colleague started on your runner, or a contact's conversation with an agent you
@@ -350,9 +350,9 @@ turn in flight.
   enough. A list reads it once per page (`access.writable_ids`, held to `can_write` by
   `tests/test_session_writable_ids.py`); never ask the role per row.
 - `parked` needs evidence: a dialog (`waiting_on_you`) or a turn for the session queued
-  or in flight (`Turn.NON_TERMINAL`, via `driving_turns`). An idle session on a
-  paused/offline runner is not parked and not on the Feed; Supervisor → Runners counts
-  it on the runner's row (`RunnerOut.open_sessions`).
+  or in flight, held up behind a paused/offline runner. It is told to the runner's owner
+  only, as one notice per runner, never a card. An idle session there whose agent handed
+  back is on the Feed like any other, but is not pushed (`held`).
 - Why a session is open is `staleness.open_reason()`: one label from `OPEN_REASONS`, read
   off the same named checks `unseen_q` excludes on, first match wins; the per-reason
   counts sum to `open_sessions`. `unclassified` means the rule and the explanation
@@ -365,13 +365,12 @@ turn in flight.
   `staleness.person_mail_q`, or a session an agent started for a person,
   `staleness.for_a_person_q`: that person is waiting on its answer). Any other session an
   agent started ran on its own and closes once nothing is in flight, as does one from a
-  mail trigger or an outside sender. The two person legs stay out of `ran_on_its_own`,
-  so the Feed and pushes still treat them as auto work. Manual
+  mail trigger or an outside sender. Manual
   sessions and a dialog up hold one open.
 - `GET /api/canopy-sessions/?reply=true` stamps every row with `feed_status`; the Feed
   only sorts and counts that verdict. The "is asking" / "is done" pushes go to the first
-  candidate the session is on the Feed for (`apps/push/services.py::_question_audience` /
-  `_finish_audience`). Do not add a second rule in the browser or in push.
+  candidate nothing holds the session back from (`apps/push/services.py::_question_audience` /
+  `_finish_audience`), and an "is done" only when its move is theirs (`_worth_a_push`). Do not add a second rule in the browser or in push.
 - Push hears about chat turns through the harness's signals (`apps/push/signals.py`);
   the harness's turn and report paths never import push
   (`tests/test_push_listens_to_harness.py`).

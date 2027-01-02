@@ -90,7 +90,7 @@ One request, from a signed-in user on your page.
 | 9 | `GET /api/embed/agents` | The app comes from the **token**, not a parameter. Returns allowlisted agents **∩** workspaces this user belongs to. Both required |
 | 10 | Session create | Workspace from the user's memberships; the agent must belong to it; the user becomes the owner; the acting app is stamped server-side |
 | 11 | Reading a session | Workspace membership **and** (you created it, or you are a participant, or it is runner-discovered on a box you own). A co-tenant holding the id cannot read your chat |
-| 12 | WebSocket | The same token, on the query string, since a WS handshake carries no headers. It opens only a chat stream, and only for an agent your site offers |
+| 12 | WebSocket | A browser's WS handshake carries no headers, so the frame trades the token for a one-time ticket (`POST /api/embed/ws-ticket`) and connects with `?ticket=`; a token in the URL is not accepted. It opens only a chat stream, and only for an agent your site offers |
 | 13 | Page state | Computed in the user's browser, in their session, so it names only what that user can see. It carries a SELECTION (ids + the tool that resolves them); the agent re-reads the rows through that tool — as the **agent**, or as the visitor when your site issued a grant ([§8a](#8a-who-the-agent-acts-as)) |
 | 14 | Invalidation | Sent only to sessions whose declared `resource` matches, and carries the URI alone — never row data. A page that declared nothing is told nothing |
 
@@ -312,7 +312,7 @@ def cleared(request, uri: str | None = None) -> bool:
 **Live updates.** A View may `resources/subscribe` to a link. canopy holds the
 subscription (its gateway's MCP sessions last one request), so your host tells canopy
 when a result changes — a POST to `/api/sites/resources-updated` with a JWT signed by
-your site key (signed with your site key; the wire is `canopy_sdk/resources.py`, canopy's check `apps/host_grants/resources_updated.py`);
+your site key (the wire is `canopy_sdk/resources.py`, canopy's check `apps/host_grants/resources_updated.py`);
 `canopy_sdk.resources.notify_updated(canopy_url, site_name, site_key, [uri],
 workspace=...)` builds and sends it. canopy sends each subscribed View
 `notifications/resources/updated` — the URI, never data — and the View re-reads it

@@ -27,8 +27,8 @@ Every verifier must accept `PS256` before any signer uses it, so each step waits
 1. **Deploy code that verifies PS256 everywhere.** canopy-web with `dimagi-canopy` 0.42.0 or later,
    and every host site on 0.42.0 or later (ace-web, connect-labs, and any other registered host
    site). Nothing changes on the wire yet.
-2. **Move the hosts' keys** (each host's own runbook: ace-web `docs/deploy.md`, connect-labs
-   `docs/canopy-agent-panel.md`): new RSA key as the host's signing key, the old public PEM in
+2. **Move the hosts' keys** (each host's own runbook, in its own repository: ace-web's deploy doc,
+   connect-labs's canopy agent panel doc): new RSA key as the host's signing key, the old public PEM in
    its retired-keys setting, deploy. canopy reads the host's published JWKS, so nothing in canopy
    changes; a site registered by pasted public keys instead needs the new public PEM added beside
    the old one first, on the host site's settings in canopy.

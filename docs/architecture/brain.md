@@ -38,7 +38,7 @@ later taken out of the session; it stays theirs to see and undo (`/api/me/learni
 `/api/me/learning/removed/`). What was learned about the others from their own words stays
 (`consent.exclude`).
 
-`aggregate` is a fifth, shared class: a person's sessions only ever count toward patterns seen across many people, never quoted or traceable to them; agreeing to `system` agrees to it too. Its guarantees and the design for sharing what was learned across workspaces and organisations: [brain-aggregate.md](brain-aggregate.md).
+`aggregate` is a fifth, shared class: a person's sessions only ever count toward patterns seen across many people, never quoted or traceable to them; agreeing to `system` agrees to it too. Its guarantees: [brain-aggregate.md](brain-aggregate.md).
 
 ## `eligible` (`apps/brain/eligibility.py::eligible`)
 
@@ -512,7 +512,7 @@ it. See `docs/architecture/brain-knowledge-graph.md`.
 
 ## Every reader is placed
 
-Every learner is registered, dark, by `registry.LEARNERS` (migrations `0007`, `0038` and `0042` seed the same rows): it reads nothing until
+Every learner is registered, dark, by `registry.LEARNERS` (a migration seeds its row): it reads nothing until
 someone gives it an operator and enables it, and coaching reads through its own leg (§ Coaching is `individual`). `tests/test_message_readers_are_registered.py` lists every server
 module that reads a session's transcript rows and why it may (the chat itself, ingest, plumbing, a person sharing their own
 session, a notification); a new reader fails it until it is placed (calling the core read
@@ -544,5 +544,5 @@ schedule, `brain_read`, the learned set and `brain_emit`'s fold by key are those
 
 ## Limits
 
-The `individual` and `memory` learners have no scheduler and take no target (`targets.kind_refusal`); coach and manager
+A learner about a person takes only that person as its target (`modes.refusal`; what each mode takes: `modes.MODES`); coach and manager
 reading of transcripts is the coaching leg, not a brain read. No workspace reads a transcript through the brain until its owners or admins turn "Learning reads" on.

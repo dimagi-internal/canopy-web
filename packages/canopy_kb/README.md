@@ -34,10 +34,9 @@ deletes one).
 **Curators.** A curator's own code keeps only what is particular to its publisher (where
 it puts things, how items are typed, its tables and guide) and calls `canopy_kb.prep`
 for the rest: `pip install 'canopy-kb[prep] @ git+ssh://git@github.com/dimagi-internal/canopy-web.git#subdirectory=packages/canopy_kb'`.
-Eva's GiveWell adapters (`lib/kb_givewell`) are the worked example.
 
 No embeddings are involved. `search` is words over passages and catalog cards, ordered
-by the host's reranker; the agent then opens and greps documents. On 70 GiveWell
-questions that beat one-shot embedding search (35.5/40 fact questions against 28.5).
+by the host's reranker; the agent then opens and greps documents. On a 70-question
+benchmark that beat one-shot embedding search (35.5/40 fact questions against 28.5).
 `vectors.py`, `KB.passages()` and `search`'s `semantic` hook stay so a host can turn
 vectors back on without a schema change; canopy-web keeps them off (`KB_VECTORS`).

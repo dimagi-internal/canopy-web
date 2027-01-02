@@ -230,7 +230,7 @@ failure again.
   route records (`request.auth_credential["type"]`; none = `session`), what it reaches, whether
   it may mint another credential (a session or a PAT only, and not a login issued for one turn or
   machine, nor a session a token opened: `middleware.minting_refusal`), whether it is a turn speaking for
-  its asker (a caller token: refused where only the person may act), and whether it may carry
+  its asker (a caller token or an act-as-you token: refused where only the person may act), and whether it may carry
   `X-Canopy-On-Behalf-Of` (a PAT). Ask the table (`kinds.speaks_for_a_turn(request)`,
   `kinds.kind_of(cred).may_mint`); `tests/test_token_kinds.py` fails a comparison against a
   kind's name written out anywhere else. A type the table does not know is never the person

@@ -341,8 +341,8 @@ page starts and how many match (when asked) travel beside it: headers over REST 
 array in a page, fields beside the rows for an agent and an MCP tool. The next page starts at the last row's sort value
 and id, never at a row number, so records added or deleted meanwhile shift nothing; by `created_at` each record is seen
 once. A filter list above `MAX_LIST` values is refused, not cut, and an empty one matches nothing. `where` also takes a
-range (`gt`, `gte`, `lt`, `lte`) on a number, a date or a record's own times. Tasks say `more` but have no next page: narrow
-the read instead. What an encrypted collection can do of this is in [`app-encryption.md`](app-encryption.md).
+range (`gt`, `gte`, `lt`, `lte`) on a number, a date or a record's own times. Tasks page by due date (`by_due`) and give no
+count. What an encrypted collection can do of this is in [`app-encryption.md`](app-encryption.md).
 
 There is no index on a record's fields: a match or an order on one reads the app's records of that collection, which
 stays well under a tenth of a second at 20,000 small ones. Reads by `created_at` use an index.
@@ -423,7 +423,7 @@ Template pages draw what the workspace adds without knowing it (`FieldInputs` /
    the access), by the person's own MCP client (`get_workspace_app_guide` →
    `start_workspace_app_draft` → `add_workspace_app_change` → `check_workspace_app_draft`,
    under the person's own rights), or by the page's own forms.
-   The guide is whole by default (every rule, every page's code: 380,000 characters for Hiring).
+   The guide is whole by default (every rule, every page's code: long for an app with many pages).
    `brief=true` gives the rules every change needs and the app without code, sample records or
    check steps; `page=<slug>` one page whole; `topic=<name>` one part of the rules (`guide.topics`:
    each paragraph of `CONTRACT` that opens with a heading in capitals). Agents are pointed at brief.
@@ -455,7 +455,7 @@ A template update is taken as a draft (`upgrade=true`), and so is a whole new ve
   `connect-src 'none'`, no `allow-forms`), compiler, kit and protocol. An app page gets an
   `app` prop; a plain view still refuses writes. A bundle page is the same protocol from
   its own files (§ Bundle pages).
-- **A page's code has its own limit** (`manifest.MAX_PAGE_CODE_BYTES`, 500,000 bytes; views and slot fills keep
+- **A page's code has its own limit** (`manifest.MAX_PAGE_CODE_BYTES`; views and slot fills keep
   `dynamic_views.services.MAX_CODE_BYTES`). The frame compiles it on the reader's device each time the page
   opens: 500 kB took 0.7 to 0.8 s at a mid-range phone's speed and 1.1 to 1.2 s at a slow one's (Chromium's
   page-thread time, slowed 4 and 6 times). Past `WARN_PAGE_CODE_BYTES`, and for code whose names were

@@ -181,8 +181,8 @@ public half is what canopy checks signatures against.
 **Publish a JWKS and give canopy its address as the Signing keys URL** rather than pasting a key:
 
 ```json
-{ "keys": [ { "kty": "OKP", "crv": "Ed25519", "x": "…", "use": "sig",
-              "alg": "EdDSA", "kid": "2026-09-a" } ] }
+{ "keys": [ { "kty": "RSA", "n": "…", "e": "AQAB", "use": "sig",
+              "alg": "PS256", "kid": "2026-09-a" } ] }
 ```
 
 Rotation then costs you nothing here: publish the new key beside the old, switch
@@ -234,7 +234,7 @@ def vouch_for(user) -> dict:
             "email_verified": True,                 # only if your product verified it
         },
         settings.CANOPY_SIGNING_KEY,               # the PRIVATE half. Never leaves here.
-        algorithm="EdDSA",
+        algorithm="PS256",                         # the RSA-4096 key from step 2
     )
     req = urllib.request.Request(
         f"{settings.CANOPY_BASE_URL}/api/auth/contact-token",
@@ -268,7 +268,7 @@ def canopy_token(request):
 
 **Requirements canopy enforces** (the wire contract is
 [sdk/python/README.md](../../sdk/python/README.md#host-grant-contract-v1);
-canopy's side is `apps/embedding/assertions.py`): `EdDSA`, `ES256` or `RS256`
+canopy's side is `apps/embedding/assertions.py`): `PS256`, or the older `EdDSA`, `ES256` or `RS256`,
 only (never HMAC: the key is public, so a symmetric algorithm would let anyone
 sign); `aud` must match; `exp` at most 120 seconds out; each `jti` works once.
 

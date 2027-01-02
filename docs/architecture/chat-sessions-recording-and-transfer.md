@@ -7,8 +7,8 @@ How a session is recorded and kept (including coaching uploads and a person dele
 - A conversation runs on one agent CLI for life (`Session.cli`, set by its first claim;
   `runner-routing.md` § Which CLI runs a turn): its transcript lives in that CLI's own store.
 - `services.transcript_sourced(session)` is the one question: is a real runner driving
-  this, so does a transcript exist? `Session.origin` means only "how this started" and
-  never decides recording.
+  this, so does a transcript exist? Yes for a session a runner reported, and for any other whose
+  `transcript_sourced` mark was set when it was made or reset; never inferred later.
 - **Transcript-sourced**: the runner's `.jsonl` is the durable source, ordinal-keyed in
   `Message.turn_index`. A send authors **no** second copy of the user's line: it
   becomes durable as the transcript record the agent read; until then it lives in

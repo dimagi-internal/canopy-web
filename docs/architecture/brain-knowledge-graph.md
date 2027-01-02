@@ -6,16 +6,16 @@ Code: `apps/brain/knowledge/`. Routes: `apps/brain/api_knowledge.py`. Tests: `te
 
 ## Why
 
-Without it, Brain's learning lands in separate stores that cannot be joined: findings and proposals (`BrainOutput`),
+What Brain learns rests in separate stores: findings and proposals (`BrainOutput`),
 session-to-project links (`SourceLink`), the per-viewer graph computed on each request (`graph.py`), facts about people
 (`PersonFact`, HCP), project knowledge bases, and each agent's own repo memory. A question that crosses levels ("which
-problems affect the agents working on Kangaroo Care, and which were fixed, by what") needed all of them. The graph is
+problems affect the agents working on this project, and which were fixed, by what") needs all of them. The graph is
 the layer they meet in.
 
 ## Three layers
 
-1. **Evidence** (exists): sources, consent, eligibility, reading, grounding, lineage, the removal cascade. Unchanged.
-2. **Knowledge** (this): entities and facts derived from evidence and canopy's records. Holds no words from a session.
+1. **Evidence**: sources, consent, eligibility, reading, grounding, lineage, the removal cascade.
+2. **Knowledge** (this doc): entities and facts derived from evidence and canopy's records. Holds no words from a session.
 3. **Use**: the read API (and its MCP tools) for people and agents; agents' own lessons in their own namespace.
 
 Core Brain (canopy-web) owns layers 1 and 2 for every agent alike. Agent Brain (each agent's skills, lenses, turn
@@ -151,9 +151,3 @@ The graph serves dedicated Brain runs and questions someone asks; it is not put 
   <problem|practice|pattern|risk>` in the agent's namespace, read by the agent and its owner while they may read the
   output. Which lessons reached which agents, and whether the problem came back after, is then a query.
 * **Audits do not verify**: a random audit's label is an agent's; it measures learning and confirms no fact.
-
-## What comes next
-
-1. **Calibration per predicate** from audits, and a per-fact audit of what learners state, once finding-level audits
-   have enough labels to show where stated facts go wrong.
-2. **More origins.** Session-to-project links, task and PR records, meetings, as each gets a rule for who reads it.

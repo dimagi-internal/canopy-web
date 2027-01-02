@@ -31,4 +31,4 @@ capability's pool. That is why `--dir` is the form to use, and why it refuses a 
 with no manifests (and one holding a misnamed `capability.yml`) instead of publishing an
 empty list.
 
-`--spec` (the pre-2026-10-26 form) is retired and exits 2 with this usage.
+There is no `--spec` (publishing from a runtime spec file): it exits 2 with this usage.

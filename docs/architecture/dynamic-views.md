@@ -39,7 +39,7 @@ one only from `window.parent` at an origin the server named in the shell (`windo
 **The frame can do nothing on its own.** Opaque origin: no canopy cookies, storage or DOM.
 Its CSP (`frame.py::csp`) sets `sandbox allow-scripts` so the document is opaque even opened
 directly, `connect-src 'none'` (no fetch, XHR, WebSocket, EventSource), and `frame-ancestors`
-canopy's own origins. `DynamicViewFrameMiddleware` answers before sessions and auth, so the
+canopy's own origins, its extension's and, for an app page on a host site, that site's. `DynamicViewFrameMiddleware` answers before sessions and auth, so the
 response never carries a `Set-Cookie`.
 
 **A PDF is read in the frame.** `canopy.pdf.text` (`frame/pdf.ts`) runs pdf.js in the sandbox, on its main
@@ -55,7 +55,7 @@ session, so the route's own gate decides what comes back. A view can show nothin
 not already read. `services.create`/`update` check declared sources against the same catalog, so a
 bad source is refused when the view is written, not on every draw.
 
-**Its writes are what it declares**: an agent task (below), a Salesforce call (§ Declared
+**Its writes are what it declares**: an agent task (below), a Salesforce or Google call (§ Declared
 connections) and, on a project view, a status move on that project's tasks (§ Declared task
 actions). Nothing else about a view writes. For an agent task, its code may
 call `canopy.runAgentTask(...)`, and the page starts that agent task
@@ -111,9 +111,10 @@ buttons and does not offer them as actions.
 canopy's own panel lists, on a page in workspace W, W's agents (`DelegatedToken.own_panel` /
 `page_workspace`, `apps/embedding/delegation.py::offered_agent_ids`).
 
-## Declared connections (Salesforce calls)
+## Declared connections (Salesforce and Google calls)
 
-A view may call Salesforce through canopy-web only as it declared: `connections` on the view
+A view may call Salesforce, or Google on the viewer's own account only (`calls.VIEWER_ONLY`), through
+canopy-web only as it declared: `connections` on the view
 (snapshotted on every revision, restored with the code), validated on save by
 `apps/connections/declarations.py` (its limits and rules are there). Code calls
 `canopy.connection.request(...)`; the page refuses anything undeclared

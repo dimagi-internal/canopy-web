@@ -7,8 +7,8 @@ the key but cannot use it. An approver's browser opens the key on a passkey touc
 for the agent's session itself and seals the session to the agent's machines. A standing agent's
 machines hold their own sealed copy and ask STS themselves.
 
-Both paths run side by side until the custodial one is retired: a grant's `delivery` is
-`custodial` (canopy-web's task role assumes the role, `apps/agents/api_aws.py`) or `sealed`.
+A grant's `delivery` is `sealed` or, for `labs-read` only, `custodial` (canopy-web's task role
+assumes the role, `apps/agents/api_aws.py`), until that path is retired (§4).
 
 ## 1. Deploy the users and trust (connect-labs)
 
@@ -50,7 +50,7 @@ printed and never sent unsealed.
 ## 3. Migrate
 
 - The canopy CLI asks `canopy aws request --delivery auto` by default: sealed when the role has an
-  approvers' key, custodial otherwise. `canopy aws credentials` tries the sealed source first
+  approvers' key, custodial otherwise (refused for a role that is sealed only, §4). `canopy aws credentials` tries the sealed source first
   (`POST /api/agents/{slug}/aws-credentials/sealed`) and falls back to canopy-web's own route.
   A grant answers only the conversation that asked (`apps/agents/aws_askers.py`): another one asks for its own.
   Update the CLI on every runner (`canopy update`).
@@ -71,17 +71,18 @@ printed and never sent unsealed.
   machine's key; the machine's AWS broker opens its approved session (§ The AWS broker). On a box whose broker
   predates that, `canopy aws request` refuses instead of asking a person for a grant the turn could not open.
 
-## 4. Retire the custodial path (a week later)
+## 4. Retire the custodial path
 
-Done for the write roles (`labs-readwrite`, `labs-config`): `settings.CANOPY_AWS_SEALED_ONLY_ROLES`
-refuses a custodial request or vend for them, `deploy/aws/canopy-web-task-role.cfn.yaml` no longer
-allows assuming them, and their trust no longer names `canopy-web-task-role` (connect-labs). `labs-read`
-stays custodial for now.
+The write roles (`labs-readwrite`, `labs-config`) are sealed only: `settings.CANOPY_AWS_SEALED_ONLY_ROLES`
+refuses a custodial request or vend for them, `deploy/aws/canopy-web-task-role.cfn.yaml` does not
+allow assuming them, and their trust does not name `canopy-web-task-role` (connect-labs). `labs-read`
+may still be custodial.
 
-Once CloudTrail shows no `AssumeRole` by `canopy-web-task-role` on the three roles for a week:
+To retire it there too, once CloudTrail shows no `AssumeRole` by `canopy-web-task-role` on `labs-read`'s
+role for a week:
 
-1. connect-labs: drop `BrokerRoleName` from the three roles' trust, and canopy-web: drop the
-   `assume-labs-*` statements from `deploy/aws/canopy-web-task-role.cfn.yaml`. canopy-web then
+1. connect-labs: drop `BrokerRoleName` from that role's trust, and canopy-web: drop the
+   `assume-labs-observe` policy from `deploy/aws/canopy-web-task-role.cfn.yaml`. canopy-web then
    cannot reach labs at all.
 2. canopy-web: make `sealed` the only delivery, then remove `POST aws-credentials`,
    `aws_grants.live_grant` and `api_aws.sts_client` and their tests; the CLI drops its fallback.

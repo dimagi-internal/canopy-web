@@ -231,10 +231,11 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
   error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
   no one may read it, so a hand-off (which makes its person a participant) would open it, and the run
-  archives it itself when it ends (`apps/brain/runs.py::finish`).
+  archives it itself when it ends (`apps/brain/runs.py::finish`). Nor one waiting for a pull request, a workflow run or a
+  time (`PullRequestWatch.live_in_session`).
 * **A person's email closes once it is answered** (`staleness.answered_mail_q`, `close_policy.judge_answered_mail`):
   they have the reply in their inbox, so the session holds nothing for them. The same settle archives it when its newest
-  turn was mail, ran in auto mode, ended done and said `finished` (`set_handback`), nothing is still at work under it,
+  turn was mail (or the end of a wait that mail's work set), ran in auto mode, ended done and said `finished` (`set_handback`), nothing is still at work under it,
   no newer mail waits on the thread, no person has written in the session itself, and its last words ask nothing. Anything else stays open and leaves the
   list a day after its last turn (`staleness.CLOUD_CHAT_IDLE`). New mail on the thread reopens it, and so may
   a person; one reopened by hand is left alone until a turn has run in it.

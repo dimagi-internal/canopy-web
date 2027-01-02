@@ -1,8 +1,8 @@
 # E2E tests (Playwright)
 
 Browser tests for the agent workspace (`/agents/echo`) — board grouping, the
-section panels, and the five task actions (approve / decline / reply / dispatch / done),
-including acting from the fleet's Waiting on you on `/supervisor`.
+section panels, and acting on a task (start, answer, decline, reply, done) — and for
+chat, apps, vault keys and the phone layout, one spec file each.
 
 ```bash
 cd frontend && npm run test:e2e
