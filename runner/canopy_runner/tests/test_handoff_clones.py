@@ -649,6 +649,31 @@ def test_a_test_copy_that_cannot_be_packed_is_named_and_keeps_no_machine(session
         assert not handoff.own_work(m) and not handoff.why_not_whole(m) and not handoff.clones_with_work(wt, log)
 
 
+@pytest.mark.parametrize("linked", [True, False])
+def test_repos_a_pytest_run_made_take_no_room_from_real_work(session, origin, tmp_path, in_temp, monkeypatch, linked):  # noqa: F811
+    """One run of a suite left more of them than a move packs, each with a remote, and the machine was kept."""
+    wt, log = session
+    made = []
+    for n in range(3):
+        folder = tmp_path / "scratch" / "a-run" / f"test_it{n}"
+        folder.mkdir(parents=True)
+        made.append(clone(origin, folder / "repo"))
+        git(made[-1], "remote", "add", "github", "https://github.com/acme/widgets.git")
+        (made[-1] / "app.py").write_text("changed\n")
+        say(log, f"cd {folder} && git clone -q {origin} repo", wt)
+    if linked:      # as pytest leaves it: only the newest is linked to
+        (tmp_path / "scratch" / "a-run" / "test_itcurrent").symlink_to(made[-1].parent)
+    work = beside(origin, tmp_path, log, wt, name="work")
+    (work / "app.py").write_text("real\n")
+    monkeypatch.setattr(handoff, "MAX_CLONES", 1)
+    _, m = handoff.capture(wt, session_log=log)
+    tests, left = ([x["path"] for x in m[k]] for k in ("clones_tests", "clones_left"))
+    if linked:
+        assert tests == [str(c) for c in made] and not left and [c["path"] for c in m["clones"]] == [str(work)]
+    else:
+        assert left == [str(c) for c in made[1:]]
+
+
 @pytest.mark.parametrize("how", ["another remote", "through its folder", "its folder is gone", "elsewhere"])
 def test_a_copy_that_may_be_real_work_still_keeps_its_machine(
         session, origin, tmp_path, in_temp, monkeypatch, how):  # noqa: F811

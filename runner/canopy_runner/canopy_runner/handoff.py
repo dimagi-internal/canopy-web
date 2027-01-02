@@ -314,6 +314,23 @@ def _test_copy(clone: Path) -> bool:
         return False
 
 
+def _made_by_pytest(path: Path) -> bool:
+    """Is `path` in a folder pytest gave a test, in the temporary folder? pytest empties those itself, and one run
+    of a suite leaves dozens of repos in them, some with a remote. It numbers each folder (`test_x0`) and keeps a
+    link beside it to the newest (`test_xcurrent`); without that link, False."""
+    path = Path(os.path.realpath(path))
+    for root in _temp_roots():
+        for p in (path, *path.parents) if path.is_relative_to(root) else ():
+            if p == root:
+                break
+            stem = p.name.rstrip("0123456789")
+            newest = p.with_name(f"{stem}current")
+            if stem != p.name and newest.is_symlink() and re.fullmatch(
+                    re.escape(stem) + r"\d+", os.path.basename(os.readlink(newest))):
+                return True
+    return False
+
+
 def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
     """(origin as another machine can reach it, what of `clone` is on it, its default branch), the last
     two as `git rev-list` names them. In a clone of a folder here, `origin/x` is that folder's own
@@ -730,6 +747,8 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
     """(carried as (archive, its manifest row), left behind with why, clean) of `found`. One
     under `scratch` with no commit yet is left to `scratch_files`."""
     carried, left, clean = [], [], []
+    made = {p for p in found if _made_by_pytest(p)}     # never packed, and never in the way of real work
+    found = [p for p in found if p not in made]
     until = time.monotonic() + CLONES_SECONDS
     for n, path in enumerate(found):
         row = {"path": str(path), "repo": ""}
@@ -766,6 +785,7 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
     for row in left:
         row["test"] = _test_copy(Path(row["path"]))
+    left += [{"path": str(p), "repo": "", "test": True, "why": "a run of pytest made it"} for p in sorted(made)]
     return carried, left, clean
 
 

@@ -32,6 +32,7 @@ def git(cwd, *args):
 
 @pytest.fixture
 def box(cloud_runner, monkeypatch, tmp_path):
+    monkeypatch.setattr(handoff, "_temp_roots", lambda: [])     # this test's own folder is one pytest made
     for k, v in (("GIT_AUTHOR_NAME", "t"), ("GIT_AUTHOR_EMAIL", "t@e.com"),
                  ("GIT_COMMITTER_NAME", "t"), ("GIT_COMMITTER_EMAIL", "t@e.com")):
         monkeypatch.setenv(k, v)
@@ -367,7 +368,8 @@ def own_user(cloud_runner, box, monkeypatch):
         attempt.mkdir(parents=True)
         # In that process too, `box.origin` (a folder) stands for GitHub: the agent can reach it anywhere.
         flag, boot, *rest = f["argv"][1:]
-        boot = boot.replace("getattr(pkg.handoff,", "pkg.handoff._only_here = lambda url: not url\ngetattr(pkg.handoff,")
+        boot = boot.replace("getattr(pkg.handoff,", "pkg.handoff._only_here = lambda url: not url\n"
+                            "pkg.handoff._temp_roots = lambda: []\ngetattr(pkg.handoff,")
         assert "_only_here" in boot, boot
         done = subprocess.run([sys.executable, flag, boot, *rest], cwd=f["cwd"], capture_output=True, text=True,
                               env={**os.environ, **json.loads(body), "TMPDIR": str(private)})

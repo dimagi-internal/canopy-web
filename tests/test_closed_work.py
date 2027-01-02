@@ -251,6 +251,7 @@ def test_the_26_december_loss_replayed_and_the_code_survives(able, tmp_path, mon
     for k in ("AUTHOR", "COMMITTER"):
         monkeypatch.setenv(f"GIT_{k}_NAME", "t")
         monkeypatch.setenv(f"GIT_{k}_EMAIL", "t@example.com")
+    monkeypatch.setattr(box, "_temp_roots", lambda: [])     # this test's own folder is one pytest made
     origin = tmp_path / "origin.git"
     seed = tmp_path / "seed"
     _git(tmp_path, "init", "-q", "-b", "main", str(seed))
