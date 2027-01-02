@@ -7,12 +7,15 @@ and running first, capped at 500. The cursor walk is a separate route so the
 list's existing callers (the web UI, the canopy CLI, MCP) are untouched.
 """
 import datetime as dt
+import importlib
 
 import pytest
+from django.apps import apps as live_apps
 from django.contrib.auth.models import User
 from django.test import Client
 from django.utils import timezone
 
+from apps.canopy_sessions import transcript_read
 from apps.canopy_sessions.models import Message, RunnerBinding, Session
 from apps.harness.models import Runner, Turn
 from apps.workspaces.models import Workspace, WorkspaceMembership
@@ -203,6 +206,30 @@ def test_human_inputs_exclude_program_prompts_but_keep_chat_sends():
     _msg(s, 2, Message.USER, "/hal:turn", author={"name": "JJ", "user_id": user.id})   # a person, by marker
     body = c.get(f"/api/canopy-sessions/{s.id}/human-inputs").json()
     assert [m["turn_index"] for m in body["messages"]] == [1, 2]
+
+
+def _command(name, args):
+    return f"<command-message>{name}</command-message>\n<command-name>/{name}</command-name>\n<command-args>{args}</command-args>"
+
+
+def test_a_command_a_schedule_sent_is_nobodys_typing_and_a_persons_is():
+    """Claude Code stores a command in tags, so a schedule's never read as the prompt it was: its session counted as a person's."""
+    user, ws, _c = _ctx()
+    s = _web(ws, user, "chat", at=T0)
+    Turn.objects.create(chat_session=s, origin="canopy_scheduler", prompt="/ada:brain-findings all: take <one>\n\nthen stop",
+                        idempotency_key="sched:1", workspace=ws)
+    Turn.objects.create(chat_session=s, origin="canopy_web_chat", prompt="/ada:turn now", idempotency_key=f"chat:{s.id}:1",
+                        workspace=ws, initiator_user=user)
+    sent = _msg(s, 0, Message.USER, _command("ada:brain-findings", "all: take <one>\n\nthen stop"))
+    other = _msg(s, 640, Message.USER, _command("ada:brain-findings", "only the first"))
+    persons = _msg(s, 1280, Message.USER, _command("ada:turn", "now"))
+    assert transcript_read.mark_typed(s, [0, 640, 1280]) == 2
+    assert set(s.messages.filter(typed=True)) == {other, persons}
+
+    # What was stored before is judged again. (Delete this half once a deploy has run 0104.)
+    s.messages.update(typed=True)
+    importlib.import_module("apps.canopy_sessions.migrations.0104_scheduled_commands_not_typed").untype(live_apps, None)
+    assert set(s.messages.filter(typed=False)) == {sent}
 
 
 def test_human_inputs_page_forward_with_a_cursor():

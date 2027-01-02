@@ -251,6 +251,17 @@ def test_progress_compares_the_latest_rounds_now_and_before_and_says_when_it_can
     assert progress.progress(["elsewhere"], NOW)["week"] is None
 
 
+def test_sessions_a_person_wrote_in_are_counted_apart_from_those_an_agent_ran_alone(w):
+    _audit(w, verdict="issues", answers={"issues": 2, "read": True, "caught": 1}, labelled_at=NOW)
+    for read in (True, False):
+        BrainAudit.objects.create(capability=w["sys"], workspace=w["ws"], kind="session", source=_session(w, typed=False), frame=1,
+                                  drawn=1, labeller=w["ada"].user, week=WEEK, verdict="issues", labelled_at=NOW,
+                                  answers={"issues": 3, "read": read, "caught": 0})
+    person, alone = progress.progress(["acme"], NOW)["by_driver"]
+    assert person == {"person": True, "problems": {"count": 1, "of": 1}, "read": {"count": 1, "of": 1}, "caught": {"count": 1, "of": 2}}
+    assert alone == {"person": False, "problems": {"count": 2, "of": 2}, "read": {"count": 1, "of": 2}, "caught": {"count": 0, "of": 3}}
+
+
 def test_a_part_that_got_worse_says_so(w):
     _done(w, 40, False, issues=30)
     _done(w, 40, True, issues=10)

@@ -15,17 +15,22 @@ could work better (`audits.is_improvement`), asked the same questions as a probl
 in place of holding, whether the number it was meant to move did (`imp_helped`). `found` says what became of everything
 raised, project ideas with them, which no audit judges.
 
+`by_driver` splits the audited sessions of every round by whether a person typed in them, because the two fail differently:
+with nobody there, no one says that something is wrong.
+
 `caught` counts the problems in sessions Brain had read; what it never read is `read`'s to show. Several problems in one
 session are not independent, so its verdict is a little too ready to see a change."""
 from __future__ import annotations
 
 import datetime as dt
 
-from django.db.models import Q
+from django.db.models import Exists, OuterRef, Q
 from django.utils import timezone
 
+from apps.canopy_sessions.models import Message
+
 from . import audits, autonomy, findings, health, opinions, outcomes
-from .models import SYSTEM, BrainAudit, BrainOutput, BrainRun
+from .models import SYSTEM, BrainAudit, BrainOutput, BrainRun, BrainSource
 
 EARLIER = 6
 PROBLEMS, IMPROVEMENTS, ALL = "problems", "improvements", "all"
@@ -142,8 +147,22 @@ def _runs(slugs, week: dt.date) -> dict:
     return _line("runs", ALL, True, (sum(new), len(new)), (sum(old), len(old)))
 
 
+def _by_driver(rows) -> list[dict]:
+    """The audited sessions of `rows`, all rounds together, a person's (`Message.typed`) apart from an agent's alone: how
+    many had a problem, how many Brain read, and of the problems in those, how many it caught."""
+    rows = [a for a in rows if a.kind == BrainAudit.SESSION]
+    typed = Message.objects.filter(session=OuterRef("session_id"), role=Message.USER, typed=True)
+    persons = set(BrainSource.objects.filter(Exists(typed), pk__in={a.source_id for a in rows}).values_list("pk", flat=True))
+    out = []
+    for person in (True, False):
+        mine = [a for a in rows if (a.source_id in persons) is person]
+        out.append({"person": person, **{key: dict(zip(("count", "of"), count(mine))) for key, count in (
+            ("problems", _problems), ("read", _read), ("caught", _caught(*audits.MATCHED[0])))}})
+    return out
+
+
 def progress(slugs, now=None) -> dict:
-    """`{week, waiting, parts}` for the workspaces `slugs`: the week the latest finished round asked about (None before
+    """`{week, waiting, parts, by_driver}` for the workspaces `slugs`: the week the latest finished round asked about (None before
     the first) and how many of the audits drawn still wait for a label."""
     now = now or timezone.now()
     rounds: dict[dt.date, list] = {}
@@ -155,6 +174,7 @@ def progress(slugs, now=None) -> dict:
     parts = [_line(key, about, up, count([a for a in latest if not a.before]), count([a for a in latest if a.before]),
                    [(w, count([a for a in rounds[w] if not a.before])) for w in old]) for key, about, up, count in AUDITED]
     return {"week": week, "waiting": BrainAudit.objects.filter(workspace_id__in=list(slugs), labelled_at=None).count(),
+            "by_driver": _by_driver([a for got in rounds.values() for a in got]),
             "parts": [*parts, _held(slugs, now), _helped(slugs, now), _runs(slugs, week or audits.round_week(now))]}
 
 

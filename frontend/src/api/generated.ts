@@ -74848,6 +74848,20 @@ export interface components {
             readonly waiting: number;
         };
         /**
+         * BrainProgressDriver
+         * @description The audited sessions of every round that a person typed in, or those no person did.
+         */
+        readonly BrainProgressDriver: {
+            /** Person */
+            readonly person: boolean;
+            /** @description The sessions with a problem in them. */
+            readonly problems: components["schemas"]["BrainProgressShare"];
+            /** @description The sessions learning had read. */
+            readonly read: components["schemas"]["BrainProgressShare"];
+            /** @description Of the problems in the sessions it read, those it found. */
+            readonly caught: components["schemas"]["BrainProgressShare"];
+        };
+        /**
          * BrainProgressOut
          * @description Is Brain getting better, part by part (`apps/brain/progress.py`).
          */
@@ -74864,6 +74878,11 @@ export interface components {
             readonly waiting: number;
             /** Parts */
             readonly parts: readonly components["schemas"]["BrainProgressPart"][];
+            /**
+             * By Driver
+             * @description A person's sessions, then those agents ran alone.
+             */
+            readonly by_driver: readonly components["schemas"]["BrainProgressDriver"][];
             /**
              * Found
              * @description What became of what learning raised, by kind, of the outputs you may read.

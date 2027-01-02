@@ -177,7 +177,7 @@ function setup(owner = false, url = '/w/dimagi/brain?tab=setup') {
     { name: 'Careful', now: false, earned: true, judged: 0, held: 0, days: 7, sure: 0.5, sure_once: null },
     { name: 'Bold', now: false, earned: true, judged: 40, held: 0.75, days: 30, sure: 0.4, sure_once: 0.7 },
     { name: 'Maximum', now: true, earned: false, judged: 0, held: 0, days: null, sure: 0.25, sure_once: 0.25 }] })
-  getBrainProgress.mockResolvedValue({ week: '2026-12-14', waiting: 3, parts: [
+  getBrainProgress.mockResolvedValue({ week: '2026-12-14', by_driver: [], waiting: 3, parts: [
     { key: 'problems', about: 'all', more_is_better: false, now: { count: 12, of: 40 }, before: { count: 24, of: 40 }, verdict: 'improved', less_often: 0,
       earlier: [{ week: '2026-11-30', count: 28, of: 40 }, { week: '2026-12-07', count: 26, of: 40 }] },
     { key: 'held', about: 'problems', more_is_better: true, now: { count: 4, of: 8 }, before: { count: 0, of: 0 }, verdict: 'too_few', earlier: [], less_often: 2 },

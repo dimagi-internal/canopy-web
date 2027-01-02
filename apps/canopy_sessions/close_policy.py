@@ -20,7 +20,6 @@ changes after the turn ended; the settle's clock is the backstop.
 from __future__ import annotations
 
 import logging
-import re
 from collections.abc import Callable
 from dataclasses import dataclass
 
@@ -251,15 +250,6 @@ def _typed_here(session: Session, prompts, *, since=None) -> bool:
     return any(_prompt_of(m.plaintext) not in prompts for m in typed.only("plaintext"))
 
 
-_COMMAND_LINE = re.compile(r"\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>([^<]*)</command-name>\s*"
-                           r"(?:<command-message>[^<]*</command-message>\s*)?"
-                           r"(?:<command-args>((?:(?!</command-args>).)*)</command-args>\s*)?", re.DOTALL)
-
-
 def _prompt_of(line: str) -> str:
-    """A transcript's user line as the prompt that was sent, normalized, spacing aside. Claude Code logs a slash
-    command ("/ada:turn --thread x") as tags around its name and arguments, without the space between them."""
-    command = _COMMAND_LINE.fullmatch(line or "")
-    if command is not None:
-        line = f"{command[1].strip()} {(command[2] or '').strip()}"
-    return " ".join(transcript_read._normalized_prompt(line).split())
+    """A transcript's user line as the prompt that was sent, normalized, spacing aside."""
+    return " ".join(transcript_read._normalized_prompt(transcript_read.command_as_sent(line)).split())
