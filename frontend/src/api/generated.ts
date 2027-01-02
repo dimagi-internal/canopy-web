@@ -48290,6 +48290,8 @@ export interface components {
              * @default false
              */
             readonly finish_first: boolean;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48438,6 +48440,11 @@ export interface components {
              */
             readonly finish_first: boolean;
             /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48512,6 +48519,11 @@ export interface components {
             readonly always_run?: boolean | null;
             /** Finish First */
             readonly finish_first?: boolean | null;
+            /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**
@@ -48598,6 +48610,8 @@ export interface components {
              * @default false
              */
             readonly finish_first: boolean;
+            /** Close When Finished */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify: readonly string[];
             /**
@@ -48838,6 +48852,11 @@ export interface components {
              */
             readonly finish_first: boolean;
             /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
+            /**
              * Notify
              * @default [
              *       "inbox"
@@ -48938,6 +48957,11 @@ export interface components {
             readonly always_run?: boolean | null;
             /** Finish First */
             readonly finish_first?: boolean | null;
+            /**
+             * Close When Finished
+             * @description Whether each run's session closes itself. true: once its agent says it finished and asks nothing, in manual mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change counts from the next run.
+             */
+            readonly close_when_finished?: boolean | null;
             /** Notify */
             readonly notify?: readonly string[] | null;
             /**

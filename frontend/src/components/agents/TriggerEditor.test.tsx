@@ -59,6 +59,41 @@ describe('TriggerEditor agent CLI', () => {
   })
 })
 
+describe('TriggerEditor: each run closes itself', () => {
+  it('is saved when picked, and left out when it was not touched', async () => {
+    render(<TriggerEditor agentSlug="lex" trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    type('Name', 'Daily update')
+    type(/^What should .* do/, 'Write the update')
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(createTrigger).toHaveBeenCalledTimes(1))
+    expect(lastBody()).not.toHaveProperty('close_when_finished')
+    fireEvent.change(screen.getByLabelText('Each run closes itself'), { target: { value: 'on' } })
+    await waitFor(() => expect(screen.getByText<HTMLButtonElement>('Save').disabled).toBe(false))
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(createTrigger).toHaveBeenCalledTimes(2))
+    expect(lastBody()).toMatchObject({ close_when_finished: true })
+  })
+
+  it('goes back to canopy deciding', async () => {
+    render(<TriggerEditor agentSlug="lex" trigger={partial({ id: 3, kind: 'cron', name: 'Daily', prompt: 'Go', cron: '0 9 * * *',
+      timezone: 'UTC', turn_mode: '', close_when_finished: true })} onClose={vi.fn()} onSaved={vi.fn()} />)
+    expect(screen.getByLabelText<HTMLSelectElement>('Each run closes itself').value).toBe('on')
+    fireEvent.change(screen.getByLabelText('Each run closes itself'), { target: { value: 'auto' } })
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalled())
+    expect(updateTrigger.mock.lastCall?.[2]).toMatchObject({ close_when_finished: null })
+  })
+
+  it('is not offered for mail or a job, which have no session of their own', () => {
+    render(<TriggerEditor agentSlug="lex" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
+    pick('Mail from one sender')
+    expect(screen.queryByLabelText('Each run closes itself')).toBeNull()
+    pick('On a schedule')
+    fireEvent.click(screen.getByText('Run a job (no AI)'))
+    expect(screen.queryByLabelText('Each run closes itself')).toBeNull()
+  })
+})
+
 describe('TriggerEditor inbound mail', () => {
   it('sends the sender binding, no cron, and the turn mode', async () => {
     render(<TriggerEditor agentSlug="hal" canSetJob trigger={null} onClose={vi.fn()} onSaved={vi.fn()} />)
