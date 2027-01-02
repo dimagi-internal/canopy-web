@@ -39,16 +39,18 @@ export function whyReplaced(r: RunnerFleetReplacementOut): string {
   return r.asked_by_email ? `Asked by ${r.asked_by_email}` : 'Asked for'
 }
 
-/** "26 moved (2 were stopped first), 9 closed". */
+/** "4 moved (2 stopped at the limit), 22 quiet, only given the new machine, 9 closed as finished". */
 export function sessionWords(r: RunnerFleetReplacementOut): string {
   const parts: string[] = []
-  if (r.moved) {
+  const quiet = r.reassigned ?? 0
+  if (r.moved > quiet) {
     const how = [
       r.stopped ? `${r.stopped} stopped at the limit` : '',
       r.asking ? `${r.asking} waiting for an answer` : '',
     ].filter(Boolean)
-    parts.push(`${r.moved} moved${how.length ? ` (${how.join(', ')})` : ''}`)
+    parts.push(`${r.moved - quiet} moved${how.length ? ` (${how.join(', ')})` : ''}`)
   }
+  if (quiet) parts.push(`${quiet} quiet, only given the new machine`)
   if (r.closed) parts.push(`${r.closed} closed as finished`)
   if (r.refused) parts.push(`${r.refused} could not move at first`)
   const found = r.closed_looked_at

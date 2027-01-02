@@ -424,7 +424,10 @@ def drain_one(leave: RunnerLeave, session: Session) -> dict | None:
     h = session.handoffs.first()
     note = (h.capture_note if h is not None and h.capture_status != SessionHandoff.PENDING
             else "")
-    return {"outcome": MOVED, "why": note, "to": target.name, "ended": ended}
+    # Quiet since an earlier move, its work still held by canopy-web: nothing of it was ever on this box, so
+    # nothing was packed, copied or started. It only has a new box to start on (`handoff._retarget`).
+    reassigned = h is not None and h.parked and h.source_runner_id != source.pk
+    return {"outcome": MOVED, "why": note, "to": target.name, "ended": ended, "reassigned": reassigned}
 
 
 def as_whom(leave: RunnerLeave, session: Session) -> dict:
@@ -808,7 +811,8 @@ def report(leave: RunnerLeave) -> dict:
     for sid, o in outcomes.items():
         if o.get("outcome") in (MOVED, CLOSED) and sid not in on_box:
             sessions.append({"session_id": sid, "state": o["outcome"], "why": o.get("why") or "",
-                             "to": o.get("to") or "", "ended": o.get("ended") or FINISHED})
+                             "to": o.get("to") or "", "ended": o.get("ended") or FINISHED,
+                             "reassigned": bool(o.get("reassigned"))})
     ended = {k: sum(1 for x in sessions if x.get("ended") == k) for k in (FINISHED, STOPPED, ASKING)}
     count = {k: sum(1 for x in sessions if x["state"] == k) for k in (WAITING, MOVED, CLOSED, REFUSED)}
     executing = Turn.objects.filter(claimed_by=runner, status__in=list(EXECUTING)).count()

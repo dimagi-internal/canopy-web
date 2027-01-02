@@ -348,7 +348,10 @@ class RunnerFleetReplacementOut(Schema):
     ended_at: dt.datetime | None = None
     #: How its sessions went. `stopped` and `asking` are among the moved: cut off at the
     #: limit, or waiting for a person's answer. `refused`: could not move at some point.
+    #: `reassigned`, among the moved too: quiet since an earlier move, so nothing was copied or started, it only
+    #: has a new machine to start on. 0 on a record from before this was counted.
     moved: int = 0
+    reassigned: int = 0
     closed: int = 0
     stopped: int = 0
     asking: int = 0
