@@ -12,6 +12,8 @@ canopy started (a schedule's), when both answer to the same person, or to nobody
 """
 from __future__ import annotations
 
+from django.db.models import Q
+
 from apps.canopy_sessions import access
 from apps.workspaces import role_cap
 
@@ -30,6 +32,11 @@ def marked(turn: Turn) -> bool:
     """Whether an agent's own login sent `turn`'s message as needed before the running turn ends."""
     return ((turn.origin_ref or {}).get(BEFORE_TURN_ENDS) is True and turn.initiator_kind == who.USER
             and getattr(turn.initiator_user, "agent_identity", None) is not None)
+
+
+def marked_q() -> Q:
+    """`marked`, for a Turn queryset."""
+    return Q(**{f"origin_ref__{BEFORE_TURN_ENDS}": True}, initiator_kind=who.USER, initiator_user__agent_identity__isnull=False)
 
 
 def may_join(turn: Turn, holder: Turn) -> bool:
