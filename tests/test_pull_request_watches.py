@@ -452,6 +452,22 @@ def test_the_answer_is_about_the_commit_just_pushed_not_one_read_a_moment_ago(w,
     assert _watch(agent)["watching"] is True
 
 
+def test_github_cannot_answer_a_new_wait_from_its_own_copy_of_a_minute_ago(w, github, monkeypatch):
+    """GitHub hands anyone who asks without a login the same answer to the same address for a minute: after a push, the
+    commit before it and its failed check."""
+    monkeypatch.setattr(github_public, "FRESH_S", 60)
+    kept: dict = {}
+
+    def through_a_cache(path, params):
+        return kept.setdefault((path, json.dumps(params)), github(path, params))
+    monkeypatch.setattr(github_public, "_raw_get", through_a_cache)
+    agent = w.login(w.turn(w.owner))
+    github.checks(_check())
+    assert _watch(agent)["watching"] is False
+    github.checks(_check(conclusion=None))
+    assert _watch(agent)["watching"] is True
+
+
 @pytest.mark.parametrize("checks", [
     [_check(conclusion=None)], [_check("optional"), _check(conclusion="success")],
     [_check(), _check("t", None, at="10:06")]])
