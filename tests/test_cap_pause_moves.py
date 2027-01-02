@@ -94,11 +94,14 @@ def test_a_run_the_cap_cut_short_is_carried_on_on_the_target(
     run = _turn(s, status=Turn.DONE, claimed_by=laptop, claimed_at=now - dt.timedelta(seconds=13),
                 finished_at=now, result_note=CAP_TEXT,
                 origin_ref={"schedule_id": 47, "schedule_name": "Weekly goal review"})
+    Message.objects.create(session=s, turn_index=1, role=Message.TOOL_USE, content={
+        "id": "a", "name": "Agent", "input": {"description": "Read the goals"}})
     _cap(laptop, django_capture_on_commit_callbacks)
 
     assert _bound_to(s) == ctx.new.id
     h = SessionHandoff.objects.get(session=s)
     assert h.carry_on and h.carries_on_from_id == run.pk
+    assert "- the step Agent: Read the goals" in h.brief and "No person refused it" in h.brief
     assert "ended at the cap" in h.brief and "run the weekly goal review" in h.brief
     # Settled, the turn on the target carries the work on as the run it was cut from.
     h = handoff.settle(h)

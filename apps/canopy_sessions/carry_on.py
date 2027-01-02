@@ -22,7 +22,7 @@ from apps.harness import repeat, triggers
 from apps.harness import services as harness_services
 from apps.harness.models import Runner, Turn
 
-from .models import RunnerBinding, Session
+from .models import Message, RunnerBinding, Session
 
 #: The most of the stopped run's own prompt the new turn repeats.
 MAX_REQUEST = 4000
@@ -73,12 +73,16 @@ TYPED_BRIEF = (
 WROTE_HERE = (
     "Somebody has written in this conversation since your last run was stopped. Read that first: if it ends the work "
     "below or asks for something else instead, do not carry on with it, and say so in one line.")
-#: The CLI writes a step cut off by a stop as if a person had refused it (`REFUSED`): said here, or
-#: the agent takes the move for a no.
+#: The CLI writes a step cut off by a stop as if a person had refused it, and tells the agent to stop and wait
+#: (`REFUSED`): said here, or the agent takes canopy's stop for a no.
 NOT_A_REFUSAL = (
     "If the conversation says the user did not want to proceed with the last step, or interrupted "
-    "it, that was this stop. No person refused anything.")
+    "it, that was this stop. No person refused it, and its \"stop and wait for the user\" does not hold.")
+#: Added when a person did refuse a step of that run, before the stop.
+REFUSED_BEFORE = "What a person refused earlier in that run stays refused."
 REFUSED = "doesn't want to proceed with this tool use"
+#: What the CLI adds to `REFUSED` when the step was running. A person's no comes before a step runs.
+WAS_RUNNING = "was stopped while running"
 #: For a run a schedule or a rule started. Everything above it was written for a chat with a person in it.
 NOBODY_HERE = (
     "A schedule or a rule started this run, not a person, so do not count on an answer here. Where a note above "
@@ -88,7 +92,7 @@ NOBODY_HERE = (
     "tell whether an outside step happened, do not make it again and do not guess: finish what does not depend on "
     "it, then end, and say what is missing.")
 #: How much of what was under way is named, and of each.
-MAX_UNDER_WAY, MAX_STEP = 12, 200
+MAX_UNDER_WAY, MAX_STEP = 6, 200
 MOVED = "move to this machine"
 STAYED = "move, and then it did not move: you are still on the same machine"
 
@@ -97,7 +101,7 @@ ASK_BRIEF = (
     "waiting for a person's answer. Nothing else was in progress. Ask the question again now, "
     "with the same choices, and wait for the answer, unless the conversation shows it was already "
     "answered. If it asked for permission to take a step, take the same step again so permission "
-    "is asked for again. Do nothing that depends on the answer until you have it.")
+    "is asked for again. Do nothing that depends on the answer until you have it.\n\n" + NOT_A_REFUSAL)
 
 NOT_ALLOWED_BRIEF = (
     "Your run was stopped part way so this conversation could move to this machine, and the "
@@ -128,44 +132,100 @@ def brief(*, source: str, turn: Turn | None, question: str | None, moved: bool =
     `question` again, or carry on with what `turn` was doing."""
     if question is not None:
         return ASK_BRIEF.format(source=source) + (f"\n\nThe question:\n\n{question}" if question else "")
-    text = BRIEF.format(source=source, moved=MOVED if moved else STAYED) + "\n\n" + NOT_A_REFUSAL
-    if going := under_way(turn):
-        text += ("\n\nThis was under way when it stopped, and none of it goes on by itself. What you "
-                 "started in the background may have ended before; check, and start again only what is "
-                 "still needed:\n\n" + "\n".join(f"- {x}" for x in going))
+    text = BRIEF.format(source=source, moved=MOVED if moved else STAYED) + what_was_cut(turn, stopped=True)
     if turn is not None and triggers.describe(turn):
         text += "\n\n" + NOBODY_HERE
     return _with_request(text, turn)
 
 
+#: The ledger's and the transcript's names for a tool call and its answer.
+_STEP = {"tool_start": "tool_start", "tool_use": "tool_start", "tool_end": "tool_end", "tool_result": "tool_end"}
+
+
+def what_was_cut(turn: Turn | None, *, stopped: bool = False) -> str:
+    """What a brief adds about the steps and subagents that ended with `turn`: which they were, that no person
+    refused them, and that they may be started again. "" when nothing was cut, unless canopy `stopped` the run:
+    the CLI then writes that the user interrupted it whatever it was doing, and the last rows may come late."""
+    going, refused = _cut_and_refused(turn)
+    if not (going or stopped):
+        return ""
+    text = f"\n\n{NOT_A_REFUSAL}" + (f" {REFUSED_BEFORE}" if refused else "")
+    if going:
+        more = len(going) - MAX_UNDER_WAY
+        text += ("\n\nThis was under way when it stopped, and the stop ended it, not a person. You may start it "
+                 "again, a subagent too: first check what each had done and whether it ended before or still runs, "
+                 "then start again what is still needed:\n\n"
+                 + "\n".join(f"- {x}" for x in going[:MAX_UNDER_WAY]) + (f"\n- and {more} more" if more > 0 else ""))
+    return text
+
+
 def under_way(turn: Turn | None) -> list[str]:
-    """What stopped with `turn`: the steps cut off part way, what it had started in the
-    background, and the subagents still working."""
+    """What stopped with `turn`: the subagents still working, the steps cut off part way, and what it had started
+    in the background, newest first."""
+    return _cut_and_refused(turn)[0]
+
+
+def _steps_of(turn: Turn) -> list[tuple[str, dict]]:
+    """`turn`'s tool calls and answers in order, and a "cancel_requested" where it was asked to stop: its ledger's,
+    or, for a laptop whose runner only ships the transcript, the rows that came since it was claimed."""
+    events = list(turn.events.filter(kind__in=(*_STEP, "cancel_requested")).order_by("seq")
+                  .values_list("kind", "payload", "ts"))
+    if turn.claimed_at is None or any(kind in _STEP for kind, _p, _ts in events):
+        return [(_STEP.get(kind, kind), p or {}) for kind, p, _ts in events]
+    rows = Message.objects.filter(
+        session_id=turn.home_session_id, created_at__gte=turn.claimed_at,
+        role__in=(Message.TOOL_USE, Message.TOOL_RESULT)).order_by("turn_index")
+    out = [(at, _STEP[role], {**(content if isinstance(content, dict) else {}), "content": text})
+           for role, content, text, at in rows.values_list("role", "content", "plaintext", "created_at")]
+    out += [(ts, kind, {}) for kind, _p, ts in events]
+    return [(kind, p) for _at, kind, p in sorted(out, key=lambda x: x[0])]
+
+
+def _cut_and_refused(turn: Turn | None) -> tuple[list[str], bool]:
+    """(`under_way`, whether a person refused a step of `turn`). Both read the same in the transcript: a refusal is
+    the stop's own only after the run was asked to stop, or when a run that failed ends on one and says the step was
+    running."""
     if turn is None:
-        return []
-    steps, ends = {}, {}
-    for kind, p in (turn.events.filter(kind__in=("tool_start", "tool_end")).order_by("seq")
-                    .values_list("kind", "payload")):
-        p = p or {}
-        if kind == "tool_start":
+        return [], False
+    steps, ends, stopped = {}, set(), False
+    by_stop, refused, last = set(), set(), {}   # `last`: refusals nothing has followed yet
+    for kind, p in _steps_of(turn):
+        if kind == "cancel_requested":
+            stopped = True
+        elif kind == "tool_start":
             steps[p.get("id")] = p
+            refused |= set(last)
+            last = {}
         else:
-            ends[p.get("tool_use_id")] = bool(p.get("is_error")) and REFUSED in str(p.get("content"))
-    out, named = [], set()
+            sid, said = p.get("tool_use_id"), str(p.get("content"))
+            ends.add(sid)
+            if p.get("is_error") and REFUSED in said:
+                if stopped:
+                    by_stop.add(sid)
+                else:
+                    last[sid] = said
+    if turn.status == Turn.FAILED and any(WAS_RUNNING in said for said in last.values()):
+        by_stop |= set(last)
+    else:
+        refused |= set(last)
+    cut, background, named = [], [], set()
     for a in RunnerBinding.objects.filter(session_id=turn.home_session_id).values_list(
             "subagents", flat=True).first() or []:
         if isinstance(a, dict) and a.get("state") == "running":
             named.add(a.get("tool_use_id"))
-            out.append(f"a subagent: {_line(a.get('description') or a.get('agent_type') or 'no description')}")
+            cut.append(f"a subagent: {_line(a.get('description') or a.get('agent_type') or 'no description')}")
     for sid, p in steps.items():
         given = p.get("input") if isinstance(p.get("input"), dict) else {}
-        background = bool(given.get("run_in_background")) or p.get("name") == "Monitor"
-        if sid in named or not (background or ends.get(sid, True)):
+        in_background = bool(given.get("run_in_background")) or p.get("name") == "Monitor"
+        if sid in named or sid in refused or not (in_background or sid not in ends or sid in by_stop):
             continue
         what = given.get("description") or given.get("command") or given.get("file_path") or ""
-        out.append(("in the background, " if background else "the step ") + str(p.get("name") or "a tool")
-                   + (f": {_line(what)}" if what else ""))
-    return out[-MAX_UNDER_WAY:]
+        line = str(p.get("name") or "a tool") + (f": {_line(what)}" if what else "")
+        if in_background:
+            background.insert(0, f"in the background, {line}")
+        else:
+            cut.append(f"the step {line}")
+    return cut + background, bool(refused)
 
 
 def _line(text) -> str:
@@ -264,7 +324,7 @@ def after_cut_off(session: Session, turn: Turn, *, ref: dict, capped: bool = Fal
     """Have a session whose `turn` was cut off with nobody asking (`capped`: by its runner's usage
     limit) carry on where it is, once per cut-off turn. `ref` is added to the new turn's `origin_ref`."""
     return _here(session, turn=turn, key=turn.pk.hex,
-                 prompt=_with_request(CAPPED_BRIEF if capped else CUT_OFF_BRIEF, turn),
+                 prompt=_with_request((CAPPED_BRIEF if capped else CUT_OFF_BRIEF) + what_was_cut(turn), turn),
                  extra={**ref, **({AFTER_CAP: True} if capped else {})})
 
 
