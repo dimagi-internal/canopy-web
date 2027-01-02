@@ -127,8 +127,8 @@ def test_the_run_that_goes_on_is_told_what_stopped_and_that_nobody_refused(late)
     assert carry_on.under_way(late.run) == [
         "a subagent: Audit the docs", "the step Bash: pytest -q tests", "in the background, Bash: Wait for the build"]
     said = carry_on.brief(source="old", turn=late.run, question=None)
-    assert carry_on.NOT_A_REFUSAL in said and "- the step Bash: pytest -q tests" in said and "done.py" not in said
-    assert "rm -r old" not in said and carry_on.REFUSED_BEFORE in said
+    assert "no person refused those" in said and "- the step Bash: pytest -q tests" in said and "done.py" not in said
+    assert "rm -r old" not in said and carry_on.SOME_REFUSED in said
     assert "You may start it again, a subagent too" in said
 
 
@@ -174,8 +174,43 @@ def test_a_fault_that_cut_nothing_adds_nothing_and_a_persons_no_stays_one(late):
 def test_a_stop_says_it_was_no_refusal_even_before_the_last_rows_came(late):
     _stop_asked(late.run)
     said = carry_on.brief(source="old", turn=late.run, question=None)
-    assert carry_on.NOT_A_REFUSAL in said and "under way" not in said and carry_on.REFUSED_BEFORE not in said
+    assert carry_on.NOT_A_REFUSAL in said and "under way" not in said and carry_on.SOME_REFUSED not in said
     assert carry_on.NOT_A_REFUSAL in carry_on.brief(source="old", turn=late.run, question="Send it?")
+
+
+def _helper(sid, **kw):
+    at = timezone.now()
+    return {"tool_use_id": sid, "agent_id": f"ag-{sid}", "description": f"Helper {sid}", "state": "running",
+            "background": False, "started_at": (at - dt.timedelta(minutes=5)).isoformat(), "updated_at": at.isoformat(), **kw}
+
+
+def test_a_helper_is_named_only_when_the_stop_ended_it(late):
+    """Its file never records a stop, so one a person ended reads "running" for good."""
+    RunnerBinding.objects.filter(session=late.s).update(subagents=[
+        _helper("earlier"), _helper("refused"), _helper("answered"), _helper("cut"),
+        _helper("bg", background=True), _helper("halted", background=True)])
+    _step(late.run, "refused", "Agent", {"description": "Helper refused"}, _no(CUT))
+    _step(late.run, "answered", "Agent", {"description": "Helper answered"}, {"content": "the report"})
+    _step(late.run, "bg", "Agent", {"description": "Helper bg"}, {"content": "Async agent launched"})
+    _step(late.run, "halted", "Agent", {"description": "Helper halted"}, {"content": "Async agent launched"})
+    _step(late.run, "t", "TaskStop", {"task_id": "ag-halted"}, {"content": "stopped"})
+    _step(late.run, "cut", "Agent", {"description": "Helper cut"})
+    _stop_asked(late.run)
+    assert carry_on.under_way(late.run) == ["a subagent: Helper bg", "a subagent: Helper cut"]
+    Message.objects.create(session=late.s, turn_index=1, role=Message.USER, plaintext="[Request interrupted by user]")
+    TurnEvent.objects.filter(turn=late.run, kind="cancel_requested").update(ts=timezone.now())
+    assert carry_on.under_way(late.run) == ["a subagent: Helper cut"], "somebody may have stopped the other"
+
+
+def test_a_step_a_person_refused_beside_one_a_fault_cut_is_not_named(late):
+    _step(late.run, "a", "Bash", {"command": "make"})
+    _step(late.run, "b", "Bash", {"command": "git push --force"})
+    for n, (sid, end) in enumerate([("b", _no()), ("a", _no(CUT))]):
+        TurnEvent.objects.create(turn=late.run, seq=3000 + n, kind="tool_end", payload={"tool_use_id": sid, **end})
+    late.run.status = Turn.FAILED
+    said = carry_on.what_was_cut(late.run)
+    assert "- the step Bash: make" in said and "git push" not in said
+    assert carry_on.SOME_REFUSED in said and carry_on.NOT_A_REFUSAL not in said
 
 
 def test_a_few_are_named_the_cut_ones_first(late):
@@ -199,7 +234,7 @@ def test_a_laptops_run_is_read_from_its_transcript_rows(late):
     Message.objects.create(session=late.s, turn_index=9, role=Message.TOOL_RESULT, plaintext=CUT,
                            content={"tool_use_id": "b", "is_error": True})
     assert carry_on.under_way(late.run) == ["the step Agent: Audit"]
-    assert carry_on.REFUSED_BEFORE not in carry_on.what_was_cut(late.run)
+    assert carry_on.SOME_REFUSED not in carry_on.what_was_cut(late.run)
 
 
 # --- files are waited for when nobody waits for the move ------------------------------------

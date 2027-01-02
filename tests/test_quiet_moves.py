@@ -14,8 +14,8 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import carry_on, closed_work, handoff, handoff_report, placement, runner_leave, send, staleness
-from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, SessionHandoff
+from apps.canopy_sessions import carry_on, closed_work, handoff, handoff_report, lifecycle, placement, runner_leave, send, staleness
+from apps.canopy_sessions.models import HandoffArchive, Message, RunnerBinding, SessionHandoff
 from apps.harness import claim, services
 from apps.harness.models import Runner, RunnerLeave, Turn
 from apps.harness.turn_close import close_turn
@@ -337,3 +337,54 @@ def test_a_message_the_starting_hand_over_cannot_take_runs_right_after_it(ctx):
     close_turn(first, Turn.DONE, from_states=[Turn.CLAIMED])
     again = claim.claim_next_turn(ctx.new)
     assert (again.pk, again.rides_turn_id) == (msg.pk, None)
+
+
+def _helper_at_work(s, *, answer="Async agent launched", age=1, **kw):
+    now = timezone.now()
+    RunnerBinding.objects.filter(session=s).update(subagents=[{
+        "tool_use_id": "h", "agent_id": "ag", "description": "Audit the docs", "state": "running", "background": True,
+        "started_at": (now - dt.timedelta(hours=1)).isoformat(),
+        "updated_at": (now - dt.timedelta(minutes=age)).isoformat(), **kw}])
+    Message.objects.create(session=s, turn_index=1, role=Message.TOOL_USE, content={"id": "h", "name": "Agent"})
+    Message.objects.create(session=s, turn_index=2, role=Message.TOOL_RESULT, content={"tool_use_id": "h"}, plaintext=answer)
+
+
+def _told(ctx, s):
+    _leave(ctx.old, ctx.new, ctx.user)
+    _pack(s)
+    _write(s, ctx.user)
+    return SessionHandoff.objects.get(session=s).turn.prompt
+
+
+def test_an_idle_chat_is_told_which_helper_the_move_stopped(ctx):
+    s = _session(ctx)
+    _helper_at_work(s)
+    said = _told(ctx, s)
+    assert "- a subagent: Audit the docs" in said and carry_on.IDLE_HELPERS in said
+    assert "Audit the docs" not in said.split("\n\n")[0], "the person's one line is as it was"
+
+
+@pytest.mark.parametrize("why", ["done", "refused", "quiet for long", "no call known", "stopped by a person",
+                                 "interrupted", "halted", "moved before"])
+def test_an_idle_chat_is_told_of_no_helper_the_move_may_not_have_stopped(ctx, why):
+    s = _session(ctx)
+    _helper_at_work(s, **{"done": {"state": "done"}, "quiet for long": {"age": 45},
+                          "refused": {"answer": f"The user {carry_on.REFUSED}"}}.get(why, {}))
+    if why == "no call known":
+        Message.objects.filter(session=s).delete()
+    elif why == "stopped by a person":
+        lifecycle.record(lifecycle.STOP_REQUESTED, s, by=ctx.user, route="session")
+    elif why == "interrupted":
+        Message.objects.create(session=s, turn_index=3, role=Message.USER, plaintext="[Request interrupted by user]")
+    elif why == "halted":
+        Message.objects.create(session=s, turn_index=3, role=Message.TOOL_USE,
+                               content={"id": "t", "name": "TaskStop", "input": {"task_id": "ag"}})
+    elif why == "moved before":
+        past = SessionHandoff.objects.create(session=s, source_runner=ctx.new, target_runner=ctx.old,
+                                             settled_at=timezone.now(), close_status="closed")
+        _leave(ctx.old, ctx.new, ctx.user)
+        h = SessionHandoff.objects.exclude(pk=past.pk).get(session=s)
+        assert carry_on.idle_helpers(h) == ""
+        return
+    said = _told(ctx, s)
+    assert carry_on.IDLE_HELPERS not in said and "Audit the docs" not in said

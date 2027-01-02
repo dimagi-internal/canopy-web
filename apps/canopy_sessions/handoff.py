@@ -690,9 +690,13 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
     if not resumed:
         prompt += conversation_recap(h.session, initiator=initiator)
     if h.brief.strip():
-        # The one brief made after the stop that may still go on with the work.
-        cut = carry_on.what_was_cut(h.carries_on_from, stopped=True) if h.brief == carry_on.WROTE_BRIEF else ""
+        cut = ""
+        if h.brief in (carry_on.WROTE_BRIEF, carry_on.TYPED_BRIEF, carry_on.WITHDRAWN_BRIEF):   # made after the stop
+            cut = carry_on.what_was_cut(h.carries_on_from, stopped=(h.initiator or {}).get("via") != "cap_pause",
+                                        goes_on=h.brief == carry_on.WROTE_BRIEF)
         prompt = f"{prompt}\n{h.brief.strip()}{cut}\n"
+    if not h.carry_on and h.carries_on_from_id is None:
+        prompt += carry_on.idle_helpers(h)
     return prompt
 
 
