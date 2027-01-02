@@ -114,18 +114,11 @@ def program_prompts(session: Session) -> set[str]:
     email turn, an MCP/API caller or a transfer preamble lands there too. The
     turns that drove the session say which: a chat send (`authorship.
     is_chat_send`) is a person, unless nobody typed it (`authorship.is_automatic`);
-    every other turn on the session — a chat-bound
-    one, or an agent turn the runner opened this session for (same agent and
-    `session_key`, the `with_driving_turn` rule) — is a program, and its prompt
-    is what its USER row reads.
+    every other turn that drove the session (`staleness.driving_q`: also one of a
+    closed session, whose binding has let go of its key) is a program, and its
+    prompt is what its USER row reads.
     """
-    from django.db.models import Q
-
-    match = Q(chat_session_id=session.pk)
-    binding = getattr(session, "runner_binding", None)
-    if binding is not None and binding.session_key and session.agent_id:
-        match |= Q(agent_id=session.agent_id, session_key=binding.session_key)
-    turns = Turn.objects.filter(match).only(
+    turns = staleness.driving_turns_of(session).only(
         "prompt", "origin", "idempotency_key", "chat_session_id",
         "initiator_user_id", "initiator_contact_id", "initiator_kind", "origin_ref",
     )
