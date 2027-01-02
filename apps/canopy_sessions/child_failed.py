@@ -16,7 +16,7 @@ from django.db import transaction
 from django.dispatch import receiver
 
 from apps.harness import initiator as who
-from apps.harness import sensitivity
+from apps.harness import repeat, sensitivity
 from apps.harness.models import Turn
 from apps.harness.signals import turn_closed
 from apps.workspaces import links
@@ -61,7 +61,7 @@ def _tell_parent(turn_id) -> Turn | None:
     before = held_reports.quoted(held)
     _message, sent = send_paths.send_from(
         "canopy", session=parent, user=person, runner_requirements=(), chat_surface=False,
-        initiator=who.system(via=VIA, accountable=person),
+        initiator=repeat.limited(who.system(via=VIA, accountable=person), child.parent_turn),
         client_id=f"{VIA}-{child.pk}",   # one message per child, however often it fails
         text=(f"Automatic message from canopy: a turn of work you started from here and are managing ended "
               f"{turn.status}, so it will not finish by itself. "

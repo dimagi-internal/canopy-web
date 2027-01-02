@@ -295,6 +295,12 @@ def _check(user, credential: dict | None, email: str | None, *,
 
 
 def _principal(turn: Turn):
+    """The person whose access `turn` may use (`_person_of`), or None. A turn scoped to one person (`READS_FOR`) uses
+    nobody's, whoever it was carried on or moved by."""
+    return None if reads_for_of(turn) is not None else _person_of(turn)
+
+
+def _person_of(turn: Turn):
     """The person `turn` does the work of: its verified, active human asker; or, for a turn
     an agent started, the person that agent was already acting for (stamped by the server
     when it started it, so a chain of dispatches keeps them). None for anyone else."""
@@ -334,7 +340,8 @@ def accountable_person(turn: Turn):
         return None
     if person is not None:
         return person
-    if turn.initiator_kind == who.SYSTEM and turn.initiator_user_id and _is_person(turn.initiator_user):
+    if (turn.initiator_kind == who.SYSTEM and turn.initiator_user_id and reads_for_of(turn) is None
+            and _is_person(turn.initiator_user)):
         return turn.initiator_user
     return None
 
@@ -450,6 +457,8 @@ UNATTENDED_DISPATCH = "unattended_dispatch"
 #: person's sessions only, sends mail only to them and gets no GitHub identity, and anything it
 #: starts carries the same scope.
 READS_FOR = "reads_for"
+#: The scope of a turn whose `READS_FOR` names nobody canopy can read: no user has this id.
+NOBODY = 0
 
 
 @dataclass(frozen=True)
@@ -459,7 +468,7 @@ class AnsweringTo:
     (canopy or another agent started it and no person is behind it: a schedule, a trigger,
     a dispatch with no person stamped). `operator`: that person administers the agent
     itself (`Agent.is_admin`), who runs it for everyone it serves. `reads_for`: the one grantor
-    a turn nobody asked for was dispatched for (`READS_FOR`). `conversation_id`: its chat, if any."""
+    a turn nobody asked for was dispatched for (`READS_FOR`); with it, `person_id` is only who moved or repeated that turn. `conversation_id`: its chat, if any."""
 
     turn_id: str
     person_id: int | None = None
@@ -505,7 +514,33 @@ def standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
     return _standing_of(turn, agent)
 
 
+def _scope_it_reads(turn: Turn, agent: Agent, scope: int) -> tuple[int, int | None, bool]:
+    """(what it reads, the person who moved or repeated it, if one did, whether they run the agent). The first is `scope`, or `NOBODY` when a person stands behind `turn` who may not have it: a scoped turn can be moved or
+    repeated by somebody, and gives them no one else's sessions unless they run the agent."""
+    try:
+        person = _person_of(turn)
+    except Refused:
+        return NOBODY, turn.initiator_user_id, False  # canopy cannot vouch for them
+    if person is None and not (turn.initiator_kind in (who.SYSTEM, who.AGENT)
+                               or turn.initiator_kind == who.USER and _agent_login(turn.initiator_user)):
+        return NOBODY, None, False  # a contact, or nobody established
+    if person is None and turn.initiator_kind == who.SYSTEM and turn.initiator_user_id:
+        person = None if _agent_login(turn.initiator_user) else turn.initiator_user
+    if person is None:
+        return scope, None, False
+    acting_cap(turn)  # lowers `person` for `is_admin`, as on their own turn
+    runs_it = person.is_active and agent.is_admin(person)
+    return scope if runs_it or person.is_active and person.pk == scope else NOBODY, person.pk, runs_it
+
+
 def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
+    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
+    conversation_id = str(turn.chat_session_id or ref.get("chat_session_id") or "")
+    if (scope := reads_for_of(turn)) is not None:
+        # Before anything else: whoever started, moved or repeated it, a scoped turn stays one.
+        reads, person_id, runs_it = _scope_it_reads(turn, agent, scope)
+        return AnsweringTo(str(turn.pk), person_id=person_id, unattended=True, operator=runs_it,
+                           reads_for=reads, conversation_id=conversation_id)
     try:
         person = _principal(turn)
     except Refused:
@@ -520,9 +555,7 @@ def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
     if person is not None:
         acting_cap(turn)  # their `acts_as` lowers their administering too, as on their turn
         return AnsweringTo(str(turn.pk), person_id=person.pk, operator=agent.is_admin(person))
-    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    nobody = AnsweringTo(str(turn.pk), unattended=True, reads_for=reads_for_of(turn),
-                      conversation_id=str(turn.chat_session_id or ref.get("chat_session_id") or ""))
+    nobody = AnsweringTo(str(turn.pk), unattended=True, conversation_id=conversation_id)
     if turn.initiator_kind in (who.SYSTEM, who.AGENT):
         return nobody
     if (turn.initiator_kind == who.USER and _agent_login(turn.initiator_user)
@@ -533,12 +566,24 @@ def _standing_of(turn: Turn, agent: Agent) -> AnsweringTo | None:
 
 
 def reads_for_of(turn) -> int | None:
-    """The one grantor `turn` is scoped to (`READS_FOR`), or None. Malformed reads as none on
-    the turn's own record, and every route that asks treats a scope it cannot read as absent."""
+    """The one grantor `turn` is scoped to (`READS_FOR`), or None when it has no scope. A scope that
+    cannot be read is `NOBODY`, never none: the turn then reads and mails nobody."""
     ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    stamp = ref.get(READS_FOR)
+    if READS_FOR not in ref:
+        return None
+    stamp = ref[READS_FOR]
     who_id = stamp.get("user_id") if isinstance(stamp, dict) else None
-    return who_id if isinstance(who_id, int) else None
+    return who_id if type(who_id) is int else NOBODY
+
+
+def carried_scope(ref: dict, *scopes: int | None) -> dict:
+    """What `enqueue_turn` adds to `ref`, which may hold a `dispatch_stamp`, for a turn that goes on with a scoped one:
+    the same scope. Two that differ leave `NOBODY`. {} when none of `scopes` is one."""
+    if all(s is None for s in scopes):
+        return {}
+    had = ref[READS_FOR]["user_id"] if READS_FOR in ref else None
+    found = {s for s in (had, *scopes) if s is not None}
+    return {UNATTENDED_DISPATCH: True, READS_FOR: {"user_id": found.pop() if len(found) == 1 else NOBODY}}
 
 
 def dispatch_stamp(user, *, reads_for: int | None = None) -> dict:

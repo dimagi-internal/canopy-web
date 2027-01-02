@@ -313,6 +313,7 @@ def _nudge(task: AgentTask, ended) -> None:
         asker, held = repeat.again(ended)
         # Whom the asking agent was working for, as the server recorded it on the first turn.
         ref |= held | {k: ended.origin_ref[k] for k in ("on_behalf_of",) if k in (ended.origin_ref or {})}
+    asker = repeat.limited(asker, ended)
     try:
         turn, _created = harness.enqueue_turn(
             agent=task.agent, origin=Turn.ORIGIN_API,

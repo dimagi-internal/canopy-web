@@ -333,6 +333,9 @@ def enqueue_turn(
     elif initiator.kind == "user":  # initiator.USER: an agent's login dispatching (stamp or nothing)
         origin_ref = {**origin_ref, **turn_asker.dispatch_stamp(getattr(initiator, "user", None),
                                                                 reads_for=reads_for)}
+    # One that goes on with a scoped turn keeps its scope, whoever it now runs for (`repeat.limited`).
+    origin_ref |= turn_asker.carried_scope(
+        origin_ref, initiator.reads_for, turn_asker.reads_for_of(continues) if continues is not None else None)
     from apps.threads import guard as thread_guard
 
     from . import provenance
