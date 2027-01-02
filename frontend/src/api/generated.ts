@@ -26546,7 +26546,8 @@ export interface paths {
          *     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
          *     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-         *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+         *     back from `done` to open or accepted is reopened: its fix did not do it, and an agent says `why`, which stays on
+         *     the finding for its next fixer (`reopened_why`). `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
@@ -56488,6 +56489,12 @@ export interface components {
              * @default
              */
             readonly reason_before: string;
+            /**
+             * Reopened Why
+             * @description Why its last fix did not hold, when it was set back from `done` and somebody said: what the next fix has to do differently.
+             * @default
+             */
+            readonly reopened_why: string;
             /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.

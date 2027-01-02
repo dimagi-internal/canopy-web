@@ -245,7 +245,8 @@ def decide_knowledge_proposal(request: HttpRequest, proposal_id: int, payload: K
                 else:
                     fixed = outs[pks[0]]
                     if fixed.status == "done":
-                        findings.set_status(fixed, "accepted", by=user, acting=record, initiative=actor.initiative)
+                        findings.set_status(fixed, "accepted", by=user, acting=record, initiative=actor.initiative,
+                                            why="Something learned later contradicts this fix, and that was agreed to.")
             except (findings.MergeRefusedError, ValueError) as e:
                 raise ProblemError(422, "Invalid request", type_=TYPE_VALIDATION, detail=str(e)) from e
         p.state = KnowledgeProposal.ACCEPTED if payload.decision == "accept" else KnowledgeProposal.REJECTED

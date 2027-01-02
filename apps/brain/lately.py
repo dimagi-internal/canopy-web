@@ -64,10 +64,12 @@ def reading(user, slugs, since: dt.datetime, now: dt.datetime) -> dict:
 
 
 def _why(out: BrainOutput, since: dt.datetime) -> str:
-    """What the check that reopened `out` saw (its last failed prediction), else what its status says."""
+    """Why `out`'s fix did not hold: what the check that reopened it saw (its last failed prediction), else what whoever
+    set it back said, else what its status says."""
     failed = [s for s in (out.judgment or {}).get("scored") or [] if isinstance(s, dict) and s.get("held") is False]
     said = failed[-1] if failed else {}
-    return str((said.get("why") if str(said.get("at") or "") >= since.isoformat() else "") or out.status_why or "")[:600]
+    return str((said.get("why") if str(said.get("at") or "") >= since.isoformat() else "")
+               or findings.reopened_why(out, since) or out.status_why or "")[:600]
 
 
 def _named(rows, since: dt.datetime | None = None) -> list[dict]:
