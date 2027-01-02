@@ -8,8 +8,8 @@ leave is not done until each closed session of the machine has been looked at (`
   put in its agent's held folder (`~/.<agent>/held/`), and says only whether anything there is
   nowhere else. The question rides `pack_checks`.
 * **Work found: a copy is saved.** The session makes an ordinary quiet move (`handoff.py`) and stays
-  closed. canopy-web holds the snapshot until someone decides (`handoff.undecided_q`); whoever writes in the session again
-  gets it back in its folder. Its person is told (`attention_saved.py`).
+  closed. canopy-web holds the snapshot with no time limit (`handoff.undecided_q`), and the next message in
+  the session puts it back in its folder. Nobody is asked about it: a machine swap is canopy's business.
 * **No answer, an error, or a machine too old to say is never "nothing found".** The session then moves
   as if there were work: packing it is a second look. If that fails too, the old machine is kept and
   its person is told (`alerts_handoff.py`).
@@ -197,13 +197,3 @@ def held_left(leave: RunnerLeave) -> list[str]:
         taken |= set(x.get("mine") or [])
         here |= set(x.get("others") or [])
     return sorted(here - taken)
-
-
-def saved(user):
-    """The closed sessions' work canopy-web holds for `user`, until someone writes in the session: those
-    closed when their machine left, and idle ones that moved quietly and were closed since."""
-    return (SessionHandoff.objects.filter(SessionHandoff.parked_q(), capture_status=SessionHandoff.CAPTURED,
-                                          archive__isnull=False)
-            .filter(Q(closed_session=True, work_of=user)
-                    | Q(closed_session=False, session__status=Session.ARCHIVED, session__created_by=user))
-            .select_related("session__agent", "source_runner").order_by("-created_at"))

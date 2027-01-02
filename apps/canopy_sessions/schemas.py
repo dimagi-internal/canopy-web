@@ -1227,7 +1227,7 @@ class DryRunIn(Schema):
 
 class SweepRowOut(Schema):
     """One session a sweep looked at. `title` is blank unless you may read the session.
-    `action`: reaped | needs_judgment | settled | handed_off | investigated | left_open | skipped |
+    `action`: reaped | needs_judgment | settled | to_board | investigated | left_open | skipped |
     nudged."""
     id: uuid.UUID
     title: str = ""

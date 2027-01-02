@@ -22,7 +22,6 @@ from django.utils import timezone
 from apps.canopy_sessions import (
     alerts_handoff,
     attention_blocked,
-    attention_saved,
     blocked,
     closed_work,
     control,
@@ -98,10 +97,6 @@ def _alerts() -> dict:
     return {a.subject_key: a for a in alerts_handoff.reconcile(timezone.now())}
 
 
-def _saved_for(user):
-    return attention_saved.items(SimpleNamespace(user=user), slugs={"w1"})
-
-
 def test_a_machine_waits_until_its_closed_sessions_are_looked_at_and_nothing_found_lets_it_go(able):
     s = _closed(able)
     out = _leave(able)
@@ -113,7 +108,7 @@ def test_a_machine_waits_until_its_closed_sessions_are_looked_at_and_nothing_fou
     assert not _due(able)
 
 
-def test_work_found_is_saved_the_session_stays_closed_and_its_person_is_told(able):
+def test_work_found_is_saved_the_session_stays_closed_and_nobody_is_asked(able):
     s = _closed(able)
     _leave(able)
     _answer(able, s, work=True)
@@ -126,11 +121,11 @@ def test_work_found_is_saved_the_session_stays_closed_and_its_person_is_told(abl
     assert item["close"]
     handoff.record_close(h, ok=True, error="")
     assert _report(able)["done"]
-    row, = _saved_for(able.user)
-    assert "2 commits" in row.body and "Write in the session" in row.body and str(s.pk) in row.url
-    # Kept until someone decides, not the week a snapshot with nothing in it is.
+    listed = able.c.get("/api/me/attention/").json()
+    assert not any(listed[k] for k in ("now", "quiet", "hidden"))
+    # Kept for the next message in the session, not the week a snapshot with nothing in it is.
     handoff.drop_old_archives(timezone.now() + dt.timedelta(days=400))
-    assert HandoffArchive.objects.exists() and _saved_for(able.user)
+    assert HandoffArchive.objects.exists() and handoff.sizes(h)["commits"] == 2
 
 
 @pytest.mark.parametrize("how", ["error", "cannot tell", "silent", "older code"])
@@ -310,11 +305,11 @@ def test_the_26_december_loss_replayed_and_the_code_survives(able, tmp_path, mon
     subprocess.run(["rm", "-rf", str(home)], check=True)
     Runner.objects.filter(pk=able.old.pk).update(status=Runner.RETIRED)
 
-    # Its person sees it, answers in it, and the next machine puts the work back.
+    # Its person writes in it, and the next machine puts the work back.
     child.refresh_from_db()
     assert child.status == (Session.ARCHIVED if closed_by == "a person" else Session.ACTIVE)
     if closed_by == "a person":
-        assert "held item" in _saved_for(able.user)[0].body
+        assert SessionHandoff.objects.get(pk=h.pk).manifest["held"]
     else:
         Turn.objects.filter(chat_session=child).update(created_at=timezone.now() - dt.timedelta(days=3))
         Session.objects.filter(pk=child.pk).update(blocked_at=timezone.now() - dt.timedelta(days=2))
