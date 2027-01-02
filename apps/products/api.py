@@ -354,7 +354,7 @@ def list_product_problems(request: HttpRequest, slug: str,
     list with `since.running` is a clean one; a product reports every five minutes, errors or not. Ask with your own merged
     commit: when it went out inside a later release, the answer is since the first release that holds it
     (`since.release`; `since.for_commit` is then the commit you asked with, and `since.running` says what runs now holds
-    it). canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
+    it). What runs now is the release of the latest report, from the website or the worker. canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
     `owner/name` in its `repos`) and a recent commit; else the refusal names the live release, to ask with if it holds
     yours."""
     p = _product(request, slug)

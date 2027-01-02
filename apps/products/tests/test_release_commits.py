@@ -174,3 +174,20 @@ def test_who_may_not_read_the_product_makes_canopy_ask_nothing(client, shop, git
     hear(shop, sha(310))
     assert ask(client, sha(305), user="other").status_code == 404
     assert github.asked == []
+
+
+@pytest.mark.parametrize("odd", [{"sha": None, "parents": []}, {"sha": 7, "parents": []}, {"sha": "abc", "parents": []},
+                                 {"sha": sha(1), "parents": [{"sha": [sha(0)]}]}, {"sha": sha(1), "parents": [{"sha": None}]},
+                                 {"sha": sha(1), "parents": None}, None])
+def test_a_list_that_is_not_all_commits_is_not_read_and_not_kept_for_long(client, shop, github, monkeypatch, odd):
+    def with_odd(path, params):
+        answer = github(path, params)
+        body = [*answer.json()[:-1], odd]
+        answer.json = lambda: body
+        return answer
+    kept = []
+    monkeypatch.setattr(release_commits.cache, "set", lambda key, value, ttl: kept.append((value, ttl)))
+    monkeypatch.setattr(github_public, "_raw_get", with_odd)
+    hear(shop, sha(310))
+    assert ask(client, sha(305)).status_code == 409
+    assert kept == [({}, release_commits.UNREAD_KEPT_S)]

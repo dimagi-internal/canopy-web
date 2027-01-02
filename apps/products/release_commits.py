@@ -19,6 +19,7 @@ from apps.harness import own_release
 from .models import ErrorFeed, Product
 
 _COMMIT = re.compile(r"[0-9a-f]{7,40}")
+_SHA = re.compile(r"[0-9a-f]{40}")
 _REPO = re.compile(r"(?:https://github\.com/)?([A-Za-z0-9][A-Za-z0-9-]*/(?!\.{1,2}$)[A-Za-z0-9_.-]+?)(?:\.git)?/?")
 #: How far back a commit is looked for: pages of a release's history, and repositories of one product.
 PER_PAGE, MOST_PAGES, MOST_REPOS = 100, 2, 3
@@ -96,6 +97,8 @@ def _page(repo: str, release: str, page: int) -> dict[str, list[str]]:
     try:
         said = github_public.get(f"/repos/{repo}/commits", {"sha": release, "per_page": PER_PAGE, "page": page}, keep=False)
         got = {c["sha"]: [p["sha"] for p in c["parents"]] for c in said}
+        if not all(_SHA.fullmatch(sha) for c, above in got.items() for sha in (c, *above)):
+            got = {}
         if page == 1 and not next(iter(got), "").startswith(release):
             got = {}                                    # a branch or tag of that name, not the commit
     except (github_public.Unread, KeyError, TypeError, AttributeError):
