@@ -48,6 +48,10 @@ READERS: dict[str, str] = {
     "apps/canopy_sessions/cap_pause.py": ("a laptop parked at its usage cap asks whether a session's last reply is "
                                           "the usage limit, to carry the cut-short run on elsewhere; keeps and "
                                           "sends no word"),
+    "apps/canopy_sessions/carry_on.py": ("a run that goes on after a stop is told which tool calls were cut, by tool and "
+                                         "short description, when the turn's ledger holds none (a laptop's): scrubbed, "
+                                         "into that session's own turn only; a sensitive conversation's rows hold only "
+                                         "the tool's name"),
     "apps/canopy_sessions/consumers.py": CHAT,
     "apps/canopy_sessions/content_deletion.py": PLUMBING,
     "apps/canopy_sessions/conversation_keys.py": PLUMBING,
