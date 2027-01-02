@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import timedelta
 from unittest import mock
 
 import pytest
@@ -380,6 +381,35 @@ def test_a_box_that_cannot_read_the_mailbox_outranks_the_stored_token(editor, ws
     assert mailbox["status"] == "todo"
     assert mailbox["detail"].startswith("cloud-ec2-2 cannot read scout@example.org: token: no gog token")
     assert "client creds" not in mailbox["detail"]
+
+
+def test_a_machine_that_could_not_try_the_mailbox_yet_does_not_say_it_is_broken(editor, ws):
+    """A fleet machine gets the sign-in before the agent's first turn there brings its code, and cannot try it until
+    then. The checklist told people to connect a working mailbox again."""
+    agent = _agent(ws, editor)
+    AgentCredential.objects.create(agent=agent, name="gog-token", value_zk="zk1:t")
+    not_tried = "verify: no .claude-plugin/plugin.json in /home/x/agents/scout \u2014 run this from an agent repo root"
+
+    def says(runner_name, **report):
+        AgentBootstrapReport.objects.update_or_create(agent=agent, runner_name=runner_name, defaults=report)
+        return next(s for s in setup_steps(agent) if s["key"] == "mailbox")
+
+    step = says("fleet-1", detail=f"token: mapped scout@example.org -> canopy; {not_tried}", gog_client="canopy",
+                client_creds_ok=True)
+    assert step["status"] == "done" and "No machine has checked it lately" in step["detail"]
+    step = says("fleet-2", detail="gmail: token refused", gog_client="canopy", client_creds_ok=True, turn_ready=False)
+    assert step["status"] == "todo" and step["detail"].startswith("fleet-2 cannot read"), "one that tried and failed"
+    AgentCredential.objects.filter(agent=agent).update(updated_at=timezone.now() - timedelta(days=30))
+    AgentBootstrapReport.objects.filter(runner_name="fleet-2").update(reported_at=timezone.now() - timedelta(days=8))
+    assert next(s for s in setup_steps(agent) if s["key"] == "mailbox")["status"] == "done", "a machine long gone"
+    for said, refused in ((f"token: gog auth tokens import failed: bad token; {not_tried}", None),
+                          (f"token: the canopy token for scout@example.org is revoked and turns still use it; {not_tried}", None),
+                          (not_tried, False)):
+        step = says("fleet-1", detail=said, gog_client="canopy", client_creds_ok=True, turn_ready=refused)
+        assert step["status"] == "todo", "it arrived, and is known not to work"
+    step = says("fleet-1", detail=f"token: no gog token on canopy-web; {not_tried}", gog_client="", client_creds_ok=False,
+                turn_ready=None)
+    assert step["status"] == "todo" and "no gog token" in step["detail"], "the sign-in never arrived"
 
 
 def test_a_box_that_could_not_download_the_code_points_at_github_not_google(editor, ws):
