@@ -18,6 +18,7 @@ from __future__ import annotations
 
 import base64
 import json
+from datetime import timedelta
 from unittest import mock
 
 import pytest
@@ -395,10 +396,12 @@ def test_a_machine_that_could_not_try_the_mailbox_yet_does_not_say_it_is_broken(
 
     step = says("fleet-1", detail=f"token: mapped scout@example.org -> canopy; {not_tried}", gog_client="canopy",
                 client_creds_ok=True)
-    assert step["status"] == "done" and "No machine has checked it yet" in step["detail"]
+    assert step["status"] == "done" and "No machine has checked it lately" in step["detail"]
     step = says("fleet-2", detail="gmail: token refused", gog_client="canopy", client_creds_ok=True, turn_ready=False)
     assert step["status"] == "todo" and step["detail"].startswith("fleet-2 cannot read"), "one that tried and failed"
-    AgentBootstrapReport.objects.filter(runner_name="fleet-2").delete()
+    AgentCredential.objects.filter(agent=agent).update(updated_at=timezone.now() - timedelta(days=30))
+    AgentBootstrapReport.objects.filter(runner_name="fleet-2").update(reported_at=timezone.now() - timedelta(days=8))
+    assert next(s for s in setup_steps(agent) if s["key"] == "mailbox")["status"] == "done", "a machine long gone"
     step = says("fleet-1", detail=f"token: no gog token on canopy-web; {not_tried}", gog_client="", client_creds_ok=False)
     assert step["status"] == "todo" and "no gog token" in step["detail"], "the sign-in never arrived"
 
