@@ -16,7 +16,7 @@ from django.utils import timezone
 
 from apps.agents.models import Agent, AgentGrant
 from apps.canopy_sessions import carry_on
-from apps.canopy_sessions.models import RunnerBinding, Session
+from apps.canopy_sessions.models import PullRequestWatch, RunnerBinding, Session, SessionHandoff
 from apps.canopy_sessions.participants import ensure_participant
 from apps.harness import caller_context, other_runs, same_work
 from apps.harness import initiator as who
@@ -491,3 +491,53 @@ def test_a_schedule_id_a_client_sent_makes_no_run(w, forged):
             initiator_kind="user", origin_ref={"schedule_id": s.pk if forged == "real" else forged})
     assert _told(fake) == ""
     assert _told(_wrote(early.canopy_session, w["owner"])) == ""
+
+
+# ---- a schedule that lets its run finish ------------------------------------------
+
+def _next_slot(schedule):
+    """Whether the next slot of `schedule` starts a run, and the run it answers with."""
+    turn, created = fire_schedule(schedule, NOW)
+    schedule.refresh_from_db()
+    assert schedule.last_slot == NOW
+    return created, turn.pk
+
+
+def test_a_run_carried_on_after_a_cut_is_let_finish(w):
+    s = _schedule(w, finish_first=True, grace_minutes=360)
+    early = _starts(w, s, 2, Turn.CANCELLED)
+    carried = carry_on.after_cut_off(early.canopy_session, early, ref={})
+    assert _next_slot(s) == (False, early.pk)
+    Turn.objects.filter(pk=carried.pk).update(status=Turn.DONE)
+    assert fire_schedule(s, NOW + dt.timedelta(hours=2))[1]
+
+
+@pytest.mark.parametrize("quiet, starts", [(False, False), (True, True)])
+def test_a_run_being_moved_is_let_finish_and_a_parked_one_is_not_waited_for(w, quiet, starts):
+    s = _schedule(w, finish_first=True, grace_minutes=360)
+    early = _starts(w, s, 2, Turn.CANCELLED)
+    SessionHandoff.objects.create(session=early.canopy_session, quiet=quiet)
+    assert _next_slot(s)[0] is starts
+
+
+def test_a_run_that_waits_to_be_woken_is_let_finish(w):
+    s = _schedule(w, finish_first=True, grace_minutes=360)
+    early = _starts(w, s, 2, Turn.DONE)
+    watch = PullRequestWatch.objects.create(session=early.canopy_session, turn=early, repo="o/r", number=1,
+                                            expires_at=NOW + dt.timedelta(hours=6))
+    assert _next_slot(s) == (False, early.pk)
+    PullRequestWatch.objects.filter(pk=watch.pk).update(ended_at=NOW)
+    assert fire_schedule(s, NOW + dt.timedelta(hours=2))[1]
+
+
+@pytest.mark.parametrize("case", ["not finish_first", "past its time", "closed", "a person's chat", "another schedule's"])
+def test_the_next_slot_starts_all_the_same(w, case):
+    s = _schedule(w, finish_first=case != "not finish_first", grace_minutes=60 if case == "past its time" else 360)
+    early = _starts(w, _schedule(w, "other") if case == "another schedule's" else s, 2, Turn.CANCELLED)
+    if case == "a person's chat":
+        _wrote(early.canopy_session, w["owner"])
+    else:
+        carry_on.after_cut_off(early.canopy_session, early, ref={})
+    if case == "closed":
+        _archive(early)
+    assert _next_slot(s)[0]
