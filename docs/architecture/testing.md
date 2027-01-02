@@ -209,9 +209,11 @@ A test that walks every doc is marked `guard`, so it runs on every PR.
 Windows** (`REAL_MACHINES`, about 4 minutes), and one that changes its installer for that too (about 12). For any other PR those jobs are skipped, which takes no machine.
 
 **What Windows refuses fails in those suites on Linux and macOS too** (`runner/testing/windows_traps`): a file name it
-cannot make, `os.getuid()`, deleting a read-only file, a file mode, an address taken for a path. A test that is not
-about Windows says why: `@pytest.mark.not_on_windows("POSIX file modes")`, never a `skipif`, which the traps cannot see.
-Not seen before the push: a path over 260 characters, `/` against `\`, text read or written without `encoding=`.
+cannot make, `os.getuid()`, `import fcntl`, deleting a read-only file, a file mode, an address taken for a path. A test that is not
+about Windows says why: `@pytest.mark.not_on_windows("POSIX file modes")`, not a `skipif`, which the traps cannot see;
+an `if` on the platform around the lines does too.
+Not seen before the push: a path over 260 characters, `/` against `\`, text read or written without `encoding=`,
+what a child process or sqlite3 makes.
 
 **A failure main already has is named as main's** (`scripts/ci_new_failures.py` runs the failed files again on
 the commit the PR was merged onto). Don't copy its fix into your branch: find the open PR, or open one alone.
