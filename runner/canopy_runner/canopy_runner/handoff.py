@@ -124,6 +124,14 @@ MAX_SCRATCH_FILES = 200
 MAX_SCRATCH_FILE_BYTES = 256 * 1024
 MAX_SCRATCH_BYTES = 2 * 1024 * 1024
 MAX_SCRATCH_AGE = 3 * 24 * 3600.0
+#: A scratch folder with one of these in it is a cache or a database, whatever it is called (`pg`): made again,
+#: never carried. Of a Python environment (`pyvenv.cfg`) only its own folders stay: a script beside them is work.
+MADE_AGAIN = ("CACHEDIR.TAG", "PG_VERSION")
+ENVIRONMENT = frozenset({"bin", "include", "lib", "lib64", "Scripts", "share"})
+#: And the names packages are installed under.
+PACKAGES = frozenset({"site-packages", "dist-packages"})
+#: How canopy names the folder of each helper agent in the session's scratch folder (canopy `helper_folder.py`).
+HELPER_FOLDER = re.compile(r"helper-[0-9a-f]{6,}")
 #: The seconds looking at them may take.
 SCRATCH_SECONDS = 20.0
 #: Why the rest stays: on purpose, so canopy-web does not tell the person about it (`handoff._BY_DESIGN`).
@@ -494,9 +502,10 @@ def why_not_whole(manifest: dict) -> str:
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     """The loose files of the session's scratch folders that a move takes, as {`<Claude session>/<path>`:
-    file}, and what stays with why. Small ones written lately: what the session works on now, then what an
-    earlier move brought, the newest first. A clone in there travels as a clone, but one with no commit yet
-    has nothing to pack it against: its files are loose ones. Of a file in both places, the one written last."""
+    file}, and what stays with why. Small ones written lately: the session's own before its helpers', what it
+    works on now before what an earlier move brought, and the newest first. A clone in there travels as a clone,
+    but one with no commit yet has nothing to pack it against: its files are loose ones. Of a file in both places,
+    the one written last."""
     folder = Path(folder)
     seen: dict[str, tuple[bool, float, int, Path]] = {}     # brought by an earlier move, age, size, where
     left: list[dict] = []
@@ -517,7 +526,7 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                 p = here / d
                 if p.is_symlink() or d == ".git" or (clones.is_checkout(p) and _has_a_commit(p)):
                     continue
-                if d in FOLDER_SKIP_DIRS:
+                if _made_again(p):
                     left.append({"path": f"{rel_dir / d}/", "why": "dependencies, caches or build output"})
                 else:
                     keep.append(d)
@@ -536,7 +545,7 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                     seen[rel] = (brought, now - st.st_mtime, st.st_size, p)
     found: dict[str, Path] = {}
     piled, room = [], MAX_SCRATCH_BYTES
-    for rel, (_, age, size, p) in sorted(seen.items(), key=lambda x: (x[1][:2], x[0])):
+    for rel, (_, age, size, p) in sorted(seen.items(), key=lambda x: _turn(x[0], *x[1][:2])):
         if (size > min(room, MAX_SCRATCH_FILE_BYTES) or age > MAX_SCRATCH_AGE or len(found) >= MAX_SCRATCH_FILES):
             piled.append((size, rel))
         else:
@@ -547,6 +556,27 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
         more = f" and {len(piled) - 5} more" if len(piled) > 5 else ""
         left.append({"path": f"{names}{more}, {sum(n for n, _ in piled) / 1048576:.1f} MB", "why": PILED_UP})
     return found, left
+
+
+def _made_again(p: Path) -> bool:
+    """Whether a scratch folder holds only what is made again: packages, an environment, a cache, a database."""
+    def has(where: Path, name: str) -> bool:
+        try:
+            return (where / name).is_file()
+        except OSError:
+            return False    # not ours to look into: `os.walk` says so
+
+    if p.name in FOLDER_SKIP_DIRS or p.name in PACKAGES:
+        return True
+    if has(p.parent, "pyvenv.cfg"):
+        return p.name in ENVIRONMENT
+    return not has(p, "pyvenv.cfg") and any(has(p, m) for m in MADE_AGAIN)
+
+
+def _turn(rel: str, brought: bool, age: float) -> tuple:
+    """When a scratch file takes its place, lowest first."""
+    parts = PurePosixPath(rel).parts
+    return len(parts) > 2 and bool(HELPER_FOLDER.fullmatch(parts[1])), brought, age, rel
 
 
 def _has_a_commit(checkout: Path) -> bool:
