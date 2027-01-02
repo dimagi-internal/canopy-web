@@ -12,6 +12,7 @@ from tests.test_handoff import git, origin, target_worktree  # noqa: F401 — fi
 ODD = b"caf\xe9.txt".decode("utf-8", "surrogateescape")
 
 
+@pytest.mark.not_on_windows("its file systems take only Unicode names")
 @pytest.mark.skipif(sys.platform != "linux", reason="its file systems take only Unicode names")
 def test_a_name_that_is_not_utf8_is_packed_and_restored(origin, tmp_path):  # noqa: F811
     wt = target_worktree(origin, tmp_path, "session")
@@ -26,6 +27,7 @@ def test_a_name_that_is_not_utf8_is_packed_and_restored(origin, tmp_path):  # no
     assert report["ok"] and (there / ODD).read_text() == "new\n"
 
 
+@pytest.mark.not_on_windows("its file systems take only Unicode names")
 @pytest.mark.skipif(sys.platform != "linux", reason="its file systems take only Unicode names")
 def test_a_tracked_name_and_a_branch_that_are_not_utf8(origin, tmp_path):  # noqa: F811
     wt = target_worktree(origin, tmp_path, "session")

@@ -12,13 +12,11 @@ from __future__ import annotations
 
 import shutil
 import subprocess
-import sys
 from pathlib import Path
 
 import pytest
 
-pytestmark = pytest.mark.skipif(
-    sys.platform == "win32", reason="bash install script (macOS/Linux only)")
+pytestmark = pytest.mark.not_on_windows("bash install script (macOS/Linux only)")
 
 SCRIPT = Path(__file__).resolve().parents[1] / "scripts" / "install-runner.sh"
 
