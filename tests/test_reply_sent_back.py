@@ -176,6 +176,9 @@ COMMAND = 'python3 "$CLAUDE_PROJECT_DIR/hooks/gdoc_gate.py" check'
     ("[canopy-check: 7] x", None),
     ("[canopy-check: " + " ".join(f"c{i}" for i in range(13)) + "] x", None),
     ("[canopy-check: open-pr]x", None),
+    # Only canopy's own codes are kept: words put in that shape (a hook quoting a reply first) say just that it was another check.
+    ("[canopy-check: priya-is-ill so-she-stays-home] x", ["other"]),
+    ("[canopy-check: open-pr priya-is-ill] x", ["open-pr", "other"]),
 ])
 def test_the_mark_says_which_check_it_was_and_only_that(words, codes):
     s = _session()

@@ -489,7 +489,7 @@ sessions do not read it.
 **Which check it was** is beside the mark: `content.sent_back_by`, the codes by the check's place,
 `{"192": ["open-pr"], "256": ["reply-own-call"]}` (live, `by`). Never the check's words, which can quote the reply.
 A canopy hook opens its words with `[canopy-check: open-pr]`, and only there, in that one shape, is it read
-(`canopy_transcript/noise.py` `checks_that_sent_back`); a hook that gives none leaves the mark without a code. A
+(`canopy_transcript/noise.py` `checks_that_sent_back`); a hook that gives none leaves the mark without a code. Only canopy's own codes (`KNOWN_CHECKS`) are kept, any other reads `other`, so no words of a reply can stand there: a new check is added to that list. A
 sensitive conversation keeps the mark alone, as a code says something about words canopy-web cannot read. The
 runner ships the record whole, so only canopy-web and the canopy plugin matter: either may be the older one.
 
