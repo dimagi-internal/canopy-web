@@ -17,6 +17,8 @@ in `same_work.readers_of` may read, turn and session both, are told; an agent wi
 """
 from __future__ import annotations
 
+import datetime as dt
+
 from django.db.models import F, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 
@@ -62,6 +64,28 @@ def _run_of(turn: Turn) -> Turn | None:
             .filter(canopy_session_id__in=sessions, agent__isnull=False, agent=turn.acting_agent,
                     initiator_kind=who.SYSTEM, initiator_via__startswith="schedule:",
                     origin_ref__schedule_id__isnull=False).order_by("-created_at").first())
+
+
+def still_at_work(schedule, now) -> Turn | None:
+    """The run of a `finish_first` schedule whose first turn is over and whose session canopy still has at work: a turn
+    that carries it on after a cut is open there, it is being moved to another machine, or it ended its turn to be woken
+    (a pull request, a deploy, a time). Such a turn names no schedule, so the occurrences do not show it. Not a run a
+    person talks in, nor a parked one (a `quiet` move), and none older than `grace_minutes`, so none holds the schedule."""
+    from apps.canopy_sessions import staleness  # noqa: PLC0415 — harness ↛ canopy_sessions at import
+    from apps.canopy_sessions.models import PullRequestWatch, SessionHandoff  # noqa: PLC0415 — as above
+
+    runs = (Turn.objects.filter(agent_id=schedule.agent_id, origin=Turn.ORIGIN_CANOPY_SCHEDULER,
+                                origin_ref__schedule_id=schedule.pk, initiator_via__in=_vias(schedule.pk),
+                                created_at__gte=now - dt.timedelta(minutes=schedule.grace_minutes),
+                                canopy_session__status="active")
+            .select_related("canopy_session__runner_binding").order_by("-created_at")[:LOOKED_AT])
+    for run in runs:
+        session = run.canopy_session
+        if (staleness.driving_turns_of(session).filter(status__in=Turn.NON_TERMINAL, initiator_kind=who.SYSTEM).exists()
+                or SessionHandoff.objects.filter(session=session, settled_at__isnull=True, quiet=False).exists()
+                or PullRequestWatch.objects.filter(session=session, ended_at__isnull=True).exists()):
+            return run
+    return None
 
 
 def lines_for(turn: Turn, reader=None) -> list[str]:
