@@ -14,12 +14,29 @@ A rule enforced in two places is a rule that holds in one of them.
 """
 from __future__ import annotations
 
+import re
+
 # What Escape writes as a `type: "user"` record (`questions.turn_ended_in_interrupt`).
 INTERRUPT_MARKER = "[request interrupted by user"
 
 # What a Stop hook that sends a reply back writes, as a `type: "user"` record right after
 # that reply (`is_reply_sent_back`).
 STOP_HOOK_MARKER = "stop hook feedback:"
+
+# Which check it was: what a hook of canopy's writes at the very start of its words (canopy
+# `plugins/canopy/hooks/send_back.py`). Claude Code puts "[<command>]: " before the words of a hook
+# that exits 2, and "[<the whole prompt>]: " before a prompt hook's, whose prompt then opens with it.
+# Only there: further on it may be the reply's own words, quoted back. All of it or nothing.
+_CHECK_CODE = r"(?![a-z0-9-]{33})[a-z][a-z0-9]*(?:-[a-z0-9]+)*"
+_CHECK_CODES = re.compile(r"(?:\[[^\]\n]*\]: |\[)?\[canopy-check: (" + _CHECK_CODE + "(?: " + _CHECK_CODE + r"){0,11})\](?=\s|$)")
+
+# The codes canopy's checks give (its `tests/test_stop_check_codes.py`). Any other is kept as "other": what an agent's own
+# hook puts there could be words of the reply. A new check in canopy reads "other" until it is listed here.
+KNOWN_CHECKS = frozenset({
+    "agent-task", "background-wait", "closeout", "decide", "email-reply", "gdoc", "managed-children", "open-pr",
+    "status-line", "reply-no-followup", "reply-no-link", "reply-not-live", "reply-on-disk", "reply-own-call",
+    "reply-own-start", "reply-unasked", "reply-unfiled", "reply-wrong-host",
+})
 
 # Matched case-insensitively against the message's leading text.
 SYSTEM_NOISE_PREFIXES = (
@@ -74,3 +91,13 @@ def is_reply_sent_back(text: str) -> bool:
     """True when this record is a check at the end of the turn (a Stop hook) sending the
     reply before it back to the agent."""
     return bool(text) and text.lstrip().lower().startswith(STOP_HOOK_MARKER)
+
+
+def checks_that_sent_back(text: str) -> tuple[str, ...]:
+    """The codes of the check whose record this is (`is_reply_sent_back`): `("open-pr",)`, several when it
+    is about several things, `()` when it gives none (an older canopy, another plugin, an agent's own hook); "other" for one not in `KNOWN_CHECKS`."""
+    if not is_reply_sent_back(text):
+        return ()
+    found = _CHECK_CODES.match(text.lstrip()[len(STOP_HOOK_MARKER):].lstrip())
+    codes = found.group(1).split(" ") if found else []
+    return tuple(dict.fromkeys(c if c in KNOWN_CHECKS else "other" for c in codes))

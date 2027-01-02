@@ -13,7 +13,7 @@ from dataclasses import dataclass, field
 
 from canopy_transcript import BLOCK_STRIDE, contract
 from django.db import transaction
-from django.db.models import Max
+from django.db.models import Max, Q
 from django.utils import timezone
 
 from apps.harness import provenance, runner_sync
@@ -24,7 +24,7 @@ from . import activity as session_activity
 from . import attach, authorship, services, transcript_read
 from . import lifecycle
 from .models import DeletedTranscript, Message, RunnerBinding, Session
-from .transcript_noise import is_reply_sent_back, is_system_noise, scrub_nul
+from .transcript_noise import checks_that_sent_back, is_reply_sent_back, is_system_noise, scrub_nul
 
 logger = logging.getLogger(__name__)
 
@@ -452,8 +452,8 @@ class Recorded:
     rows: list[StoredRow] = field(default_factory=list)
     #: Rows written, ordinal-less ones (an old runner) included.
     created: int = 0
-    #: The replies this batch showed a check had sent back: id -> the check's place (`_mark_sent_back`).
-    sent_back: dict[str, int] = field(default_factory=dict)
+    #: The replies this batch showed a check had sent back: id -> what the live frame says of it (`_mark_sent_back`).
+    sent_back: dict[str, dict] = field(default_factory=dict)
 
 
 def refuses_ship(session, transcript_id: str = "") -> bool:
@@ -615,7 +615,7 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
         next_index = None
         prepared: list[tuple[int, str, str, dict, dict | None, str | None, dict | None]] = []
         claimed: set[int] = set()
-        checks: list[int] = []  # where a check sent a reply back
+        checks: list[tuple[int, tuple[str, ...]]] = []  # where a check sent a reply back, and its codes
         from apps.harness import sensitivity
 
         # A sensitive conversation keeps which call and whether it failed, never
@@ -649,7 +649,8 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
                 record = content.get("record") if isinstance(content, dict) else None
                 if (index >= 0 and is_reply_sent_back(text)
                         and isinstance(record, dict) and record.get("meta") is True):
-                    checks.append(placed(index))
+                    # Not in a sensitive conversation: a code says something about the words.
+                    checks.append((placed(index), () if withhold else checks_that_sent_back(text)))
                 continue
             if index < 0:
                 if next_index is None:
@@ -681,7 +682,7 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
             if not isinstance(content, dict):
                 content = {}
             # canopy's own mark (`_mark_sent_back`), never a runner's to give.
-            content = {k: v for k, v in content.items() if k != "sent_back"}
+            content = {k: v for k, v in content.items() if k not in ("sent_back", "sent_back_by")}
             author = turn_hex = None
             client_id = ""
             if role == Message.USER:
@@ -781,34 +782,51 @@ def record_transcript(session, rows, *, transcript_id: str = "", epoch: int | No
         return Recorded(session=locked, rows=stored, created=len(fresh), sent_back=sent_back)
 
 
-def _mark_sent_back(session, checks: list[int]) -> dict[str, int]:
-    """Mark the reply each check at `checks` (its place in the transcript) sent back, and
-    return the ones newly marked: id -> the check's place.
+def _mark_sent_back(session, checks: list[tuple[int, tuple[str, ...]]]) -> dict[str, dict]:
+    """Mark the reply each of `checks` (its place in the transcript, its codes) sent back, and return
+    the ones whose mark changed: id -> `{"check": the first check's place, "by": the codes, if any}`.
 
     The agent writes that reply again, so the same report stands twice; the check's own
     record, which says why, is harness output and is not stored. `content["sent_back"]` keeps
     the check's place on the reply, and the chat folds it once the corrected one follows
-    (canopy-ui `sentBack.ts`). Only a reply directly before the check. A check can arrive
-    before its reply does (the history is shipped later): the chat ignores a mark with a row
-    between, and the check's next ship moves it here."""
+    (canopy-ui `sentBack.ts`). `content["sent_back_by"]` says which checks they were, by place:
+    `{"192": ["open-pr"]}`, without those that gave no code. Only a reply directly before the
+    check. A check can arrive before its reply does (the history is shipped later): the chat
+    ignores a mark with a row between, and the check's next ship moves it here, codes and all."""
     marked = {}
-    for at in checks:
+    for at, codes in checks:
         rows = Message.objects.filter(session=session, role=Message.ASSISTANT)
         row = Message.objects.filter(session=session, turn_index__lt=at).order_by("-turn_index").first()
-        for stale in rows.filter(content__sent_back=at).exclude(pk=row.pk if row else None):
-            stale.content = {k: v for k, v in stale.content.items() if k != "sent_back"}
+        here = Q(content__sent_back=at) | Q(content__sent_back_by__has_key=str(at))
+        for stale in rows.filter(here).exclude(pk=row.pk if row else None):
+            stale.content = _without_check(stale.content, at)
             stale.save(update_fields=["content"])
         if row is None or row.role != Message.ASSISTANT:
             continue
         content = row.content if isinstance(row.content, dict) else {}
-        # Two hooks can send one reply back: the first one's place stands.
-        held = content.get("sent_back")
-        if (isinstance(held, int) and held <= at) or content.get("api_error"):
+        if content.get("api_error"):
             continue
-        row.content = {**content, "sent_back": at}
+        # Two hooks can send one reply back: the first one's place stands, and both are named.
+        held = content.get("sent_back")
+        mark = {"check": min(held, at) if isinstance(held, int) else at}
+        by = {**(content.get("sent_back_by") or {}), **({str(at): list(codes)} if codes else {})}
+        if by:
+            mark["by"] = by
+        changed = {**content, "sent_back": mark["check"], **({"sent_back_by": by} if by else {})}
+        if changed == content:
+            continue
+        row.content = changed
         row.save(update_fields=["content"])
-        marked[str(row.pk)] = at
+        marked[str(row.pk)] = mark
     return marked
+
+
+def _without_check(content: dict, at: int) -> dict:
+    """A reply's `content` once the check at `at` turns out to be about another reply."""
+    by = {k: v for k, v in (content.get("sent_back_by") or {}).items() if k != str(at)}
+    out = {k: v for k, v in content.items() if k not in ("sent_back", "sent_back_by")}
+    first = min(map(int, by), default=None) if content.get("sent_back") == at else content.get("sent_back")
+    return {**out, **({} if first is None else {"sent_back": first}), **({"sent_back_by": by} if by else {})}
 
 
 def _client_id_of(content) -> str:

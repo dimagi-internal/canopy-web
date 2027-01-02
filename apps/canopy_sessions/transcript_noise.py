@@ -27,9 +27,14 @@ tail a local session renders before its backfill lands).
 """
 from __future__ import annotations
 
-from canopy_transcript import SYSTEM_NOISE_PREFIXES, is_reply_sent_back, is_system_noise
+from canopy_transcript import (
+    SYSTEM_NOISE_PREFIXES,
+    checks_that_sent_back,
+    is_reply_sent_back,
+    is_system_noise,
+)
 
-__all__ = ["SYSTEM_NOISE_PREFIXES", "is_reply_sent_back", "is_system_noise", "scrub_nul"]
+__all__ = ["SYSTEM_NOISE_PREFIXES", "checks_that_sent_back", "is_reply_sent_back", "is_system_noise", "scrub_nul"]
 
 
 def scrub_nul(value):

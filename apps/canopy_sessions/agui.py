@@ -441,7 +441,8 @@ def project(frame: dict, *, thread_id: str, run_id: str = "") -> list[E.BaseEven
     if event == "chat.sent_back":
         # A check at the end of the turn sent this reply back, so the agent writes it again.
         # AG-UI has no event about a message that already ended.
-        return [_custom(event, {"message_id": str(data.get("message_id") or ""), "check": data.get("check")})]
+        return [_custom(event, {"message_id": str(data.get("message_id") or ""), "check": data.get("check"),
+                                **({"by": data["by"]} if data.get("by") else {})})]
 
     if event == "page.invalidate":
         # AG-UI has no native "a resource you are showing changed" event — its

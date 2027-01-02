@@ -499,8 +499,9 @@ export type WsEvent =
     }
   // A check at the end of the turn sent this reply back to the agent, which writes it
   // again. `check` is the check's place in the transcript, `content.sent_back` on the
-  // stored row (sentBack.ts).
-  | { event: "chat.sent_back"; data: { message_id: string; check: number } }
+  // stored row (sentBack.ts). `by`: which checks, `content.sent_back_by` there: the codes each
+  // gave, by its place (`{"192": ["open-pr"]}`); absent when none gave one.
+  | { event: "chat.sent_back"; data: { message_id: string; check: number; by?: Record<string, string[]> } }
   | { event: "chat.stream_error"; data: { message_id: string; detail: string } }
   | { event: "chat.stream_cancelled"; data: { message_id: string | null; partial_len: number } }
   | { event: "draft.updated"; data: Draft }

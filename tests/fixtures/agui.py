@@ -25,6 +25,7 @@ ROUND_TRIP_FRAMES = [
      "data": {"message_id": "m3", "plaintext": "done",
               "usage": {"context_tokens": 124005, "model": "claude-opus-5-5"}}},
     {"event": "chat.sent_back", "data": {"message_id": "m3", "check": 192}},
+    {"event": "chat.sent_back", "data": {"message_id": "m3", "check": 192, "by": {"192": ["open-pr"]}}},
     {"event": "chat.user_message",
      "data": {"message_id": "u1", "turn_index": 3, "plaintext": "hi there",
               "author": {"name": "Jon", "user_id": 7}, "client_id": "c-41"}},
