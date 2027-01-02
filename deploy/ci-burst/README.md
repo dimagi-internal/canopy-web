@@ -16,9 +16,10 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
 
 - Heavy jobs read their runner from the repo variable `CI_HEAVY_RUNNER` and use `ubuntu-latest` without it:
   connect-labs `pytest-shard`; canopy-web `test-backend`, `test-migrations-and-packages`, `test-e2e`. Deploys never do.
-- `burst.py` sets the variable once every repo has a machine online, usually within 2 minutes of the approval, and
+- `burst.py` sets the variable once every repo has a machine online, usually within 3 minutes of the approval, and
   removes it before ending anything.
-- Each machine takes one job and powers off, which terminates it; `burst.py` starts its replacement. One that is not
+- Each machine takes one job and powers off, which terminates it. `burst.py` asks AWS every 15 seconds which are gone and
+  starts their replacements, four side by side and in turns between the repos, while the jobs it last counted need them. One that is not
   online 8 minutes after it started is ended and replaced.
 - `burst.py` stops every 15 minutes and canopy starts it again within a minute. Machines, running jobs and where new jobs go
   are untouched, so a 30-minute burst tests everything a longer one does.
@@ -29,6 +30,19 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
   the core, so fewer, larger machines would cost the same and mix jobs that must not meet.
 - A repo that cannot get machines (no capacity at AWS, a refused token) does not stop the others; the page says why.
 - Between bursts: no machines and no cost. The empty network, the launch template and the two roles stay.
+
+## Noticing that one is needed
+
+`watch.py` is a plain job (`ci-burst-watch`) on a schedule of an agent that is an operator, every 10 minutes, with no model. When 10
+jobs have each waited 3 minutes for GitHub's machines it presses Run now on one other schedule of that agent, which is
+switched off and so never starts by itself. That turn asks for a burst unless one is on or asked for; an owner approves it as
+always. The job's login can press that one button and nothing else.
+
+GitHub answers 60 calls an hour without a login, so a look reads at most five runs: those that have not begun, then the newest.
+Replayed over six days of December 2026, it saw all three days with a queue, each at the look where the queue began, and
+asked for nothing on the three without one.
+
+## When it ends
 
 It ends by itself:
 
@@ -43,6 +57,14 @@ whoever started the burst. With no steward nobody is mailed; the starter and the
 
 Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines still go, but jobs sent
 to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
+
+## Why it shares no code with the runner fleets
+
+Both start EC2 machines, and little else is the same. A fleet (`apps/harness/fleets.py`) sets the size of an Auto Scaling group,
+whose machines live for weeks and are emptied of chats before they go. A burst starts each machine for one job, with that job's
+key in its boot script, and the machine ends itself; a group could do neither. The nearest relative is the SDK's
+`EphemeralInstance`: also one machine a lease. It needs boto3, its own tags and a role that may send commands, and this job has the
+standard library and two narrow roles. What would be shared is one call each to start, list and end.
 
 ## Isolation
 
@@ -62,6 +84,7 @@ to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 
 1. In its `ci.yml`, give the heavy jobs the same `runs-on` line as connect-labs' `pytest-shard`.
 2. Add it to the app's "Repos that opted in" setting, and do what the app's "GitHub tokens" card says.
+3. Name it in `ci-burst-watch` (`.canopy/jobs.yaml`), if it is public.
 
 A token lasts 90 days: save a new one over it.
 To take a repo out, remove it from the setting and delete its token. Do neither while a burst is on.

@@ -5,3 +5,7 @@ jobs:
   ci-burst:
     run: [python3, deploy/ci-burst/burst.py]
     timeout_minutes: 120
+  # Every few minutes: are CI jobs waiting for GitHub's machines? Then an agent asks for a burst.
+  ci-burst-watch:
+    run: [python3, deploy/ci-burst/watch.py, connect-labs, canopy-web]
+    timeout_minutes: 5
