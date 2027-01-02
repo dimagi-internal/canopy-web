@@ -33,7 +33,7 @@ from apps.harness import services as harness
 from apps.harness.models import Turn
 from apps.harness.session_ownership import own
 
-from . import facts, learning_reads, lineage, reading, registry
+from . import facts, lanes, learning_reads, lineage, reading, registry
 from .context import document, prompt_lines
 from .eligibility import eligible
 from .models import (
@@ -161,10 +161,12 @@ def start(cap: BrainCapability, *, subject=None, purpose: str = "", scope: str =
     if accountable is None:
         raise StartRefusedError(f"nobody active is accountable for {cap.slug}; a canopy admin enables it again")
     subject_type, subject_id = _subject(cap, subject, scope)
+    run = BrainRun(capability=cap, subject_type=subject_type, subject=subject_id, purpose=purpose, scope=scope,
+                   target=target, slot=slot)
+    run.lanes = lanes.choose(run)
     try:
         with transaction.atomic():
-            run = BrainRun.objects.create(capability=cap, subject_type=subject_type, subject=subject_id,
-                                          purpose=purpose, scope=scope, target=target, slot=slot)
+            run.save(force_insert=True)
     except IntegrityError as e:
         raise StartRefusedError(f"a run of {cap.slug} for this subject is already open") from e
     session = session_services.create_session(
@@ -248,8 +250,8 @@ def _close_rederivations(run: BrainRun) -> None:
         return
     cap = run.capability
     subject = run.subject_user_id
-    asks = RederiveRequest.objects.filter(done_at__isnull=True, output__capability=cap,
-                                          output__subject_type=run.subject_type, output__subject=run.subject)
+    asks = reading.rederivations(run)
+    many = lanes.asks_many(run)
     since = reading.window_start(run)
     for ask in asks:
         ids = OutputLineage.objects.filter(output_kind="brain.output", output_id=str(ask.output_id)).values_list(
@@ -258,7 +260,9 @@ def _close_rederivations(run: BrainRun) -> None:
                 .annotate(_active=reading.activity()))
         if since is not None:            # one last active before the window is never served, so it is not waited for
             rows = rows.filter(_active__gte=since)
-        left = [s for s in rows if eligible(s, cap, run.purpose, subject)]
+        # One that asks several learners' questions waits only for those it could be served: not one another run asks more.
+        left = (reading.of_its_mode(run, reading.eligible_for(run)).filter(pk__in=rows.values("pk")) if many else
+                [s for s in rows if eligible(s, cap, run.purpose, subject)])
         if all(s.pk in read for s in left):
             RederiveRequest.objects.filter(pk=ask.pk, done_at__isnull=True).update(done_at=timezone.now())
 

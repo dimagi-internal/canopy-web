@@ -6,8 +6,10 @@ from __future__ import annotations
 import copy
 import datetime as dt
 import json
+from pathlib import Path
 
 import pytest
+from django.core import mail
 from django.test import Client
 from django.utils import timezone
 
@@ -15,9 +17,11 @@ from apps.agents.credentials import credential_resolve, workspace_vaults
 from apps.agents.models import Agent, AgentProject, Vault, VaultKeyWrap, VaultSecret
 from apps.approvals import services as approvals
 from apps.approvals.models import ApprovalRequest
+from apps.attention import alerts
+from apps.attention.models import Alert
 from apps.harness.models import RunnerDeviceKey, Turn
 from apps.passkeys.testing import grant_step_up
-from apps.workspace_apps import api_jobs, jobs, template_diff
+from apps.workspace_apps import alerts_job, api_jobs, jobs, template_diff
 from apps.workspace_apps import manifest as mf
 from apps.workspace_apps.models import AppInstallation, AppJobRun, AppRecord, AppRecordEvent
 from apps.workspaces.models import WorkspaceMembership as M
@@ -57,7 +61,7 @@ MANIFEST = {
         "hours_field": "hours", "max_hours": 8, "vault_project": "ci",
         "aws": {"while_approved": ["start-role"], "until_done": ["destroy-role"]},
         "running": {"status": ON}, "approved": {"status": "starting"}, "declined": {"status": "refused"},
-        "lost": {"status": "lost"}, "approval_field": "approval_url",
+        "lost": {"status": "lost"}, "failed": {"status": "lost"}, "approval_field": "approval_url",
         "summary": "{{machines}} CI machines"}},
 }
 
@@ -530,7 +534,7 @@ def test_the_manifest_keeps_jobs_only_when_declared():
     {"hours_field": "status"}, {"approval_field": "note"}, {"note_field": "hours"}, {"max_hours": 9}, {"max_hours": True}, {"summary": ""},
     {"aws": {"always": ["x"]}}, {"aws": {"while_approved": ["a", "b", "c", "d", "e"]}}, {"running": {}},
     {"approved": {"status": "done"}}, {"declined": {"status": "on"}}, {"lost": {"status": "on"}}, {"shell": "true"},
-    {"collection": "nothing"},
+    {"collection": "nothing"}, {"failed": {"status": "on"}}, {"failed": {"note": "x"}}, {"failed": "lost"},
 ], ids=json.dumps)
 def test_a_bad_job_is_refused(bad):
     with pytest.raises(ValueError, match="jobs"):
@@ -567,3 +571,195 @@ def test_the_machines_own_read_answers_with_the_locked_vault_alone_and_only_for_
 
     assert read(HTTP_X_CANOPY_TURN_ID=str(run.turn_id)) == ([("CI tokens", {"GITHUB_TOKEN": "zk1:x"})], {})
     assert read() == ([("Shared", {"GITHUB_TOKEN": "zk1:ordinary"})], {})
+
+
+# ---- one that failed is not silent --------------------------------------------------------------
+
+def _alerts(now=None) -> list[Alert]:
+    now = now or timezone.now()
+    alerts.apply_reconcile(alerts_job.KIND, alerts_job.reconcile(now), now)
+    return list(Alert.objects.filter(kind=alerts_job.KIND, status=Alert.OPEN))
+
+
+def _ended(w, run, **data) -> AppJobRun:
+    """The job said how it went, as `finish` does."""
+    AppJobRun.objects.filter(pk=run.pk).update(spec={**run.spec, "note_field": "note"})
+    AppRecord.objects.filter(pk=run.record_id).update(data={**run.record.data, **data})
+    jobs.step(run.pk)
+    run.refresh_from_db()
+    assert run.status == AppJobRun.ENDED
+    return run
+
+
+@pytest.fixture()
+def steward(w, monkeypatch):
+    monkeypatch.setattr(alerts, "STEWARD", "tests.test_app_jobs._steward")
+    monkeypatch.setitem(globals(), "_STEWARD", w.bot)
+    return w.bot
+
+
+_STEWARD = None
+
+
+def _steward(workspace):
+    return _STEWARD
+
+
+def _editors_run(w) -> AppJobRun:
+    run = asked(w, w.editor)
+    assert approve_approval(w.owner, run.approval_id).status_code == 200
+    return AppJobRun.objects.get(pk=run.pk)
+
+
+def test_a_job_that_failed_raises_one_alert_that_the_agent_has_first(w, steward, django_capture_on_commit_callbacks):
+    run = _editors_run(w)
+    mail.outbox.clear()
+    assert _alerts() == []
+    _ended(w, run, status="lost", note="AWS said InsufficientInstanceCapacity")
+    with django_capture_on_commit_callbacks(execute=True):
+        _alerts()
+        (alert,) = _alerts()
+    assert alert.handler_agent == steward and alert.handler_user is None and mail.outbox == []
+    assert "4 CI machines" in alert.body and alert.url == "/w/dimagi/apps/ci-app"
+    assert "InsufficientInstanceCapacity" in alert.details and "InsufficientInstanceCapacity" not in alert.body
+    assert alerts_job.default_person(alert) == w.editor   # whom the agent hands it to: whoever started it
+
+
+def test_with_no_agent_to_look_nobody_is_mailed_and_whoever_started_it_can_see_it(w, django_capture_on_commit_callbacks):
+    run = _editors_run(w)
+    mail.outbox.clear()
+    _ended(w, run, status="lost")
+    for _ in range(3):
+        with django_capture_on_commit_callbacks(execute=True):
+            (alert,) = _alerts()
+            alerts.notify_new_blocking(timezone.now())
+    assert alert.handler_user is None and alert.handler_agent is None and mail.outbox == []
+    assert alerts.needs_you(alert, w.editor, alerts.visible_actions(alert, w.editor)) == alerts.LATER
+
+
+def test_a_job_that_failed_again_and_again_has_one_alert_about_the_last_time(w, steward):
+    """Also what the first tick after a deploy finds: a week of failures is one alert, not a flood."""
+    runs = [_ended(w, approved(w), status="lost") for _ in range(4)]
+    (alert,) = _alerts()
+    assert alert.subject_key == f"app-job:{runs[-1].pk}" and Alert.objects.filter(kind=alerts_job.KIND).count() == 1
+    again = _ended(w, approved(w), status="lost")
+    (alert,) = _alerts()
+    assert alert.subject_key == f"app-job:{again.pk}" and alert.handler_agent == steward
+
+
+def test_one_that_failed_before_a_later_one_worked_raises_nothing(w):
+    _ended(w, approved(w), status="lost")
+    _ended(w, approved(w), status="done")
+    assert _alerts() == [] and not Alert.objects.filter(kind=alerts_job.KIND).exists()
+
+
+def test_one_canopy_gave_up_on_raises_it_too(w):
+    run = claimed(w, approved(w))
+    AppJobRun.objects.filter(pk=run.pk).update(hard_end=timezone.now() - dt.timedelta(minutes=1))
+    jobs.step(run.pk)
+    assert status(run) == "lost" and len(_alerts()) == 1
+
+
+@pytest.mark.parametrize("end", ["done", "cancelled"])
+def test_a_job_that_did_not_fail_raises_nothing(w, end):
+    _ended(w, approved(w), status=end)
+    assert _alerts() == []
+
+
+@pytest.mark.parametrize("status, failed", [("failed", True), ("done", False), ("cancelled", False)])
+def test_a_ci_burst_that_says_it_failed_in_its_own_words_counts_as_failed(status, failed):
+    manifest = json.loads((Path(__file__).resolve().parents[1] / "deploy/ci-burst/app/manifest.json").read_text())
+    record = AppRecord(data={"status": status, "message": "Not every repo had a machine online in time."})
+    assert alerts_job.failed(AppJobRun(spec=manifest["jobs"]["burst"], record=record)) is failed
+
+
+def test_a_request_nobody_approved_raises_nothing(w):
+    approvals.decide(asked(w).approval_id, w.owner, "decline")
+    assert _alerts() == []
+
+
+def test_it_closes_when_the_next_one_works_and_after_a_week(w):
+    first = _ended(w, approved(w), status="lost")
+    assert len(_alerts()) == 1
+    second = approved(w)
+    assert len(_alerts()) == 1       # only asked for: nothing is better yet
+    _ended(w, second, status="done")
+    assert _alerts() == []
+    AppJobRun.objects.filter(pk=second.pk).delete()
+    AppJobRun.objects.filter(pk=first.pk).update(ended_at=timezone.now() - dt.timedelta(days=8))
+    assert _alerts() == []
+
+
+def test_only_whoever_started_it_and_the_apps_admins_may_act_on_it(w):
+    run = _ended(w, _editors_run(w), status="lost")
+    (alert,) = _alerts()
+    other = a_member(w.ws, email="other@dimagi.com", role=M.EDITOR)
+    assert [a.id for a in alerts_job.actions(alert, w.editor)] == ["open", "dismiss"]
+    assert alerts_job.actions(alert, w.owner) and alerts_job.actions(alert, other) == []
+    M.objects.filter(user=w.editor).delete()     # they left: they may no longer see it, so nobody hands it to them
+    assert alerts_job.actions(alert, w.editor) == [] and alerts_job.default_person(alert) is None
+    AppInstallation.objects.filter(pk=run.installation_id).delete()
+    assert alerts_job.actions(alert, w.owner) == [] and _alerts() == []
+
+
+def test_one_an_agent_started_goes_to_that_agents_owner(w):
+    run = approved(w)
+    AppJobRun.objects.filter(pk=run.pk).update(requested_by=w.bot.user)
+    Agent.objects.filter(pk=w.bot.pk).update(owner=w.editor)
+    _ended(w, AppJobRun.objects.get(pk=run.pk), status="lost")
+    (alert,) = _alerts()
+    assert alerts_job.default_person(alert) == w.editor
+
+
+def test_what_members_may_not_read_in_the_app_is_not_in_the_alert(w):
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["collections"]["burst"]["read"] = "operator"
+    run = approved(w)
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=manifest)
+    _ended(w, run, status="lost", note="private words")
+    (alert,) = _alerts()
+    assert "private words" not in alert.details and "4 CI machines" not in f"{alert.title}{alert.body}{alert.details}"
+    assert alerts_job.actions(alert, w.editor) == []     # did not start it
+
+
+@pytest.mark.parametrize("narrow", [
+    lambda c: c["fields"]["machines"].update(read="operator"),
+    lambda c: c["fields"].pop("machines"),
+    lambda c: c.update(scope={"bypass": ["operator"], "team": ["note"]}),
+    lambda c: c.update(personal=True),
+])
+def test_a_summary_that_uses_a_field_not_every_member_reads_is_left_out(w, narrow):
+    manifest = copy.deepcopy(MANIFEST)
+    narrow(manifest["collections"]["burst"])
+    run = approved(w)
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=manifest)
+    _ended(w, run, status="lost")
+    (alert,) = _alerts()
+    said = f"{alert.title}{alert.body}{alert.details}"
+    assert "CI machines" not in said and "It was for" not in said
+
+
+def test_why_canopy_gave_up_is_left_out_when_members_may_not_read_the_note(w):
+    manifest = copy.deepcopy(MANIFEST)
+    manifest["collections"]["burst"]["fields"]["note"]["read"] = "operator"
+    run = approved(w)
+    AppInstallation.objects.filter(pk=w.inst.pk).update(manifest=manifest)
+    _ended(w, run, status="lost")
+    AppJobRun.objects.filter(pk=run.pk).update(note="private words")
+    (alert,) = _alerts()
+    assert "private words" not in alert.details and "4 CI machines" in alert.body
+
+
+@pytest.mark.parametrize("end", ["done", "cancelled"])
+def test_an_app_that_writes_lost_as_a_normal_end_raises_only_when_canopy_gave_up(w, end):
+    """The record looks the same either way, so only canopy's own word counts."""
+    run = claimed(w, approved(w))
+    spec = {k: v for k, v in run.spec.items() if k != "failed"} | {"lost": {"status": end}}
+    AppJobRun.objects.filter(pk=run.pk).update(spec=spec)
+    run.refresh_from_db()
+    _ended(w, run, status=end)
+    assert _alerts() == []
+    again = claimed(w, approved(w))
+    AppJobRun.objects.filter(pk=again.pk).update(spec=spec, hard_end=timezone.now() - dt.timedelta(minutes=1))
+    jobs.step(again.pk)
+    assert status(again) == end and len(_alerts()) == 1

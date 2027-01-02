@@ -1,7 +1,7 @@
 {
   "key": "github-ci",
   "name": "GitHub CI",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Add our own GitHub Actions machines for a few busy hours, then wind them down. Admins, and people named as operators, can ask for a burst and stop one; a workspace owner approves each with a passkey. Everyone in the workspace can see it.",
   "roles": {
     "operator": {"capability": "integrations", "description": "Asks for a burst, which spends AWS money once an owner approves it, and winds one down. Workspace admins hold it; give it to others by name."},
@@ -20,6 +20,7 @@
       "running": {"status": ["asked", "requested", "running", "winding_down"]},
       "approved": {"status": "requested"}, "declined": {"status": "cancelled", "message": "Not approved."},
       "lost": {"status": "failed", "message": "It never said it had finished. Check that the machines and the CI_HEAVY_RUNNER variable are gone."},
+      "failed": {"status": "failed"},
       "approval_field": "approval_url", "note_field": "message", "summary": "{{machines}} test machines for {{repos}}"
     }
   },

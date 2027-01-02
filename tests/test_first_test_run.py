@@ -7,6 +7,7 @@ from pathlib import Path
 import pytest
 
 from tests._packages import NEEDED, missing
+from tests._uv import dev_tools, would_install
 
 ROOT = Path(__file__).resolve().parents[1]
 #: The folders with a test suite and a project file of their own.
@@ -33,6 +34,14 @@ def test_the_top_has_what_every_part_s_tests_import(part):
     top = tomllib.loads((ROOT / "pyproject.toml").read_text(encoding="utf-8"))
     paths = {ROOT / source["path"] for source in top["tool"]["uv"]["sources"].values() if "path" in source}
     assert part in paths or part.name in FROM_THE_TOP_WITHOUT
+
+
+@pytest.mark.guard
+def test_the_plain_command_has_the_tests_tools_at_the_top(tmp_path):
+    """`uv run pytest` as people and agents type it: the same environment as with `--extra dev`."""
+    plain = would_install(tmp_path / "plain")
+    assert dev_tools() <= plain
+    assert plain == would_install(tmp_path / "extra", "--extra", "dev")
 
 
 def test_a_python_without_the_packages_is_told_the_command():

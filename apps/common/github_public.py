@@ -40,14 +40,16 @@ def _raw_get(path: str, params: dict | None):
 
 def get(path: str, params: dict | None = None, *, keep: bool = True, fresh: bool = False):
     """The JSON at `path` ("/repos/<owner>/<repo>/…"). Raises NotPublic or Unread. `keep=False` for an answer too big
-    to put in the cache; `fresh=True` when one from a moment ago would mislead."""
+    to put in the cache; `fresh=True` when one from a moment ago would mislead: then GitHub, which answers the same
+    address from its own copy for a minute, is asked at one it has not seen (measured 2 Jan 2027: a push showed after
+    10 seconds, not 60)."""
     key = f"github-public:{path}?{urlencode(params or {})}"
     if not fresh and (known := cache.get(key)) is not None:
         return known["body"]
     if cache.get(_SPENT):
         raise Unread("the hour's allowance for reading GitHub is used up")
     try:
-        resp = _raw_get(path, params)
+        resp = _raw_get(path, {**(params or {}), "_": time.time_ns()} if fresh else params)
         headers = getattr(resp, "headers", None) or {}
         left = str(headers.get("X-RateLimit-Remaining") or "")
         if left.isdecimal() and int(left) <= KEEP_LEFT:

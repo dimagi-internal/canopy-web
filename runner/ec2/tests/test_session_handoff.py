@@ -38,6 +38,7 @@ def box(cloud_runner, monkeypatch, tmp_path):
     monkeypatch.setattr(cloud_runner, "CLAUDE_PROJECTS_HOME", tmp_path / "projects")
     monkeypatch.setattr(cloud_runner, "WORK_DIR", str(tmp_path / "work"))
     monkeypatch.setattr(cloud_runner, "_handoff_core", lambda: handoff)
+    monkeypatch.setitem(cloud_runner._HEALTH, "code_clone", {"status": "ok"})
     calls: list = []
 
     def api(method, path, body=None, **kw):
@@ -403,6 +404,20 @@ def test_a_clone_in_the_agents_own_tmp_travels_though_the_turns_folder_is_gone(c
     assert own_user.ops[-1] == "clear"                       # nothing of it stays behind
 
 
+@pytest.mark.parametrize("as_agent", [True, False])
+def test_a_snapshot_canopy_web_asks_to_have_proven_is_tried_out_before_it_is_sent(cloud_runner, box, request, as_agent):
+    if as_agent:
+        request.getfixturevalue("own_user")
+    else:
+        wt = _worktree(box, cloud_runner._session_workdir("chat-p"))
+        (wt / "new.py").write_text("x = 1\n")
+        box.due = [{"id": HID, "session_id": "chat-p", "session_key": "", "project": "", "capture": True}]
+    box.due[0]["prove"] = True
+    cloud_runner._drain_handoffs("r1")
+    said = _captured(box)
+    assert said["ok"] and said["manifest"]["proof"] == {"ok": True, "why": ""}, said
+
+
 def test_when_the_agents_own_user_cannot_be_asked_it_is_not_called_nothing(cloud_runner, box, own_user, monkeypatch):
     def refuse(op, body=b"", **f):
         raise OSError("the turn broker isn't answering")
@@ -749,3 +764,31 @@ def test_a_closed_chat_the_runner_itself_ran(cloud_runner, box, state):
         _dirty(wt)
     said = _closed_check(cloud_runner, box, "chat-1", project="")
     assert said["ok"] and said["work"] is (state == "work"), said
+
+
+def test_a_packer_that_died_says_how_it_ended(cloud_runner, monkeypatch, tmp_path):
+    """Nothing but a missing answer file was said of it, so nobody could tell why a machine was kept."""
+    from canopy_runner import handoff as hc
+    monkeypatch.setattr(cloud_runner, "TURN_USERS_ROOT", str(tmp_path))
+    out = tmp_path / (cloud_runner.RUNNER_INSTANCE or "default") / "turns" / "h1" / "attempt-1"
+    out.mkdir(parents=True)
+    (out / "exit.json").write_text('{"code": 137}')
+    (out / "stderr.log").write_text("Traceback\n  boom: no memory\n")
+    monkeypatch.setattr(cloud_runner, "_ask_turn_broker", lambda *a, **k: None)
+    monkeypatch.setattr(cloud_runner, "_adopt_folders", lambda *a: None)
+    monkeypatch.setattr(cloud_runner, "_turn_broker", lambda *a, **k: {"attempt": str(out)})
+    with pytest.raises(hc.SnapshotError, match=r"exit code 137: Traceback boom: no memory"):
+        cloud_runner._capture_as_turn_user(hc, {"id": "h1", "project": "ada"}, tmp_path, None)
+
+
+def test_nothing_is_packed_before_a_restart_has_its_own_code(cloud_runner, box, monkeypatch):
+    """A release's one try at a pack that had failed ran with the packer of the release before it."""
+    tried, asked = [], []
+    monkeypatch.setattr(cloud_runner, "_capture_handoff", lambda _r, _hc, item: tried.append(item["id"]))
+    monkeypatch.setattr(cloud_runner, "sync_again_in", asked.append)
+    monkeypatch.delitem(cloud_runner._HEALTH, "code_clone")
+    cloud_runner._act_on_handoffs("r1", handoff, [{"id": "h1", "capture": True}])
+    assert not tried and asked == [5]
+    cloud_runner._set_check("code_clone", "warn", "could not sync")     # an older clone beats none
+    cloud_runner._act_on_handoffs("r1", handoff, [{"id": "h1", "capture": True}])
+    assert tried == ["h1"]

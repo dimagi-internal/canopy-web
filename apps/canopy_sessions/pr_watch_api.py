@@ -2,6 +2,8 @@
 the `/{session_id}` routes (`apps/api/api.py`)."""
 from __future__ import annotations
 
+import datetime as dt
+
 from django.http import HttpRequest
 from ninja import Router
 from ninja.errors import HttpError
@@ -27,6 +29,8 @@ router = Router(auth=session_auth, tags=["chat"])
 
 WATCHING = ("Finish what does not depend on it, say in your reply what you are waiting for and what is left, and end "
             "your turn. canopy starts this conversation's next turn once, when the wait is over. Do not also wait here.")
+MOVED = ("This took the place of the time set before, {was:%Y-%m-%d %H:%M} UTC: a conversation keeps one. If that was for "
+         "something else, set it again in the turn this one starts. ")
 SETTLED = "There is nothing to wait for, so no wait was set: go on now."
 FAILED = ("A check it must pass has already failed, so it will not merge as it is and no wait was set: {link} Fix that "
           "or run it again, then set the wait again.")
@@ -143,4 +147,7 @@ def wake_me_later(request: HttpRequest, payload: WakeUpIn):
         watch = pr_watches.wait_for_a_time(request.user, getattr(request, "auth_credential", None), minutes=payload.minutes)
     except pr_watches.WatchRefused as exc:
         raise HttpError(exc.status, str(exc)) from None
-    return {"at": watch.expires_at, "note": WATCHING} if watch else {"note": "No time is set now."}
+    if watch is None:
+        return {"note": "No time is set now."}
+    moved = MOVED.format(was=watch.replaced.astimezone(dt.UTC)) if watch.replaced else ""
+    return {"at": watch.expires_at, "note": moved + WATCHING}

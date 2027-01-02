@@ -353,7 +353,7 @@ class AppEmailSuppression(models.Model):
 
 class AppEmail(models.Model):
     """One email of an app to ONE address (`app_email/outbox.py` writes it, `app_email/sender.py` sends it). The
-    outcome facts stay; `to`, `subject`, `body` and `ics` are erased when they are no longer needed (`erase`)."""
+    outcome facts stay; `to`, `subject`, `body` and `ics` are erased once nothing needs them (`erase`)."""
 
     QUEUED, SENDING, SENT, HELD = "queued", "sending", "sent", "held"
     REFUSED, CANCELLED, FAILED, DISCARDED, UNKNOWN = "refused", "cancelled", "failed", "discarded", "unknown"

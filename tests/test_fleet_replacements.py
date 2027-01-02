@@ -22,6 +22,8 @@ from django.test import Client
 from django.utils import timezone
 
 from apps.agents.models import Agent, Vault, VaultKeyWrap
+from apps.attention import alerts
+from apps.attention.models import Alert
 from apps.canopy_sessions import handoff, runner_leave
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, Session, SessionHandoff
 from apps.events.models import Activity
@@ -41,6 +43,7 @@ from apps.harness.models import (
 )
 from apps.workspaces.models import Workspace, WorkspaceMembership
 from tests.fixtures.realtime import group_messages
+from tests.fixtures.repair_agent import looks_into_failures
 from tests.fixtures.runner_fleets import FLEETS, GROUP, ROLE, fake_aws
 
 pytestmark = [pytest.mark.django_db]
@@ -211,13 +214,35 @@ def test_the_old_machine_works_on_until_the_new_one_is_ready_for_every_tree(w, a
     assert not RunnerLeave.objects.exists() and aws.calls == [("desired", 2)]
     assert row.problems[0]["problem"] == row.problem
     raised = alert.reconcile(timezone.now() + fleet_replacements.READY_WITHIN + alert.STUCK_AFTER)
-    assert [r.handler_user for r in raised] == [w.jj.pk]
+    assert len(raised) == 1
 
     Runner.objects.filter(pk=other.pk).update(ready=True, ready_note="")
     w.tick()
     assert w.row().status == Row.DRAINING and w.row().problem == ""
     assert RunnerLeave.objects.get(runner=w.old[0]).to_runner_id == home.pk
     assert len(w.row().problems) == 1, "the problem it had is kept"
+
+
+@pytest.mark.parametrize("steward", [True, False])
+def test_the_steward_agent_has_the_alert_first_and_the_owner_only_when_there_is_none(w, aws, steward):
+    """Most are a fault in canopy, which an agent can fix: the owner was mailed about each one."""
+    agent = None
+    if steward:
+        login = User.objects.create_user("steward", "steward@dimagi-ai.com", "pw")
+        WorkspaceMembership.objects.create(workspace=w.ws, user=login, role="editor")
+        agent = looks_into_failures(Agent.objects.create(slug="steward", name="Steward", email=login.email,
+                                                         workspace=w.ws, owner=w.jj, user=login))
+    w.starting()
+    Row.objects.update(problem="AWS refused to delete it", problem_since=timezone.now() - dt.timedelta(hours=1))
+    for _ in range(2):   # the next tick leaves it where it is
+        now = timezone.now()
+        alerts.apply_reconcile(alert.KIND, alert.reconcile(now), now)
+    a = Alert.objects.get(kind=alert.KIND)
+    assert (a.handler_agent, a.handler_user) == ((agent, None) if steward else (None, w.jj))
+    if steward:
+        alerts.hand_off(a, ask="May the old copy go?", by=agent.user)
+        a.refresh_from_db()
+        assert a.handler_user == w.jj, "what needs a person goes to the fleet's owner"
 
 
 def test_a_new_machine_without_the_vault_key_is_not_ready(w):
@@ -684,6 +709,107 @@ def test_kept_work_holds_only_its_own_machine(w, aws):
     assert not Row.objects.filter(fleet=w.fleet, instance_id=OLD).exists()
 
 
+def _old_keeps_work(w):
+    """OLD is emptied onto NEW but for work only it has. -> (NEW's runners, that work's handoff)"""
+    w.starting()
+    new = w.machine(NEW)
+    w.tick()
+    moved, _ = w.session(new[0], "moved")
+    h = SessionHandoff.objects.create(session=moved, source_runner=w.old[0], target_runner=new[0],
+                                      source_session_key="moved", capture_status=SessionHandoff.FAILED,
+                                      close_status=SessionHandoff.KEPT, settled_at=timezone.now())
+    w.tick()
+    assert w.row().problem and not w.row().set_aside
+    return new, h
+
+
+def test_a_machine_kept_for_work_lets_the_next_be_replaced_and_goes_once_that_is_settled(w, aws):
+    _new, h = _old_keeps_work(w)
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=5))
+    assert w.row(NEW).status == Row.WAITING and not w.row().set_aside, "it may settle by itself"
+    w.tick(dt.timedelta(minutes=11))
+    assert (w.row().set_aside, w.row().status) == (True, Row.DRAINING) and w.row().problem
+    w.tick(dt.timedelta(minutes=11))
+    assert w.row(NEW).status == Row.STARTING and aws.calls[-1] == ("desired", 3)
+
+    third = w.machine(THIRD)
+    w.tick(dt.timedelta(minutes=12))
+    assert w.row(NEW).replacement_instance_id == THIRD
+    w.tick(dt.timedelta(minutes=12))
+    w.hand_over()
+    SessionHandoff.objects.filter(pk=h.pk).update(close_status=SessionHandoff.KEPT)   # OLD's is still undecided
+    w.tick(dt.timedelta(minutes=13))
+    w.hand_over()           # settled while NEW is being deleted: OLD waits for that
+    assert w.row(NEW).status == Row.DELETING and w.row().set_aside
+    assert aws.calls[-2:] == [("protect", NEW, False), ("desired", 2)]
+    assert aws.settle() == [NEW]
+    w.tick(dt.timedelta(minutes=14))
+    assert w.row(NEW).status == Row.DONE
+
+    # The machine it was emptied onto is gone, and it needs none: it does not go back to work.
+    w.tick(dt.timedelta(minutes=15))
+    assert (w.row().status, w.row().set_aside) == (Row.DELETING, False)
+    assert aws.settle() == [OLD]
+    w.tick(dt.timedelta(minutes=16))
+    assert w.row().status == Row.DONE
+    assert {r.instance_id for r in w.fleet.members.exclude(status=Runner.RETIRED)} == {THIRD}
+    assert not RunnerLeave.objects.filter(runner__in=third).exists()
+
+
+def test_a_run_that_is_never_stopped_holds_only_its_own_machine_and_follows_the_fleet(w, aws, monkeypatch):
+    """A run whose files cannot be packed whole goes on past the limit. The next machine is replaced
+    meanwhile, the one it was to move to included, and it moves to what has taken over by then."""
+    monkeypatch.setattr(runner_leave.pack_checks, "hold", lambda *_a: "its files cannot be moved whole")
+    chat, run = w.session(w.old[0], "long", running=True)
+    w.starting()
+    w.machine(NEW)
+    w.tick()
+    w.ask(NEW)
+    late = fleet_replacements.DRAIN_GRACE + dt.timedelta(minutes=31)
+    w.tick(late)
+    assert "well past its time limit" in w.row().problem and not w.row().set_aside
+    w.tick(late + dt.timedelta(minutes=11))
+    assert w.row().set_aside and w.row().problem
+    w.tick(late + dt.timedelta(minutes=12))
+    assert w.row(NEW).status == Row.STARTING
+
+    third = w.machine(THIRD)
+    w.tick(late + dt.timedelta(minutes=13))
+    assert w.row(NEW).status == Row.DRAINING
+    assert {x.to_runner_id for x in RunnerLeave.objects.filter(runner__in=w.old)} == {t.pk for t in third}
+
+    from apps.harness import services
+    services.finish_turn(run, status=Turn.DONE, result_note="ok")
+    w.tick(late + dt.timedelta(minutes=14))
+    assert RunnerBinding.objects.get(session=chat).runner_id == third[0].pk, "never the machine that is leaving"
+    w.hand_over()
+    for m in (15, 16, 17, 18):
+        w.tick(late + dt.timedelta(minutes=m))
+        aws.settle()
+    assert (w.row().status, w.row(NEW).status) == (Row.DONE, Row.DONE)
+
+
+def test_a_machine_whose_sessions_cannot_move_still_holds_up_the_next(w, aws, monkeypatch):
+    """It is not only work to decide about: its sessions live there, and go on needing a place."""
+    new, _h = _old_keeps_work(w)
+    w.session(w.old[0], "stays", running=True)
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=11))
+    w.tick(dt.timedelta(minutes=25))
+    assert not w.row().set_aside and w.row(NEW).status == Row.WAITING
+
+
+def test_machines_set_aside_count_among_the_most_a_fleet_may_run(w, aws):
+    _old_keeps_work(w)
+    w.fleet.max_members = 2
+    w.fleet.save(update_fields=["max_members"])
+    w.ask(NEW)
+    w.tick(dt.timedelta(minutes=11))
+    w.tick(dt.timedelta(minutes=11))
+    assert w.row().set_aside and w.row(NEW).status == Row.WAITING and "all 2 machines" in w.row(NEW).note
+
+
 @pytest.mark.parametrize(("manifest", "goes"), [({"untracked_files": ["a.md"], "skipped": []}, True),
                                                 ({"skipped": [{"path": "big.csv", "why": "over 5 MB"}]}, False)])
 def test_kept_work_canopy_web_holds_whole_keeps_no_machine(w, aws, manifest, goes):
@@ -818,7 +944,7 @@ def test_the_alert_names_each_session_holding_work_and_how_to_settle_it(w, aws):
     w.tick()
     assert "1 moved session left work here" in w.row().problem
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
-    assert raised.details == w.row().problem
+    assert raised.details == f"{w.row().problem}\n- {s.pk}: {why}"
     assert '"export-audit"' in raised.body and why in raised.body
     assert f"/sessions/{s.pk}" in raised.body and "Close it anyway" in raised.body
     (left_open,) = alerts_handoff.reconcile(timezone.now())
@@ -882,6 +1008,13 @@ def test_what_a_handover_did_names_each_session_by_agent_and_person(w, aws):
     (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
     assert "did not copy across. When the chat moved, that code had 1 saved change not yet on GitHub." in raised.body
     assert path not in raised.body and "[{" not in raised.body
+
+    # Could not be packed: the same.
+    raw = "left open: its work could not be packed (/home/x is not a git worktree), so this task holds the only copy"
+    SessionHandoff.objects.update(close_error=raw, restore_report={}, manifest={})
+    (raised,) = alert.reconcile(timezone.now() + alert.STUCK_AFTER + dt.timedelta(minutes=1))
+    assert "its work could not be packed\n" in raised.body and "/home/x" not in raised.body
+    assert raw in raised.details, "the agent still has the cause"
 
     SessionHandoff.objects.update(close_status=SessionHandoff.PENDING, close_error="",
                                   restore_status=SessionHandoff.MISMATCH,

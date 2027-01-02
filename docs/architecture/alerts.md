@@ -172,7 +172,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **A rule for what is not worth an alert is asked again at every reconcile**, of facts kept on the record
   (`refused_login.nothing_to_do`), so changing the rule closes the open alerts it would no longer raise. A new
   source that raises from recorded events does the same.
-- **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop; runner code behind stays `runner_code`'s.
+- **How far a runner is behind is one account** (`apps/harness/runner_behind.py::signal`: runner code in days, the canopy CLI in releases, since the beat that first showed it), read by the runner page, the runners table and `runner_behind`. That source raises only the canopy CLI, after a day on a cloud box and a week on a laptop, and a laptop that goes to sleep keeps the alert it has; runner code behind stays `runner_code`'s.
 - **`runner_check` is the one alert for every health check that stays red** (`apps/harness/alerts/runner_check.py`): a day on a cloud box (a nearly full disk an hour, because a fleet machine starts with an empty one and never lasts a day), a week on a laptop, counted by `apps/harness/runner_checks.py` in `Runner.checks_failing`; a fleet's new machine goes on from the count of the one it replaces, and a machine not in service counts nothing: a spare starts from zero when it is switched on. Everything wrong with one machine is one alert; an agent's GitHub access, the same answer on every machine, is one alert for the agent. What another source raises is left to it (`_told_elsewhere`), so a new health check needs no alert of its own. A sensitive-data machine that fails its check with made-up data (`drills.check_after_update`) is told at once.
 - **`agents_out_of_usage` says that agents wait for a computer's usage limit to reset** (`apps/harness/alerts/out_of_usage.py`):
   every computer they may use is down and at least one paused itself at its Claude usage cap. One alert per computer, the
@@ -180,6 +180,7 @@ kind by adding a module and a `SOURCES` entry; the registry test in
 - **`nightly_red` puts a check of canopy-web's own code that keeps failing in front of the agent that keeps canopy
   running** (`apps/harness/alerts/nightly_red.py`): any workflow with a `schedule:` whose last three scheduled runs on
   main did not pass, or, for a weekly one (`WEEKLY`), whose last run on main did not, one started by hand included. The workflow's own GitHub issue is only the record; a new scheduled workflow joins `WORKFLOWS`.
+  The scheduled workflows of ace-web, canopy and connect-labs (`OTHER_REPOS`) are watched the same way, with no list to keep.
 - **`runner_release` tells the same agent that the deployed laptop version has no build for some platform**
   (`apps/harness/alerts/runner_release.py`), an hour and a half after the first release that lacked it. A newer release does not restart that clock
   (`RunnerReleaseGap`), and only one that has the platform closes it.

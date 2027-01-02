@@ -52,7 +52,7 @@ def _guard_reads_the_line(turn) -> bool:
 def may_open_files(turn, agent) -> bool:
     """Whether `turn`, if it runs in read mode, may open and search its chat's files (this module's docstring)."""
     from apps.agents import published_profiles  # noqa: PLC0415 — it imports the sessions app
-    from apps.harness import sensitivity  # noqa: PLC0415
+    from apps.harness import sensitivity  # noqa: PLC0415 — it imports the sessions app
 
     session = turn.chat_session
     if session is None or agent is None or not read_mode.is_read_mode(turn.capability):

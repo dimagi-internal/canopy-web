@@ -394,7 +394,7 @@ def detail(board, rnd, *, viewer) -> dict:
     emails = dict(rnd.notes.values_list("pk", "author_email"))
     for n in out["notes"]:
         n["author_email"] = emails.get(n["id"], "")
-    out["decisions"] = services.board_decisions(board)
+    out["decisions"] = services.board_decisions(board, is_member=True)  # members only
     out["board_url"] = wslinks.scoped_url(board.workspace_id, f"/storyboard/{board.slug}")
     return out
 

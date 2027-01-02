@@ -6,6 +6,7 @@ from __future__ import annotations
 
 import json
 import os
+import time
 from pathlib import Path
 
 import pytest
@@ -55,13 +56,13 @@ def test_scratch_files_travel_and_what_stays_is_named(session, origin, tmp_path,
     (pad / "node_modules").mkdir()
     (pad / "node_modules" / "x.js").write_text("x")
     (pad / "link").symlink_to("/etc/passwd")
-    monkeypatch.setattr(handoff, "MAX_FILE_BYTES", 1000)
+    monkeypatch.setattr(handoff, "MAX_SCRATCH_FILE_BYTES", 1000)
     (pad / "big.bin").write_bytes(os.urandom(1001))
 
     m, target, report = move(wt, origin, tmp_path)
     assert set(m["scratch"]["files"]) == {f"{SID}/data/rows.json", f"{SID}/run.sh"}
     why = {x["path"]: x["why"] for x in m["scratch"]["left"]}
-    assert set(why) == {f"{SID}/.env", f"{SID}/node_modules/", f"{SID}/big.bin"} and m["scratch"]["left_count"] == 3
+    assert set(why) == {f"{SID}/.env", f"{SID}/node_modules/", f"{SID}/big.bin, 0.0 MB"} and m["scratch"]["left_count"] == 3
     back = target / handoff.SCRATCH_DIR / SID
     assert (back / "data" / "rows.json").read_text() == "[1]" and os.access(back / "run.sh", os.X_OK)
     # Working files: one that stayed is said, and the work itself still counts as restored.
@@ -74,7 +75,7 @@ def test_the_next_move_takes_them_on_and_the_newer_of_two_wins(session, origin, 
     wt, pad = session
     for name in ("kept", "changed"):
         (pad / name).write_text("first")
-        os.utime(pad / name, (1_700_000_000, 1_700_000_000))
+        os.utime(pad / name, (time.time() - 3600, time.time() - 3600))
     _, there, _ = move(wt, origin, tmp_path)
     (scratch_of(tmp_root, there) / "changed").write_text("second")
     _, last, report = move(there, origin, tmp_path, "target2")
@@ -89,6 +90,7 @@ def _old_and_current(wt, tmp_root, old: bytes, new: bytes):
     handoff._exclude(wt, handoff.SCRATCH_DIR)
     for n in range(3):
         (before / f"old{n}.bin").write_bytes(old)
+        os.utime(before / f"old{n}.bin", (time.time() - 60 + n,) * 2)
     (tmp_root / clones.scratch_name(wt) / SID / "scratchpad" / "now.bin").write_bytes(new)
 
 
@@ -97,8 +99,25 @@ def test_the_current_files_are_taken_before_what_an_earlier_move_brought(session
     _old_and_current(wt, tmp_root, b"old", b"now")
     monkeypatch.setattr(handoff, "MAX_SCRATCH_FILES", 2)
     found, left = handoff.scratch_files(wt)
-    assert set(found) == {f"{SID}/now.bin", "0-earlier/old0.bin"}
-    assert {x["path"] for x in left} == {"0-earlier/old1.bin", "0-earlier/old2.bin"}
+    assert set(found) == {f"{SID}/now.bin", "0-earlier/old2.bin"}, "the newest of the old"
+    [row] = left
+    assert "0-earlier/old0.bin" in row["path"] and "0-earlier/old1.bin" in row["path"] and row["why"] == handoff.PILED_UP
+
+
+def test_what_has_piled_up_stays_in_one_line(session):
+    """One chat's packages grew from 3 to 12 MB over three moves, 23 KB of it code."""
+    wt, pad = session
+    (pad / "notes.md").write_text("in use")
+    (pad / "old.md").write_text("from last week")
+    os.utime(pad / "old.md", (time.time() - 7 * 86400,) * 2)
+    for n in range(8):
+        (pad / f"dump{n}.json").write_bytes(b"x" * (handoff.MAX_SCRATCH_FILE_BYTES + 1))
+    for n in range(12):
+        (pad / f"part{n:02}.json").write_bytes(b"x" * (200 * 1024))
+    found, left = handoff.scratch_files(wt)
+    assert f"{SID}/notes.md" in found and f"{SID}/old.md" not in found
+    assert sum(p.stat().st_size for p in found.values()) <= handoff.MAX_SCRATCH_BYTES
+    assert [x["why"] for x in left] == [handoff.PILED_UP] and "more, " in left[0]["path"]
 
 
 def test_under_the_cap_a_current_file_goes_before_smaller_old_ones(session, tmp_root):
@@ -125,7 +144,7 @@ def test_scratch_files_give_way_to_the_work_and_the_conversation(session, origin
     log = tmp_path / "log.jsonl"
     log.write_text('{"a": 1}\n')
     (pad / "small.bin").write_bytes(os.urandom(10_000))
-    (pad / "large.bin").write_bytes(os.urandom(300_000))
+    (pad / "large.bin").write_bytes(os.urandom(250_000))
     cap = 400_000
     m, target, report = move(wt, origin, tmp_path, transcript=log, max_bytes=cap)
     assert m["bytes"] <= cap and m["transcript"] and report["ok"] is True
@@ -170,6 +189,7 @@ def test_check_says_whether_a_session_could_be_packed_whole(session, origin, tmp
     c = clone(origin, pad / "repo")
     (c / "app.py").write_text("changed\n")
     git(c, "stash")
+    monkeypatch.setattr(handoff, "_only_here", lambda url: not url)     # `origin` stands for GitHub
     assert "1 git clone(s)" in handoff.check(wt, None) and str(pad) not in handoff.check(wt, None)
     git(c, "stash", "drop")
     (wt / "new.bin").write_bytes(os.urandom(50_000))

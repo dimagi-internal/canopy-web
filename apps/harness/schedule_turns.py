@@ -264,8 +264,9 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
     A slot an app knows has nothing to do (`schedule_hooks.nothing_to_do`: a coaching pass with nobody enrolled) is
     consumed and recorded, and returns (None, False). Run now always starts a turn.
 
-    A `finish_first` schedule whose last run is still executing starts nothing: the
-    slot is consumed and that run returned (a run past `grace_minutes` is released
+    A `finish_first` schedule whose last run is still executing, or still at work in its
+    session (`other_runs.still_at_work`: carried on, being moved, waiting to be woken),
+    starts nothing: the slot is consumed and that run returned (a run past `grace_minutes` is released
     as any other is, `release_stale_occurrence_turns`, so none holds it forever).
     """
     from .sent_to_fix import of_schedule  # noqa: PLC0415 — cycle: sent_to_fix -> turn_asker -> services -> this
@@ -288,6 +289,10 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
         return None, False
     if schedule.finish_first and not schedule.run_once_at:
         busy = _occurrences(schedule).filter(status__in=EXECUTING).order_by("-created_at").first()
+        if busy is None:
+            from .other_runs import still_at_work  # noqa: PLC0415 — cycle: other_runs -> same_work -> services -> this
+
+            busy = still_at_work(schedule, timezone.now())
         if busy is not None:
             if schedule.last_slot is None or slot > schedule.last_slot:
                 schedule.last_slot = slot

@@ -1,5 +1,8 @@
-"""A test's time limit goes through tests/_speed.py, so a busy machine fails nobody's change."""
+"""A test's time limit goes through tests/_speed.py, so a busy machine fails nobody's change.
+
+scripts/pre_push.py asks `tight_limits` about the changed files before all else."""
 import ast
+import re
 from pathlib import Path
 
 import pytest
@@ -10,9 +13,12 @@ ROOT = Path(__file__).resolve().parents[1]
 CLOCKS = {"monotonic", "process_time", "perf_counter", "thread_time", "time"}
 #: From here on a limit is loose enough by itself.
 LOOSE = 15
+INSTEAD = f"use tests/_speed.py: assert time.process_time() - start < limit(3); outside the Django suite, {LOOSE} s or more"
 #: The SDK, the packages and the runner are tested by themselves and cannot import the helper: they take a loose limit.
 FILES = [*(ROOT / "tests").rglob("*.py"),
          *(path for part in ("apps", "packages", "runner", "sdk") for path in (ROOT / part).glob("*/tests/**/*.py"))]
+#: The same by name, for the push check: a file of another branch is not in this folder.
+COVERED = re.compile(r"(?:tests|(?:apps|packages|runner|sdk)/[^/]+/tests)/(?:.+/)?[^/]+\.py")
 
 
 def _reads_a_clock(node) -> bool:
@@ -40,7 +46,12 @@ def tight_limits(source: str) -> list[int]:
 def test_no_test_holds_a_busy_machine_to_a_few_seconds():
     tight = [f"{path.relative_to(ROOT)}:{line}" for path in sorted(FILES)
              for line in tight_limits(path.read_text(encoding="utf-8"))]
-    assert not tight, f"use tests/_speed.py: assert time.process_time() - start < limit(3); outside the Django suite, {LOOSE} s or more\n" + "\n".join(tight)
+    assert not tight, INSTEAD + "\n" + "\n".join(tight)
+
+
+def test_the_push_check_knows_the_same_files_by_name():
+    assert all(COVERED.fullmatch(path.relative_to(ROOT).as_posix()) for path in FILES)
+    assert not any(map(COVERED.fullmatch, ("apps/a.py", "apps/a/b/tests/c.py", "site/a/tests/b.py", "tests/a.txt", "runner/tests/a.py")))
 
 
 def test_a_bare_limit_is_seen_and_a_loose_or_shared_one_is_not():

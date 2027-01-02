@@ -36,7 +36,8 @@ The git CLONES a session made outside its checkout (`clones.py`) travel too: the
 holding work that is on no remote (commits on any branch, changes, untracked files) are
 packed the same way and restored under CLONES_DIR in the session's folder. One that could
 not be carried is named (`clones_left`), and then the restore is not `ok`: the box it left
-still holds the only copy. The loose files of its scratch folder travel as well, under
+still holds the only copy. Not so a test copy (`_test_copy`), which travels when it can and is only
+named when it cannot (`clones_tests`). The loose files of its scratch folder travel as well, under
 SCRATCH_DIR: they are working files, so one that stays is named (`scratch.left`) and the
 restore is `ok` without it. No remote URL is ever packed or reported, only the normalized repo.
 
@@ -45,6 +46,7 @@ path, `_expose_repo_packages`), so the two cannot disagree about the format.
 """
 from __future__ import annotations
 
+import base64
 import contextlib
 import fnmatch
 import hashlib
@@ -116,10 +118,16 @@ CLEAN_SECONDS = 20.0
 SCRATCH_DIR = ".canopy-scratch"
 #: What the session put in its agent's held folder (`clones.held`) travels as scratch files under this.
 HELD = "held"
-#: The most scratch files one move takes, their size before packing, and the seconds they may take.
-MAX_SCRATCH_FILES = 2000
-MAX_SCRATCH_BYTES = 64 * 1024 * 1024
+#: What one move takes of the scratch files: notes and scripts in use, not what has piled up. A machine is
+#: replaced to start clean, so a file must be small and written lately, and all of them together are few.
+MAX_SCRATCH_FILES = 200
+MAX_SCRATCH_FILE_BYTES = 256 * 1024
+MAX_SCRATCH_BYTES = 2 * 1024 * 1024
+MAX_SCRATCH_AGE = 3 * 24 * 3600.0
+#: The seconds looking at them may take.
 SCRATCH_SECONDS = 20.0
+#: Why the rest stays: on purpose, so canopy-web does not tell the person about it (`handoff._BY_DESIGN`).
+PILED_UP = "large or old scratch files stay behind"
 #: Scratch files named one by one as left behind; the rest are counted.
 MAX_LEFT_NAMED = 40
 
@@ -127,6 +135,8 @@ MAX_LEFT_NAMED = 40
 #: asks whether a session could be packed whole now, while its run goes on. 2: on a cloud box, also
 #: whether a closed session holds work that is nowhere else (`cloud_runner._check_closed`).
 PACK_CHECK_VERSION = 2
+#: How many recent commits `_find_record` compares a folder with, of main and of all branches.
+RECORD_LOOK = 200
 
 #: How long the agent's first command waits for the marker before giving up.
 WAIT_SECONDS = 180
@@ -148,12 +158,27 @@ def _git(cwd: Path, *args: str, env: dict | None = None, timeout: float = 120,
     env = {**(os.environ if env is None else env), "GIT_OPTIONAL_LOCKS": "0"}
     if until := getattr(_LIMIT, "until", None):
         timeout = min(timeout, max(0.1, until - time.monotonic()))
-    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True, text=text,
-                          timeout=timeout, env=env, input=input, **no_window())
+    # A file or branch name is bytes, not always UTF-8: kept as it is, and made readable only in what is
+    # told to others (`_sayable`).
+    how = {"encoding": "utf-8", "errors": "surrogateescape"} if text else {}
+    proc = subprocess.run(["git", *args], cwd=str(cwd), capture_output=True,
+                          timeout=timeout, env=env, input=input, **how, **no_window())
     if check and proc.returncode != 0:
         err = proc.stderr if text else proc.stderr.decode("utf-8", "replace")
         raise SnapshotError(f"git {args[0]} failed: {redact(' '.join(str(err).split()))[:300]}")
     return proc
+
+
+def _sayable(doc):
+    """`doc` for canopy-web, whose database takes no name that is not UTF-8: "?" for each such byte.
+    The snapshot itself keeps the real name."""
+    return json.loads(json.dumps(doc, ensure_ascii=False).encode("utf-8", "replace"))
+
+
+def _why(exc: BaseException) -> str:
+    """What to say of any exception: one that is not a told refusal is named by its kind too."""
+    kind = "" if isinstance(exc, (SnapshotError, OSError, subprocess.SubprocessError)) else f"{type(exc).__name__}: "
+    return redact(kind + str(exc))
 
 
 def _in_use_elsewhere(worktree: Path, branch: str) -> bool:
@@ -190,9 +215,18 @@ def status_entries(worktree: Path) -> list[str]:
     return sorted(entries)
 
 
-def _diff_sha(worktree: Path) -> str:
-    raw = _git(worktree, "diff", "--binary", "HEAD", text=False).stdout
+def _diff_sha(worktree: Path, *how: str) -> str:
+    raw = _git(worktree, "diff", "--binary", *how, "HEAD", text=False).stdout
     return hashlib.sha256(raw).hexdigest()
+
+
+def _same_diff(worktree: Path, manifest: dict) -> bool:
+    """Are `worktree`'s changes those of `manifest`? By whole file ids: git shortens them to what is unique
+    in the clone at hand, so the same work read differently in a clone with less history. (A snapshot from
+    older code has only the short form.)"""
+    if want := manifest.get("diff_full_sha256"):
+        return _diff_sha(worktree, "--full-index") == want
+    return _diff_sha(worktree) == manifest.get("diff_sha256")
 
 
 def normalize_remote(url: str) -> str:
@@ -241,14 +275,56 @@ def _folder_origin(clone: Path, url: str) -> Path | None:
     return Path(os.path.join(clone, re.sub(r"^file://", "", said.strip(), flags=re.I)))
 
 
+def _borrows_from(clone: Path) -> Path | None:
+    """The folder whose objects `clone` uses (`git clone --shared`), which git notes apart from any remote."""
+    note = Path(os.path.join(clone, _out(clone, "rev-parse", "--git-path", "objects/info/alternates", check=False)))
+    try:
+        said = Path(note.read_text(errors="replace").split("\n", 1)[0]) if note.is_file() else None
+    except OSError:
+        return None
+    if said is None or said.name != "objects" or not said.is_absolute():
+        return None
+    return said.parent.parent if said.parent.name == ".git" else said.parent
+
+
+def _came_from(clone: Path) -> tuple[str, str, Path | None]:
+    """(the remote that counts as its origin, its url, the folder here it was made from)."""
+    names = _out(clone, "remote").split()
+    name = "origin" if "origin" in names or len(names) != 1 else names[0]
+    url = _out(clone, "remote", "get-url", name, check=False)
+    return name, url, _folder_origin(clone, url) or (None if url else _borrows_from(clone))
+
+
+def _temp_roots() -> list[Path]:
+    return [Path(os.path.realpath(p)) for p in {tempfile.gettempdir(), "/tmp"}]
+
+
+def _test_copy(clone: Path) -> bool:
+    """Is `clone` something to try things on: in the temporary folder, and with nowhere to push to, not even
+    through the folder it was made from? Agents make dozens to test a fix, broken or huge ones on purpose,
+    and each kept its machine. What it cannot tell is False."""
+    try:
+        if not any(Path(os.path.realpath(clone)).is_relative_to(r) for r in _temp_roots()):
+            return False
+        if any(not _only_here(_out(clone, "remote", "get-url", n, check=False)) for n in _out(clone, "remote").split()):
+            return False
+        folder = _came_from(clone)[2]
+        return (folder is None or folder.is_dir()) and _only_here(_pushed(clone)[0])
+    except (SnapshotError, OSError, subprocess.SubprocessError):
+        return False
+
+
 def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
     """(origin as another machine can reach it, what of `clone` is on it, its default branch), the last
     two as `git rev-list` names them. In a clone of a folder here, `origin/x` is that folder's own
-    branch, pushed or not: what counts there is what the folder itself got from the real remote."""
-    url = _out(clone, "remote", "get-url", "origin", check=False)
-    folder = _folder_origin(clone, url)
+    branch, pushed or not: what counts there is what the folder itself got from the real remote. So too
+    with its remote taken away, when it still borrows that folder's objects: its whole history cannot
+    travel where the folder was cloned without the files of old commits (`--filter=blob:none`)."""
+    name, url, folder = _came_from(clone)
+    if folder is None and not url:
+        return "", [], ""       # it may still list a remote's branches, but nobody can fetch them
     if folder is None:
-        return url, ["--remotes"], _default_branch_ref(clone)
+        return url, ["--remotes" if name == "origin" else f"--remotes={name}"], _default_branch_ref(clone)
     real = "" if _only_here(url) else url
     known: set[str] = set()
     if real:   # fetched or pushed since it was pointed there: only those refs have a log of their own
@@ -268,6 +344,11 @@ def _pushed(clone: Path, depth: int = 3) -> tuple[str, list[str], str]:
                 if met and _has_commit(clone, met):
                     known.add(met)
                     base = met
+            # Its own HEAD may be a commit the folder never saw: then the folder's main, where the clone has it.
+            at = main and not base and _out(folder, "rev-parse", main)
+            if at and _has_commit(clone, at):
+                known.add(at)
+                base = at
     if not base and (main := _default_branch_ref(clone)) and _out(clone, "rev-parse", main) in known:
         base = main
     return real, sorted(known), base
@@ -285,12 +366,22 @@ def _default_branch_ref(worktree: Path) -> str:
 
 
 def capture(worktree: Path, *, transcript: Path | None = None, session_log: Path | None = None,
-            max_bytes: int = MAX_ARCHIVE_BYTES, session_id: str = "") -> tuple[bytes, dict]:
+            max_bytes: int = MAX_ARCHIVE_BYTES, session_id: str = "", prove: bool = False) -> tuple[bytes, dict]:
     """Pack `worktree`'s work, and that of the clones the session made. Returns (archive
     bytes, manifest).
 
     `transcript` is the conversation to carry, when it is wanted. `session_log` is the same
-    file, given always: only read, to find the clones (`clones.find`), as is `session_id`."""
+    file, given always: only read, to find the clones (`clones.find`), as is `session_id`.
+    `prove`: no target unpacks this one soon, so unpack it here first and say in the manifest
+    returned (`proof`) whether it gave the same work back (`proof_of`)."""
+    archive, manifest = _capture_all(worktree, transcript, session_log, max_bytes, session_id)
+    if prove:
+        manifest = {**manifest, "proof": proof_of(Path(worktree), archive)}
+    return archive, _sayable(manifest)
+
+
+def _capture_all(worktree: Path, transcript: Path | None, session_log: Path | None, max_bytes: int,
+                 session_id: str) -> tuple[bytes, dict]:
     log = session_log or transcript
     try:
         found, trouble = clones.find(worktree, log, session_id), ""
@@ -385,22 +476,23 @@ def why_not_whole(manifest: dict) -> str:
 
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
-    """The loose files of the session's scratch folders, as {`<Claude session>/<path>`: file}, and
-    what stays with why. A clone in there travels as a clone, but one with no commit yet has
-    nothing to pack it against: its files are loose ones. What an earlier move brought is taken on, after
-    the current ones, since there may be more than one move takes; of a file in both places, the one
-    written last."""
+    """The loose files of the session's scratch folders that a move takes, as {`<Claude session>/<path>`:
+    file}, and what stays with why. Small ones written lately: what the session works on now, then what an
+    earlier move brought, the newest first. A clone in there travels as a clone, but one with no commit yet
+    has nothing to pack it against: its files are loose ones. Of a file in both places, the one written last."""
     folder = Path(folder)
-    found: dict[str, Path] = {}
+    seen: dict[str, tuple[bool, float, int, Path]] = {}     # brought by an earlier move, age, size, where
     left: list[dict] = []
-    until = time.monotonic() + SCRATCH_SECONDS
+    now, until = time.time(), time.monotonic() + SCRATCH_SECONDS
     roots = [(p.name, p) for p in sorted((folder / SCRATCH_DIR).glob("*")) if p.is_dir() and not p.is_symlink()]
-    size = 0
-    for sid, root in (*clones.scratchpads(folder), *roots):
+    for brought, sid, root in (*((False, *x) for x in clones.scratchpads(folder)), *((True, *x) for x in roots)):
         def unread(exc, sid=sid) -> None:
             left.append({"path": sid, "why": f"could not be read ({type(exc).__name__})"})
 
         for at, dirs, names in os.walk(root, onerror=unread):
+            if time.monotonic() > until:
+                left.append({"path": sid, "why": "there was more than one move can look at"})
+                break
             here = Path(at)
             rel_dir = PurePosixPath(sid) / here.relative_to(root).as_posix()
             keep = []
@@ -422,20 +514,21 @@ def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
                 except OSError:
                     continue   # gone since it was listed
                 if is_secret_name(name):
-                    why = "its name says it holds a secret"
-                elif st.st_size > MAX_FILE_BYTES:
-                    why = f"over {MAX_FILE_BYTES // (1024 * 1024)} MB"
-                elif rel in found:
-                    if st.st_mtime > found[rel].stat().st_mtime:
-                        found[rel] = p
-                    continue
-                elif (len(found) >= MAX_SCRATCH_FILES or size + st.st_size > MAX_SCRATCH_BYTES
-                      or time.monotonic() > until):
-                    why = "there was more than one move takes"
-                else:
-                    found[rel], size = p, size + st.st_size
-                    continue
-                left.append({"path": rel, "why": why})
+                    left.append({"path": rel, "why": "its name says it holds a secret"})
+                elif rel not in seen or now - st.st_mtime < seen[rel][1]:
+                    seen[rel] = (brought, now - st.st_mtime, st.st_size, p)
+    found: dict[str, Path] = {}
+    piled, room = [], MAX_SCRATCH_BYTES
+    for rel, (_, age, size, p) in sorted(seen.items(), key=lambda x: (x[1][:2], x[0])):
+        if (size > min(room, MAX_SCRATCH_FILE_BYTES) or age > MAX_SCRATCH_AGE or len(found) >= MAX_SCRATCH_FILES):
+            piled.append((size, rel))
+        else:
+            found[rel], room = p, room - size
+    if piled:
+        # One line for them all: nobody has to read a list of what was left on purpose.
+        names = ", ".join(rel for _, rel in sorted(piled, reverse=True)[:5])
+        more = f" and {len(piled) - 5} more" if len(piled) > 5 else ""
+        left.append({"path": f"{names}{more}, {sum(n for n, _ in piled) / 1048576:.1f} MB", "why": PILED_UP})
     return found, left
 
 
@@ -508,15 +601,105 @@ def _repack(archive: bytes, keep, manifest: dict, more: list[tuple[str, bytes]])
     return buf.getvalue()
 
 
-def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, session_id: str = "") -> None:
+#: Runs one function of this module from the source in its argument (`command`).
+_BOOT = """
+import base64, json, sys, types, zlib
+job = json.loads(zlib.decompress(base64.b64decode(sys.argv[1])))
+pkg = sys.modules["canopy_runner"] = types.ModuleType("canopy_runner")
+pkg.__path__ = []
+for name, text in job["code"]:
+    mod = types.ModuleType("canopy_runner." + name)
+    mod.__package__ = "canopy_runner"
+    sys.modules[mod.__name__] = mod
+    setattr(pkg, name, mod)
+    exec(compile(text, name + ".py", "exec"), mod.__dict__)
+getattr(pkg.handoff, job["do"])(*job["args"])
+"""
+
+
+def command(do: str, args: list) -> list[str]:
+    """What runs `do(*args)` of this module as another user of this machine, who sees no runner's home
+    and so not the clone this code is in: the code goes along."""
+    here = Path(__file__).parent
+    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")],
+           "do": do, "args": args}
+    return ["/usr/bin/python3", "-c", _BOOT, base64.b64encode(zlib.compress(json.dumps(job).encode())).decode()]
+
+
+#: The longest a proof may take, all its git commands together.
+PROVE_SECONDS = 120.0
+
+
+def proof_of(worktree: Path, archive: bytes) -> dict:
+    """Unpack `archive` in an empty folder of this machine, as another machine would, and compare:
+    {"ok", "why"}. That folder gets nothing from here but the commits the snapshot builds on, and only
+    those this machine knows to be on the remote: a commit that is neither there nor in the snapshot
+    fails here, while the work still exists, and not on the day someone opens the chat. The remote is
+    not asked. What cannot be tried is not proven. Never raises."""
+    _LIMIT.until = until = time.monotonic() + PROVE_SECONDS
+    wrong = []
+    try:
+        members = _members(archive)
+        manifest = json.loads(members["manifest.json"])
+        rows = manifest.get("clones") or []
+        pieces = [(Path(manifest.get("cwd") or worktree), archive, "its own folder", False),
+                  *((Path(r["path"]), members[r["member"]], f"the clone {r['path']}", True) for r in rows)]
+        for source, data, what, clone in pieces:
+            if time.monotonic() > until:
+                raise SnapshotError("trying it out took too long")
+            with tempfile.TemporaryDirectory(prefix="canopy-proof-") as tmp:
+                to = Path(tmp) / "work"
+                _give_bases(to, source, data, clone)
+                report = _restore_one(to, data, env={**os.environ, "GIT_ALLOW_PROTOCOL": "none"})
+                if not clone and report["restored"]:
+                    _restore_scratch(to, archive, report)
+                if not report["ok"]:
+                    said = report.get("error") or ", ".join(str(m.get("what")) for m in report["mismatch"])
+                    wrong.append(f"{what}: {said or 'it did not say what'}")
+    except Exception as exc:  # noqa: BLE001 — whatever went wrong, it is not proven
+        wrong.append(redact(str(exc))[:300] or type(exc).__name__)
+    finally:
+        _LIMIT.until = None
+    return {"ok": not wrong, "why": "; ".join(wrong)[:400]}
+
+
+def _give_bases(to: Path, source: Path, archive: bytes, clone: bool) -> None:
+    """Make `to` a checkout holding just the commits that `archive` needs the remote to have, from
+    `source`. Raises SnapshotError when one is not on the remote as far as `source` knows."""
+    members = _members(archive)
+    m = json.loads(members["manifest.json"])
+    if m.get("kind") == "folder" or not m.get("repo"):
+        return      # nothing comes from a remote: `_adopt` makes the folder
+    bundles = [members[n] for n in ("local.bundle", "branches.bundle") if members.get(n)]
+    needed = {sha for b in bundles for sha in _bases(b)}
+    if not members.get("local.bundle"):
+        needed.add(m["head"])
+    pushed = _pushed(source)[1] if clone else ["--remotes"]
+    to.mkdir(parents=True)
+    _git(to, "init", "-q")
+    _git(to, "remote", "add", "origin", f"https://{m['repo']}.git")
+    for n, sha in enumerate(sorted(needed)):
+        if int(_out(source, "rev-list", "--count", sha, "--not", *pushed) or 0):
+            raise SnapshotError(f"commit {sha[:12]} is neither on the remote nor in the snapshot")
+        _git(to, "fetch", "--quiet", "--depth", "1", "--no-tags", str(source), f"{sha}:refs/remotes/origin/base-{n}")
+
+
+def _bases(bundle: bytes) -> list[str]:
+    """The commits `bundle` builds on and does not hold."""
+    return [line[1:].split(b" ", 1)[0].decode("ascii", "replace")
+            for line in bundle.split(b"\n\n", 1)[0].splitlines() if line.startswith(b"-")]
+
+
+def pack_into(out: str, folder: str, session_log: str, with_transcript: bool, session_id: str = "",
+              prove: bool = False) -> None:
     """`capture` for a caller that is another user: the archive and its manifest, or why there is
     none, as files in `out`."""
     log = Path(session_log) if session_log else None
     try:
         archive, manifest = capture(Path(folder), transcript=log if with_transcript else None, session_log=log,
-                                    session_id=session_id)
-    except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
-        answer = {"error": redact(str(exc))[:1000]}
+                                    session_id=session_id, prove=prove)
+    except Exception as exc:  # noqa: BLE001 — without an answer, nobody can tell what stopped it
+        answer = {"error": _sayable(_why(exc))[:1000]}
     else:
         (Path(out) / "pack.tar.gz").write_bytes(archive)
         answer = {"manifest": manifest}
@@ -534,7 +717,7 @@ def clones_with_work(folder: Path, session_log: Path | None, session_id: str = "
     folder of the session left to pack: there may still be something to lose."""
     carried, left, _ = _capture_clones(clones.find(folder, session_log, session_id), MAX_ARCHIVE_BYTES,
                                        _scratch_roots(folder))
-    return ([row["path"] for _, row in carried] + [row["path"] for row in left]
+    return ([row["path"] for _, row in carried] + [row["path"] for row in left if not row["test"]]
             + [str(p) for p in clones.held(session_log)[0]])
 
 
@@ -569,8 +752,8 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             row.update({k: m[k] for k in ("repo", "branch", "head", "local_commits", "staged_files",
                                           "unstaged_files", "untracked_files", "skipped", "branches")})
             stashes = len(_out(path, "stash", "list", check=False).splitlines())
-        except (SnapshotError, OSError, subprocess.SubprocessError) as exc:
-            left.append({**row, "why": redact(str(exc))[:300]})
+        except Exception as exc:  # noqa: BLE001 — one clone never costs the rest, and it is said
+            left.append({**row, "why": _why(exc)[:300]})
             continue
         # The stash is the clone's, shared by its worktrees: said once, by the clone.
         if stashes and (path / ".git").is_dir():
@@ -581,6 +764,8 @@ def _capture_clones(found: list[Path], max_bytes: int, scratch=()
             carried.append((archive, row))
         elif not stashes:
             clean.append({k: row[k] for k in ("path", "repo", "branch", "skipped")})
+    for row in left:
+        row["test"] = _test_copy(Path(row["path"]))
     return carried, left, clean
 
 
@@ -609,7 +794,8 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
             taken.add(name)
             rows.append({**row, "name": name, "member": f"clones/{n}.tar.gz"})
             packed.append((f"clones/{n}.tar.gz", data))
-        manifest.update(clones=rows, clones_left=left, clones_clean=clean)
+        manifest.update(clones=rows, clones_clean=clean, clones_left=[x for x in left if not x.get("test")],
+                        clones_tests=[x for x in left if x.get("test")])
         out = _repack(archive, members, manifest, packed)
         if len(out) <= max_bytes:
             break
@@ -619,7 +805,7 @@ def _with_clones(archive: bytes, carried, left, clean, max_bytes: int) -> tuple[
         elif carried:
             big = max(carried, key=lambda c: len(c[0]))
             carried.remove(big)
-            left.append({"path": big[1]["path"], "repo": big[1]["repo"],
+            left.append({"path": big[1]["path"], "repo": big[1]["repo"], "test": _test_copy(Path(big[1]["path"])),
                          "why": f"its work is {len(big[0]) / 1048576:.1f} MB packed and does not fit under the "
                                 f"{max_bytes / 1048576:.1f} MB cap"})
         else:
@@ -636,7 +822,92 @@ def _unpushed_branches(clone: Path, current: str, pushed: list[str]) -> list[str
         return []
     names = _out(clone, "for-each-ref", "--format=%(refname:short)", "refs/heads").splitlines()
     return [b for b in names if b != current
-            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", *pushed) or 0)]
+            and int(_out(clone, "rev-list", "--count", f"refs/heads/{b}", "--not", *pushed) or 0)
+            and not _landed(clone, f"refs/heads/{b}")]
+
+
+def _landed(clone: Path, rev: str) -> bool:
+    """Is everything `rev` changed already in the default branch, in one commit? That is a pull request
+    merged by squash, its branch then deleted: its own commits are on no remote, and its work is done. Only
+    as far as this clone has fetched. Anything it cannot tell is False, and the branch travels."""
+    try:
+        main = _default_branch_ref(clone)
+        base = main and not _is_shallow(clone) and _out(clone, "merge-base", rev, main, check=False)
+        if not base:
+            return False
+        rows = [r.split("\t", 2) for r in _out(clone, "diff", "--numstat", "--no-renames", "-z", base, rev).split("\0") if r]
+        if not rows or any(added == "-" for added, *_ in rows):     # a patch id does not tell two binaries apart
+            return False
+
+        def ids(patch: str) -> set[str]:
+            out = _git(clone, "patch-id", "--verbatim", input=patch, timeout=20).stdout
+            return {line.split(" ", 1)[0] for line in out.splitlines()}
+
+        how = ("--no-renames", "--no-color", "--no-ext-diff")
+        mine = ids(_git(clone, "diff", *how, base, rev, timeout=20).stdout)
+        merged = _git(clone, "log", "-p", "-n", "200", "--no-merges", *how, f"{base}..{main}", "--",
+                      *(f":(literal,top){path}" for *_, path in rows), timeout=20).stdout
+        return bool(mine) and mine <= ids(merged)
+    except (SnapshotError, OSError, ValueError, subprocess.SubprocessError):
+        return False
+
+
+def _record(worktree: Path) -> Path | None:
+    """Where the clone that `worktree` hangs off keeps its record of it; None for what is no worktree."""
+    try:
+        record = Path((worktree / ".git").read_text().partition("gitdir:")[2].strip())
+    except (OSError, UnicodeDecodeError):
+        return None
+    return record if record.is_absolute() and record.parent.name == "worktrees" else None
+
+
+def _nearest(worktree: Path, clone: Path, main: str) -> str:
+    """The recent commit of `clone` that the files of `worktree` differ least from, "" for none. What
+    it has to write goes to a folder of its own, not to the clone."""
+    # The default branch first: of two that differ as little, the pushed one is right.
+    recent = [*(_out(clone, "rev-list", f"--max-count={RECORD_LOOK}", main).split() if main else []),
+              *_out(clone, "rev-list", f"--max-count={RECORD_LOOK}", "--branches", "--remotes").split()]
+    best, least = "", None
+    with tempfile.TemporaryDirectory(prefix="canopy-record-") as tmp:
+        (Path(tmp) / "objects").mkdir()
+        env = {**os.environ, "GIT_DIR": str(clone), "GIT_WORK_TREE": str(worktree),
+               "GIT_INDEX_FILE": str(Path(tmp) / "index"), "GIT_OBJECT_DIRECTORY": str(Path(tmp) / "objects"),
+               "GIT_ALTERNATE_OBJECT_DIRECTORIES": str(clone / "objects")}
+        _git(worktree, "add", "--all", env=env)
+        tree = _out(worktree, "write-tree", env=env)
+        for sha in dict.fromkeys(recent):
+            differs = len(_out(worktree, "diff-tree", "-r", "--name-only", sha, tree, env=env).splitlines())
+            if least is None or differs < least:
+                best, least = sha, differs
+            if not differs:
+                break
+    return best
+
+
+def _find_record(worktree: Path) -> None:
+    """Make `worktree` a worktree of its clone again when git's record of it was pruned, its files as
+    they are. The commit it was on went with the record: the recent one its files differ least from is
+    taken, so a folder nobody changed shows no change, and what was changed is packed as a change.
+    Staged files come back unstaged. A record that is there, or whose clone is gone, is left alone."""
+    record = _record(worktree)
+    if not record or record.exists() or not record.parent.parent.is_dir():
+        return
+    clone = record.parent.parent
+    main = _out(clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/HEAD", check=False) or _out(
+        clone, "rev-parse", "--verify", "--quiet", "refs/remotes/origin/main", check=False)
+    try:
+        best = _nearest(worktree, clone, main) or main
+    except (SnapshotError, subprocess.TimeoutExpired):
+        best = main     # what differs from it shows as changed, and is packed
+    if not best:
+        return
+    spare = worktree / f".canopy-{os.getpid()}"
+    _git(clone, "worktree", "add", "--quiet", "--no-checkout", "--detach", str(spare), best)
+    made = Path(_out(spare, "rev-parse", "--absolute-git-dir"))
+    os.replace(spare / ".git", worktree / ".git")
+    spare.rmdir()
+    (made / "gitdir").write_text(f"{worktree / '.git'}\n")
+    _git(worktree, "reset", "--quiet")
 
 
 def _capture_one(worktree: Path, *, transcript: Path | None = None,
@@ -656,8 +927,14 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         # that repo would carry someone else's tree): its files are the work.
         return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)
     try:
+        _find_record(worktree)
         top = _out(worktree, "rev-parse", "--show-toplevel")
     except (SnapshotError, OSError) as exc:
+        if not clone and _record(worktree) and not _record(worktree).exists():
+            try:
+                return capture_folder(worktree, transcript=transcript, max_bytes=max_bytes)   # its clone is gone too
+            except SnapshotError as more:
+                raise SnapshotError(f"{more}; git's record of it is gone and could not be made again ({exc})") from more
         raise SnapshotError(f"{worktree} is not a git worktree ({exc})") from exc
     worktree = Path(top)
     head = _out(worktree, "rev-parse", "HEAD")
@@ -680,6 +957,9 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         # repo's whole history and went over the cap.
         local = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", "--remotes") or 0)
         carried = int(_out(worktree, "rev-list", "--count", "HEAD", "--not", base) or 0) if base else local
+
+    if carried and clone and not remote and _is_shallow(worktree):
+        raise SnapshotError("its history is cut short, and it has no remote to get the rest from")
 
     staged = _git(worktree, "diff", "--cached", "--binary", text=False).stdout
     unstaged = _git(worktree, "diff", "--binary", text=False).stdout
@@ -709,7 +989,8 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         "branch": branch,
         "head": head,
         "upstream": upstream,
-        "local_commits": local,
+        # Counted as this session's work only while it is not in main yet (`_landed`).
+        "local_commits": 0 if local and _landed(worktree, "HEAD") else local,
         "carried_commits": carried,
         "staged_files": staged_files,
         "unstaged_files": unstaged_files,
@@ -717,7 +998,8 @@ def _capture_one(worktree: Path, *, transcript: Path | None = None,
         "skipped": skipped,
         "status": [e for e in status_entries(worktree)
                    if not (e.startswith("?? ") and e[3:] in {s["path"] for s in skipped})],
-        "diff_sha256": _diff_sha(worktree),
+        "diff_sha256": _diff_sha(worktree),     # what older code compares
+        "diff_full_sha256": _diff_sha(worktree, "--full-index"),
         "transcript": None,
         "cwd": str(worktree),
     }
@@ -825,7 +1107,7 @@ def _folder_files(folder: Path) -> tuple[list[str], list[dict]]:
         for name in sorted(names):
             rel = (rel_dir / name).as_posix()
             path = here / name
-            if rel == FOLDER_MARKER:
+            if rel in (FOLDER_MARKER, ".git"):
                 continue
             if is_secret_name(rel):
                 skipped.append({"path": rel, "why": "its name says it holds a secret"})
@@ -944,7 +1226,7 @@ def restore(worktree: Path, archive: bytes, *, env: dict | None = None,
     if report["restored"]:
         _restore_clones(Path(worktree), archive, report, env, clone_url or origin_url_for)
         _restore_scratch(Path(worktree), archive, report)
-    return report
+    return _sayable(report)
 
 
 #: The report when the target could not get the snapshot at all.
@@ -1001,7 +1283,7 @@ def restore_late_clones(worktree: Path, archive: bytes, paths: list[str], *, env
     report["mismatch"] += [{"what": f"the clone {p}", "why": "the snapshot does not hold it"}
                            for p in paths if p not in found]
     report["ok"] = not report["mismatch"]
-    return report
+    return _sayable(report)
 
 
 def restore_late_clones_into(out: str, folder: str, packed: str, paths: list[str]) -> None:
@@ -1093,7 +1375,7 @@ def _holds(checkout: Path, archive: bytes) -> bool:
                 or _out(checkout, "rev-parse", "HEAD") != m["head"]
                 or _out(checkout, "branch", "--show-current") != (m.get("branch") or "")
                 or [e for e in status_entries(checkout) if e not in left] != sorted(m.get("status") or [])
-                or _diff_sha(checkout) != m.get("diff_sha256")):
+                or not _same_diff(checkout, m)):
             return False
         for name, data in members.items():
             if name.startswith("untracked/"):
@@ -1417,7 +1699,7 @@ def _restore(worktree: Path, manifest: dict, members: dict, report: dict, env) -
                                    "extra": sorted(set(got) - set(want))})
     if _out(worktree, "rev-parse", "HEAD") != head:
         report["mismatch"].append({"what": "HEAD"})
-    if _diff_sha(worktree) != manifest.get("diff_sha256"):
+    if not _same_diff(worktree, manifest):
         report["mismatch"].append({"what": "diff"})
     report["ok"] = not report["mismatch"]
 
@@ -1430,9 +1712,8 @@ def _fetch_bases(worktree: Path, bundle: bytes, env, report: dict) -> None:
     """Get the commits `bundle` builds on that this clone lacks, each by its sha: origin
     keeps a deleted branch's commits for a while, but a plain `fetch` never brings them.
     Best effort: the bundle's own fetch says what is still missing."""
-    for line in bundle.split(b"\n\n", 1)[0].splitlines():
-        sha = line[1:].split(b" ", 1)[0].decode("ascii", "replace")
-        if not line.startswith(b"-") or _has_commit(worktree, sha):
+    for sha in _bases(bundle):
+        if _has_commit(worktree, sha):
             continue
         if _git(worktree, "fetch", "--quiet", "origin", sha, env=env, check=False).returncode == 0:
             report["notes"].append(f"fetched {sha[:12]} from origin by its sha (no branch there has it now)")

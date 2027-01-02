@@ -85,6 +85,6 @@ exclude = ["canopy_runner/cdp/node_modules"]
 # stdlib-only). Without this block pytest walks up to the repo-root pyproject and
 # applies its DJANGO_SETTINGS_MODULE, which fails to import here. Same convention as
 # packages/canopy_agent_runs; the root suite skips this dir via `addopts = --ignore=packages`.
-pythonpath = ["."]
+pythonpath = [".", "../testing"]
 testpaths = ["tests"]
 python_files = ["test_*.py"]

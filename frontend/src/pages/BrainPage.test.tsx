@@ -673,6 +673,16 @@ describe('BrainPage', () => {
     expect(within(await openFinding('A fixed one')).getByText('Yes, on the big boards only.')).toBeTruthy()
   })
 
+  it('shows on a finding set back why an earlier fix did not hold, and not once it is fixed again', async () => {
+    const reopened_why = 'The plain case still failed on Tuesday.'
+    serve([{ ...OUTPUTS[0], reopened_why }, { ...OUTPUTS[0], id: 90, title: 'A fixed one', status: 'done', needs: 'closed', reopened_why }])
+    setup(true, '/w/dimagi/brain?tab=findings&group=start')
+    expect(within(await openFinding('The runner idles without a delegation')).getByText(reopened_why)).toBeTruthy()
+    cleanup()
+    setup(true, '/w/dimagi/brain?tab=findings&group=closed')
+    expect(within(await openFinding('A fixed one')).queryByText(reopened_why)).toBeNull()
+  })
+
   it('closes a question on no, and starts nothing', async () => {
     serve([QUESTION])
     getFixPlan.mockResolvedValue(PLAN)

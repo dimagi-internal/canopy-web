@@ -38,6 +38,9 @@ It ends by itself:
 - when a repo's token is no longer in the vault. That repo's jobs keep coming to machines that are gone until someone
   deletes its `CI_HEAVY_RUNNER`; the page says so.
 
+One that fails raises an alert (canopy's `app_job_failed`): the workspace's steward agent has it first and may hand it to
+whoever started the burst. With no steward nobody is mailed; the starter and the admins see it in canopy. One that only falls short of the machines asked for says so on the page, and raises none.
+
 Every machine also has its own power-off timer. If canopy itself is down mid-burst the machines still go, but jobs sent
 to them wait until canopy is back, or until someone deletes `CI_HEAVY_RUNNER`.
 
@@ -84,7 +87,8 @@ refused.
 
 Raise `version` in `app/manifest.json`. Copy `app/` somewhere private and, in the copy, give the `vault_url` setting the vault's
 address as its `default`: this repo is public, so it is not here, and publishing without it empties the live one. Then
-`canopy app check`, `preview` and `publish` on the copy, with `--workspace dimagi`.
+`canopy app check`, `preview` and `publish` on the copy, with `--workspace dimagi`. A key that canopy-web learned in the same
+pull request (as `failed` was) is refused until that is deployed.
 
 The made-up burst that is on has dates in 2099, so that Practice never says it has gone quiet; the page shows only their times.
 

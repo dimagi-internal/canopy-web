@@ -112,8 +112,8 @@ def test_a_rollback_rolls_the_clone_back_too(cloud_runner, monkeypatch, origin, 
 def test_an_update_reaches_new_turns_though_the_old_code_was_already_loaded(
         cloud_runner, monkeypatch, origin, tmp_path):
     """A daemon that adopts running turns imports canopy_acp before it syncs the clone.
-    Kept, that copy ran every new turn too, so a fix to it did nothing until the next
-    deploy (2026-12-25: #3848 was installed and not in force)."""
+    Kept, that copy would run every new turn too, and a fix to it would do nothing until
+    the next deploy."""
     module = "runner/canopy_acp/canopy_acp/__init__.py"
     old = _commit(origin, module, "V = 1\n")
     dest = tmp_path / "src"

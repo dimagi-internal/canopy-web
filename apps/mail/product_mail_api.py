@@ -48,13 +48,13 @@ SUPPRESSED_SHOWN = 100
                      summary="Send one automatic message to one person")
 @gate("product-key", kind="action")
 def product_send_mail(request: HttpRequest, payload: ProductMailIn) -> dict:
-    """Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
-    person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+    """Off until an admin of the product's workspace turns it on and names the address it sends from. One person,
+    plain text, and if you like `html` beside it for mail programs that show it. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
-    `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+    `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `bad_html`, `daily_limit`,
     `domain_limit`, `provider_refused` or `mail_off`."""
     try:
-        got = product_mail.send(request.auth.product, to=payload.to, subject=payload.subject, text=payload.text,
+        got = product_mail.send(request.auth.product, to=payload.to, subject=payload.subject, text=payload.text, html=payload.html,
                                 idempotency_key=payload.idempotency_key)
     except product_mail.Refused as r:
         title = "The message may have been sent" if r.code == "outcome_unknown" else "The message was not sent"

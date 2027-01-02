@@ -72,7 +72,7 @@ def capture(cfg, client, item: dict) -> None:
     log = _source_transcript(cfg, key, project)
     try:
         archive, manifest = handoff.capture(wt, transcript=log if item.get("transcript") else None,
-                                            session_log=log)
+                                            session_log=log, prove=bool(item.get("prove")))
     except handoff.SnapshotError as exc:
         logger.warning("handoff %s: could not pack %s: %s", hid, wt, exc)
         client.post_handoff_captured(cfg.runner_id, hid, ok=False, error=str(exc))

@@ -23,6 +23,7 @@ so an app registered here can only ever be embedded.
 
 from __future__ import annotations
 
+from cryptography.hazmat.primitives import serialization
 from django.db import transaction
 from django.db.models import QuerySet
 from django.utils import timezone
@@ -212,7 +213,6 @@ def _clean_keys(keys) -> list[str]:
     merely useless, but it fails at a moment far from the paste: assertions
     stop verifying and nothing points back here.
     """
-    from cryptography.hazmat.primitives import serialization
 
     if not isinstance(keys, list):
         raise EmbedAppError("bad_key", "expected a list of PEM public keys")

@@ -156,14 +156,17 @@ and ignored files never travel.
   worktrees inside its folder, in the Claude CLI's scratch folder for it, or made by a command in its transcript
   after it began (one only mentioned, or older, is another session's), or handed out by `canopy-repo-worktree`, which
   names the folder after the session (`_handed_out`). One holding commits, changes or untracked
-  files that are on no remote is packed like the session's own checkout, its other unpushed branches included, and
+  files that are on no remote is packed like the session's own checkout, its other unpushed branches included (not one whose change is in the
+  default branch already, as after a squash merge: `handoff._landed`), and
   restored under `.canopy-clones/` in the target's folder, beside (never over) a different copy an earlier
   move left there. One whose origin is only a folder on the old machine (a test repo beside its bare "origin")
   travels with its whole history, up to `MAX_WHOLE_BYTES`, and comes back as a repo with no origin: the target could
   fetch nothing (`handoff._only_here`). In a clone of a folder, `origin/x` is that folder's own branch, pushed or not,
   also after its origin is pointed at GitHub: what counts as saved is what the folder got from GitHub, and only the rest
   travels (`handoff._pushed`). One that cannot be carried (over the size cap, a stash)
-  is named in `clones_left`; the restore is then not `ok` and the source's task stays open. Remote URLs never
+  is named in `clones_left`; the restore is then not `ok` and the source's task stays open. A test copy (in the
+  temporary folder, with nowhere to push to: `handoff._test_copy`) travels when it can, and is only named to the
+  agent when it cannot (`clones_tests`): it stops no run from being moved and keeps no machine. Remote URLs never
   travel, only the normalized repo name.
   On a box where an agent's turns run as its own user, the packing does too, through the turn broker
   (`cloud_runner._capture_as_turn_user`): a conversation's `/tmp` is that user's alone. When it cannot be asked, the
@@ -174,7 +177,8 @@ and ignored files never travel.
   cannot travel is work left behind (`clones_left`), not a working file.
 - **So do its scratch files** (`handoff.scratch_files`): the loose files of the Claude CLI's scratchpad for the
   session, a clone with no commit yet included, checked and restored under `.canopy-scratch/<Claude session>/`.
-  They are working files: they give way to the work and the transcript under the size cap, and one that stays
+  Only small ones written in the last days, 2 MB in all (`MAX_SCRATCH_*`): machines are replaced to start clean, and
+  what has piled up stays behind, in one line to the agent and none to the person. They are working files: they give way to the work and the transcript under the size cap, and one that stays
   behind is named to the agent (`scratch.left`) without making the restore less than `ok`. Files written elsewhere
   under `/tmp` do not travel, and the agent is told so.
 - **Restore before the agent acts.** The target unpacks into the new worktree, refusing

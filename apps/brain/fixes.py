@@ -208,6 +208,8 @@ def brief(out: BrainOutput, user, agent: Agent, purpose: str, *, answered: bool 
     before = [str(r.get("url") or "") for r in opinions.tried([out]).get(out.pk, [])]
     if before:
         lines.append(f"Fixed before by: {', '.join(before)}")
+    if out.status in findings.FOLDS_INTO and (missed := findings.reopened_why(out)):
+        lines.append(f"Why an earlier fix did not hold: {missed}")
     closes = _closes(agent, user, out, purpose)
     whole_evidence = may_close(agent, user, out)
     what = {FIX: "fix", CHECK: "check whether something is already fixed:", TALK: "talk with them about"}[purpose]

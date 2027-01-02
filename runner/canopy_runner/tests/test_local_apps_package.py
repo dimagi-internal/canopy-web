@@ -9,7 +9,8 @@ from pathlib import Path
 
 import pytest
 
-pytest.importorskip("fcntl")  # local apps are macOS only; symlinks and modes differ on Windows
+pytest.importorskip("fcntl")
+pytestmark = pytest.mark.not_on_windows("local apps are macOS only; symlinks and modes differ on Windows")
 
 from canopy_runner.local_apps import manifest as manifest_mod  # noqa: E402
 from canopy_runner.local_apps import package  # noqa: E402

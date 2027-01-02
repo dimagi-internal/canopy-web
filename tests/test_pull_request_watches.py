@@ -28,7 +28,7 @@ from apps.canopy_sessions.models import (
 )
 from apps.common import github_public
 from apps.events.models import Event
-from apps.harness import riders, routing, session_sync, turn_mode
+from apps.harness import caller_context, riders, routing, session_sync, turn_mode
 from apps.harness.models import AgentSchedule, Runner, Turn, TurnAgentToken
 from apps.tokens.models import PersonalToken
 from apps.workspaces.models import WorkspaceMembership as M
@@ -445,6 +445,22 @@ def test_a_check_that_has_already_failed_is_told_at_once(w, github):
 
 def test_the_answer_is_about_the_commit_just_pushed_not_one_read_a_moment_ago(w, github, monkeypatch):
     monkeypatch.setattr(github_public, "FRESH_S", 60)
+    agent = w.login(w.turn(w.owner))
+    github.checks(_check())
+    assert _watch(agent)["watching"] is False
+    github.checks(_check(conclusion=None))
+    assert _watch(agent)["watching"] is True
+
+
+def test_github_cannot_answer_a_new_wait_from_its_own_copy_of_a_minute_ago(w, github, monkeypatch):
+    """GitHub hands anyone who asks without a login the same answer to the same address for a minute: after a push, the
+    commit before it and its failed check."""
+    monkeypatch.setattr(github_public, "FRESH_S", 60)
+    kept: dict = {}
+
+    def through_a_cache(path, params):
+        return kept.setdefault((path, json.dumps(params)), github(path, params))
+    monkeypatch.setattr(github_public, "_raw_get", through_a_cache)
     agent = w.login(w.turn(w.owner))
     github.checks(_check())
     assert _watch(agent)["watching"] is False
@@ -1049,6 +1065,17 @@ def test_a_time_starts_the_same_conversation_once_and_asks_github_nothing(w, git
     assert (PullRequestWatch.objects.get().outcome, github.asked) == ("time_up", [])
 
 
+def test_a_second_time_says_which_one_it_replaced(w, github):
+    """One reminder silently took the place of another, for something else."""
+    client = w.login(w.turn(w.editor))
+    first = _wake_in(client, 120)
+    assert "took the place" not in first["note"]
+    was = dt.datetime.fromisoformat(first["at"])
+    assert f"took the place of the time set before, {was:%Y-%m-%d %H:%M} UTC" in _wake_in(client, 15)["note"]
+    _wake_in(client, 0)
+    assert "took the place" not in _wake_in(client, 15)["note"]      # taken back: nothing was replaced
+
+
 def test_a_time_stands_beside_a_pull_request_and_is_taken_back_with_zero(w, github):
     turn = w.turn(w.editor)
     client = w.login(turn)
@@ -1448,3 +1475,33 @@ def test_a_mail_whose_work_session_is_somebody_elses_waits_on_the_thread_itself(
     _tick(16)
     [woken] = Turn.objects.filter(initiator_via=pr_watches.VIA)
     assert woken.chat_session_id == turn.chat_session_id and MAIL in woken.prompt
+
+
+def _mail_thread(turn):
+    return caller_context.build(Turn.objects.get(pk=turn.pk))["conversation"]["mail_thread"]
+
+
+def test_a_turn_is_told_which_mail_thread_its_work_answers_on(w, github):
+    """canopy's end-of-turn check reads it: also in the turns canopy starts itself, whose own mail thread is null."""
+    turn = _mailed(w, w.owner)
+    assert _mail_thread(turn) == MAIL
+    _wake_in(w.login(turn), 15)
+    _done(turn)
+    _tick(16)
+    woken = Turn.objects.get(initiator_via=pr_watches.VIA)
+    assert caller_context.build(woken)["conversation"]["thread_id"] is None and _mail_thread(woken) == MAIL
+    _done(woken)
+    told = w.turn(None, chat=turn.canopy_session, initiator_via="approval_decided", initiator_user=w.owner)
+    assert _mail_thread(told) == MAIL
+    _done(told)
+    typed = w.turn(w.owner, chat=turn.canopy_session)       # the person is in the session now
+    assert _mail_thread(typed) is None
+
+
+def test_mail_that_only_set_off_a_trigger_waits_for_no_answer(w, github):
+    """An alarm's mail starts the agent's own work: nobody is on that thread to be told."""
+    anchor = session_sync.email_thread_session(w.hal, MAIL, "ALARM")
+    alarm = w.turn(None, chat=anchor, origin=Turn.ORIGIN_EMAIL, initiator_via="agent_trigger:4", initiator_user=w.owner,
+                   origin_ref={"thread_id": MAIL, "subject": "ALARM"})
+    assert alarm.initiator_kind == "system" and _mail_thread(alarm) is None
+    assert _mail_thread(w.turn(w.owner)) is None

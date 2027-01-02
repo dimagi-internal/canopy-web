@@ -2,6 +2,13 @@
 
 The import name is `canopy_sdk` and does not change with the distribution name.
 
+## 0.59.0 — 2027-01-01
+
+**A product's own mail can have a button.**
+
+- `ProductClient.send_mail` takes `html`, sent beside the text, which stays required. Laid-out text and https links only;
+  anything else is refused with `bad_html`. A call without it is unchanged.
+
 ## 0.58.0 — 2026-12-30
 
 **An agent task's caller gets what the agent said beside its result.**

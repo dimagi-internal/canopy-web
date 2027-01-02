@@ -166,7 +166,7 @@ def test_the_cost_counts_the_machines_that_were_up_not_the_ones_just_started():
     w.go(120)
     before, w.web_jobs = w.b["machine_minutes"], 50
     w.go(60)
-    assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up until now; 16 would be 5 or more
+    assert w.b["machines_up"] == 16 and w.b["machine_minutes"] - before < 4   # 2 were up before this; 16 would be 5 or more
 
 
 def test_a_machine_is_set_up_as_githubs_are_before_it_takes_a_job():
@@ -184,6 +184,28 @@ def test_a_finished_machine_is_replaced():
     w.up.popitem()
     w.go(75)
     assert len(w.of("labs")) == len(w.of("web")) == 1
+
+
+def test_short_waits_that_move_between_repos_do_not_end_a_burst_that_works():
+    """One timer for all repos added their waits up, and ended a burst in which no repo waited long."""
+    w = World()
+    w.go(60)
+    for _ in range(4):      # one of the two always waits, neither for longer than two minutes
+        w.jobs, w.web_jobs = 1, 0
+        w.go(120)
+        w.jobs, w.web_jobs = 0, 1
+        w.go(120)
+    assert w.b["status"] == "running" and w.routed
+
+
+def test_one_repo_that_waits_too_long_ends_the_burst_whatever_the_others_do():
+    w = World()
+    w.go(60)
+    w.jobs = 1
+    for i in range(6):
+        w.web_jobs = i % 2
+        w.go(60)
+    assert w.b["status"] == "failed" and "waiting in labs," in w.b["message"] and w.gone()
 
 
 def test_winding_down_takes_no_new_jobs_and_waits_for_the_ones_it_has():
@@ -449,6 +471,52 @@ def test_an_aws_error_mid_burst_is_shown_and_does_not_stop_the_burst():
     w.aws_error = None
     w.go(90)
     assert w.b["message"] == "" and w.b["status"] == "running"
+
+
+def test_an_aws_error_does_not_leave_the_page_with_an_old_count_of_machines():
+    w = World(hours=3)
+    w.go(120)
+    assert w.b["online"] > 0
+    w.registered.clear()     # every machine was lost, and AWS will not say so or start others
+    w.jobs, w.aws_error = 5, "AWS is not answering"
+    w.go(90)
+    assert w.b["status"] == "running" and (w.b["online"], w.b["busy"]) == (0, 0) and w.b["waiting"] > 0
+
+
+def test_when_aws_and_one_repo_do_not_answer_the_last_known_numbers_stay_and_are_called_old():
+    w = World(machines=8, hours=3)
+    w.go(60)
+    w.jobs, w.web_jobs = 10, 2
+    w.go(75)
+    w.busy(w.of("labs")[0], w.of("web")[0])
+    w.go(75)
+    known = {k: w.b[k] for k in ("online", "busy", "waiting", "machines_up")}
+    assert known == {"online": 8, "busy": 2, "waiting": 12, "machines_up": 8}
+    for w.look_error, w.aws_error in (("HTTP 502", "AWS is not answering"), ("HTTP 502", None)):
+        w.go(90)
+        assert {k: w.b[k] for k in known} == known and w.b["status"] == "running"
+        assert w.b["message"].startswith(c.OLD) and "labs: HTTP 502" in w.b["message"]
+        assert w.aws_error is None or w.aws_error in w.b["message"]
+    w.look_error = None
+    w.go(90)
+    assert w.b["message"] == "" and w.b["online"] == 8
+
+
+def test_the_page_promises_no_machines_when_something_went_wrong():
+    """After an AWS error `machines_up` is from an earlier look, so what it leaves over is not "starting"."""
+    page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
+    assert "const starting = b.message ? 0 : Math.max(" in page
+    assert "{b.message ? '' : starting ?" in page and "requested: b.message ?" in page
+    w = World(hours=3)
+    w.go(60)
+    w.list = lambda: (_ for _ in ()).throw(TimeoutError())     # an error with no words of its own
+    w.go(90)
+    assert "TimeoutError" in w.b["message"]
+
+
+def test_the_page_shows_the_machines_that_are_up_beside_those_asked_for():
+    page = (ROOT / "deploy/ci-burst/app/pages/bursts.jsx").read_text()
+    assert '<Stat label="Machines up" value={`${up} of ${b.machines}`}' in page and "const up = b.online || 0" in page
 
 
 def test_a_repo_open_to_strangers_gets_no_machines():

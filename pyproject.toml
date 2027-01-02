@@ -148,6 +148,12 @@ dev = [
     "django-linear-migrations>=2.19,<3.0",
 ]
 
+[dependency-groups]
+# uv installs this group unless told not to, so a plain `uv run pytest` works in a fresh clone.
+# It names the `dev` extra above, the one list; `--extra dev` installs the same. The image must
+# not have it: the Dockerfile says --no-default-groups (tests/test_image_installs_the_lock.py).
+dev = ["canopy-web[dev]"]
+
 [build-system]
 requires = ["setuptools>=68.0", "wheel"]
 build-backend = "setuptools.build_meta"

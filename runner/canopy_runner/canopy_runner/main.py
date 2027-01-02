@@ -238,6 +238,12 @@ def _laptop_health(cfg: Config) -> dict | None:
             "checks": [c for c in base.get("checks") or [] if c.get("name") not in names] + extra}
 
 
+def _frozen_health(health: dict | None):
+    """What a health report says, for telling a changed one: `checked_at` moves every tick."""
+    return _frozen({k: v for k, v in health.items() if k != "checked_at"}
+                   if isinstance(health, dict) else health)
+
+
 def _pause_paths(cfg: Config) -> tuple[Path, Path]:
     """(sentinel, mirror). The sentinel is the human-facing control surface the
     menu-bar app toggles; the mirror is what we last knew it to be, so a CHANGE can
@@ -777,9 +783,7 @@ def run_once(cfg: Config, client: Client) -> str:
         readable, health = mailbox_probe.readable(), _laptop_health(cfg)
         key = ("healthy", _ready, _rnote, tuple(sorted(active)), _frozen(projects),
                _frozen(readable),
-               # `checked_at` moves every tick; what was checked is the change.
-               _frozen({k: v for k, v in health.items() if k != "checked_at"}
-                       if isinstance(health, dict) else health))
+               _frozen_health(health))
         me, fresh = _send_beat(cfg, client, key, now, active, host=host, ready=_ready,
                                ready_note=_rnote, projects=projects,
                                mailboxes_readable=readable, health=health)
@@ -788,15 +792,19 @@ def run_once(cfg: Config, client: Client) -> str:
         # A degraded heartbeat — the machine-readable surface signal the control plane +
         # menu-bar app read ("alive but can't execute") — at once on the transition and
         # then on the heartbeat cadence, like a healthy one.
+        # It carries `health` too: a refresh and the canopy CLI's own update run with CDP
+        # down, and unreported the server keeps the old version and asks again for a
+        # refresh that already finished.
         active, readable = _leased_turn_ids(client), mailbox_probe.readable()
-        key = ("degraded", tuple(sorted(active)), _frozen(readable))
+        health = _laptop_health(cfg)
+        key = ("degraded", tuple(sorted(active)), _frozen(readable), _frozen_health(health))
         me, fresh = _send_beat(cfg, client, key, now, active, degraded=True,
                                note=f"emdash CDP unreachable on :{cfg.cdp_port} — not claiming",
                                host=host, ready=False,
                                ready_note=f"emdash CDP unreachable on :{cfg.cdp_port}",
                                # The inbox still runs with CDP down, so what this box
                                # can read is still what the doorbell should know.
-                               mailboxes_readable=readable)
+                               mailboxes_readable=readable, health=health)
         # ...and ONE loud WARNING after sustained downtime (not per tick), for the human log.
         if _cdp_down_ticks >= CDP_DOWN_SIGNAL_TICKS and not _cdp_down_signalled:
             logger.warning(
@@ -822,7 +830,7 @@ def run_once(cfg: Config, client: Client) -> str:
     _step("private runner", lambda: private_runner.observe(me, base_url=cfg.base_url))
 
     # Refresh on the runner's page: update this account's plugins and the canopy CLI
-    # in the background; the healthy heartbeat reports when it finished. See refresh.
+    # in the background; the next heartbeat reports when it finished. See refresh.
     _step("refresh", refresh.observe, me)
 
     # "Add a repo" on canopy-web: clone it here and make it an emdash project, so

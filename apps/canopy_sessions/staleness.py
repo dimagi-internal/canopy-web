@@ -486,6 +486,13 @@ def active(sessions, *, unseen: Q | None = None):
     return sessions.filter(status="active").exclude(unseen_q() if unseen is None else unseen)
 
 
+def finished_q() -> Q:
+    """Under a Session queryset: canopy has closed it, by hand, by its own housekeeping or because nothing holds it any
+    more: whatever `active` leaves out. The one rule for "this session is over", for anything that works on a whole
+    conversation. An agent's `finished` handback is not it: its person may still answer, and that is part of it."""
+    return ~Q(status="active") | unseen_q()
+
+
 def open_on_box(sessions, *, unseen: Q | None = None):
     """Sessions already narrowed to ONE runner that are open on it: `active`, plus, when the box
     has stopped reporting, those its last report still named. `active` drops them because nobody

@@ -26,6 +26,8 @@ class BrainConfig(AppConfig):
         # written. Then the consolidation pass proposes merges and contradictions for a person to decide, and two
         # learners' findings that look like one problem are offered for merging (`alike`).
         ticks.register("brain.knowledge", _knowledge, 15 * 60)
+        # A learner that reads each session once it is finished starts as soon as one is due (`modes`).
+        ticks.register("brain.finished", _finished, 2 * 60)
         # A learner runs where it is aimed, on each target's own canopy schedule: its fire starts a brain run.
         targets.register()
         # A conversation asked to fix a finding closes itself once that fix is done.
@@ -54,6 +56,12 @@ def _associate() -> None:
     from . import associate  # noqa: PLC0415 — models: the app registry is not ready at module load
 
     associate.run_due()
+
+
+def _finished() -> None:
+    from . import targets  # noqa: PLC0415 — models: the app registry is not ready at module load
+
+    targets.start_finished()
 
 
 def _cascade() -> None:

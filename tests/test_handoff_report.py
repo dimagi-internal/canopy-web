@@ -250,3 +250,13 @@ def test_percentiles_are_nearest_rank():
     xs = [float(i) for i in range(1, 11)]
     assert handoff_report._percentiles(xs) == {"count": 10, "median_seconds": 5.0,
                                                "p90_seconds": 9.0}
+
+
+def test_the_time_nobody_wrote_is_not_a_transfers(ctx):
+    """An idle session is parked once packed, and woken by the next message: here fifty minutes later."""
+    M = dt.timedelta(minutes=1)  # noqa: N806 — a unit
+    h = _handoff(ctx, _session(ctx, "idle"), capture_status=SessionHandoff.CAPTURED, settle_after=51 * M,
+                 restore_status=SessionHandoff.RESTORED, restore_after=52 * M, close_status=SessionHandoff.CLOSED)
+    SessionHandoff.objects.filter(pk=h.pk).update(parked_at=h.created_at + M)
+    out = _get(ctx)
+    assert out["time_to_settle"]["median_seconds"] == 60 and out["time_to_restore"]["median_seconds"] == 60

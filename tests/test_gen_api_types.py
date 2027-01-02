@@ -9,7 +9,7 @@ from scripts import gen_api_types
 from tests._source import ROOT
 
 COMMAND = "scripts/gen_api_types.py"
-#: The test settings install dev packages, which `uv run` alone leaves out of a new checkout's environment.
+#: The one spelling: the test settings need the dev packages, and this names them for any uv setting.
 RUN = f"uv run --extra dev python {COMMAND}"
 
 

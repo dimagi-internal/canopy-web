@@ -34,13 +34,19 @@ REAL_RULE = handoff._only_here
 @pytest.fixture(autouse=True)
 def reachable(monkeypatch):
     """`origin` here is a folder that stands for GitHub; a test about one that is just a folder
-    takes `just_a_folder`."""
+    takes `just_a_folder`. Nor is every test's folder a temporary one (`in_temp`)."""
     monkeypatch.setattr(handoff, "_only_here", lambda url: not url)
+    monkeypatch.setattr(handoff, "_temp_roots", lambda: [])
 
 
 @pytest.fixture
 def just_a_folder(reachable, monkeypatch):
     monkeypatch.setattr(handoff, "_only_here", REAL_RULE)
+
+
+@pytest.fixture
+def in_temp(just_a_folder, monkeypatch, tmp_path):
+    monkeypatch.setattr(handoff, "_temp_roots", lambda: [tmp_path.resolve()])
 
 
 def say(log, command, cwd, at=None):
@@ -572,3 +578,119 @@ def test_a_repointed_clone_whose_folder_is_gone_counts_what_it_fetched_since(ses
     url, pushed, _ = handoff._pushed(c)
     assert url == str(origin) and git(c, "rev-parse", "HEAD") in pushed
     assert handoff._nothing_of_its_own(c)
+
+
+@pytest.mark.parametrize("merged", ["whole", "changed on the way", "not yet"])
+def test_a_branch_merged_by_squash_is_finished_work_and_stays(session, origin, tmp_path, merged):  # noqa: F811
+    """Its own commits are on no remote, so it travelled with the chat for good."""
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "checkout", "-q", "-b", "done")
+    for n in (1, 2):
+        (c / "app.py").write_text(f"print('v{n + 1}')\n")
+        (c / f"new{n}.py").write_text("x\n")
+        git(c, "add", ".")
+        git(c, "commit", "-q", "-m", f"step {n}")
+    if merged != "not yet":
+        seed = tmp_path / "seed"
+        (seed / "app.py").write_text("print('v3')\n" if merged == "whole" else "print('v4')\n")
+        for n in (1, 2):
+            (seed / f"new{n}.py").write_text("x\n")
+        git(seed, "add", ".")
+        git(seed, "commit", "-q", "-m", "squashed")
+        git(seed, "push", "-q", "origin", "main")
+        git(c, "fetch", "-q")
+    for at in ("done", "main"):      # the branch it stands on, then one beside it
+        git(c, "checkout", "-q", at)
+        _, m = handoff.capture(wt, session_log=log)
+        assert bool(m["clones"]) is (merged != "whole"), at
+        assert handoff.own_work(m) is (merged != "whole")
+
+
+@pytest.mark.parametrize("how", [("remove", "origin"), ("rename", "origin", "up")])
+def test_a_shared_copy_whose_origin_is_gone_travels_from_the_real_one(session, origin, tmp_path, monkeypatch, how):  # noqa: F811
+    """Its folder was cloned without the files of old commits, so its whole history cannot be read here."""
+    monkeypatch.setattr(handoff, "_only_here", lambda url: origin.as_posix() not in url.replace("\\", "/") and REAL_RULE(url))
+    wt, log = session
+    seed = tmp_path / "seed"
+    (seed / "app.py").write_text("print('second')\n")
+    git(seed, "commit", "-q", "-am", "the first app.py is an old one now")
+    git(seed, "push", "-q", "origin", "main")
+    git(origin, "config", "uploadpack.allowFilter", "true")
+    scratch = tmp_path / "scratch"
+    scratch.mkdir()
+    git(scratch, "clone", "-q", "--filter=blob:none", origin.as_uri(), "part")
+    git(scratch / "part", "remote", "set-url", "origin", str(origin))    # as the target is told it, on Windows too
+    git(scratch, "clone", "-q", "--shared", "part", "copy")
+    say(log, f"cd {scratch} && git clone -q --filter=blob:none {origin.as_uri()} part && git clone --shared part copy", wt)
+    git(scratch / "copy", "remote", *how)
+    (scratch / "copy" / "app.py").write_text("print('fixed')\n")
+    git(scratch / "copy", "commit", "-q", "-am", "local")
+
+    _, m, target, report = move(wt, log, origin, tmp_path, prove=True)
+
+    assert not m.get("clones_left") and m["proof"]["ok"], (m.get("clones_left"), m["proof"])
+    assert [(c["local_commits"], c["repo"] != "") for c in m["clones"]] == [(1, True)]
+    assert report["ok"], report
+    assert (target / ".canopy-clones" / "copy" / "app.py").read_text() == "print('fixed')\n"
+
+
+def test_a_test_copy_that_cannot_be_packed_is_named_and_keeps_no_machine(session, origin, tmp_path, in_temp, monkeypatch):  # noqa: F811
+    """It is in the temporary folder and can push nowhere. One too big, and one past the limit, each kept a machine."""
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    (c / "app.py").write_text(os.urandom(40_000).hex())
+    monkeypatch.setattr(handoff, "MAX_WHOLE_BYTES", 10_000)
+    for most in (handoff.MAX_CLONES, 0):
+        monkeypatch.setattr(handoff, "MAX_CLONES", most)
+        _, m, _, report = move(wt, log, origin, tmp_path, name=f"target{most}")
+        assert [x["path"] for x in m["clones_tests"]] == [str(c)] and not m["clones_left"]
+        assert report["ok"], report
+        assert not handoff.own_work(m) and not handoff.why_not_whole(m) and not handoff.clones_with_work(wt, log)
+
+
+@pytest.mark.parametrize("how", ["another remote", "through its folder", "its folder is gone", "elsewhere"])
+def test_a_copy_that_may_be_real_work_still_keeps_its_machine(
+        session, origin, tmp_path, in_temp, monkeypatch, how):  # noqa: F811
+    wt, log = session
+    folder = clone(origin, tmp_path / "folder")
+    c = beside(folder, tmp_path, log, wt)
+    (c / "app.py").write_text(os.urandom(40_000).hex())
+    if how == "another remote":
+        git(c, "remote", "add", "github", "https://github.com/acme/widgets.git")
+    elif how == "through its folder":
+        git(folder, "remote", "set-url", "origin", "https://github.com/acme/widgets.git")
+        (folder / ".git" / "logs" / "refs" / "remotes" / "origin" / "HEAD").unlink(missing_ok=True)
+    elif how == "its folder is gone":
+        folder.rename(tmp_path / "moved")
+    else:
+        monkeypatch.setattr(handoff, "_temp_roots", lambda: [tmp_path / "other"])
+    monkeypatch.setattr(handoff, "MAX_CLONES", 0)
+    _, m = handoff.capture(wt, session_log=log)
+    assert str(c) in [x["path"] for x in m["clones_left"]] and str(c) not in [x["path"] for x in m["clones_tests"]]
+
+
+def test_a_copy_that_lists_branches_of_a_remote_it_no_longer_has_travels_whole(session, origin, tmp_path, just_a_folder):  # noqa: F811
+    """What its remote had was left out of the pack, and the target had nowhere to fetch it from."""
+    wt, log = session
+    c = beside(origin, tmp_path, log, wt)
+    git(c, "config", "--remove-section", "remote.origin")
+    (c / "app.py").write_text("x\n")
+    git(c, "commit", "-q", "-am", "local")
+    _, m, target, report = move(wt, log, origin, tmp_path)
+    assert report["ok"], report
+    assert git(target / handoff.CLONES_DIR / "canopy", "rev-parse", "HEAD") == git(c, "rev-parse", "HEAD")
+
+
+def test_a_copy_with_its_history_cut_short_and_no_remote_says_so(session, origin, tmp_path, just_a_folder):  # noqa: F811
+    wt, log = session
+    seed = tmp_path / "seed"
+    (seed / "app.py").write_text("two\n")
+    git(seed, "commit", "-q", "-am", "two")
+    git(seed, "push", "-q", "origin", "main")
+    (tmp_path / "scratch").mkdir()
+    git(tmp_path / "scratch", "clone", "-q", "--depth", "1", origin.as_uri(), "cut")
+    say(log, f"cd {tmp_path / 'scratch'} && git clone --depth 1 {origin.as_uri()} cut", wt)
+    git(tmp_path / "scratch" / "cut", "remote", "remove", "origin")
+    _, m = handoff.capture(wt, session_log=log)
+    assert "cut short" in m["clones_left"][0]["why"]

@@ -104,7 +104,7 @@ describe('an admin, who cannot connect a site', () => {
     vi.unstubAllGlobals()
   })
 
-  it('compares a connected site with what it publishes, and cannot save it', async () => {
+  it('compares a host site with what it publishes, and cannot save it', async () => {
     vi.mocked(discoverSite).mockResolvedValue({
       url: 'https://site.example/canopy/site.json', tried: [], name: 'example-site', signed_by: 'registered_keys',
       registered_keys_verify: true, changes: ['mcp_resource'],

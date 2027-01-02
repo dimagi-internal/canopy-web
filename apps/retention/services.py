@@ -32,6 +32,8 @@ from django.db import transaction
 from django.db.models import Max, OuterRef, Q, Subquery
 from django.db.models.functions import Coalesce
 from django.utils import timezone
+from apps.canopy_sessions import held_reports
+from apps.canopy_sessions.schedule_results import of_words_in
 
 from .models import RetentionRule, RetentionSweep
 from .policy import Policy, Subject, chat_principal, chat_source, turn_principal
@@ -408,7 +410,6 @@ def _chat_candidates(horizon) -> set:
 def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
     """Count (and, applying, drop) one session's expired content. True if it
     had any."""
-    from apps.canopy_sessions import held_reports
     from apps.canopy_sessions.models import (
         Attachment,
         Draft,
@@ -421,7 +422,6 @@ def _purge_chat(session_id, rule, cutoff, tally, *, now, apply) -> bool:
         Session,
         TransferRequest,
     )
-    from apps.canopy_sessions.schedule_results import of_words_in
     from apps.harness.models import Turn
 
     newest_expired = (

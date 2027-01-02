@@ -32,13 +32,11 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.models import Workspace
 
-from . import groups, health, readers, registry
+from . import groups, health, modes, readers, registry
 from .api_manage import flags_out, learner_refusal, may_manage, reads_out, targets_out
 from .eligibility import covers
 from .models import (
     CLASSES,
-    PROJECT,
-    SYSTEM,
     BrainCapability,
     BrainOutput,
     BrainRun,
@@ -160,7 +158,7 @@ def learners(user=None, pin: str = "", targets: list[dict] = ()) -> list[dict]:
              "operators": registry.operators_shown(user, c) if c.pk in shown else [],
              "entry": c.entry if c.pk in shown else "",
              "accountable": _name(registry.accountable(c)) if c.pk in shown else "",
-             "runnable": c.purpose_class in (PROJECT, SYSTEM) and c.slug != readers.PROJECT_READERS,
+             "runnable": modes.mode_of(c).on_page and c.slug != readers.PROJECT_READERS,
              "targets": sum(1 for t in targets if t["learner"] == c.slug),
              "configurable": bool(pin and user is not None and not learner_refusal(user, pin, c))} for c in caps]
 

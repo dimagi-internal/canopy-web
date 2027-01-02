@@ -10511,7 +10511,7 @@ def _repos_root() -> pathlib.Path:
 
 
 def _move_clone_under_its_owner(clones: pathlib.Path, name: str, url: str, clone: pathlib.Path) -> None:
-    """Clones used to be named by the bare name alone. One that is `url`'s becomes `clone`, with the
+    """An older machine has clones named by the bare name alone. One that is `url`'s becomes `clone`, with the
     worktrees that hang off it (conversations' unfinished work); any other repo's is left."""
     old = clones / f"{name}.git"
     if clone.exists() or not old.is_dir() \
@@ -17416,6 +17416,8 @@ def _act_on_handoffs(runner_id: str, hc, items: list) -> None:
     """Pack or close each transfer in `items` (`/handoffs` or `/sync`)."""
     if not items:
         return
+    if "code_clone" not in _HEALTH:     # a restart's clone is still the last release's, and canopy-web asks
+        return sync_again_in(5)         # each release once for a pack that failed (`repack_q`)
     if not _HANDOFF_LOCK.acquire(blocking=False):
         # Another thread is at it. What this one was told is old once that ends: ask again then.
         with _HANDOFF_LOCK:
@@ -17459,23 +17461,10 @@ def _as_turn_user(wt: pathlib.Path) -> bool:
 
 #: How long a pack run as the agent's own user may take: inside what canopy-web gives the source.
 HANDOFF_PACK_SECONDS = 150.0
+#: And one that also proves its snapshot (`handoff.proof_of`), which nobody waits for.
+HANDOFF_PROVE_SECONDS = 300.0
 #: As long as `handoff.restore` may take to fetch a repo's whole history, and some.
 HANDOFF_RESTORE_SECONDS = 900.0
-#: Runs one function of `canopy_runner.handoff` from the source in its argument: a turn user sees no
-#: runner's home, so not this runner's clone either.
-_HANDOFF_BOOT = """
-import base64, json, sys, types, zlib
-job = json.loads(zlib.decompress(base64.b64decode(sys.argv[1])))
-pkg = sys.modules["canopy_runner"] = types.ModuleType("canopy_runner")
-pkg.__path__ = []
-for name, text in job["code"]:
-    mod = types.ModuleType("canopy_runner." + name)
-    mod.__package__ = "canopy_runner"
-    sys.modules[mod.__name__] = mod
-    setattr(pkg, name, mod)
-    exec(compile(text, name + ".py", "exec"), mod.__dict__)
-getattr(pkg.handoff, job["do"])(*job["args"])
-"""
 
 
 @contextlib.contextmanager
@@ -17483,41 +17472,47 @@ def _handoff_as_agent(hc, hid: str, slug: str, wt: pathlib.Path, do: str, args: 
     """Run `canopy_runner.handoff.<do>(out, wt, *args)` as the agent's own user, through the turn
     broker as its turns are, and yield (out, that user's uid), the folder it left its answer in.
     Raises OSError."""
-    here = pathlib.Path(hc.__file__).parent
     out = pathlib.Path(TURN_USERS_ROOT) / (RUNNER_INSTANCE or "default") / "turns" / hid / "attempt-1"
-    job = {"code": [(n, (here / f"{n}.py").read_text()) for n in ("platform_jobs", "clones", "handoff")],
-           "do": do, "args": [str(out), str(wt), *args]}
     body = json.dumps({k: str(v) for k, v in env.items()}).encode()
     try:
         _ask_turn_broker("clear", turn=hid)     # an earlier try's: this one is attempt 1
         _adopt_folders(hid, slug, wt, env)
-        argv = ["/usr/bin/python3", "-c", _HANDOFF_BOOT,
-                base64.b64encode(zlib.compress(json.dumps(job).encode())).decode()]
+        argv = hc.command(do, [str(out), str(wt), *args])
         reply = _turn_broker("spawn", body, turn=hid, slug=slug, argv=argv, cwd=str(wt), stdin=False, size=len(body))
         if reply.get("attempt") != str(out):
             raise OSError("the turn broker put it somewhere else")
         until = time.monotonic() + seconds
-        while _Attempt(out).exit_code() is None:
+        while (code := _Attempt(out).exit_code()) is None:
             if time.monotonic() > until:
                 raise OSError("it took too long")
             time.sleep(0.2)
+        if code:    # it died, so there is no answer to read: what it said last, or only how it ended
+            last = hc.redact(" ".join(_Attempt(out).tail("stderr.log").split()))[-200:]
+            raise OSError(f"it ended with exit code {code}{': ' + last if last else ''}")
         yield out, _Attempt(out).uid()
     finally:
         with contextlib.suppress(OSError):
             _turn_broker("clear", turn=hid)
 
 
+def _proves(hc, item: dict) -> bool:
+    """Must this snapshot be tried out before it is sent? (An older canopy_runner cannot.)"""
+    return bool(item.get("prove")) and hasattr(hc, "proof_of")
+
+
 def _capture_as_turn_user(hc, item: dict, wt: pathlib.Path, log: pathlib.Path | None) -> tuple[bytes, dict]:
     """`handoff.capture` as the agent's own user: a conversation's /tmp, where most clones are made,
     is that user's alone. Raises SnapshotError."""
     hid, slug = str(item["id"]), item.get("project") or ""
+    prove = _proves(hc, item)
     env = {"HOME": str(pathlib.Path.home()), "PATH": os.environ.get("PATH", os.defpath)}
     try:
         if not wt.exists() and (pathlib.Path(AGENT_ROOT) / slug / ".git").exists():
             # Tidied away since, with nothing in it: the same folder again, for its /tmp hangs off its path.
             _ready_as_agent(slug, wt)
-        with _handoff_as_agent(hc, hid, slug, wt, "pack_into", [str(log or ""), bool(item.get("transcript")), item.get("session_id") or ""],
-                               env, HANDOFF_PACK_SECONDS) as (out, uid):
+        with _handoff_as_agent(hc, hid, slug, wt, "pack_into", [str(log or ""), bool(item.get("transcript")), item.get("session_id") or "",
+                                *([True] if prove else [])],
+                               env, HANDOFF_PROVE_SECONDS if prove else HANDOFF_PACK_SECONDS) as (out, uid):
             answer = json.loads(_read_own(out / "pack.json", uid))
             if answer.get("error"):
                 raise hc.SnapshotError(str(answer["error"]))
@@ -17590,7 +17585,8 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
             archive, manifest = _capture_as_turn_user(hc, item, wt, log)
         else:
             archive, manifest = hc.capture(wt, transcript=log if item.get("transcript") else None, session_log=log,
-                                           session_id=item["session_id"])
+                                           session_id=item["session_id"],
+                                           **({"prove": True} if _proves(hc, item) else {}))
     except hc.SnapshotError as exc:
         _api("POST", f"/runners/{runner_id}/handoffs/{hid}/captured",
              {"ok": False, "error": str(exc)[:1000]})
@@ -17609,7 +17605,9 @@ def _capture_handoff(runner_id: str, hc, item: dict) -> None:
                                       {"ok": True, "manifest": manifest}, "captured"))
     what = ("a plain folder" if manifest.get("kind") == "folder"
             else manifest.get("branch") or "detached")
-    _log(f"handoff {hid[:8]}: packed {wt.name} ({what}, {len(archive)} bytes)")
+    proof = manifest.get("proof")
+    tried = "" if not proof else ", unpacked here to check" if proof["ok"] else f", NOT proven: {proof['why']}"
+    _log(f"handoff {hid[:8]}: packed {wt.name} ({what}, {len(archive)} bytes{tried})")
 
 
 def _check_pack(runner_id: str, hc, item: dict) -> None:

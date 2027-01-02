@@ -1964,10 +1964,10 @@ export interface paths {
         readonly put?: never;
         /**
          * Send one automatic message to one person
-         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. Plain text, one
-         *     person. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
+         * @description Off until an admin of the product's workspace turns it on and names the address it sends from. One person,
+         *     plain text, and if you like `html` beside it for mail programs that show it. The same `idempotency_key` never sends twice: a retry answers what became of the first. Canopy keeps no copy
          *     of what it says. A refusal's `detail` starts with its code: `not_enabled`, `suppressed`, `key_reused`,
-         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `daily_limit`,
+         *     `in_progress`, `outcome_unknown`, `domain_suspended`, `domain_not_verified`, `bad_recipient`, `bad_html`, `daily_limit`,
          *     `domain_limit`, `provider_refused` or `mail_off`.
          */
         readonly post: operations["product_send_mail"];
@@ -26116,7 +26116,8 @@ export interface paths {
          *     subject (or one dismissed lately, which stays dismissed), or that names one by `same_as`, folds into it
          *     (`folded`). A repeat of a finding already `done` is a new one that came back, unless all it quotes was written before
          *     it was done: then it folds into the done one, which stays done. Past the run's budget of outputs a new one is
-         *     refused (422). A `finding` needs its `judgment` (422).
+         *     refused (422). A `finding` needs its `judgment` (422). In a run that asks several learners' questions, `lane` says
+         *     whose finding it is (422 without).
          */
         readonly post: operations["brain_emit"];
         readonly delete?: never;
@@ -26545,7 +26546,8 @@ export interface paths {
          *     says what fixed it (`refs`), how that stops the problem (`how`) and what it repeated to see it stopped (`checked`):
          *     merged is not fixed, and a written rule that only asks agents to do better leaves it `accepted`. With `done`, an
          *     `outcome_signal` names the number the fix should move (checked after it, `outcome` on the finding); a finding set
-         *     back from `done` to open or accepted is reopened: its fix did not do it. `why` is the person's reason: kept on the
+         *     back from `done` to open or accepted is reopened: its fix did not do it, and an agent says `why`, which stays on
+         *     the finding for its next fixer (`reopened_why`). `why` is the person's reason: kept on the
          *     finding and told to its learner's next runs. Send it with the status it already has to add only the reason.
          *     Sending an open finding's own status says you checked it and it still holds (`checked_at`, `recheck_due`).
          *     An agent sent to fix this one finding (`enqueue_turn`'s `fixes`, or a person's `ask_output_fix`) may set it `done`
@@ -27275,7 +27277,12 @@ export interface paths {
          *     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
          *     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
          *     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not.
+         *     list with `since.running` is a clean one; a product reports every five minutes, errors or not. Ask with your own merged
+         *     commit: when it went out inside a later release, the answer is since the first release that holds it
+         *     (`since.release`; `since.for_commit` is then the commit you asked with, and `since.running` says what runs now holds
+         *     it). What runs now is the release of the latest report, from the website or the worker. canopy can tell that only for a product whose public GitHub repository it knows (itself, or one named
+         *     `owner/name` in its `repos`) and a recent commit; else the refusal names the live release, to ask with if it holds
+         *     yours.
          */
         readonly get: operations["list_product_problems"];
         readonly put?: never;
@@ -32654,6 +32661,11 @@ export interface components {
              * @description Plain text. Canopy keeps no copy.
              */
             readonly text: string;
+            /**
+             * Html
+             * @description The same message as HTML, sent beside `text`. Laid-out text and https links only: an image, script, form, style sheet or comment refuses it (`bad_html`). Canopy keeps no copy.
+             */
+            readonly html?: string | null;
             /**
              * Idempotency Key
              * @description Yours, one per message: the same key never sends twice for 30 days, however often you retry.
@@ -56478,6 +56490,12 @@ export interface components {
              */
             readonly reason_before: string;
             /**
+             * Reopened Why
+             * @description Why an earlier fix did not hold, as last said when it was set back from `done`: what the next fix has to do differently.
+             * @default
+             */
+            readonly reopened_why: string;
+            /**
              * Tried
              * @description For an open or accepted finding fixed before (it was reopened, or repeats a done one): what those fixes were. The next one should be different.
              */
@@ -58399,7 +58417,7 @@ export interface components {
         };
         /**
          * RunnerFleetAddedOut
-         * @description Machines removed because they were no longer needed.
+         * @description Machines removed because there was no work for them.
          */
         readonly RunnerFleetAddedOut: {
             /** Removed */
@@ -64499,6 +64517,11 @@ export interface components {
              */
             readonly capture: boolean;
             /**
+             * Prove
+             * @default false
+             */
+            readonly prove: boolean;
+            /**
              * Close
              * @default false
              */
@@ -70401,7 +70424,8 @@ export interface components {
         };
         /**
          * HandoffLatencyOut
-         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far.
+         * @description Seconds from a transfer's start (`created_at`), over the transfers that got that far. An idle
+         *     session is packed at once and put back when somebody writes: the time between is not counted.
          */
         readonly HandoffLatencyOut: {
             /** Count */
@@ -73887,6 +73911,11 @@ export interface components {
              * @description What a finding from this session may name in `body.facts` as also about: the projects it is firmly tied to, and the skills of a specialty it loaded.
              */
             readonly may_name?: readonly components["schemas"]["BrainReadNamed"][];
+            /**
+             * Touched
+             * @description For a run that asks several learners' questions: everything canopy knows the session worked with (its agent, the products it opened pull requests in, its projects, the skills it loaded).
+             */
+            readonly touched?: readonly components["schemas"]["BrainReadNamed"][];
             /** @description Why it was served when it was: its triage verdict. */
             readonly triage?: components["schemas"]["BrainReadTriage"] | null;
             /**
@@ -74091,6 +74120,12 @@ export interface components {
              * @default
              */
             readonly fix_in: string;
+            /**
+             * Lane
+             * @description Whose finding it is, for a run whose context lists `lanes`: one of those, and then required. Leave it out otherwise.
+             * @default
+             */
+            readonly lane: string;
             /** @description Required for a `finding`: how sure you are, the stakes, the next step and a prediction a later run marks. Send it too with a repeat of any kind that `asks` a question: without it, new words leave that question out of date and it is put to nobody. */
             readonly judgment?: components["schemas"]["BrainJudgmentIn"] | null;
         };
@@ -76072,6 +76107,17 @@ export interface components {
             /** Purpose */
             readonly purpose: string;
             /**
+             * Mode
+             * @description How it reads (`brain.modes`): system, project, team, judge, patterns, person, general.
+             * @default
+             */
+            readonly mode: string;
+            /**
+             * Lanes
+             * @description For a run that asks several learners' questions: each it may ask of every session it is served. Every output names one. Empty for a run that asks its own learner's.
+             */
+            readonly lanes?: readonly components["schemas"]["BrainRunContextLane"][];
+            /**
              * Entry
              * @default
              */
@@ -76147,6 +76193,12 @@ export interface components {
         readonly BrainRunContextDismissed: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /** Key */
@@ -76173,6 +76225,12 @@ export interface components {
         readonly BrainRunContextFinding: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Kind */
             readonly kind: string;
             /**
@@ -76233,10 +76291,43 @@ export interface components {
              */
             readonly projects: readonly string[];
         };
+        /** BrainRunContextLane */
+        readonly BrainRunContextLane: {
+            /**
+             * Lane
+             * @description What to put in `brain_emit`'s `lane`.
+             */
+            readonly lane: string;
+            /** Learner */
+            readonly learner: string;
+            /** Purpose */
+            readonly purpose: string;
+            /** Subject Type */
+            readonly subject_type: string;
+            /**
+             * Subject
+             * @default
+             */
+            readonly subject: string;
+            /**
+             * Name
+             * @description The project's name, or the workspace.
+             * @default
+             */
+            readonly name: string;
+            /** Output Kinds */
+            readonly output_kinds?: readonly string[];
+        };
         /** BrainRunContextOther */
         readonly BrainRunContextOther: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /** Learner */
             readonly learner: string;
             /** Kind */
@@ -76261,6 +76352,12 @@ export interface components {
         readonly BrainRunContextPrediction: {
             /** Id */
             readonly id: number;
+            /**
+             * Lane
+             * @description The lane it is in, for a run with several.
+             * @default
+             */
+            readonly lane: string;
             /**
              * Title
              * @default
@@ -77100,7 +77197,7 @@ export interface components {
             readonly description: string;
             /**
              * Repos
-             * @description Its repositories, if you want them named.
+             * @description Its repositories, if you want them named. A public one as `owner/name` lets `since_release` find the release a commit went out in.
              */
             readonly repos?: readonly string[];
             /**
@@ -77610,6 +77707,11 @@ export interface components {
              * Format: date-time
              */
             readonly first_heard_at: string;
+            /**
+             * For Commit
+             * @default
+             */
+            readonly for_commit: string;
             /** Running */
             readonly running: boolean;
             /** Seen */

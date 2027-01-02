@@ -83,7 +83,7 @@ _WINDOWS_INSTALLER = (
 #: `windows_installer` adds the slow test of the installer to that run.
 REAL_MACHINES = {
     **BROKERS,
-    "windows": (*_WINDOWS_INSTALLER, "runner/canopy_runner/*", "runner/canopy_acp/*"),
+    "windows": (*_WINDOWS_INSTALLER, "runner/canopy_runner/*", "runner/canopy_acp/*", "runner/testing/*"),
     "windows_installer": _WINDOWS_INSTALLER,
 }
 #: The measured seconds of tests about its code that a PR runs, shared by four workers: about a minute and a half.

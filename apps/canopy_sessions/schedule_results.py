@@ -11,7 +11,7 @@ result to it (`post`, the tool `post_schedule_result`). Nothing below rests on w
   the person's own mail may be one, while every mail that started a turn in it is proven theirs: the result is on the
   chat's page, canopy mails it to nobody, and the envelope of a turn that answers a mail leaves it out (`_answers_mail`).
   An agent that was given it earlier knows it, as it knows the rest of the chat.
-* **Who posts** (`_run_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
+* **Who posts** (`other_runs.schedule_of`, `_may_post`): the login canopy-web issued for a turn its own clock or Run now started for that
   schedule, while the turn runs, or on a laptop, where a turn is done once its session exists, while that session is
   held. A run that ended any other way posts nothing. The run must be as ordinary as the chat.
 * **Asked again at every post:** all of it, and that the person may still have the schedule (`triggers.refusal`).
@@ -36,6 +36,7 @@ from apps.common.redact import redact_text
 from apps.harness import initiator as who
 from apps.harness import mail_anchor, sensitivity, triggers, turn_asker
 from apps.harness.models import AgentSchedule, Turn
+from apps.harness.other_runs import schedule_of as _run_of
 from apps.harness.routing import EXECUTING
 from apps.harness.services import CONTINUES
 
@@ -93,17 +94,6 @@ def chat_of(agent, asked) -> Session:
 
 
 # -- posting -----------------------------------------------------------------------
-
-def _run_of(turn: Turn) -> int | None:
-    """The id of the schedule canopy started `turn` for (`schedule_turns`), or None. Both marks must agree: a repeat of a
-    run, or a turn that carries one on, holds only one of them."""
-    ref = turn.origin_ref if isinstance(turn.origin_ref, dict) else {}
-    pk = ref.get("schedule_id")
-    if (turn.origin != Turn.ORIGIN_CANOPY_SCHEDULER or turn.initiator_kind != who.SYSTEM or turn.job
-            or not isinstance(pk, int) or turn.initiator_via not in (f"schedule:{pk}", f"schedule:{pk}:manual")):
-        return None
-    return pk
-
 
 def _serving_run(user, credential: dict | None) -> Turn | None:
     """The scheduled run `user`'s login serves, while it may still post. A login held with a laptop's session outlives its

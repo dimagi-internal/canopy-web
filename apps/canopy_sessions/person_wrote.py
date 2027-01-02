@@ -127,7 +127,7 @@ def _stop_before_the_move(session: Session) -> int:
 def end_cut_off(turn: Turn, *, by: str = "") -> int:
     """Somebody cancelled `turn`, a run canopy cut off to move its session: its work is not carried on, whether the
     move is still to begin, on its way, or waiting on the new machine. How many moves were told."""
-    from apps.harness.services import append_events  # noqa: PLC0415 — as above
+    from apps.harness.ledger import append_events  # noqa: PLC0415 — as above
 
     from . import carry_on, handoff  # noqa: PLC0415 — as above
 
