@@ -402,7 +402,13 @@ def test_a_machine_that_could_not_try_the_mailbox_yet_does_not_say_it_is_broken(
     AgentCredential.objects.filter(agent=agent).update(updated_at=timezone.now() - timedelta(days=30))
     AgentBootstrapReport.objects.filter(runner_name="fleet-2").update(reported_at=timezone.now() - timedelta(days=8))
     assert next(s for s in setup_steps(agent) if s["key"] == "mailbox")["status"] == "done", "a machine long gone"
-    step = says("fleet-1", detail=f"token: no gog token on canopy-web; {not_tried}", gog_client="", client_creds_ok=False)
+    for said, refused in ((f"token: gog auth tokens import failed: bad token; {not_tried}", None),
+                          (f"token: the canopy token for scout@example.org is revoked and turns still use it; {not_tried}", None),
+                          (not_tried, False)):
+        step = says("fleet-1", detail=said, gog_client="canopy", client_creds_ok=True, turn_ready=refused)
+        assert step["status"] == "todo", "it arrived, and is known not to work"
+    step = says("fleet-1", detail=f"token: no gog token on canopy-web; {not_tried}", gog_client="", client_creds_ok=False,
+                turn_ready=None)
     assert step["status"] == "todo" and "no gog token" in step["detail"], "the sign-in never arrived"
 
 
