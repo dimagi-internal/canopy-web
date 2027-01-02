@@ -73,6 +73,19 @@ export function Progress({ ws }: { ws: string }): JSX.Element {
               })}
             </tbody>
           </Table>
+          {data.by_driver.some((d) => d.problems.of > 0) && (
+            <Table>
+              <thead><Tr head="label"><Th>Sessions checked so far</Th><Th>Had a problem</Th><Th>Brain read</Th><Th>Problems it caught</Th></Tr></thead>
+              <tbody>
+                {data.by_driver.map((d) => (
+                  <Tr key={String(d.person)} rule="bottom-last">
+                    <Td>{d.person ? 'A person wrote in it' : 'An agent ran it alone'}</Td>
+                    <Td><Cell share={d.problems} /></Td><Td><Cell share={d.read} /></Td><Td><Cell share={d.caught} /></Td>
+                  </Tr>
+                ))}
+              </tbody>
+            </Table>
+          )}
           <Table>
             <thead><Tr head="label"><Th>Raised in the last {data.found[0]?.weeks.length ?? 0} weeks</Th><Th>Raised</Th><Th>Taken up</Th>
               <Th>Declined</Th><Th>Not decided</Th></Tr></thead>

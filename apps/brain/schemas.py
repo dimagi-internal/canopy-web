@@ -1658,6 +1658,14 @@ class BrainProgressPart(StrictModel):
                             "before the fix.")
 
 
+class BrainProgressDriver(StrictModel):
+    """The audited sessions of every round that a person typed in, or those no person did."""
+    person: bool
+    problems: BrainProgressShare = Field(description="The sessions with a problem in them.")
+    read: BrainProgressShare = Field(description="The sessions learning had read.")
+    caught: BrainProgressShare = Field(description="Of the problems in the sessions it read, those it found.")
+
+
 class BrainFoundWeek(StrictModel):
     week: dt.date
     raised: int
@@ -1677,6 +1685,7 @@ class BrainProgressOut(StrictModel):
     week: dt.date | None = Field(description="The Monday of the week the latest round of audits asked about.")
     waiting: int = Field(description="Audits drawn and not judged yet.")
     parts: list[BrainProgressPart]
+    by_driver: list[BrainProgressDriver] = Field(description="A person's sessions, then those agents ran alone.")
     found: list[BrainFound] = Field(description="What became of what learning raised, by kind, of the outputs you may read.")
 
 

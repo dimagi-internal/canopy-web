@@ -303,6 +303,19 @@ def is_model_switch(text: str | None) -> bool:
     return bool(text) and _MODEL_SWITCH.fullmatch(text) is not None
 
 
+#: Claude Code logs a slash command as tags around its name and its arguments, in either order of name and message.
+_COMMAND_LINE = re.compile(r"\s*(?:<command-message>[^<]*</command-message>\s*)?<command-name>([^<]*)</command-name>\s*"
+                           r"(?:<command-message>[^<]*</command-message>\s*)?"
+                           r"(?:<command-args>((?:(?!</command-args>).)*)</command-args>\s*)?", re.DOTALL)
+
+
+def command_as_sent(line: str | None) -> str:
+    """A transcript's user line as it was sent: a slash command's row ("/ada:turn --thread x") without the tags Claude Code
+    puts around its name and arguments; any other line as it is."""
+    command = _COMMAND_LINE.fullmatch(line or "")
+    return f"{command[1].strip()} {(command[2] or '').strip()}".strip() if command is not None else line or ""
+
+
 def is_human_input(message, program: set[str], injected: InjectedPrompts | None = None) -> bool:
     """Is this row something a person typed?
 
@@ -333,6 +346,11 @@ def is_human_input(message, program: set[str], injected: InjectedPrompts | None 
     author = getattr(message, "author", None)
     if author:
         return not authorship.automatic_name(author)
+    command = command_as_sent(text)
+    if command != text:
+        # A schedule's `/ada:turn …` is stored in tags, so it never reads as the prompt that was sent.
+        sent = transcript_ingest._squash(_normalized_prompt(command))
+        return all(transcript_ingest._squash(p) != sent for p in program)
     said = _normalized_prompt(text)
     return said not in program and transcript_ingest._squash(said) not in program
 
