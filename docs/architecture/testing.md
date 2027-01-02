@@ -208,6 +208,13 @@ A test that walks every doc is marked `guard`, so it runs on every PR.
 `scripts/ci_scope.py`; about a minute). **One that changes the runner's code waits for its suites on real
 Windows** (`REAL_MACHINES`, about 4 minutes), and one that changes its installer for that too (about 12). For any other PR those jobs are skipped, which takes no machine.
 
+**What Windows refuses fails in those suites on Linux and macOS too** (`runner/testing/windows_traps`), when a test
+itself does it: a file name it cannot make, `os.getuid()`, `import fcntl`, deleting a read-only file, a file mode
+compared with a number, a folder's `as_uri()` taken for its path by `normalize_remote`. A test that is not about Windows says why:
+`@pytest.mark.not_on_windows("POSIX file modes")`. One that names the platform (`sys.platform`, `os.name`, a `skipif` on
+them) meets no trap. Not seen before the push: what the runner's code does, a path over 260 characters, `/` against `\`,
+text read or written without `encoding=`, what a child process or sqlite3 makes.
+
 **A failure main already has is named as main's** (`scripts/ci_new_failures.py` runs the failed files again on
 the commit the PR was merged onto). Don't copy its fix into your branch: find the open PR, or open one alone.
 A guard still fails the PR then, because the queue would refuse it.
