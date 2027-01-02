@@ -147,6 +147,10 @@ class AgentSchedule(models.Model):
     # `grace_minutes`) instead of being superseded. For work that a run picks up from where the
     # last one left it, where cutting one off loses what it was doing.
     finish_first = models.BooleanField(default=False, db_default=False)
+    # Whether each run's session closes itself (`canopy_sessions/close_policy.py`): True once its agent says it
+    # finished, in manual mode too; False only when a person closes it; None as canopy decides for any session.
+    # A cron trigger's that runs an agent: a plain job opens no session, and mail's conversation is its sender's.
+    close_when_finished = models.BooleanField(null=True, blank=True)
     notify = models.JSONField(
         default=_default_notify, blank=True,
         help_text='Channel ids resolved through the notify registry, e.g. ["inbox"].',

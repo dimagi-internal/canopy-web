@@ -327,6 +327,22 @@ def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) ->
     return _apply_timing(fields, current=current)
 
 
+def _apply_closing(fields: dict, *, current: AgentSchedule | None = None) -> dict:
+    """`close_when_finished` is for a schedule whose own run opens a session: refused where it would do nothing, and
+    dropped from a schedule that becomes a job."""
+    kind = current.kind if current else fields["kind"]
+    job = fields.get("job", current.job if current else "")
+    if fields.get("close_when_finished") is None:
+        return {**fields, "close_when_finished": None} if job else fields
+    if kind != AgentSchedule.CRON:
+        raise InvalidSchedule("only a schedule says whether its runs close themselves, not a trigger that mail starts")
+    if job:
+        raise InvalidSchedule("a job runs no agent, so it has no session to close")
+    if current is not None and schedule_hooks.owns(current):
+        raise InvalidSchedule("an app starts this schedule's runs, and decides when they close")
+    return fields
+
+
 def _check_may_set_up(user, agent, *, kind: str, turn_mode: str, job: bool = False) -> None:
     """The gate for every trigger write (`triggers.may_set_up`): `agent.work` for a
     cron trigger, an agent admin for one started by mail or an auto one."""
@@ -486,6 +502,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "grace_minutes": schedule.grace_minutes,
         "always_run": schedule.always_run,
         "finish_first": schedule.finish_first,
+        "close_when_finished": schedule.close_when_finished,
         "notify": schedule.notify,
         "report_to_chat": schedule.report_to_chat,   # never which chat: any member lists schedules
         "cli": schedule.cli,
@@ -565,7 +582,7 @@ CHECK_DROPPED = ("This schedule no longer records its result on finding {id}: it
                  "that could not have made it with `checks`. Someone who may set that finding's status can make the "
                  "schedule again with `checks`, signed in to canopy as themselves.")
 #: What an edit may change with the schedule still doing what its sender sent it to do.
-_SAME_WORK = {"enabled", "paused_until", "notify"}
+_SAME_WORK = {"enabled", "paused_until", "notify", "close_when_finished"}
 
 #: `(kind, record id, agent)` to the `sent_to_fix.Assignment` the caller may make, or raises (`sent_to_fix.assign`).
 Sending = Callable[[str, int, Agent], sent_to_fix.Assignment]
@@ -605,7 +622,7 @@ def create_schedule(
     agent = _resolve_agent(user, agent_slug, workspace_slug=workspace_slug)
     fields = dict(fields)
     checks = fields.pop("checks", None)
-    fields = _apply_kind(fields, agent)
+    fields = _apply_closing(_apply_kind(fields, agent))
     _check_may_set_up(user, agent, kind=fields["kind"], turn_mode=fields.get("turn_mode") or "",
                       job=bool(fields.get("job")))
     _check_person_behind(user, agent, kind=fields["kind"], gives_login=any((fields.get("job_access") or {}).values()))
@@ -700,7 +717,7 @@ def update_schedule(
     )
     _check_may_set_up(user, schedule.agent, kind=schedule.kind, turn_mode=schedule.turn_mode,
                       job=bool(schedule.job))
-    fields = _apply_kind(fields, schedule.agent, current=schedule)
+    fields = _apply_closing(_apply_kind(fields, schedule.agent, current=schedule), current=schedule)
     _check_may_set_up(user, schedule.agent, kind=schedule.kind,
                       turn_mode=fields.get("turn_mode", schedule.turn_mode) or "",
                       job=bool(fields.get("job", schedule.job)))

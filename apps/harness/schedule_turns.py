@@ -206,12 +206,28 @@ REPORT_TO_CHAT = (
     "and you cannot read that chat. If it is refused, say so and give the result in your closing message.")
 
 
+#: Said to a run whose session closes itself. Its `finished` is what closes it, and only a session set to close takes
+#: one (`access.own_handback_session`), so a run is told rather than left to find out.
+CLOSES_ITSELF = (
+    "(canopy adds this too.) This run's session closes itself once you say it is finished. As your last step, call "
+    "canopy's `set_handback` with your turn's id: `finished` when the work is done and you need nothing from anybody, "
+    "`asks` when a person must answer or approve something first, a draft included. It stays open until you say so.")
+
+
+def _closing(schedule):
+    """What the run's session is born with (`close_policy.Setting`); None for a job, which opens no session."""
+    from apps.canopy_sessions import close_policy  # noqa: PLC0415 — canopy_sessions imports harness
+
+    return None if schedule.job else close_policy.Setting(schedule.close_when_finished)
+
+
 def _prompt(schedule) -> str:
     """What a run is told: nothing for a job. The schedule's own prompt stays first, alone on its lines: a slash
     command is read from the first one."""
     if schedule.job:
         return ""
-    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else [])]
+    said = [schedule.prompt, IF_IT_CANNOT_BE_DONE, *([REPORT_TO_CHAT] if schedule.report_to_chat else []),
+            *([CLOSES_ITSELF] if schedule.close_when_finished else [])]
     return "\n\n".join(said)
 
 
@@ -322,6 +338,7 @@ def fire_schedule(schedule, slot: dt.datetime) -> tuple[Turn | None, bool]:
             # for it (spec D3), recorded so a later phase can bound the turn.
             initiator=schedule_initiator(schedule),
             ownership=own(schedule.agent),
+            closing=_closing(schedule),
             # The one finding it checks. Not on Run now: somebody pressed that.
             fixes=of_schedule(schedule),
         )
@@ -393,6 +410,7 @@ def run_schedule_now(schedule, clicked_by=None, *, ownership: Declared = NONE, b
             requested_cli=schedule.cli,
             initiator=schedule_initiator(schedule, manual=True),
             ownership=ownership or own(schedule.agent),
+            closing=_closing(schedule),
             # The schedule's creator is who it is FOR; this is who pressed the
             # button, which is the reason it ran now.
             provenance_extra={"clicked_by": (f"job {by_job.job}" if by_job is not None
