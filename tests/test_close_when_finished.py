@@ -61,9 +61,9 @@ def test_finished_closes_it_whatever_its_words(w):
     assert session.status == Session.ARCHIVED and session.handoff_to_id is None
 
 
-def test_the_same_words_unset_are_still_handed_over(w):
+def test_the_same_words_unset_still_go_on_the_board(w):
     session = _plain(w, enabled=None)
-    assert _settle(session).action == housekeeping.HANDED_OFF
+    assert _settle(session).action == housekeeping.TO_BOARD
 
 
 def test_set_to_stay_open_neither_sweep_closes_it(w):
@@ -73,16 +73,16 @@ def test_set_to_stay_open_neither_sweep_closes_it(w):
     assert not Session.objects.filter(housekeeping.quiet_candidates_q(), pk=session.pk).exists()
 
 
-def test_asks_goes_to_its_person_even_when_the_words_ask_nothing(w):
+def test_asks_goes_on_the_board_even_when_the_words_ask_nothing(w):
     session = _plain(w, "Here is the plan.", said="asks")
-    assert _settle(session).action == housekeeping.HANDED_OFF
-    assert session.handoff_to == w["jj"]
+    assert _settle(session).action == housekeeping.TO_BOARD
+    assert session.handoff_to is None
 
 
-def test_nothing_said_never_closes_and_a_question_is_still_handed_over(w):
+def test_nothing_said_never_closes_and_a_question_still_goes_on_the_board(w):
     row = _settle(_plain(w, "All done.", said=""))
     assert row.action == housekeeping.LEFT_OPEN and "not said it finished" in row.why
-    assert _settle(_plain(w, said="")).action == housekeeping.HANDED_OFF
+    assert _settle(_plain(w, said="")).action == housekeeping.TO_BOARD
 
 
 def test_finished_said_in_an_earlier_turn_does_not_count(w):
@@ -267,9 +267,10 @@ def test_done_with_nothing_that_fixed_it_keeps_it_open(brain):
     assert "nothing says what fixed it" in _settle(session).why
 
 
-def test_a_fix_that_asks_goes_to_who_pressed_the_button_and_asking_again_starts_over(brain):
+def test_a_fix_that_asks_stays_open_in_the_list_of_who_pressed_the_button_and_asking_again_starts_over(brain):
     session = _fix(brain, said="asks")
-    assert _settle(session).action == housekeeping.HANDED_OFF and session.handoff_to == brain["owner"]
+    row = _settle(session)
+    assert row.action == housekeeping.LEFT_OPEN and brain["owner"].email in row.why and session.handoff_to is None
     again = _fix(brain)
     assert again.pk == session.pk
     _done(brain)

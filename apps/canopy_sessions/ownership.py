@@ -24,8 +24,8 @@ person may leave it out. Canopy's own code says `own(agent)`; `tests/test_turns_
 fails on an enqueue that says nothing.
 
 A turn carries its declaration to the session its runner makes for it (`adopt_from_turn`,
-from `harness.session_sync`). After birth `transition` (take over, hand off, hand back) and
-the settle's `hand_to` are the only writers, and every change is a `SessionOwnershipEvent`
+from `harness.session_sync`). After birth `transition` (take over, hand off, hand back)
+is the only writer, and every change is a `SessionOwnershipEvent`
 (who, from, to, why, when).
 
 Beside it: `judging.py` (is a session clearly done?), `reaper.py` (orphans and stale
@@ -40,7 +40,6 @@ from django.conf import settings
 from django.contrib.auth import get_user_model
 from django.db import transaction
 from django.db.models import Q
-from django.utils import timezone
 
 from apps.agents.models import Agent
 from apps.api.errors import TYPE_VALIDATION, ProblemError
@@ -490,21 +489,6 @@ def _before_handoff(session: Session) -> str:
     last = (session.ownership_events.filter(kind__in=(E.HAND_OFF, E.TAKE_OVER), to_ownership=HANDOFF)
             .exclude(from_ownership=HANDOFF).order_by("-at", "-pk").first())
     return MANAGED if last is None or last.from_ownership == MANAGED else OWN
-
-
-def hand_to(session: Session, person, *, reason: str, system: str, actor=None) -> None:
-    """A sweep hands a session nobody attended to `person`, who can then work in it. Its
-    agent stays its owner, so they can hand it back."""
-    before = session.ownership
-    session.ownership, session.handoff_to, session.handoff_reason = HANDOFF, person, reason
-    if session.agent_id and not session.owner_agent_id:
-        session.owner_agent = session.agent
-    session.reap_state, session.reaped_at = "", timezone.now()
-    with transaction.atomic():
-        session.save(update_fields=["ownership", "handoff_to", "handoff_reason", "owner_agent",
-                                    "reap_state", "reaped_at", "updated_at"])
-        join(session, person)
-        log_event(session, SessionOwnershipEvent.HAND_OFF, before=before, actor=actor, reason=reason, system=system)
 
 
 def note_closed(session: Session, user) -> None:

@@ -206,7 +206,8 @@ def test_handed_back_it_is_its_agents_own_work_again(w):
     s = _own_session(w, reply="Which of the two should I ship?")
     housekeeping.settle(dry_run=False, session_ids=[s.pk], actor=None)
     s.refresh_from_db()
-    assert (s.ownership, s.handoff_to) == ("handoff", w["jj"])
+    assert (s.ownership, s.handoff_to) == ("own", None)  # its question is for the board; the run is handed to nobody
+    assert ownership.transition(s, user=w["jj"], to="handoff", reason="mine now") == SessionOwnershipEvent.TAKE_OVER
     assert ownership.transition(s, user=w["jj"], to="managed") == SessionOwnershipEvent.HAND_BACK
     assert s.ownership == "own"  # never `managed`: it has no parent waiting for a report
 
