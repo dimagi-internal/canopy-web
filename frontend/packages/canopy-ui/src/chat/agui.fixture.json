@@ -129,6 +129,35 @@
   },
   {
     "canopy": {
+      "event": "chat.sent_back",
+      "data": {
+        "message_id": "m3",
+        "check": 192,
+        "by": {
+          "192": [
+            "open-pr"
+          ]
+        }
+      }
+    },
+    "agui": [
+      {
+        "type": "CUSTOM",
+        "name": "canopy.chat.sent_back",
+        "value": {
+          "message_id": "m3",
+          "check": 192,
+          "by": {
+            "192": [
+              "open-pr"
+            ]
+          }
+        }
+      }
+    ]
+  },
+  {
+    "canopy": {
       "event": "chat.user_message",
       "data": {
         "message_id": "u1",

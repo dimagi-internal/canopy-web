@@ -328,4 +328,12 @@ describe("the live frame", () => {
     const next = sessionReducer(makeState({ messages: [ask(), reply] }), frame);
     expect(next?.messages[1].content).toEqual({ usage: { context_tokens: 10, model: "m" }, sent_back: 7 });
   });
+
+  it("says which check it was, as the stored row does", () => {
+    const reply = say(REPORT);
+    const by = { "7": ["open-pr"] };
+    const [frame] = fromAgui({ type: "CUSTOM", name: "canopy.chat.sent_back", value: { message_id: reply.id, check: 7, by } });
+    const next = sessionReducer(makeState({ messages: [ask(), reply] }), frame);
+    expect(next?.messages[1].content).toEqual({ sent_back: 7, sent_back_by: by });
+  });
 });
