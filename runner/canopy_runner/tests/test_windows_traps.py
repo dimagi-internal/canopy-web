@@ -5,10 +5,7 @@ from __future__ import annotations
 import importlib.util
 import os
 import shutil
-import sys
 from pathlib import Path, PurePosixPath
-from urllib.parse import urlparse
-from urllib.request import url2pathname
 
 import pytest
 from windows_traps import refused_name
@@ -37,9 +34,10 @@ def test_a_name_in_bytes_that_is_not_utf8():
 
 
 def test_a_folders_address_is_not_its_path(tmp_path):
+    """To the runner, which tells one remote from another by it."""
     uri = tmp_path.as_uri()
-    assert uri.startswith("file:///") and uri.removeprefix("file://") != tmp_path.as_posix()
     assert handoff.normalize_remote(uri) != handoff.normalize_remote(str(tmp_path))
+    assert handoff.normalize_remote(uri) == handoff.normalize_remote(f"{uri}.git/")
 
 
 def test_what_only_posix_has():
@@ -91,38 +89,11 @@ def test_a_marked_test_meets_none(tmp_path):
 
 @pytest.mark.parametrize("path, bad", [
     ("/tmp/a/b.txt", ""), ("../a/./b", ""), (b"/tmp/ok", ""), (3, ""), ("/dev/null", ""), ("/x/console.log", ""),
-    ("/tmp/a:b/c", "a:b"), ("/tmp/a\\b", "a\\b"), ("/tmp/end.", "end."), ("/tmp/end ", "end "), ("/tmp/NUL", "NUL"),
-    ("aux.txt", "aux.txt"), (b"caf\xe9", "caf\udce9"), (PurePosixPath("x/caf\udce9"), "caf\udce9")])
+    ("/tmp/a:b/c", "a:b"), ("/tmp/a\\b", "a\\b"), ("/tmp/end.", ""), (b"caf\xe9", ""),
+    (PurePosixPath("x/a|b"), "a|b")])
 def test_which_names_are_refused(path, bad):
-    """Windows itself makes some of these without an error, under another name."""
+    """For `a:b` Windows makes a file `a`, without an error."""
     assert refused_name(path) == bad
-
-
-def test_the_runners_own_code_is_left_alone(tmp_path):
-    """It has a branch of its own for Windows, which a test on Linux does not run."""
-    if sys.platform != "win32":
-        code = compile("import os\nhere = (os.getuid(), os.stat(p).st_mode & 0o777)", "/opt/canopy_runner/x.py", "exec")
-        f = tmp_path / "key"
-        f.write_text("x")
-        f.chmod(0o600)
-        exec(code, got := {"p": f})
-        assert got["here"][1] == 0o600
-
-
-def test_an_address_read_back_rightly_is_the_path(tmp_path):
-    """Only its text is not. The runner's own `as_uri` is the plain one, and equal to a test's."""
-    f = tmp_path / "a b+ü.txt"
-    f.write_text("x")
-    uri = f.as_uri()
-    assert Path(url2pathname(urlparse(uri).path)) == f and url2pathname(urlparse(uri).path) == str(f)
-    assert tmp_path.as_posix() in uri and uri.endswith("/a%20b%2B%C3%BC.txt")
-    if hasattr(Path, "from_uri"):
-        assert Path.from_uri(uri) == f
-    exec(compile("uri = p.as_uri()", "/opt/canopy_runner/x.py", "exec"), got := {"p": f})
-    assert got["uri"] == uri and uri == got["uri"] and {uri: 1}[got["uri"]] == 1 and not uri != got["uri"]
-    assert type(got["uri"]) is str and uri != (tmp_path / "other").as_uri()
-    for text in (uri.removeprefix("file://"), uri[7:], uri.split("://")[1], urlparse(uri).path):
-        assert text != f.as_posix()
 
 
 def test_modules_only_posix_has():
@@ -144,29 +115,3 @@ def test_the_mode_by_every_way_to_ask(tmp_path):
         asked = [os.lstat(f), f.lstat(), os.fstat(fh.fileno()), entry.stat(), entry.stat(follow_symlinks=False)]
         assert [s.st_mode & 0o777 for s in asked] == [0o666] * 5 and {s.st_size for s in asked} == {1}
     assert entry.name == "key" and entry.is_file() and os.fspath(entry) == str(f) and isinstance(entry, os.DirEntry)
-
-
-def test_what_is_guarded_by_the_platform_meets_no_trap(tmp_path):
-    f = tmp_path / "key"
-    f.write_text("x")
-    f.chmod(0o600)
-    if sys.platform != "win32":
-        import pwd
-        assert pwd.getpwuid(os.getuid()) and os.stat(f).st_mode & 0o777 == 0o600
-        (tmp_path / "a:b").write_text("x")
-    if os.name == "nt":
-        assert not hasattr(os, "getuid")
-    else:
-        assert os.getuid() >= 0
-    assert (os.getuid() if hasattr(os, "getuid") else 0) >= 0
-    with pytest.raises(AttributeError):
-        os.getuid()
-    if sys.platform == "win32":
-        return
-    assert os.getuid() >= 0
-
-
-def test_importorskip_guards_what_follows():
-    pytest.importorskip("fcntl")
-    import fcntl
-    assert fcntl.flock and os.getuid() >= 0

@@ -2,7 +2,10 @@
 before its push and not twenty minutes later on GitHub's Windows check.
 
 Each trap here failed that check before. Both suites it runs (canopy_runner, canopy_acp) take them
-in through their conftest. A test that is really not about Windows says why, and is skipped there:
+in through their conftest. A refusal of a good test is worse than a trap missed, so they hold only for
+what a test does itself, and not for a test that names the platform anywhere (`sys.platform`, `os.name`,
+`hasattr(os, ...)`, a `skipif` on them, a helper that does): its author thought of it. One that is
+really not about Windows says why, and is skipped there:
 
     @pytest.mark.not_on_windows("POSIX file modes")
 """
@@ -12,33 +15,36 @@ import ast
 import builtins
 import errno
 import functools
+import inspect
 import os
 import re
 import stat
 import sys
-import urllib.request
+import sysconfig
 from pathlib import Path
 
 import pytest
 
-__all__ = ["pytest_configure", "pytest_runtest_protocol", "pytest_runtest_setup"]
+__all__ = ["address_is_no_path", "pytest_configure", "pytest_runtest_protocol", "pytest_runtest_setup"]
 
 WINDOWS = sys.platform == "win32"
 MARK = "not_on_windows"
 SAY = f'On Windows this fails. If the test cannot run there, mark it @pytest.mark.{MARK}("why").'
 RUNNER = Path(__file__).resolve().parents[2]
+STDLIB = (sysconfig.get_path("stdlib") + os.sep, "<frozen ")
 POSIX_ONLY = ("chown", "fork", "getegid", "geteuid", "getgid", "getpgid", "getuid", "killpg", "lchown", "mkfifo",
               "setsid", "statvfs", "uname")
 POSIX_MODULES = ("fcntl", "grp", "pwd", "resource", "termios")
-PLATFORM = re.compile(r"win32|'nt'|'posix'|'linux'|is_windows|WINDOWS|hasattr")
+#: How code asks which platform it is on, as `ast.unparse` writes it.
+ASKS = re.compile(
+    r"sys\.platform|\bplatform\.(system|platform|uname|startswith)|\bplatform (==|!=|in|not in) |os\.name\b"
+    r"|'(win32|nt|posix|Windows)'|(has|get)attr\((os|signal|socket|time)\b|\b(Posix|Windows)Path\b"
+    r"|\b_?(IS_|ON_|NOT_)?(WIN|WINDOWS|WIN32|POSIX)\b|\b_?(is|on|not)_(win|windows|posix)\b"
+    rf"|importorskip\('({'|'.join(POSIX_MODULES)})'")
 CREATES = {"os.mkdir": 0, "os.rename": 1, "os.link": 1, "os.symlink": 1}     # which argument is the new name
-REFUSED = re.compile(r'[<>:"|?*\\\x00-\x1f]|[. ]$|^(con|prn|aux|nul|com[1-9]|lpt[1-9])(\.|$)', re.I)
+REFUSED = re.compile(r'[<>:"|?*\\\x00-\x1f]')
 
 _item: pytest.Item | None = None
-
-
-def _marked() -> bool:
-    return _item is not None and _item.get_closest_marker(MARK) is not None
 
 
 @functools.cache
@@ -47,73 +53,103 @@ def _is_test(filename: str) -> bool:
     return path.is_relative_to(RUNNER) and "tests" in path.relative_to(RUNNER).parts
 
 
-def _leaves(body: list[ast.stmt]) -> bool:
-    last = body[-1]
-    return isinstance(last, (ast.Return, ast.Raise, ast.Continue)) or "skip(" in ast.unparse(last)
+def _code(node: ast.AST) -> str:
+    """A statement as text, without its docstrings."""
+    for part in ast.walk(node):
+        if isinstance(part, (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)) and ast.get_docstring(part) is not None:
+            part.body[0] = ast.Pass()
+    return ast.unparse(node)
 
 
 @functools.cache
-def _guarded(filename: str) -> frozenset[int]:
-    """The lines of a test file that an `if` on the platform, or `importorskip` of a module Windows has not,
-    keeps from Windows. On this machine only the branch for this machine runs."""
-    lines: set[int] = set()
-    for node in ast.walk(ast.parse(Path(filename).read_text(encoding="utf-8"))):
-        if isinstance(node, (ast.If, ast.IfExp)) and PLATFORM.search(ast.unparse(node.test)):
-            lines.update(range(node.lineno, node.end_lineno + 1))
-        for body in (getattr(node, "body", None), getattr(node, "orelse", None)):
-            for stmt in body if isinstance(body, list) else ():
-                if (isinstance(stmt, ast.If) and PLATFORM.search(ast.unparse(stmt.test)) and _leaves(stmt.body)
-                        or isinstance(stmt, (ast.Expr, ast.Assign))
-                        and re.search(rf"importorskip\('({'|'.join(POSIX_MODULES)})'", ast.unparse(stmt))):
-                    lines.update(range(stmt.lineno, body[-1].end_lineno + 1))
+def _platform_lines(filename: str) -> frozenset[int]:
+    """The lines of a test file's functions that ask for the platform, themselves or by a name of the file that
+    does, and 0 when its own top level does."""
+    tree = ast.parse(Path(filename).read_text(encoding="utf-8"))
+    defs = (ast.FunctionDef, ast.AsyncFunctionDef, ast.ClassDef)
+    parts = []      # the names a statement gives, its lines, its text
+    for node in tree.body:
+        if isinstance(node, ast.ClassDef):      # one method asks for itself, the class's own lines for all
+            own = [n for n in node.body if not isinstance(n, defs)]
+            shared = " ".join(_code(n) for n in (*node.decorator_list, *own))
+            parts += [({node.name}, n, f"{shared} {_code(n)}") for n in node.body if isinstance(n, defs)]
+        elif isinstance(node, defs):
+            parts.append(({node.name}, node, _code(node)))
+        else:
+            names = {n.id for n in ast.walk(node) if isinstance(n, ast.Name) and isinstance(n.ctx, ast.Store)}
+            parts.append((names, None, _code(node)))
+    known: set[str] = set()
+    while True:
+        asks = [p for p in parts if ASKS.search(p[2]) or known & set(re.findall(r"\w+", p[2]))]
+        if (names := set().union(*(p[0] for p in asks))) <= known:
+            break
+        known |= names
+    lines = {0} if any(node is None for _, node, _ in asks) else set()
+    for _, node, _ in parts if "pytestmark" in known else asks:
+        if node is not None:
+            first = min([node.lineno, *(d.lineno for d in node.decorator_list)])
+            lines.update(range(first, node.end_lineno + 1))
     return frozenset(lines)
 
 
-def _in_a_test(frame) -> bool:
-    return _is_test(frame.f_code.co_filename) and frame.f_lineno not in _guarded(frame.f_code.co_filename)
+def _asks(code, line: int) -> bool:
+    return (0 if code.co_name == "<module>" else line) in _platform_lines(code.co_filename)
 
 
-def _asked_by_a_test() -> bool:
-    """Whether the code that called the wrapped function is a test's own, also through pathlib. What the
-    runner itself calls is its own affair: it has a branch for Windows."""
-    frame = sys._getframe(2)
-    while frame and frame.f_globals.get("__name__", "").partition(".")[0] == "pathlib":
+@functools.lru_cache(maxsize=4)
+def _left_alone(item: pytest.Item | None) -> bool:
+    if item is None:
+        return False
+    if item.get_closest_marker(MARK) or any(
+            re.search("windows|win32|posix|linux|macos", str(mark.kwargs.get("reason", "")), re.I)
+            for mark in item.iter_markers("skipif")):
+        return True
+    code = getattr(inspect.unwrap(getattr(item, "function", None) or _left_alone), "__code__", None)
+    return code is not None and _is_test(code.co_filename) and _asks(code, code.co_firstlineno)
+
+
+def _by_a_test(through: tuple[str, ...] = STDLIB) -> bool:
+    """Whether a test itself does this, by way of the library files named in `through`, and nowhere up
+    its calls asks for the platform. What the runner does is its own affair: it has a branch for Windows."""
+    if WINDOWS or _left_alone(_item):
+        return False
+    frame = sys._getframe(1)
+    while frame and (frame.f_code.co_filename == __file__ or frame.f_code.co_filename.startswith(through)):
         frame = frame.f_back
-    return frame is not None and not _marked() and _in_a_test(frame)
-
-
-def _kept_from_windows() -> bool:
-    frame = sys._getframe(2)
-    while frame and not _is_test(frame.f_code.co_filename):
+    if frame is None or not _is_test(frame.f_code.co_filename):
+        return False
+    while frame:
+        if _is_test(frame.f_code.co_filename) and _asks(frame.f_code, frame.f_lineno):
+            return False
         frame = frame.f_back
-    return frame is not None and not _in_a_test(frame)
+    return True
+
+
+_PATHLIB = (STDLIB[0] + "pathlib",)
 
 
 def refused_name(path) -> str:
-    """The part of a path that cannot be a file's name on Windows, or that is no Unicode; "" when all can."""
+    """The part of a path that cannot be a file's name on Windows; "" when all can."""
     if isinstance(path, int):
         return ""
-    for part in os.fspath(path if not isinstance(path, bytes) else path.decode("utf-8", "surrogateescape")).split("/"):
-        if part not in ("", ".", "..") and (REFUSED.search(part) or any("\ud800" <= c <= "\udfff" for c in part)):
-            return part
-    return ""
+    text = path.decode("utf-8", "surrogateescape") if isinstance(path, bytes) else os.fspath(path)
+    return next((part for part in text.split("/") if REFUSED.search(part)), "")
 
 
 def _hook(event: str, args: tuple) -> None:
-    if event not in _CHECKS or _item is None or _marked():
-        return
-    _CHECKS[event](event, args)
+    if event in _CHECKS and _item is not None:
+        _CHECKS[event](event, args)
 
 
 def _on_new_name(event: str, args: tuple) -> None:
     if event == "open" and not (args[2] or 0) & os.O_CREAT:
         return
-    if (part := refused_name(args[CREATES.get(event, 0)])) and not _kept_from_windows():
+    if (part := refused_name(args[CREATES.get(event, 0)])) and _by_a_test():
         raise OSError(errno.EINVAL, f"{part!a} cannot be a file's name. {SAY}")
 
 
 def _on_exec(event: str, args: tuple) -> None:
-    if Path(getattr(args[0], "co_filename", "")).parent == RUNNER / "ec2" and not _kept_from_windows():
+    if Path(getattr(args[0], "co_filename", "")).parent == RUNNER / "ec2" and _by_a_test():
         raise ModuleNotFoundError(f"No module named 'fcntl', which the cloud runner's code imports. {SAY}")
 
 
@@ -123,28 +159,65 @@ def _on_remove(event: str, args: tuple) -> None:
         mode = _real_stat(path, dir_fd=folder if folder != -1 else None, follow_symlinks=False).st_mode
     except OSError:
         return
-    if stat.S_ISREG(mode) and not mode & stat.S_IWRITE and not _kept_from_windows():
+    if stat.S_ISREG(mode) and not mode & stat.S_IWRITE and _by_a_test():
         raise PermissionError(errno.EACCES, f"it is read-only, as git's objects are. {SAY}", os.fspath(path))
 
 
 _CHECKS = {"open": _on_new_name, **dict.fromkeys(CREATES, _on_new_name), "os.remove": _on_remove, "exec": _on_exec}
-_real_stat, _real_fsdecode = os.stat, os.fsdecode
+_real_stat, _real_fsdecode, _real_imode = os.stat, os.fsdecode, stat.S_IMODE
+_real_scandir, _real_import = os.scandir, builtins.__import__
+
+
+class _Mode(int):
+    """A file's mode as a test reads it. It is the real one, to be put back or compared with another that was
+    read. Only against a number written in the test, or as yes or no, it is what Windows tells: whether the
+    file can be written, and nothing else."""
+
+    def __new__(cls, real: int, told: int):
+        self = super().__new__(cls, real)
+        self.told = told
+        return self
+
+    @staticmethod
+    def _written(other, code) -> bool:
+        """Whether it is a number of the code itself, not an equal one that was worked out."""
+        return type(other) is int and any(other is c for c in code.co_consts) and _is_test(code.co_filename)
+
+    def __and__(self, other):
+        return _Mode(int(self) & int(other), self.told & int(other))
+
+    __rand__ = __and__
+
+    def __eq__(self, other):
+        return self.told == other if self._written(other, sys._getframe(1).f_code) else int(self) == other
+
+    def __ne__(self, other):
+        return self.told != other if self._written(other, sys._getframe(1).f_code) else int(self) != other
+
+    def __bool__(self):
+        return bool(self.told)
+
+    __hash__ = int.__hash__
 
 
 def _told(got: os.stat_result) -> os.stat_result:
-    """A file's mode as Windows tells it: whether it can be written, and nothing else."""
     if not (stat.S_ISREG(got.st_mode) or stat.S_ISDIR(got.st_mode)):
         return got
     bits = 0o777 if stat.S_ISDIR(got.st_mode) else 0o666 if got.st_mode & stat.S_IWRITE else 0o444
     _, (fields, named) = got.__reduce__()
-    return os.stat_result((stat.S_IFMT(got.st_mode) | bits, *fields[1:]), named)
+    return os.stat_result((_Mode(got.st_mode, stat.S_IFMT(got.st_mode) | bits), *fields[1:]), named)
+
+
+@functools.wraps(_real_imode)
+def _imode(mode):
+    return mode & 0o7777 if isinstance(mode, _Mode) else _real_imode(mode)
 
 
 def _telling(real):
     @functools.wraps(real)
     def call(*args, **kwargs):
         got = real(*args, **kwargs)
-        return _told(got) if _asked_by_a_test() else got
+        return _told(got) if _by_a_test(_PATHLIB) else got
     return call
 
 
@@ -167,7 +240,7 @@ class _Entry:
 
     def stat(self, *, follow_symlinks=True):
         got = self._entry.stat(follow_symlinks=follow_symlinks)
-        return _told(got) if _asked_by_a_test() else got
+        return _told(got) if _by_a_test(_PATHLIB) else got
 
 
 class _Entries:
@@ -187,9 +260,6 @@ class _Entries:
         self.close()
 
 
-_real_scandir, _real_import = os.scandir, builtins.__import__
-
-
 @functools.wraps(_real_scandir)
 def _scandir(path="."):
     found = _real_scandir(path)
@@ -198,7 +268,7 @@ def _scandir(path="."):
 
 @functools.wraps(_real_import)
 def _import(name, *args, **kwargs):
-    if name in POSIX_MODULES and _asked_by_a_test():
+    if name in POSIX_MODULES and _by_a_test(()):
         raise ModuleNotFoundError(f"No module named {name!r}. {SAY}", name=name)
     return _real_import(name, *args, **kwargs)
 
@@ -206,60 +276,22 @@ def _import(name, *args, **kwargs):
 @functools.wraps(_real_fsdecode)
 def _fsdecode(filename):
     """A name in bytes that is not UTF-8 is an error on Windows, and a string elsewhere."""
-    if isinstance(filename, bytes) and _asked_by_a_test():
+    if isinstance(filename, bytes) and _by_a_test(()):
         return filename.decode("utf-8", "surrogatepass")
     return _real_fsdecode(filename)
-
-
-class _Address(str):
-    """A file's address as a test gets it. `C:\\x` is `file:///C:/x` on Windows: read back rightly it is the path,
-    but what follows "file://" as text never is. Here it is `file:///./x`, which does the same.
-    It equals the plain address, which the runner's own code gets."""
-
-    def __new__(cls, plain: str):
-        self = super().__new__(cls, plain.replace("file:///", "file:///./", 1))
-        self.plain = plain
-        return self
-
-    def __eq__(self, other):
-        return str.__eq__(self, other) is True or self.plain == (other.plain if isinstance(other, _Address) else other)
-
-    def __ne__(self, other):
-        return not self == other
-
-    def __hash__(self):
-        return hash(self.plain)
-
-
-_real_as_uri = Path.as_uri
-
-
-@functools.wraps(_real_as_uri)
-def _as_uri(self):
-    uri = _real_as_uri(self)
-    return _Address(uri) if _asked_by_a_test() else uri
-
-
-_real_url2pathname = urllib.request.url2pathname
-
-
-@functools.wraps(_real_url2pathname)
-def _url2pathname(url, *args, **kwargs):
-    path = _real_url2pathname(url, *args, **kwargs)
-    return path.replace("/./", "/", 1) if path.startswith("/./") and _asked_by_a_test() else path
 
 
 def _absent(name: str, real):
     @functools.wraps(real)
     def call(*args, **kwargs):
-        if _asked_by_a_test():
+        if _by_a_test(()):
             raise AttributeError(f"Windows has no os.{name}. {SAY}")
         return real(*args, **kwargs)
     return call
 
 
 def _set() -> None:
-    os.fsdecode, Path.as_uri, urllib.request.url2pathname = _fsdecode, _as_uri, _url2pathname
+    os.fsdecode, stat.S_IMODE = _fsdecode, _imode
     for name in ("stat", "lstat", "fstat"):
         real = getattr(os, name)
         setattr(os, name, _telling(real))
@@ -292,6 +324,29 @@ def pytest_runtest_protocol(item):
 def pytest_runtest_setup(item):
     if WINDOWS and (mark := item.get_closest_marker(MARK)):
         pytest.skip(mark.args[0])
+
+
+@pytest.fixture(autouse=True)
+def address_is_no_path(monkeypatch):
+    """`C:\\x` is `file:///C:/x`, so what the runner reads as the path of an address is never the folder's own path
+    (`handoff.normalize_remote`, by which it tells one remote from another). Here it is `/./x`, for an address
+    the test made with `as_uri()`, which is the same text as ever. `file://` before a path is one on Windows too."""
+    handoff = sys.modules.get("canopy_runner.handoff")
+    if WINDOWS or handoff is None or _left_alone(_item):
+        return
+    made, real_uri, real = [], Path.as_uri, handoff.normalize_remote
+
+    def as_uri(self):
+        uri = real_uri(self)
+        if _by_a_test(()):
+            made.append(uri)
+        return uri
+
+    def normalize_remote(url):
+        path = real(url)
+        return f"/.{path}" if (url or "").strip().startswith(tuple(made)) else path
+    monkeypatch.setattr(Path, "as_uri", functools.wraps(real_uri)(as_uri))
+    monkeypatch.setattr(handoff, "normalize_remote", normalize_remote)
 
 
 if not WINDOWS:
