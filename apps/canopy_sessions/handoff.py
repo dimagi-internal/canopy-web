@@ -444,6 +444,12 @@ MESSAGE_FIRST_NOTE = (
 #: Briefs that ask how far a cut-off run got: nobody has been told that yet.
 SAYS_HOW_FAR = (carry_on.WITHDRAWN_BRIEF, carry_on.STOPPED_BRIEF, carry_on.WROTE_BRIEF, carry_on.TYPED_BRIEF,
                 carry_on.NOT_ALLOWED_BRIEF)
+#: A parked move can be pointed back at the machine it left (`_retarget`) before anything started elsewhere.
+SAME_MACHINE_NOTE = (
+    "**The machine did not change.** This conversation was set to move, and came back to the machine it was on before it "
+    "started anywhere else. Files listed below as left behind, and what you wrote under `/tmp`, may still be where you "
+    "put them: look there before you say they are lost or make them again. A note below that this machine is being "
+    "retired is from before it came back.\n")
 _HANDOFF_TURN_KEYS = ("transfer:", "handoff-restore:")
 
 
@@ -611,11 +617,18 @@ def _left_behind(manifest: dict, limit: int = 3) -> str:
     return shown + (f" and {total - len(names[:limit])} more" if total > len(names[:limit]) else "")
 
 
+def _came_back(h: SessionHandoff) -> bool:
+    return h.source_runner_id is not None and h.source_runner_id == h.target_runner_id
+
+
 def move_notice(h: SessionHandoff) -> str:
     """The one line the person reads when their conversation moves: where to, why when
     it is a machine being replaced, and whether the unsaved work came with it, naming what did not. Fleet
     names, never a runner's full name."""
     from apps.harness.models import RunnerFleetReplacement, RunnerLeave  # noqa: PLC0415 — only a move's prompt needs it
+
+    if _came_back(h):
+        return "This chat was set to move to another machine, and is back on the machine it was on."
 
     source, target = h.source_runner, h.target_runner
     same = bool(source and target and source.fleet_id and source.fleet_id == target.fleet_id)
@@ -660,6 +673,11 @@ def build_prompt(h: SessionHandoff, *, source_name: str, target_name: str, resum
     else:
         head = (CARRY_ON_PREAMBLE if h.carry_on else TRANSFER_PREAMBLE).format(
             source=source_name, target=target_name)
+    if _came_back(h):
+        head = SAME_MACHINE_NOTE + ("The conversation above is the one you had. " if resumed else
+                                    "You are a fresh session: a recap of the conversation is below. ") + (
+            "Verify the state below yourself, then do what the note at the end says.\n" if h.carry_on else
+            "Verify the state below yourself, and wait: do not start new work.\n")
     if not h.carry_on:
         came = h.capture_status == SessionHandoff.NOTHING or (h.capture_status == SessionHandoff.CAPTURED and h.manifest)
         # A parked one starts because somebody writes: `wake` runs just before that message's turn exists.

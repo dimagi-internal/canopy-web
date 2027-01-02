@@ -127,6 +127,22 @@ def test_moved_again_before_anyone_wrote_it_keeps_the_same_saved_work(ctx):
     assert claim.claim_next_turn(third).origin_ref["handoff"]["id"] == str(h.pk)
 
 
+def test_moved_back_to_the_machine_it_left_it_is_told_the_machine_is_the_same(ctx):
+    """It was told it had moved from a machine to that same machine, and that its files were left there."""
+    left = [{"path": "t-1/login.py", "why": "there was more than one move takes"}]
+    s, h = _parked(ctx, scratch={"files": {}, "left": left, "left_count": 1})
+    RunnerLeave.objects.all().delete()
+    placement.transfer_session(session=type(s).objects.get(pk=s.pk), placement=str(ctx.old.pk), brief="",
+                               user=ctx.user)
+    h.refresh_from_db()
+    assert h.source_runner_id == h.target_runner_id == ctx.old.pk
+    prompt = h.turn.prompt
+    notice = prompt.split("\n\n")[0]
+    assert "back on the machine it was on" in notice and "Moved to" not in notice and "login.py" not in notice
+    assert handoff.SAME_MACHINE_NOTE in prompt
+    assert f"from {ctx.old.name} to {ctx.old.name}" not in prompt
+
+
 def test_woken_onto_a_machine_that_never_started_it_the_work_goes_on(ctx):
     s, h = _parked(ctx)
     msg = _write(s, ctx.user)
