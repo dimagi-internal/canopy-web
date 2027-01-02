@@ -14,7 +14,7 @@ import uuid
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import carry_on, closed_work, handoff, handoff_report, placement, runner_leave, send, staleness
+from apps.canopy_sessions import carry_on, handoff, handoff_report, placement, runner_leave, send, staleness
 from apps.canopy_sessions.models import HandoffArchive, RunnerBinding, SessionHandoff
 from apps.harness import claim, services
 from apps.harness.models import Runner, RunnerLeave, Turn
@@ -176,12 +176,11 @@ def _age(days, **handoff_fields):
     return HandoffArchive.objects.exists()
 
 
-def test_saved_work_has_no_time_limit_and_its_person_is_told_once_the_chat_is_closed(ctx):
+def test_saved_work_has_no_time_limit(ctx):
     s, h = _parked(ctx)
     assert _age(400, parked_at=1, settled_at=1)
-    assert not list(closed_work.saved(ctx.user)), "still open: it is in their list as it is"
     type(s).objects.filter(pk=s.pk).update(status=type(s).ARCHIVED)
-    assert list(closed_work.saved(ctx.user)) == [h]
+    assert _age(400, parked_at=1, settled_at=1)
     SessionHandoff.objects.update(close_forced=True)     # its person gave it up
     assert not _age(8)
 

@@ -202,6 +202,7 @@ KEEPS = {"again", "as_run"}
 #: These start a turn for another one's asker, or with its words, and take its limits along.
 REPEATS = {
     "apps/agent_tasks/services.py::_nudge", "apps/approvals/act_as_news.py::_tell",
+    "apps/canopy_sessions/ask_on_board.py::ask",
     "apps/canopy_sessions/carry_on.py::_here", "apps/canopy_sessions/carry_on.py::as_run",
     "apps/canopy_sessions/handoff.py::_launch", "apps/host_grants/kept_questions.py::_ask_one",
     "apps/slack/services.py::_requeue_stranded", "apps/slack/services.py::_send",

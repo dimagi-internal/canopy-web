@@ -195,6 +195,7 @@ describe('HomePage', () => {
     show()
     expect(await screen.findByText(/Also 1 result to read\./)).toBeTruthy()
     expect(requestSummary([result(1), result(2), item({ kind: 'sign_off' })])).toBe('Also 1 sign-off and 2 results to read.')
+    expect(requestSummary([item({ kind: 'wait_stopped' })])).toBe('Also 1 other notice.')
   })
 
   it('shows a question from learning under Requests, linked to where it is answered', async () => {

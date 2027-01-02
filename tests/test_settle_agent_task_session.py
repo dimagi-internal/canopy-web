@@ -41,16 +41,15 @@ def test_closing_words_of_an_ended_task_ask_nobody(w, status):
     assert session.ownership == "" and session.handoff_to_id is None
 
 
-def test_the_same_words_with_no_task_are_handed_to_the_owner(w):
+def test_the_same_words_with_no_task_go_on_the_board(w):
     session, _turn = _session(w, ((U, "go"), (A, ASKING)), origin=Turn.ORIGIN_API)
-    assert _settle(session).action == housekeeping.HANDED_OFF
+    assert _settle(session).action == housekeeping.TO_BOARD
 
 
-def test_a_line_for_the_agents_owner_is_handed_over(w):
+def test_a_line_for_the_agents_owner_goes_on_the_board(w):
     session = _held(w, AgentTask.DONE, ((U, "go"), (A, f"{ASKING}\n\nFor Hal's owner: add Otto to the sales list.")))
-    assert _settle(session).action == housekeeping.HANDED_OFF
-    assert session.handoff_to == w["jj"]
-    assert session.handoff_reason == "For Hal's owner: add Otto to the sales list."
+    assert _settle(session).action == housekeeping.TO_BOARD
+    assert "For Hal's owner: add Otto to the sales list." in Turn.objects.get(initiator_via="ask_on_board").prompt
 
 
 def test_ending_on_the_submit_call_is_an_end_not_a_death(w):

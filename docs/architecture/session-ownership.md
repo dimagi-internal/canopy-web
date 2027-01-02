@@ -73,8 +73,8 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   /api/canopy-sessions/{id}/ownership`): take over (`handoff` to yourself, anyone with write),
   hand off (`handoff` to a named person with a reason; an agent may leave the person out for
   the one its turn works for), hand back (`managed`, only by the person it was handed to, and only
-  with an `owner_agent`; what was `own` goes back to `own`, `ownership._before_handoff`). The settle
-  hands over through `ownership.hand_to`. Each change clears `reap_state` and writes one event with actor, from,
+  with an `owner_agent`; what was `own` goes back to `own`, `ownership._before_handoff`). No
+  sweep hands a session to anyone. Each change clears `reap_state` and writes one event with actor, from,
   to, reason and time. A close or archive of an owned child is logged too
   (`ownership.note_closed`), which is how lineage-stats tells a close by the parent's own agent.
 * **A managed child reports back to its parent.** It calls `report_back_to_parent`
@@ -227,10 +227,11 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   it names a parent) and has no person attending it (`staleness.unattended_q`, the
   same leg the cloud runner's sessions retire on) is judged by the reaper's classifier
   (`judging.classify`): clearly done → archived, `reap_state=settled`; its last reply asks
-  something → `handoff` to the person who set up its trigger, else its agent's owner
-  (`housekeeping.handoff_person`), reason = the asking line; anything else, a failed turn or an
+  something → the question goes on the board and the session then closes (`ask_on_board.py`): its agent gets one
+  turn to bring an open card up to date or add one, or canopy files the card where it may start no turn, waiting on
+  the person who set up its trigger, else its agent's owner (`housekeeping.person_asked`). One a person started or wrote in is left open; anything else, a failed turn or an
   error → left open, untouched. Never a learning run's own conversation (`housekeeping.candidates_q`):
-  no one may read it, so a hand-off (which makes its person a participant) would open it, and the run
+  no one may read it, and the run
   archives it itself when it ends (`apps/brain/runs.py::finish`).
 * **A person's email closes once it is answered** (`staleness.answered_mail_q`, `close_policy.judge_answered_mail`):
   they have the reply in their inbox, so the session holds nothing for them. The same settle archives it when its newest
@@ -247,8 +248,9 @@ session, lineage), [api-chat-and-sessions.md](api-chat-and-sessions.md) (the rou
   The same settle closes one only when all of these hold: its last turn ended done with nothing running, queued or
   waiting; no session it started is still open; no person wrote in it since it was set (setting it again starts that
   afresh); its agent said `finished` in that turn
-  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`; in any other session its own turn runs in, the call marks nothing and answers `recorded: false`); and its work succeeded. `asks` hands it to the
-  person who started it. Nothing said never closes it, and words that ask are still handed over.
+  (`set_handback`; its own login may say so of the session its running turn is in, `access.own_handback_session`; in any other session its own turn runs in, the call marks nothing and answers `recorded: false`); and its work succeeded. With `asks`, or
+  words that ask, it stays open in the list of the person who started it; where no person did, the question goes on the
+  board. Nothing said never closes it.
   **Who sets it**: any starter (`close_when_finished` on the session and turn creates; a turn's is taken by the session
   its runner makes, `close_policy.adopt_from_turn`), then anyone who may write in it
   (`POST /api/canopy-sessions/{id}/close-when-finished`, the Session info panel, which also says what it waits for).

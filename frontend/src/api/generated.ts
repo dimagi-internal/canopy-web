@@ -21406,8 +21406,7 @@ export interface paths {
          *     parked on you, requests to join a workspace you manage, sign-offs, sessions
          *     handed to you to take over (`session_handoff`, until closed), sessions an agent runs for you
          *     that are blocked until somebody answers (`session_blocked`), those that finished after the
-         *     conversation that sent them was closed (`session_finished`, until you open or close it), work saved from a closed session
-         *     whose computer was replaced (`saved_work`), a scheduled run's result
+         *     conversation that sent them was closed (`session_finished`, until you open or close it), a scheduled run's result
          *     in a chat you have not opened since (`schedule_result`), work you asked for by email
          *     whose session was closed while it waited (`wait_stopped`), a task that waits for
          *     your own computer (`computer_task`), a few yes-or-no
@@ -22811,8 +22810,8 @@ export interface paths {
          * @description The turn-end settle over every top-level session that ran unattended (an agent's
          *     own scheduled, triggered or inbound work in auto mode, not a person's conversation)
          *     and was active since `since` (default 24h ago), optionally one `agent`'s: clearly done
-         *     → archived (`settled`); its last reply asks a person something → handed to the person
-         *     who set up its trigger, else its agent's owner (`handed_off`); its agent's process
+         *     → archived (`settled`); its last reply asks a person something → its agent is asked once
+         *     to put that on the board (`to_board`), and the session closes after that; its agent's process
          *     exited mid-work, 15 quiet minutes ago or more → a failure investigation, once per
          *     session (`investigated`); anything else `left_open`. Never a session bound to a Slack
          *     thread. `dry_run: true` changes nothing. 409 `settle_paused` while it is off.
@@ -69042,7 +69041,7 @@ export interface components {
         /**
          * SweepRowOut
          * @description One session a sweep looked at. `title` is blank unless you may read the session.
-         *     `action`: reaped | needs_judgment | settled | handed_off | investigated | left_open | skipped |
+         *     `action`: reaped | needs_judgment | settled | to_board | investigated | left_open | skipped |
          *     nudged.
          */
         readonly SweepRowOut: {

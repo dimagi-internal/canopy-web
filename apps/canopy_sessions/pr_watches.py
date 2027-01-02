@@ -6,7 +6,7 @@ check or leaves the merge queue unmerged, when its deploy finishes, or when the 
 conversation ONE message saying which, with the link (`_end`). The same conversation goes on, not a new run.
 
 **Authority.** The woken turn is what a one-off schedule set in that same turn would be: a SYSTEM turn accountable to
-the person the work is for, else to the agent's own login (`_accountable`), bounded by them (`turn_mode`), and started
+the person the work is for, else to the agent's own login (`accountable`), bounded by them (`turn_mode`), and started
 only while they could still set such a schedule (`triggers.refusal`) and, in somebody's chat, write in it. Nothing the agent
 or GitHub wrote is in the message, only the pull request's address and canopy's own words. A turn an agent sent to fix
 one record (`harness.sent_to_fix`) waits as itself when no person asked, and the woken turn is still sent to that record.
@@ -161,7 +161,7 @@ def _where_the_work_is(turn, session: Session, login) -> Session:
     What that turn waits for ends in the thread's work session, when the person it is for may write there and canopy may
     start a turn there; else in `session`, as before. And a mail's own turn, in a work session its person may not write
     in, waits on that record."""
-    person = _accountable(turn, login)
+    person = accountable(turn, login)
     if not mail_anchor.is_thread_record(session):
         elsewhere = turn.origin == Turn.ORIGIN_EMAIL and turn.chat_session_id not in (None, session.pk)
         if elsewhere and person is not None and not _let_in(session, person):
@@ -173,7 +173,7 @@ def _where_the_work_is(turn, session: Session, login) -> Session:
     return session
 
 
-def _accountable(turn, login):
+def accountable(turn, login):
     """Whose authority the woken turn has: the person `turn` answers to, else the agent itself when nobody is behind
     the turn, as for a schedule it sets up (`schedule_services._creator`). None when someone is behind it whom canopy
     cannot vouch for, or who is gone: the agent's own authority may be more than theirs."""
@@ -223,7 +223,7 @@ def _let_in(session: Session, person) -> bool:
 def _may_wait(user, credential):
     """(the caller's turn, its conversation, whose authority the woken turn has), or WatchRefused."""
     turn, session = _serving(user, credential)
-    person = _accountable(turn, user)
+    person = accountable(turn, user)
     if (why := refusal(session, person)) is not None:
         raise WatchRefused(403, f"{why}. Wait for it in this turn instead: canopy wait")
     return turn, session, person
@@ -348,7 +348,7 @@ def seen(user, credential, *, repo: str, number: int, until: str, workflow: str 
     told = Q(until=PullRequestWatch.MERGED)
     if until == PullRequestWatch.DEPLOYED:
         told |= Q(until=PullRequestWatch.DEPLOYED, workflow=workflow)
-    mine = session.pull_request_watches.filter(told, accountable=_accountable(turn, user))
+    mine = session.pull_request_watches.filter(told, accountable=accountable(turn, user))
     return _end_live(mine, (repo or "").strip().lower(), number, STOPPED)
 
 

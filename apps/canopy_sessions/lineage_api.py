@@ -436,8 +436,8 @@ def run_session_settle(request: HttpRequest, payload: SettleRunIn):
     """The turn-end settle over every top-level session that ran unattended (an agent's
     own scheduled, triggered or inbound work in auto mode, not a person's conversation)
     and was active since `since` (default 24h ago), optionally one `agent`'s: clearly done
-    → archived (`settled`); its last reply asks a person something → handed to the person
-    who set up its trigger, else its agent's owner (`handed_off`); its agent's process
+    → archived (`settled`); its last reply asks a person something → its agent is asked once
+    to put that on the board (`to_board`), and the session closes after that; its agent's process
     exited mid-work, 15 quiet minutes ago or more → a failure investigation, once per
     session (`investigated`); anything else `left_open`. Never a session bound to a Slack
     thread. `dry_run: true` changes nothing. 409 `settle_paused` while it is off."""

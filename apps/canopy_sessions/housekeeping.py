@@ -12,16 +12,15 @@ runnable by hand with a dry run, each with a kill switch.
   or a `needs_judgment` decision open, one set to stay open (`close_policy`), a managed child (the
   orphan reaper's; `reopened.py` has the exception), a Slack thread, a learning run's own conversation, or a sensitive one.
 * **The turn-end settle** — `settle`: a TOP-LEVEL session whose last turn ran unattended
-  (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), handed
-  to the person accountable for the work when its last reply asks something (a
-  `handoff`, reason = the asking line), and left alone otherwise. Run when a turn ends
+  (`staleness.unattended_q`) is archived when clearly done (`reap_state=settled`), and left
+  alone when canopy cannot tell. When its last reply asks a person something, the question goes on the board and the
+  session then closes: it is never handed to anyone (`ask_on_board.py`). Run when a turn ends
   (`settle_after_turn`, from `harness.turn_close.close_turn`) and on the clock as the
   backstop for a transcript that had not arrived yet (`settle_tick`). Never a session bound
   to a Slack thread: a plain reply into a closed thread is not delivered
   (`slack.services._closed_notice`), so closing one would break the conversation. Never a
   learning run's own conversation (`access.is_brain_conversation`): the run archives it
-  itself when it ends (`brain.runs.finish`), and a hand-off would make the person it goes to
-  a participant of a conversation no one may read. One whose
+  itself when it ends (`brain.runs.finish`), and no one may read its words. One whose
   agent stopped mid-work is not done: it opens a failure investigation (`stopped_midwork`).
   A session with `close_when_finished` on is judged by its work instead of its words, attended or not
   (`close_policy.judge`); one with it off is never archived here. A person's own mail closes too, once its
@@ -56,7 +55,7 @@ from apps.workspaces import permissions as perms
 from apps.workspaces import services as wsvc
 from apps.workspaces.links import scoped_path
 
-from . import access, blocked, close_policy, control, judging, ownership, reaper, reopened, staleness, stopped_midwork
+from . import access, ask_on_board, blocked, close_policy, control, judging, ownership, reaper, reopened, staleness, stopped_midwork
 from . import transcript_read
 from .models import BRAIN_RUN_METADATA_KEY, PullRequestWatch, Session, SessionOwnershipEvent, SessionSweepSwitch
 
@@ -67,7 +66,7 @@ SWEEPS = (REAPER, SETTLE)
 _PAUSED = {REAPER: ownership.REAPER_PAUSED, SETTLE: ownership.SETTLE_PAUSED}
 
 #: What a settle or nudge row says it did (beside the reaper's `reaped` / `needs_judgment`).
-HANDED_OFF, LEFT_OPEN, SKIPPED, NUDGED = "handed_off", "left_open", "skipped", "nudged"
+TO_BOARD, LEFT_OPEN, SKIPPED, NUDGED = "to_board", "left_open", "skipped", "nudged"
 INVESTIGATED = "investigated"
 BATCH = 200
 SETTLE_WINDOW = timedelta(hours=24)
@@ -313,7 +312,7 @@ def candidates_q() -> Q:
     """An open session, not yet decided (or settled once and reopened since), not bound to a Slack thread and not a
     learning run's own conversation nor one waiting for a pull request (`pr_watches`), that either answers to nobody and
     was unattended or is mail its agent finished answering, or is set to close when finished (`close_policy`).
-    Not one somebody reopened after a settle, until a turn has run in it. One settle handed to a person is a candidate again only once it was set anew after that."""
+    Not one somebody reopened after a settle, until a turn has run in it. One handed to a person is a candidate again only once it was set anew after that."""
     unattended = (answers_to_nobody_q() & (staleness.unattended_q() | staleness.answered_mail_q())
                   & staleness.worked_in_since_decided_q())
     set_anew = Q(ownership=ownership.HANDOFF) & Q(reaped_at__lt=F("close_when_finished_at"))
@@ -347,11 +346,11 @@ def _why_not(session: Session) -> str:
             "answered it in auto mode and said `finished`, unless a person has written in the session)")
 
 
-def handoff_person(session: Session):
-    """Who a settled session that asks something goes to: the person who started it when it was
+def person_asked(session: Session):
+    """Who a finished run's question is for, when canopy files the card itself: who started it when it was
     set to close when finished, the person who set up the
-    trigger or schedule that started it, else its agent's owner — a member here, never an
-    agent's login. None when there is nobody."""
+    trigger or schedule that started it, else its agent's owner — a member here and where its agent's
+    board is, never an agent's login. None when there is nobody."""
     from apps.harness import triggers  # noqa: PLC0415 — triggers reaches harness services
 
     first = staleness.driving_turns_of(session).order_by("created_at").first()
@@ -365,7 +364,8 @@ def handoff_person(session: Session):
         candidates.append(agent.owner)
     for person in candidates:
         if (person is not None and person.is_active and ownership.agent_of_login(person) is None
-                and wsvc.is_member(person, session.workspace_id)):
+                and wsvc.is_member(person, session.workspace_id)
+                and (agent is None or wsvc.is_member(person, agent.workspace_id))):
             return person
     return None
 
@@ -379,6 +379,29 @@ def _stopped_row(session: Session, turn, *, may_open: bool, dry_run: bool, actor
     if dry_run or stopped_midwork.investigate(session, turn, actor=actor):
         return reaper.Row(session, INVESTIGATED, "it stopped mid-work with no closing reply")
     return reaper.Row(session, LEFT_OPEN, "it stopped mid-work, and auto-debug takes no investigation for it")
+
+
+def _put_on_board(session: Session, words: str, *, closes: bool, dry_run: bool) -> reaper.Row | None:
+    """A finished session asks a person something (`words`). The row that says what came of it, or None when the
+    question was dealt with and the session may close."""
+    starter = session.created_by
+    if starter is not None and ownership.agent_of_login(starter) is None:
+        return reaper.Row(session, LEFT_OPEN, f"it asks {starter.email}, who started it: {words}")
+    if staleness.driving_turns_of(session).filter(staleness.person_turn_q()).exclude(origin=Turn.ORIGIN_EMAIL).exists():
+        return reaper.Row(session, LEFT_OPEN, f"a person wrote in it, and it asks them: {words}")
+    if ask_on_board.asked(session):
+        # One that closes itself closes on its work, never on its words.
+        return reaper.Row(session, LEFT_OPEN, "its question was put on the board, and its work is not done") if closes else None
+    if dry_run:
+        return reaper.Row(session, TO_BOARD, words)
+    refused = ask_on_board.ask(session, words)
+    if not refused:
+        return reaper.Row(session, TO_BOARD, words)
+    person = person_asked(session)
+    if person is None:
+        return reaper.Row(session, LEFT_OPEN, f"it asks something, but nobody here to ask, and {refused}")
+    key = ask_on_board.file(session, person)
+    return reaper.Row(session, TO_BOARD, f"{key}: {words}") if closes else None
 
 
 def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate: bool = True) -> reaper.Row:
@@ -401,12 +424,10 @@ def _settle_one(session: Session, *, dry_run: bool, actor, now, may_investigate:
     if verdict == judging.INERT and closes is False:
         return reaper.Row(session, LEFT_OPEN, "it is set to stay open until a person closes it")
     if verdict == judging.ASKS:
-        person = handoff_person(session)
-        if person is None:
-            return reaper.Row(session, LEFT_OPEN, "it asks something, but nobody here to hand it to")
-        if not dry_run:
-            ownership.hand_to(session, person, reason=why, system=ownership.SYS_SETTLE, actor=actor)
-        return reaper.Row(session, HANDED_OFF, f"to {person.email}: {why}")
+        row = _put_on_board(session, why, closes=bool(closes), dry_run=dry_run)
+        if row is not None:
+            return row
+        why = "its question is on the board, or needed nobody"
     if not dry_run:
         with transaction.atomic():
             control.archive_session(session, by=ownership.REAPER, user=actor)

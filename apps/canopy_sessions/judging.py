@@ -86,6 +86,7 @@ def _best_asking_line(lines: list[str]) -> str:
 #: Or the same said of a person by name, "What's needed from Sam:". Read in the WHOLE reply: it is at the
 #: top, above what `ASK_TAIL` reaches.
 _NEEDS_YOU = re.compile(r"^[\W_]*(?:needs you\b|what(?:['\u2019]s| is) needed from [^:.\n]{1,60}?(?=[:*]|$))", re.IGNORECASE)
+_ASIDE = re.compile(r"^\([^)]*\)[\s*_]*:?$")
 _SAYS_NONE = re.compile(r"^[\W_]*(?:nothing|none|no one|n/?a)\b", re.IGNORECASE)
 
 
@@ -97,7 +98,8 @@ def _needs_you(text: str) -> str:
         if found is None:
             continue
         said = ln[found.end():].lstrip(" *_:.\u2014-").rstrip(" *_")
-        named = said or " ".join(lines[i + 1:i + 3])
+        # "Needs you: (neither is urgent):" and "Needs you: (Sam):" are headings too: what it names is below.
+        named = said if said and not _ASIDE.match(said) else " ".join([*([said] if said else []), *lines[i + 1:i + 3]])
         if named and not _SAYS_NONE.match(named):
             return f"Needs you: {named}"
     return ""
