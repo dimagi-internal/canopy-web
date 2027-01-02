@@ -94,14 +94,14 @@ def test_a_run_the_cap_cut_short_is_carried_on_on_the_target(
     run = _turn(s, status=Turn.DONE, claimed_by=laptop, claimed_at=now - dt.timedelta(seconds=13),
                 finished_at=now, result_note=CAP_TEXT,
                 origin_ref={"schedule_id": 47, "schedule_name": "Weekly goal review"})
-    Message.objects.create(session=s, turn_index=1, role=Message.TOOL_USE, content={
-        "id": "a", "name": "Agent", "input": {"description": "Read the goals"}})
+    transcript_ingest.record_transcript(s, [{"index": 1, "role": "tool_use", "text": "", "content": {
+        "id": "a", "name": "Agent", "input": {"description": "Read the goals"}}}])
     _cap(laptop, django_capture_on_commit_callbacks)
 
     assert _bound_to(s) == ctx.new.id
     h = SessionHandoff.objects.get(session=s)
     assert h.carry_on and h.carries_on_from_id == run.pk
-    assert "- the step Agent: Read the goals" in h.brief and "No person refused it" in h.brief
+    assert "1 of its steps had no answer" in h.brief and "Read the goals" not in h.brief
     assert "ended at the cap" in h.brief and "run the weekly goal review" in h.brief
     # Settled, the turn on the target carries the work on as the run it was cut from.
     h = handoff.settle(h)
@@ -430,8 +430,8 @@ def test_never_mind_after_the_move_still_brings_the_work_over_but_does_not_carry
 @pytest.mark.parametrize("where", ["chat", "terminal"])
 def test_never_mind_before_the_moved_work_is_handed_over(ctx, laptop, django_capture_on_commit_callbacks, where):
     s, _run = _long_run(ctx, laptop)
-    Message.objects.create(session=s, turn_index=30, role=Message.TOOL_USE, content={
-        "id": "a", "name": "Agent", "input": {"description": "Read the goals"}})
+    transcript_ingest.record_transcript(s, [{"index": 30, "role": "tool_use", "text": "", "content": {
+        "id": "a", "name": "Agent", "input": {"description": "Read the goals"}}}])
     _cap(laptop, django_capture_on_commit_callbacks)
     if where == "chat":
         _writes(ctx, s)
@@ -440,8 +440,8 @@ def test_never_mind_before_the_moved_work_is_handed_over(ctx, laptop, django_cap
                                                  "content": {"record": {"at": timezone.now().isoformat()}}}])
     h = handoff.settle(SessionHandoff.objects.get(session=s))
     assert "Do not carry on" in h.turn.prompt and not h.carry_on
-    assert "- the step Agent: Read the goals" in h.turn.prompt and "No person refused it" in h.turn.prompt
-    assert "start none of it again unless they ask" in h.turn.prompt and "You may start it again" not in h.turn.prompt
+    assert "1 of its steps had no answer" in h.turn.prompt and "Read the goals" not in h.turn.prompt
+    assert "Start none of it again unless they ask" in h.turn.prompt and "You may start" not in h.turn.prompt
 
 
 def test_a_message_stopped_after_the_limit_starts_nothing(ctx, laptop, django_capture_on_commit_callbacks):

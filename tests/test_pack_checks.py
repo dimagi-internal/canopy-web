@@ -7,8 +7,8 @@ import datetime as dt
 import pytest
 from django.utils import timezone
 
-from apps.canopy_sessions import carry_on, handoff, handoff_report, runner_leave
-from apps.canopy_sessions.models import Message, RunnerBinding, SessionHandoff
+from apps.canopy_sessions import carry_on, handoff, handoff_report, runner_leave, transcript_ingest, transcript_read
+from apps.canopy_sessions.models import RunnerBinding, SessionHandoff
 from apps.harness import services
 from apps.harness.models import Runner, RunnerLeave, Turn, TurnEvent
 
@@ -124,12 +124,13 @@ def test_the_run_that_goes_on_is_told_what_stopped_and_that_nobody_refused(late)
     RunnerBinding.objects.filter(session=late.s).update(subagents=[
         {"tool_use_id": "d", "description": "Audit the docs", "state": "running"},
         {"tool_use_id": "e", "description": "Finished", "state": "done"}])
-    assert carry_on.under_way(late.run) == [
-        "a subagent: Audit the docs", "the step Bash: pytest -q tests", "in the background, Bash: Wait for the build"]
     said = carry_on.brief(source="old", turn=late.run, question=None)
-    assert "no person refused those" in said and "- the step Bash: pytest -q tests" in said and "done.py" not in said
-    assert "rm -r old" not in said and carry_on.SOME_REFUSED in said
-    assert "You may start it again, a subagent too" in said
+    under_way, background = said.split("The run had started this in the background")
+    assert "- a subagent: Audit the docs\n- the step Bash: pytest -q tests" in under_way
+    assert "Wait for the build" in background and "Wait for the build" not in under_way
+    assert "done.py" not in said and "rm -r old" not in said
+    assert "no person refused those" in said and "it stays refused" in said
+    assert "You may start them again, a subagent too" in said
 
 
 CUT = ("The user doesn't want to proceed with this tool use. STOP what you are doing and wait for the user. "
@@ -144,51 +145,84 @@ def _no(text="The user doesn't want to proceed with this tool use. The tool use 
     return {"is_error": True, "content": text}
 
 
-@pytest.mark.parametrize("end", [None, _no(CUT)], ids=["no answer came", "answered as refused"])
-def test_a_run_that_goes_on_after_a_fault_is_told_what_was_cut(late, end):
-    _step(late.run, "a", "Agent", {"description": "Audit\n the docs", "prompt": "secret words"}, end)
-    Turn.objects.filter(pk=late.run.pk).update(status=Turn.FAILED)
-    late.run.refresh_from_db()
+def _named(turn) -> tuple[list, str]:
+    """(what the brief says the stop ended, the rest of it)."""
+    said = carry_on.brief(source="old", turn=turn, question=None)
+    claim, _, rest = said.partition("This was under way when it stopped")[2].partition("The run had started this")
+    return [x[2:] for x in claim.splitlines() if x.startswith("- ")], rest
+
+
+def _failed(turn):
+    Turn.objects.filter(pk=turn.pk).update(status=Turn.FAILED)
+    turn.refresh_from_db()
+
+
+def test_a_run_that_goes_on_after_a_fault_is_told_how_many_steps_it_cut(late):
+    _step(late.run, "a", "Agent", {"description": "Audit the docs", "prompt": "secret words"})
+    _step(late.run, "b", "Bash", {"command": "make"}, _no(CUT))   # Esc, as the CLI writes it
+    _failed(late.run)
     for capped in (False, True):
-        late.run.idempotency_key = f"k{capped}"
         said = carry_on.after_cut_off(late.s, late.run, ref={}, capped=capped).prompt
-        assert "- the step Agent: Audit the docs\n" in said and carry_on.NOT_A_REFUSAL in said
-        assert "secret words" not in said
+        assert "1 of its steps had no answer" in said and "You may start them again, a subagent too" in said
+        # The prompt is a line of the chat, and a widget's reader gets no tool rows.
+        transcript_ingest.record_transcript(late.s, [{"index": 50 + capped, "role": "user", "text": said}])
+        rows = list(late.s.messages.filter(turn_index__gte=50))
+        shown = " ".join(m.plaintext for m in transcript_read.readable_window(
+            late.s, rows, chat_surface=True, widget=True))
+        assert "had no answer" in shown
+        assert not any(x in shown for x in ("Audit the docs", "secret words", "make"))
         Turn.objects.filter(chat_session=late.s).exclude(pk=late.run.pk).delete()
 
 
-def test_a_fault_that_cut_nothing_adds_nothing_and_a_persons_no_stays_one(late):
-    _step(late.run, "a", "Read", {"file_path": "/x/done.py"}, {"content": "ok"})
-    Turn.objects.filter(pk=late.run.pk).update(status=Turn.FAILED)
-    late.run.refresh_from_db()
+@pytest.mark.parametrize("end", [_no(), _no(CUT), {"content": "ok"},
+                                 _no("The user doesn't want to take this action right now. STOP")])
+def test_a_fault_claims_nothing_that_was_answered(late, end):
+    _step(late.run, "a", "Bash", {"command": "git push --force"}, end)
+    _failed(late.run)
     assert carry_on.what_was_cut(late.run) == "" == carry_on.what_was_cut(None)
-    _step(late.run, "b", "Bash", {"command": "git push"}, _no())
-    assert carry_on.what_was_cut(late.run) == "", "a person's no before the fault"
-    # Esc in the terminal reads as a step stopped while running; only a run that failed was cut off.
-    _step(late.run, "c", "Bash", {"command": "make"}, _no(CUT))
-    assert "git push" not in carry_on.what_was_cut(late.run) and "make" in carry_on.what_was_cut(late.run)
-    late.run.status = Turn.DONE
-    assert carry_on.what_was_cut(late.run) == ""
 
 
 def test_a_stop_says_it_was_no_refusal_even_before_the_last_rows_came(late):
     _stop_asked(late.run)
     said = carry_on.brief(source="old", turn=late.run, question=None)
-    assert carry_on.NOT_A_REFUSAL in said and "under way" not in said and carry_on.SOME_REFUSED not in said
+    assert carry_on.NOT_A_REFUSAL in said and "under way" not in said
     assert carry_on.NOT_A_REFUSAL in carry_on.brief(source="old", turn=late.run, question="Send it?")
 
 
-def _helper(sid, **kw):
-    at = timezone.now()
-    return {"tool_use_id": sid, "agent_id": f"ag-{sid}", "description": f"Helper {sid}", "state": "running",
-            "background": False, "started_at": (at - dt.timedelta(minutes=5)).isoformat(), "updated_at": at.isoformat(), **kw}
+@pytest.mark.parametrize("words", [
+    "The user doesn't want to take this action right now. STOP what you are doing",
+    "Permission to use Bash with command git push has been denied.", _no()["content"], CUT])
+def test_a_persons_own_no_before_the_stop_is_never_called_canopys(late, words):
+    _step(late.run, "a", "Bash", {"command": "git push --force", "run_in_background": True}, _no(words))
+    _stop_asked(late.run)
+    said = carry_on.brief(source="old", turn=late.run, question=None)
+    assert "git push" not in said and "it stays refused" in said and carry_on.NOT_A_REFUSAL not in said
 
 
-def test_a_helper_is_named_only_when_the_stop_ended_it(late):
+def test_a_hook_that_refused_a_background_command_started_nothing(late):
+    _step(late.run, "a", "Bash", {"command": "sleep 900", "run_in_background": True}, _no("PreToolUse:Bash hook error: no"))
+    _stop_asked(late.run)
+    assert "sleep 900" not in carry_on.brief(source="old", turn=late.run, question=None)
+
+
+@pytest.mark.parametrize(("name", "key"), [("TaskStop", "task_id"), ("TaskStop", "shell_id"), ("KillShell", "shell_id")])
+@pytest.mark.parametrize("blocks", [False, True])
+def test_what_the_run_itself_stopped_in_the_background_is_left_out(late, name, key, blocks):
+    for sid in ("b1x", "b2x"):
+        said = f"Command running in background with ID: {sid}. Output is being written to: /tmp/o"
+        _step(late.run, sid, "Bash", {"command": f"job {sid}", "run_in_background": True},
+              {"content": [{"type": "text", "text": said}] if blocks else said})
+    _step(late.run, "t", name, {key: "b1x"}, {"content": "stopped"})
+    claimed, rest = _named(late.run)
+    assert not claimed and "job b1x" not in rest
+    assert "job b2x" in carry_on.brief(source="old", turn=late.run, question=None)
+
+
+def test_a_helper_is_called_canopys_stop_only_when_its_call_was_cut(late):
     """Its file never records a stop, so one a person ended reads "running" for good."""
     RunnerBinding.objects.filter(session=late.s).update(subagents=[
-        _helper("earlier"), _helper("refused"), _helper("answered"), _helper("cut"),
-        _helper("bg", background=True), _helper("halted", background=True)])
+        {"tool_use_id": x, "agent_id": f"ag-{x}", "description": f"Helper {x}", "state": "running",
+         "background": x in ("bg", "halted")} for x in ("earlier", "refused", "answered", "cut", "bg", "halted")])
     _step(late.run, "refused", "Agent", {"description": "Helper refused"}, _no(CUT))
     _step(late.run, "answered", "Agent", {"description": "Helper answered"}, {"content": "the report"})
     _step(late.run, "bg", "Agent", {"description": "Helper bg"}, {"content": "Async agent launched"})
@@ -196,45 +230,36 @@ def test_a_helper_is_named_only_when_the_stop_ended_it(late):
     _step(late.run, "t", "TaskStop", {"task_id": "ag-halted"}, {"content": "stopped"})
     _step(late.run, "cut", "Agent", {"description": "Helper cut"})
     _stop_asked(late.run)
-    assert carry_on.under_way(late.run) == ["a subagent: Helper bg", "a subagent: Helper cut"]
-    Message.objects.create(session=late.s, turn_index=1, role=Message.USER, plaintext="[Request interrupted by user]")
-    TurnEvent.objects.filter(turn=late.run, kind="cancel_requested").update(ts=timezone.now())
-    assert carry_on.under_way(late.run) == ["a subagent: Helper cut"], "somebody may have stopped the other"
+    claimed, rest = _named(late.run)
+    assert claimed == ["a subagent: Helper cut"]
+    assert "Helper bg" in rest and "Canopy cannot tell" in carry_on.brief(source="old", turn=late.run, question=None)
+    assert not any(f"Helper {x}" in rest for x in ("earlier", "refused", "answered", "halted"))
 
 
-def test_a_step_a_person_refused_beside_one_a_fault_cut_is_not_named(late):
-    _step(late.run, "a", "Bash", {"command": "make"})
-    _step(late.run, "b", "Bash", {"command": "git push --force"})
-    for n, (sid, end) in enumerate([("b", _no()), ("a", _no(CUT))]):
-        TurnEvent.objects.create(turn=late.run, seq=3000 + n, kind="tool_end", payload={"tool_use_id": sid, **end})
-    late.run.status = Turn.FAILED
-    said = carry_on.what_was_cut(late.run)
-    assert "- the step Bash: make" in said and "git push" not in said
-    assert carry_on.SOME_REFUSED in said and carry_on.NOT_A_REFUSAL not in said
-
-
-def test_a_few_are_named_the_cut_ones_first(late):
+def test_a_few_are_named(late):
     for n in range(9):
-        _step(late.run, f"b{n}", "Bash", {"command": f"job {n}", "run_in_background": True}, {"content": "started"})
-    _step(late.run, "c", "Agent", {"description": "Audit"})
-    said = carry_on.what_was_cut(late.run)
-    lines = [x for x in said.splitlines() if x.startswith("- ")]
-    assert lines[:2] == ["- the step Agent: Audit", "- in the background, Bash: job 8"]
-    assert len(lines) == carry_on.MAX_UNDER_WAY + 1 and lines[-1] == "- and 4 more"
+        _step(late.run, f"c{n}", "Read", {"file_path": f"/x/{n}"})
+    _step(late.run, "h", "Agent", {"description": "Audit"})
+    claimed, _rest = _named(late.run)
+    assert claimed[0] == "a subagent: Audit" and len(claimed) == carry_on.MAX_UNDER_WAY + 1
+    assert claimed[-1] == "and 4 more"
 
 
-def test_a_laptops_run_is_read_from_its_transcript_rows(late):
-    for n, (role, content, text) in enumerate([
-            (Message.TOOL_USE, {"id": "a", "name": "Read", "input": {"file_path": "/x"}}, ""),
-            (Message.TOOL_RESULT, {"tool_use_id": "a"}, "ok"),
-            (Message.TOOL_USE, {"id": "b", "name": "Agent", "input": {"description": "Audit"}}, "")]):
-        Message.objects.create(session=late.s, turn_index=n + 1, role=role, content=content, plaintext=text)
-    assert carry_on.under_way(late.run) == ["the step Agent: Audit"]
+def test_a_laptops_run_is_counted_from_its_transcript_rows_and_never_named(late):
+    def rows(*more):
+        transcript_ingest.record_transcript(late.s, [
+            {"index": n, "role": role, "text": text, "content": content} for n, role, content, text in more])
+
+    rows((1, "tool_use", {"id": "a", "name": "Read", "input": {"file_path": "/x"}}, ""),
+         (2, "tool_result", {"tool_use_id": "a"}, "ok"),
+         (3, "tool_use", {"id": "b", "name": "Agent", "input": {"description": "Audit"}}, ""))
+    assert "1 of its steps had no answer" in carry_on.what_was_cut(late.run)
     _stop_asked(late.run)
-    Message.objects.create(session=late.s, turn_index=9, role=Message.TOOL_RESULT, plaintext=CUT,
-                           content={"tool_use_id": "b", "is_error": True})
-    assert carry_on.under_way(late.run) == ["the step Agent: Audit"]
-    assert carry_on.SOME_REFUSED not in carry_on.what_was_cut(late.run)
+    rows((9, "tool_result", {"tool_use_id": "b", "is_error": True}, CUT))
+    assert carry_on.what_was_cut(late.run) == "", "answered: after a fault nobody can tell whose stop it was"
+    said = carry_on.what_was_cut(late.run, stopped=True)
+    assert carry_on.NOT_A_REFUSAL in said and "You may start" in said
+    assert "Audit" not in said + carry_on.brief(source="old", turn=late.run, question=None)
 
 
 # --- files are waited for when nobody waits for the move ------------------------------------
