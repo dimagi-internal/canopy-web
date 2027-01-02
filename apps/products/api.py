@@ -351,7 +351,8 @@ def list_product_problems(request: HttpRequest, slug: str,
     it: every error that happened since that release was first heard from, whatever its status, those canopy had never
     seen first (`new_since_release`), and `since` counts them. canopy's own errors are product `canopy`: everything
     canopy-web logs at ERROR or above. 409 `release_not_heard` while canopy has not heard from that release, so an empty
-    list with `since.running` is a clean one; a product reports every five minutes, errors or not."""
+    list with `since.running` is a clean one; a product reports every five minutes, errors or not. A release holds every
+    commit before it: when yours went out inside a later one, ask with that one, which the refusal names."""
     p = _product(request, slug)
     feed = ErrorFeed.objects.filter(product=p).first()
     rows = ProductProblem.objects.filter(product=p)
@@ -363,8 +364,10 @@ def list_product_problems(request: HttpRequest, slug: str,
             raise ProblemError(
                 409, f"{p.name} has not reported from release {since_release}", type_=TYPE_CONFLICT,
                 detail=f"The latest release it reported from is {feed.release if feed and feed.release else 'unknown'}. "
-                       "It reports every five minutes, so just after a deploy ask again in a few; otherwise that release "
-                       "is not running, or its name was cut too short to tell.",
+                       "Commits merged together go out as one release, so yours may be in that one: if `git merge-base "
+                       "--is-ancestor <your commit> <that release>` says so, ask with that release. It reports every five "
+                       "minutes, so just after a deploy ask again in a few; otherwise that release is not running, or its "
+                       "name was cut too short to tell.",
                 members={"error": "release_not_heard"})
         shown = problems.seen_since(p, feed, *since)
     else:
