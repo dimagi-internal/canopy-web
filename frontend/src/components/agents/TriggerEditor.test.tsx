@@ -74,6 +74,16 @@ describe('TriggerEditor: each run closes itself', () => {
     expect(lastBody()).toMatchObject({ close_when_finished: true })
   })
 
+  it('closes the earlier runs only when that is picked', async () => {
+    render(<TriggerEditor agentSlug="lex" trigger={partial({ id: 3, kind: 'cron', name: 'Daily', prompt: 'Go', cron: '0 9 * * *',
+      timezone: 'UTC', turn_mode: '', close_previous: false })} onClose={vi.fn()} onSaved={vi.fn()} />)
+    fireEvent.change(screen.getByLabelText('When a new run starts'), { target: { value: 'close' } })
+    fireEvent.click(screen.getByText('Save'))
+    await waitFor(() => expect(updateTrigger).toHaveBeenCalled())
+    expect(updateTrigger.mock.lastCall?.[2]).toMatchObject({ close_previous: true })
+    expect(updateTrigger.mock.lastCall?.[2]).not.toHaveProperty('close_when_finished')
+  })
+
   it('goes back to canopy deciding', async () => {
     render(<TriggerEditor agentSlug="lex" trigger={partial({ id: 3, kind: 'cron', name: 'Daily', prompt: 'Go', cron: '0 9 * * *',
       timezone: 'UTC', turn_mode: '', close_when_finished: true })} onClose={vi.fn()} onSaved={vi.fn()} />)

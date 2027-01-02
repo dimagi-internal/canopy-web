@@ -6,7 +6,7 @@ import { previewCron } from '@/api/schedules'
 import type { JobAccess, Trigger, TriggerChoices, TriggerKind } from '@/api/triggers'
 import { createTrigger, deleteTrigger, listTriggerChoices, updateTrigger } from '@/api/triggers'
 import { cliLabel, type Cli } from '@/lib/clis'
-import { AddressField, ClosingField, JobAccessFields, KindField, LimitFields, MailFields, ScheduleFields } from './TriggerFields'
+import { AddressField, ClosingField, JobAccessFields, KindField, LimitFields, MailFields, PreviousRunsField, ScheduleFields } from './TriggerFields'
 import { TriggerModeField, type OwnRules, type TurnMode } from './TriggerModeField'
 import { tomorrowNineAm, wallClock } from './triggerTime'
 
@@ -75,6 +75,7 @@ export function TriggerEditor({
   const cliChoices = (agentClis ?? []).length > 1 ? (agentClis ?? []) : []
   const [cli, setCli] = useState<'' | Cli>((schedule?.cli ?? '') as '' | Cli)
   const [closes, setCloses] = useState<boolean | null>(schedule?.close_when_finished ?? null)
+  const [closesPrevious, setClosesPrevious] = useState(schedule?.close_previous ?? false)
   // null: not typed yet, so what the address suggests.
   const [typedName, setName] = useState<string | null>(schedule?.name ?? null)
   const name = typedName ?? (mailbox && address ? `Mail to ${address}` : '')
@@ -205,7 +206,10 @@ export function TriggerEditor({
     // A job runs no agent, so nothing it could ask first.
     const mode = runsJob || !knowsMode ? {} : { turn_mode: turnMode }
     // Only a schedule that runs the agent has sessions of its own to close.
-    const closing = runsJob || mail || closes === (schedule?.close_when_finished ?? null) ? {} : { close_when_finished: closes }
+    const closing = runsJob || mail ? {} : {
+      ...(closes === (schedule?.close_when_finished ?? null) ? {} : { close_when_finished: closes }),
+      ...(closesPrevious === (schedule?.close_previous ?? false) ? {} : { close_previous: closesPrevious }),
+    }
     // A job sends its name and repo and no prompt; turning a job back into an ordinary
     // schedule clears them. An ordinary schedule sends neither.
     const what = runsJob
@@ -370,6 +374,7 @@ export function TriggerEditor({
           )}
 
           {!mail && !runsJob && <ClosingField value={closes} onChange={setCloses} />}
+          {!mail && !runsJob && <PreviousRunsField value={closesPrevious} onChange={setClosesPrevious} />}
 
           {cliChoices.length > 0 && !runsJob && (
             <Field className="mb-4" label="Agent CLI">

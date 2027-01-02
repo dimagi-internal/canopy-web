@@ -328,12 +328,12 @@ def _apply_kind(fields: dict, agent, *, current: AgentSchedule | None = None) ->
 
 
 def _apply_closing(fields: dict, *, current: AgentSchedule | None = None) -> dict:
-    """`close_when_finished` is for a schedule whose own run opens a session: refused where it would do nothing, and
-    dropped from a schedule that becomes a job."""
+    """`close_when_finished` and `close_previous` are for a schedule whose own run opens a session: refused where they
+    would do nothing, and dropped from a schedule that becomes a job."""
     kind = current.kind if current else fields["kind"]
     job = fields.get("job", current.job if current else "")
-    if fields.get("close_when_finished") is None:
-        return {**fields, "close_when_finished": None} if job else fields
+    if fields.get("close_when_finished") is None and not fields.get("close_previous"):
+        return {**fields, "close_when_finished": None, "close_previous": False} if job else fields
     if kind != AgentSchedule.CRON:
         raise InvalidSchedule("only a schedule says whether its runs close themselves, not a trigger that mail starts")
     if job:
@@ -503,6 +503,7 @@ def serialize_schedule(schedule: AgentSchedule) -> dict:
         "always_run": schedule.always_run,
         "finish_first": schedule.finish_first,
         "close_when_finished": schedule.close_when_finished,
+        "close_previous": schedule.close_previous,
         "notify": schedule.notify,
         "report_to_chat": schedule.report_to_chat,   # never which chat: any member lists schedules
         "cli": schedule.cli,
@@ -582,7 +583,7 @@ CHECK_DROPPED = ("This schedule no longer records its result on finding {id}: it
                  "that could not have made it with `checks`. Someone who may set that finding's status can make the "
                  "schedule again with `checks`, signed in to canopy as themselves.")
 #: What an edit may change with the schedule still doing what its sender sent it to do.
-_SAME_WORK = {"enabled", "paused_until", "notify", "close_when_finished"}
+_SAME_WORK = {"enabled", "paused_until", "notify", "close_when_finished", "close_previous"}
 
 #: `(kind, record id, agent)` to the `sent_to_fix.Assignment` the caller may make, or raises (`sent_to_fix.assign`).
 Sending = Callable[[str, int, Agent], sent_to_fix.Assignment]

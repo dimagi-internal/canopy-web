@@ -151,6 +151,9 @@ class AgentSchedule(models.Model):
     # finished, in manual mode too; False only when a person closes it; None as canopy decides for any session.
     # A cron trigger's that runs an agent: a plain job opens no session, and mail's conversation is its sender's.
     close_when_finished = models.BooleanField(null=True, blank=True)
+    # A new run closes the sessions of the earlier ones that are over (`canopy_sessions/schedule_takeover.py`). One
+    # still going is taken over and closed whatever this says.
+    close_previous = models.BooleanField(default=False, db_default=False)
     notify = models.JSONField(
         default=_default_notify, blank=True,
         help_text='Channel ids resolved through the notify registry, e.g. ["inbox"].',

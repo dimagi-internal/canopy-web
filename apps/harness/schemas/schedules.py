@@ -21,6 +21,9 @@ CLOSES = ("Whether each run's session closes itself. true: once its agent says i
           "mode too. false: only when a person closes it. null: canopy decides, which keeps a manual-mode run open "
           "until it has been quiet for days. Only for a schedule that runs the agent, not a job or mail. A change "
           "counts from the next run.")
+CLOSES_PREVIOUS = ("Whether a new run closes the sessions of this schedule's earlier runs that are over. false (the "
+                   "default) leaves them. One that asks a person something, or that a person wrote in, stays open. A run "
+                   "still going when the next one starts is always stopped, closed and taken over, unless `finish_first`.")
 NO_CHECKS = ("Refused (422) if given, null too: the finding a schedule checks is named only when it is made, with "
              "`create_schedule` (POST /api/agents/{slug}/schedules/).")
 
@@ -68,6 +71,7 @@ class ScheduleIn(Schema):
     # A slot due while the last run is still going starts nothing, instead of stopping it.
     finish_first: bool = False
     close_when_finished: bool | None = Field(None, description=CLOSES)
+    close_previous: bool = Field(False, description=CLOSES_PREVIOUS)
     notify: list[str] = ["inbox"]
     report_to_chat: bool = Field(False, description=REPORT_TO_CHAT)
     # The agent CLI its turns run on (one the agent is set up for); "" = the
@@ -130,6 +134,7 @@ class SchedulePatch(Schema):
     always_run: bool | None = None
     finish_first: bool | None = None
     close_when_finished: bool | None = Field(None, description=CLOSES)
+    close_previous: bool | None = Field(None, description=CLOSES_PREVIOUS)
     notify: list[str] | None = None
     report_to_chat: bool | None = Field(None, description=(
         "false stops its runs posting to the chat it was set up in. It cannot be turned on here."))
@@ -172,6 +177,8 @@ class ScheduleOut(Schema):
     finish_first: bool = False
     # Whether each run's session closes itself when finished; null: canopy decides.
     close_when_finished: bool | None = None
+    # A new run closes the earlier runs' sessions that are over.
+    close_previous: bool = False
     notify: list[str]
     # Each run may post one result to the chat it was set up in.
     report_to_chat: bool = False
@@ -272,6 +279,7 @@ class TriggerIn(Schema):
     # A slot due while the last run is still going starts nothing, instead of stopping it.
     finish_first: bool = False
     close_when_finished: bool | None = Field(None, description=CLOSES)
+    close_previous: bool = Field(False, description=CLOSES_PREVIOUS)
     notify: list[str] = ["inbox"]
     report_to_chat: bool = Field(False, description=REPORT_TO_CHAT)
     cli: cli_vocab.CliOrDefault = ""

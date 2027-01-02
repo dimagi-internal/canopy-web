@@ -587,9 +587,10 @@ def cancel_requested_turn_ids(runner: Runner, active_turn_ids) -> list[str]:
     if not ids:
         return []
 
+    # MISSED: a schedule's next run took it over (`schedule_turns.supersede_open_turns`), and the box is still at it.
     executing = Turn.objects.filter(
         pk__in=ids, claimed_by=runner,
-        status__in=[Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN],
+        status__in=[Turn.CLAIMED, Turn.RUNNING, Turn.NEEDS_HUMAN, Turn.MISSED],
     )
     asked = TurnEvent.objects.filter(
         turn__in=executing, kind="cancel_requested").values_list("turn_id", flat=True)
