@@ -58725,6 +58725,11 @@ export interface components {
              */
             readonly moved: number;
             /**
+             * Reassigned
+             * @default 0
+             */
+            readonly reassigned: number;
+            /**
              * Closed
              * @default 0
              */

@@ -292,7 +292,7 @@ class RunnerFleetReplacement(models.Model):
     problems = models.JSONField(default=list, blank=True)
     #: Work in progress: the machines in service before a clean one was asked for (so the
     #: new one is told apart), the runners whose leave this started, and
-    #: {session id: {"state", "ended", "refused"}} over every leave it started.
+    #: {session id: {"state", "ended", "refused", "reassigned", "why"}} over every leave it started.
     in_service_before = models.JSONField(default=list, blank=True)
     leaves = models.JSONField(default=list, blank=True)
     sessions = models.JSONField(default=dict, blank=True)

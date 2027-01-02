@@ -453,7 +453,7 @@ def test_a_session_that_cannot_move_keeps_the_machine_until_it_is_tried_again(w,
     w.hand_over()
     w.tick()
     assert w.row().status == Row.DELETING
-    assert fleet_replacements.counts(w.row()) == {"moved": 1, "closed": 0, "stopped": 0, "asking": 0, "refused": 1}
+    assert fleet_replacements.counts(w.row()) == {"moved": 1, "closed": 0, "stopped": 0, "asking": 0, "refused": 1, "reassigned": 0}
 
 
 def test_work_that_is_never_stopped_is_a_problem_once_it_is_well_past_the_limit(w):
@@ -480,6 +480,27 @@ def test_a_held_trees_sessions_keep_the_machine(w, aws):
 
 
 # ---- stopping it ----------------------------------------------------------------------------------
+
+def test_a_quiet_chat_that_is_only_reassigned_is_counted_apart_from_one_that_was_packed(w, aws):
+    """"238 chats moved" read as 238 chats at work: most were the same quiet ones, never copied again."""
+    w.session(w.old[1], "packed")
+    quiet, _ = w.session(w.old[0], "quiet")
+    RunnerBinding.objects.filter(session=quiet).update(session_key="")
+    earlier = Runner.objects.create(workspace=w.old[0].workspace, owner=w.jj, name="earlier", kind="cloud")
+    now = timezone.now()
+    SessionHandoff.objects.create(session=quiet, source_runner=earlier, target_runner=w.old[0], quiet=True,
+                                  parked_at=now, settled_at=now, capture_status=SessionHandoff.CAPTURED,
+                                  close_status=SessionHandoff.CLOSED)
+    w.starting()
+    w.tick()
+    w.machine(NEW)
+    w.tick()
+    w.tick()
+    assert SessionHandoff.objects.filter(session=quiet).count() == 1
+    counted = fleet_replacements.counts(w.row())
+    assert (counted["moved"], counted["reassigned"]) == (2, 1)
+    assert w.c.get(f"{FLEETS}{w.fleet.pk}/replacements").json()[0]["reassigned"] == 1
+
 
 def test_cancelling_puts_the_machine_back_to_work_and_the_extra_one_is_removed_later(w, aws):
     w.put(rotate_after_hours=24)

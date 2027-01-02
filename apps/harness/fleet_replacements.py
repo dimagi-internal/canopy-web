@@ -569,6 +569,7 @@ def _tally(row: Row, leave: RunnerLeave, report: dict) -> None:
         sessions[s["session_id"]] = {
             "state": s["state"], "ended": s.get("ended") or "",
             "refused": bool(was.get("refused")) or s["state"] == RunnerLeave.REFUSED,
+            "reassigned": bool(s.get("reassigned")),
             # Why it went as it did (or could not go): the record the replacement row shows.
             "why": s.get("why") or was.get("why") or ""}
     row.sessions = sessions
@@ -966,7 +967,8 @@ def counts(row: Row) -> dict:
     """How its sessions went, over every leave it started."""
     return {"moved": row.count(state="moved"), "closed": row.count(state="closed"),
             "stopped": row.count(ended="stopped"), "asking": row.count(ended="asking"),
-            "refused": row.count(refused=True)}
+            "refused": row.count(refused=True),
+            "reassigned": row.count(state="moved", reassigned=True)}
 
 
 #: What became of one session of a replaced machine (`session_records`).
