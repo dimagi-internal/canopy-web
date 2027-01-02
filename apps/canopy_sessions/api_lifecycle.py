@@ -437,7 +437,8 @@ def send(request: HttpRequest, session_id: uuid.UUID, payload: SendIn):
     cs_send.clear_draft_after_http_send(session, request.user, payload.text)
     behind, wait = _waits_behind(turn)
     return {"turn_id": turn.id if turn else None, "message": MessageOut.from_orm(message),
-            "queued_behind": behind, "note": " ".join(n for n in (_missing_files(turn), wait, side) if n)}
+            "queued_behind": behind, "note": " ".join(n for n in (send_paths.not_run_note(turn), _missing_files(turn), wait,
+                                                                      side) if n)}
 
 
 #: What a composer types into a message where a file was placed; N is the Nth file sent with it.

@@ -227,6 +227,10 @@ the same wherever they appear. The module docstring has the word rules. Invarian
 * A refused turn is written `cancelled` with `result_note` `Refusal.result_note` (`refusals.REFUSED_NOTE_PREFIX`;
   `turn_context.was_refused` reads it on turns older than the snapshot); an HTTP entry point's 403 or 422 says
   `Refusal.message`; Slack replies with `text`; the composer shows the reason and the fix above the input.
+* **The conversation says it too**, whoever asked and wherever from: a turn refused because its sender may not use the
+  agent carries `refusals.said_in_conversation` as its status's `detail` (`turn_status.not_open_to_sender`), and the
+  send's own answer carries it as `note` (`send_paths.not_run_note`). Everyone in the conversation reads that line, a
+  site's visitor included, so it names roles, never a person or the list.
 * A person added to a session who cannot take a turn is flagged on their participant row (`turn_refusal`,
   `apps/canopy_sessions/api_people.py`, the same refusal said `about` them), only to someone who may add people. Being
   in the session gives them nothing: an editor added to the owner's own session is flagged like anyone else.

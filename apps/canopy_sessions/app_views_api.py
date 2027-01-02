@@ -145,7 +145,8 @@ def app_view_message(request: HttpRequest, session_id: uuid.UUID, tool_call_id: 
         chat_surface=sensitivity.request_is_chat_surface(request),
         initiator=who.for_request(request, via=f"app_view:{ref['site']}"),
     )
-    return {"turn_id": str(turn.id) if turn else None, "message_id": str(message.id)}
+    return {"turn_id": str(turn.id) if turn else None, "message_id": str(message.id),
+            "note": send_paths.not_run_note(turn)}
 
 
 @router.post("/{session_id}/apps/{tool_call_id}/subscribe", response=dict,

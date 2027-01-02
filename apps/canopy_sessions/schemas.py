@@ -1467,8 +1467,8 @@ class SendOut(Schema):
     #: Set when the message waits behind a turn already running in the session, which this
     #: session's runner cannot deliver into: the agent sees it only when that turn ends.
     queued_behind: QueuedBehindOut | None = None
-    #: What the sender should know about where the message went (a file it names that did not
-    #: come with it, a wait, or a managed child messaging a session other than its parent).
+    #: What the sender should know about where the message went (an agent they may not use, a
+    #: file it names that did not come with it, a wait, or a managed child messaging a session other than its parent).
     #: "" when nothing.
     note: str = ""
 

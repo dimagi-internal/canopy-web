@@ -767,7 +767,8 @@ def send(request: HttpRequest, session_id: str, payload: ContactSendIn) -> dict:
         received = latency.site_received_at(payload.received_at)
         if received is not None:
             latency.mark(turn, site_received=received)
-    return {"turn_id": str(turn.id) if turn else None, "message_id": message.id}
+    return {"turn_id": str(turn.id) if turn else None, "message_id": message.id,
+            "note": send_paths.not_run_note(turn)}
 
 
 #: Where a send's attested context is kept on its turn (`Turn.origin_ref`), and what
@@ -1153,7 +1154,8 @@ def contact_app_view_message(request: HttpRequest, session_id: str, tool_call_id
         chat_surface=True,
         initiator=who.for_request(request, via=f"app_view:{ref['site']}"),
     )
-    return {"turn_id": str(turn.id) if turn else None, "message_id": str(message.id)}
+    return {"turn_id": str(turn.id) if turn else None, "message_id": str(message.id),
+            "note": send_paths.not_run_note(turn)}
 
 
 # HCP for contacts who opt in from a trusted site — its own module, mounted here so
