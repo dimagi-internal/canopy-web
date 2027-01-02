@@ -130,8 +130,6 @@ MADE_AGAIN = ("CACHEDIR.TAG", "PG_VERSION")
 ENVIRONMENT = frozenset({"bin", "include", "lib", "lib64", "Scripts", "share"})
 #: And the names packages are installed under.
 PACKAGES = frozenset({"site-packages", "dist-packages"})
-#: What somebody wrote, by its ending: it takes its place before data, which a download makes by the hundred.
-WRITTEN = frozenset({".html", ".js", ".md", ".mjs", ".py", ".sh", ".sql", ".ts", ".tsx"})
 #: How canopy names the folder of each helper agent in the session's scratch folder (canopy `helper_folder.py`).
 HELPER_FOLDER = re.compile(r"helper-[0-9a-f]{6,}")
 #: The seconds looking at them may take.
@@ -504,9 +502,10 @@ def why_not_whole(manifest: dict) -> str:
 
 def scratch_files(folder: Path) -> tuple[dict[str, Path], list[dict]]:
     """The loose files of the session's scratch folders that a move takes, as {`<Claude session>/<path>`:
-    file}, and what stays with why. Small ones written lately: scripts and notes before data, the session's own before its helpers',
-    what it works on now before what an earlier move brought, and the newest first. A clone in there travels as
-    a clone, but one with no commit yet has nothing to pack it against: its files are loose ones. Of a file in both places, the one written last."""
+    file}, and what stays with why. Small ones written lately: the session's own before its helpers', what it
+    works on now before what an earlier move brought, and the newest first. A clone in there travels as a clone,
+    but one with no commit yet has nothing to pack it against: its files are loose ones. Of a file in both places,
+    the one written last."""
     folder = Path(folder)
     seen: dict[str, tuple[bool, float, int, Path]] = {}     # brought by an earlier move, age, size, where
     left: list[dict] = []
@@ -576,9 +575,8 @@ def _made_again(p: Path) -> bool:
 
 def _turn(rel: str, brought: bool, age: float) -> tuple:
     """When a scratch file takes its place, lowest first."""
-    path = PurePosixPath(rel)
-    helpers = len(path.parts) > 2 and bool(HELPER_FOLDER.fullmatch(path.parts[1]))
-    return path.suffix not in WRITTEN, helpers, brought, age, rel
+    parts = PurePosixPath(rel).parts
+    return len(parts) > 2 and bool(HELPER_FOLDER.fullmatch(parts[1])), brought, age, rel
 
 
 def _has_a_commit(checkout: Path) -> bool:

@@ -142,14 +142,13 @@ def test_an_environment_or_database_stays_whatever_its_folder_is_called(session)
     assert {x["path"] for x in left} == {f"{SID}/venv-base/lib/", f"{SID}/loose/site-packages/", f"{SID}/pg/"}
 
 
-@pytest.mark.parametrize("where, ending", [("helper-a1b2c3", "py"), ("kept", "json"), (".", "json")])
-def test_many_newer_files_of_a_helper_or_of_data_do_not_push_out_the_chats_own(session, where, ending):
+def test_many_newer_files_of_a_helper_do_not_push_out_the_chats_own(session):
     wt, pad = session
-    (pad / where).mkdir(exist_ok=True)
+    (pad / "helper-a1b2c3").mkdir()
     for n in range(handoff.MAX_SCRATCH_FILES + 50):
-        (pad / where / f"s{n:03}.{ending}").write_text("{}")
+        (pad / "helper-a1b2c3" / f"s{n:03}.py").write_text("x")
     (pad / "helper-scripts").mkdir()
-    own = ("run.sh", "helper-scripts/plan.md")
+    own = ("run.sh", "table.csv", "helper-scripts/plan.md")
     for name in own:
         (pad / name).write_text("mine")
         os.utime(pad / name, (time.time() - 3600,) * 2)
