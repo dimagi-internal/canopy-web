@@ -52,8 +52,8 @@ in proves nothing by being a different one. `ErrorFeed.releases` holds when each
 heard from after the fix was made can have it. A fix that is not out after 7 days (`problems.RELEASE_WAIT`) is no longer
 waited for, and the problem is open again.
 
-**Room.** A product has at most 2,000 problems (`problems.MOST_PROBLEMS`). A new one past that takes the place of the one
-fixed longest ago; when none is fixed it is not kept, and the answer to the report (`not_kept`) and the page (`full`) say
+**Room.** A product has at most 2,000 problems (`problems.MOST_PROBLEMS`). A new one past that takes the place of the
+fixed one that last happened longest ago; when none is fixed it is not kept, and the answer to the report (`not_kept`) and the page (`full`) say
 so.
 
 ## After a deploy

@@ -1,6 +1,6 @@
 # canopy-agent-runs
 
-The Django-free **run-lifecycle core** extracted from canopy-web's
+The Django-free **run-lifecycle core** behind canopy-web's
 `apps/agent_runs`. A separate project (e.g. ace-web) can `pip install` this and
 get the storage-agnostic read model + the `RunStore` Protocol + the Drive
 adapter, with no Django dependency.

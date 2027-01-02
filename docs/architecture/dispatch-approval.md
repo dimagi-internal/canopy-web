@@ -102,7 +102,7 @@ work and answers `done` with a `turn_id`, when ALL of these hold (`live_yes.why_
   (`via` chat, assurance `session`). Email, Slack, a schedule, a token, an act-as login, a contact, another agent's
   message and a report posted in their name all wait for the passkey, or have nobody to ask;
 - they wrote there within the hour, and nobody else has written in that conversation;
-- the title and `covers` mention nothing about deleting, secrets, access or money (`live_yes.RISKY`, a word list that
+- the title and `covers` mention nothing about deleting, secrets, access or money (`risky.RISKY`, a word list that
   errs towards asking).
 
 Otherwise nothing starts, the request waits for the passkey as above, and `waits_because` says which part failed.

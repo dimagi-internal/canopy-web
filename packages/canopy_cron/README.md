@@ -1,8 +1,7 @@
 # canopy-cron
 
 The Django-free **cron slot math** for canopy-web's scheduled turns, brain targets and project
-check-ins (imported by `apps/harness/schedule_clock.py`, `apps/harness/schedule_services.py`,
-`apps/huddles/checkins.py` and `apps/brain/targets.py`).
+check-ins (`apps/harness`, `apps/brain`, `apps/huddles`).
 
 ## Why this is a package
 

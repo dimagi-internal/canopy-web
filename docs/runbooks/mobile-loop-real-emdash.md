@@ -54,7 +54,7 @@ This runbook (L3) closes the one remaining gap: the physical CDP drive into a re
 3. **Take exactly that one turn.** The global pause sentinel does NOT block `--drain-one`,
    so the rest of the fleet stays off:
    ```
-   python -m canopy_runner.main --drain-one --config ~/.canopy/runner.json
+   canopy-runner run --drain-one --config ~/.canopy/runner.json
    ```
    Expected output: `reused:<turn-id>` (the runner opened the existing session and sent the
    prompt). `created:<turn-id>:<task>` means it spawned a fresh session instead — check that

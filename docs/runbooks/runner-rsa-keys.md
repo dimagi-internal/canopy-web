@@ -21,9 +21,8 @@ How each kind of box uses it:
 - **A fleet**: canopy-web records the fleet's (and each tree's) RSA key on the fleet
   (`apps/harness/fleet_rsa.py`) and gives it to every member's device key.
 
-Everything works without the keys, which is where production starts: a runner registers its ECDH
-key only, the broker answers its RSA ops "no RSA key", and a fleet with no RSA key approves, signs
-charters and verifies exactly as before.
+Everything works without the keys: a runner registers its ECDH key only, the broker answers its RSA
+ops "no RSA key", and a fleet with no RSA key approves, signs charters and verifies on its ECDH key.
 
 ## Approvals
 
@@ -48,14 +47,14 @@ The approval is the ECDH key's, once:
 
 ## Steps
 
-Prerequisites: canopy-web deployed with this change, and the runners on canopy CLI 0.2.989 or
-later (`manage.py crypto_coverage` → `rsa.runners.reads_v3`).
+Prerequisite: the runners on canopy CLI 0.2.989 or later (`manage.py crypto_coverage` →
+`rsa.runners.reads_v3`).
 
 1. **Update the boxes' broker and runner code.** `update_runner.sh` (or the box's own auto-update)
-   installs the new `kms_broker.py` and `cloud_runner.py`. On a box of several runners, restart
+   installs the current `kms_broker.py` and `cloud_runner.py`. On a box of several runners, restart
    `canopy-runners.service` (it rewrites `runners.json` with each runner's `rsa_kms_key`) and
-   `canopy-kms-broker.service`. Without the new broker the RSA ops are "unknown op", and the runners
-   enroll without RSA keys, as before.
+   `canopy-kms-broker.service`. On an older broker the RSA ops are "unknown op", and the runners
+   enroll without RSA keys.
 2. **Update each `<stack>-ecdh` stack.** For a box, re-run `runner/ec2/up.sh` exactly as it was last
    run (same `--name`, same `--runners`): it deploys `ecdh-kms.cfn.yaml` with the runner slots it
    already has, and the new `RsaKeys` parameter defaults to `true`. By hand, the same is

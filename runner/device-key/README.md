@@ -19,9 +19,9 @@ canopy-device-key ecdh-derive <epk>     # Z (32-byte shared x-coordinate), base6
 `SecureEnclave.P256.KeyAgreement.PrivateKey`, same access control, stored as
 `~/.canopy/device-key/se-ecdh.key` (0600) — that a zero-knowledge agent's vault key is
 ECDH-ES-wrapped to. It only answers `ecdh-derive`: Z for a wrap's ephemeral point; canopy's
-`orchestrator/vault_zk.py` does the HKDF + AES-GCM unwrap. Smoke-tested on a real enclave
-by wrapping a random key with `docs/vault/zk-v1/zk_v1_reference.py` to its public key and
-unwrapping through `ecdh-derive`.
+`orchestrator/vault_zk.py` does the HKDF + AES-GCM unwrap. The same derive unseals this Mac's RSA-4096
+key, which canopy keeps beside it sealed to this enclave key (`docs/architecture/vault-crypto.md`
+§ A machine's keys); the enclave holds P-256 only.
 
 - CryptoKit `SecureEnclave.P256.Signing.PrivateKey`, access control `.privateKeyUsage`
   only (no user presence — unattended turns must never prompt), `kSecAttrAccessibleAfterFirstUnlockThisDeviceOnly`.

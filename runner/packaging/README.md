@@ -5,11 +5,11 @@ installer for Windows. Each bundles its whole runtime (Python, the runner, Node,
 the CDP sidecar's deps, the ACP adapter, and on macOS the menu-bar app and
 `canopy-device-key`), so a person with no developer tools can install a runner and
 pair it from the browser. The developer path
-(`runner/canopy_runner/scripts/install-runner.sh` / `.ps1`) is separate and unchanged.
+(`runner/canopy_runner/scripts/install-runner.sh` / `.ps1`) is separate.
 
 | File | What it does |
 |---|---|
-| `build_payload.py` | Builds the runtime directory for one platform (`macos-arm64`, `macos-x86_64`, `windows-x86_64`): stamps `_build_info.py` in a temp copy of the sources, builds the four wheels, unpacks python-build-standalone CPython and Node.js (pinned and checksummed in `versions.json`), installs `canopy-runner[realtime,keys]` into that Python, runs `npm ci` for the CDP sidecar, `npm install -g --prefix acp` for the ACP adapter, and writes `release.json` and the `bin/canopy-runner` shim. `--provenance` prints only the runner sha. |
+| `build_payload.py` | Builds the runtime directory for one platform (`macos-arm64`, `macos-x86_64`, `windows-x86_64`): stamps `_build_info.py` in a temp copy of the sources, builds the wheels of the runner and its in-repo packages (`PACKAGES`), unpacks python-build-standalone CPython and Node.js (pinned and checksummed in `versions.json`), installs `canopy-runner[realtime,keys]` into that Python, runs `npm ci` for the CDP sidecar, `npm install -g --prefix acp` for the ACP adapter, and writes `release.json` and the `bin/canopy-runner` shim. `--provenance` prints only the runner sha. |
 | `versions.json` | The pinned CPython, Node.js and ACP adapter versions, with sha256 for every download. |
 | `macos/build_app.sh` | Compiles the menu-bar app and `canopy-device-key` for one arch, assembles `Canopy Runner.app` with the payload in `Contents/Resources/runtime`, signs, notarizes and staples it when the secrets are set, and writes the DMG, the update zip and a build record. |
 | `macos/runtime.entitlements` | The hardened-runtime exceptions given to the bundled Python, Node and native modules, with the reason for each. |
@@ -92,7 +92,7 @@ installed last runs it, and switching never re-pairs.
 - **Triggers:**
   - Every push to `main` that touches the runner code paths, this directory or the workflow.
   - `workflow_dispatch` on any ref, for testing. Only `main` publishes.
-  - Pull requests touching `runner/packaging/**`, `runner/menubar/**` or the workflow. These build and smoke-test with no secrets and upload nothing. macOS builds sign with a throwaway self-signed certificate (`SIGNING_REHEARSAL`), so the import, hardened runtime and entitlements are tested; their record still says `signed: false`.
+  - Pull requests touching `runner/packaging/**`, `runner/menubar/**` or the workflow. These build and smoke-test with no secrets and publish nothing (the run keeps its artifacts, above). macOS builds sign with a throwaway self-signed certificate (`SIGNING_REHEARSAL`), so the import, hardened runtime and entitlements are tested; their record still says `signed: false`.
 - **`resolve`:** computes the runner sha the same way `deploy-labs.yml` computes `RUNNER_CODE_SHA`.
 - **`macos-arm64` / `macos-x86_64`:** each calls `runner-release-macos.yml`, which builds natively (`macos-15`, `macos-15-intel`) and smoke-tests on a fresh machine, so neither waits for the other. **`build-windows`** runs on `windows-latest`, and **`smoke-windows`** on a fresh one. Each build uploads its artifacts and a build record.
 - **`publish`:** runs on `main` only, with every platform that passed:
@@ -132,7 +132,7 @@ identity and Key ID itself, asks for the password, and sets all six secrets with
 
 ### Windows: Azure Trusted Signing (Artifact Signing)
 
-An OV/EV certificate in a PFX can no longer be issued: since 2023 the key must
+No CA issues an OV/EV certificate in a PFX: the key must
 live in an HSM. Azure Trusted Signing provides that and is used through
 `azure/artifact-signing-action`. Microsoft now calls the service **Artifact Signing**, and
 the portal uses that name. It needs a pay-as-you-go subscription (not a trial). The

@@ -73,7 +73,7 @@ An update neither waits for an idle box nor costs the turns running on it.
   was adopted, reported and swept.
 - **Pinned turns still wait.** A caller's confined turn and every turn on a
   sensitive-data box are not adopted (their environment is built for one process and
-  is never written down); the in-flight marker counts them as `pinned`, and the
+  is never written down), nor is a plain job (`cloud_runner.adoptable_turn`); the in-flight marker counts them as `pinned`, and the
   updater defers while any is in flight, saying so in its decision.
 - **What still stops turns:** a stop of the UNIT — the box shutting down,
   `systemctl stop|restart`, the idle restart — signals the supervisor SIGTERM; it

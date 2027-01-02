@@ -1,6 +1,6 @@
 # The HCP service
 
-> **Owner:** Jonathan Jackson. **Read this before touching HCP** (CLAUDE.md points
+> **Read this before touching HCP** (CLAUDE.md points
 > here). Start with "The pieces" below; the self-audit against the spec is
 > `hcp-conformance.md`. Both pages are pinned to the code by
 > `tests/test_hcp_docs_evidence.py` (every symbol, test, path, route, event and figure
@@ -201,8 +201,14 @@ what they've learned"), each with a canopy-level `available` + `default`
 `{record?, use?}` = `on|off|inherit`). Effective for a turn = available AND (that
 turn's session's override, else default); a turn with no chat session uses the
 defaults; a session never turns on what is not available (403). Everything starts
-unavailable; Jonathan is record available + on by default, use not available
-(migration `contacts/0019`).
+unavailable.
+
+**In a sensitive conversation both are off, whatever the switches say**: nothing said in
+it is written to what canopy knows about people, and no memory is read into it. That
+covers a turn claimed by a runner flagged `sensitive_data` and any turn descended from
+either, and turning a switch on or granting an agent there is refused. An agent's write
+that names no turn is refused too, since it cannot be shown not to come from one
+(`apps/contacts/hcp/sensitive.py`).
 
 - **record gates WRITES:** HCP add/create/update/delete, the legacy
   `POST /api/people/{id}/facts/` by an agent's login, and the envelope's `record` hint.
@@ -295,8 +301,7 @@ a host can never grant on a visitor's behalf.
 
 **Contacts can't grant.** A person who reaches an agent only as an email contact
 has no session UI and no account, so they have no way to act, and no agent is
-granted for them. That is the conformant result. It changes nothing in practice
-today: everyone but Jonathan has nothing available.
+granted for them. That is the conformant result.
 
 **No grant is presumed.** A `canopy-control-plane` grant is not the person's act,
 so none is active: migration `0022` revokes each, logging a `grant.revoked` on the
@@ -375,8 +380,7 @@ is trusted (migration `tokens/0031`, matched on both, so a tenant that merely na
 - **The site-keyed person** the contact pointed at before opting in is left in
   place and holds nothing HCP.
 - **Not done:** correcting an entry's wording from the panel (remove + tell the agent
-  again does it); a superuser toggle in the UI (API only — the frontend has no
-  superuser signal to gate it on).
+  again does it); a superuser toggle for the site's trust in the UI (API only).
 
 ## Who has memory at all — the rollout gate
 
@@ -470,7 +474,7 @@ having no model-invocation logging (Bedrock itself stores no prompts). Neither
 check covers the contract: both clouds are under Dimagi's BAA, and Google's
 abuse-monitoring prompt-logging exception is granted per project — Dimagi's
 covers connect-labs and dimagi-chrome-extension, not canopy-494811 (requested by
-hand). It is on with only Jonathan's own memory in it.
+hand). It is meant only for the memory of the people `HCP_PEOPLE` names.
 
 **Turning it on — Vertex (the Dimagi-approved route).** No Google key is stored:
 the ECS task's AWS role (`canopy-web-task-role`) is exchanged for a short-lived
@@ -562,7 +566,7 @@ aws ecs execute-command --profile labs --region us-east-1 --cluster labs-jj-clus
   --task $(aws ecs list-tasks --profile labs --region us-east-1 --cluster labs-jj-cluster \
            --service-name labs-jj-canopy-web --query 'taskArns[0]' --output text) \
   --container canopy-web --interactive \
-  --command "python manage.py hcp_explain --person jjackson@dimagi.com 'who runs the agents?' --floor 0.55"
+  --command "python manage.py hcp_explain --person <email> 'who runs the agents?' --floor 0.55"
 ```
 
 Its read is audited like any other ("Canopy read your memory — to check how
@@ -575,7 +579,7 @@ search ranks your memory").
 | `HCP_SEMANTIC_FLOOR` | 0.60 | Closeness in meaning (0–1) an entry needs before meaning counts at all. Lower finds more paraphrases and lets in more noise. gemini-embedding-001 scores unrelated questions 0.45–0.55 against everything; right answers scored 0.66–0.73. |
 | `HCP_SEMANTIC_WEIGHT` | 4.0 | What a perfect meaning match is worth, in shared words (0.7 × 4 = 2.8 words). |
 | `HCP_PROJECT_BOOST` | 2.0 | What being from the turn's project is worth, in shared words; such entries come back even with nothing else in common. |
-| `HCP_EMBEDDINGS_MODEL` | `vertex/gemini-embedding-001` | Empty turns meaning off (words only). A different model needs the floor re-measured. |
+| `HCP_EMBEDDINGS_MODEL` | empty; deployed as `vertex/gemini-embedding-001` | Empty turns meaning off (words only). A different model needs the floor re-measured. |
 
 Fixed in code (`hcp/relevance.py`), because they are rules rather than dials: corrections
 always come along and come first; at most `ROLE_FLOOR` (2) unmatched role entries

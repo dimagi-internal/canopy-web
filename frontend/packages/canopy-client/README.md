@@ -18,14 +18,14 @@ transport underneath it.
 | --- | --- | --- |
 | **canopy-client** (this) | transport: token cache, REST, socket URL, host bridge | nothing |
 | **canopy-ui** | React 19 components: chat panel, `useSessionSocket`, design tokens | React 19 (peer) |
-| the widget | `widget.js`, served by canopy at `/canopy/embed/widget.js` | nothing — not installed |
+| the widget | `widget.js`, served by canopy at `/embed/widget.js` | nothing — not installed |
 
 Neither npm package imports the other.
 
 ## Install
 
 ```bash
-npm install canopy-client
+npm install canopy-client     # 0.2.0 or later (0.1.0 is TypeScript source only)
 ```
 
 Ships ES2020 JavaScript with TypeScript declarations, so it works with bundlers
@@ -64,7 +64,7 @@ const url = await canopy.sessionSocketTicketUrl(session.id)
 one you have; `listAgents`, `listSessions`, `getSession`, `send`, `fetchOlder`,
 `attach` and `detach` reach `/api/canopy-sessions/…` for a user and
 `/api/contact/…` for a contact, with the same shapes back. A host that returns no
-`kind` is treated as minting user tokens, as every host did before 0.3.0.
+`kind` is treated as minting user tokens.
 
 The token is cached and re-minted shortly before it expires, and once more on a
 401. Call `canopy.invalidateToken()` when your user signs out or switches
@@ -89,8 +89,3 @@ const bridge = createHostBridge()
 bridge.provideContext(() => ({ path: location.pathname }))
 bridge.registerAction('scrollToRow', async ({ id }) => { /* … */ })
 ```
-
-## Versions
-
-`0.1.0` shipped TypeScript source and fails in a bundler that does not compile
-`node_modules`. Use `0.2.0` or later.

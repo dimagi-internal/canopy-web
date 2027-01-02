@@ -76,7 +76,8 @@ stored wrap stays valid).
 default's list. `DEFAULT_POLICY` is the migration form in force (RSA preferred, `ecdh-es` still allowed,
 because P-256 keys stored before must keep working until rotated); `TARGET_POLICY` is the end state (RSA only
 for every stored wrap and sealed entry). Set `CRYPTO_POLICY = TARGET_POLICY` only when
-`CRYPTO_POLICY=TARGET_POLICY manage.py crypto_coverage --fail-on-disallowed` passes.
+`manage.py crypto_coverage --fail-on-disallowed` passes under settings that already say so (it judges the
+policy in force; no environment variable sets one).
 
 **Enforced at every write gate, never on a read**: data written under an older policy stays readable until it
 is rotated away. The gates: `vault_engine.check_wrap_for` (from `parse_wraps`: enable, rotate, grants, keeper
@@ -202,8 +203,8 @@ vault or conversation is in at most one active campaign (409 `rotation_campaign_
   by `rotation_campaigns.check_floor`), so a dropped holder returns only on an allowed key.
 - **After each rotation** (`rotation_campaigns.settle`): what stays sealed below the floor (a delegated
   credential) is resealed by a keeper (`accounts.keeper_work`), and every secret the vault held is listed for
-  reissue: the agent's PAT rotated at once, every other secret a board task for the person who can replace it
-  (`rotation_campaigns.classify`).
+  reissue: a new canopy login for the agent, filed at once for approval (`pat_rotation.rotate`); every other
+  secret a board task for the person who can replace it (`rotation_campaigns.classify`, `reissue`).
 - **Idempotent and resumable.** Items are re-read from what is stored (`assess_vault`, `assess_conversation`)
   by the campaign's clock and by `POST …/check`; two clients rotating one vault race on `kv + 1` under its row
   lock, and the loser gets 409 `zk_kv_mismatch`.

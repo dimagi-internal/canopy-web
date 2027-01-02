@@ -77,14 +77,15 @@ the conversation's people and never copied anywhere else.
 ## Debugging one as an admin: everything is metadata
 
 The chat ACL keeps a conversation's words with its people, so the turn's own routes return
-404 to the debugger. Nothing below needs them:
+404 to the debugger. What is left without them:
 
 1. **The auto-debug prompt** (`auto_debug.render_prompt`) carries the result note, the
    failing runner's state, every delivery event's diagnostic fields (including the three
    transcript fields), the runner's lifecycle events, and the **earlier turns on the same
    session**: origin, status, created/started/finished, and the runner's own delivery note
    (`created session '…'` / `delivered to existing session '…'`; any other note is withheld).
-2. **`get_session_info <session uuid>`** (MCP; readable by an admin): every turn on the
+2. **`get_session_info <session uuid>`** (MCP), only when the chat ACL lets you read the session:
+   for a person's private session it is a 404, to an admin too. Every turn on the
    session, including the ones AFTER the failure, the runner binding (`transcript_id`,
    `reported_at`, `agent_status`) and the worktrees it ran in. Two worktree suffixes in
    `activity.cwds`, or two `created session` notes, mean the session was re-created: a new

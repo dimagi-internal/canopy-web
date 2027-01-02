@@ -1,21 +1,13 @@
 # canopy_runner
 
-A laptop-side runner (stdlib-only) that watches for claimed turns on the
-canopy-web harness and routes each one to a **visible emdash session**, driving
+A laptop-side runner that claims turns from the canopy-web harness and, by
+default, routes each one to a **visible emdash session**, driving
 emdash's real UI over the Chrome DevTools Protocol (create a new session, or
-reuse the existing session for that thread). It never writes to emdash's DB —
-the only emdash-DB access is READ-ONLY (`emdash.py`: `task_state`,
-`list_open_sessions`, `list_recently_archived_tasks`), because the DOM can't
+reuse the existing session for that thread). It never writes to emdash's DB:
+`emdash.py` only reads it, because the DOM can't
 answer "does this session still exist?" — emdash virtualizes the sidebar, so a
-scrolled-out task is invisible to it. A MISSING db is a legitimate "no emdash
-here" and every read still degrades gracefully to it (`"unknown"`/`[]`). A real
-READ FAILURE (locked/corrupt db, or a renamed column the SQL names) is
-different: `task_state` still degrades to `"unknown"` (a false "gone" there
-would duplicate a live session), but `list_open_sessions` and
-`list_recently_archived_tasks` now raise `EmdashReadError`, and the runner
-skips that session report rather than POSTing an empty list that would clear
-every binding server-side. `verify-emdash` (below) remains the proactive check
-for the schema drift that causes such a failure.
+scrolled-out task is invisible to it. What a failed read does is in
+"After an emdash update" below.
 
 ## Session runtime: emdash, Claude desktop or Claude CLI
 
@@ -111,7 +103,8 @@ steps 3 and 4, records the checkout in runner.json's `project_paths` (above).
 ## Layout
 
 `main.py` is the LOOP and the CLI. Every subsystem it drives owns its own module,
-so "where does X live" has exactly one answer:
+so "where does X live" has exactly one answer. The main ones (each other module's
+docstring says what it owns):
 
 | module | owns |
 |---|---|
@@ -124,15 +117,17 @@ so "where does X live" has exactly one answer:
 | `hooks.py` | hook tool-events, and answering a blocked agent's dialog |
 | `menu.py` | parsing a dialog off the rendered screen (pure) |
 | `cdp_control.py` + `cdp/` | driving emdash over CDP (Python wrapper + Node sidecar) |
-| `emdash.py` | the two READ-ONLY emdash DB queries |
+| `emdash.py` / `upgrade_check.py` | every emdash DB read (READ-ONLY); the `verify-emdash` check |
 | `add_project.py` | adding a repo canopy-web asked for: clone it, add it in emdash's UI, verify, report |
 | `transcript.py` / `tail.py` | resolving and incrementally reading transcripts |
-| `inbox.py` | the email turn producer (canopy-web fires schedules itself) |
+| `inbox.py` / `mailbox_probe.py` / `gmail_watch.py` | the email turn producer (canopy-web fires schedules itself); which mailboxes this box reads; keeping their Gmail watch armed |
 | `provenance.py` / `update.py` / `_build_info.py` | what code this box runs, and whether to update |
 | `desktop.py` / `headless.py` | the Claude desktop and Claude CLI session runtimes; the headless ACP executor |
 | `cancel.py` / `failure_log.py` | the shared "stop this turn" set; repeat-aware retry logging |
 | `readiness.py` / `wake.py` / `dialog.py` | can-I-fire; the WS wake channel; the native prompt |
-| `pair.py` | one-time setup of a new account: pair, ports, runner.json, launcher |
+| `pair.py` / `browser_pair.py` / `setup_cmd.py` | one-time setup of a new account: pair, ports, runner.json, launcher; pairing from a browser with no PAT; what the downloaded installer runs |
+| `platform_jobs.py` | the one place that knows launchd from Task Scheduler |
+| `local_apps/` | local apps (`docs/architecture/local-apps.md`) |
 
 Two rules keep this honest. **Dependencies point one way** — `main` imports its
 subsystems, never the reverse; `cancel.py` and `failure_log.py` are leaves precisely
@@ -294,8 +289,8 @@ What `pair` automates, for reference or a non-macOS box:
 
    The timer runs `~/.canopy/canopy-runner-update` (a copy of this script placed
    there by the install) rather than the script in your checkout — macOS names
-   background items after the executable, so pointing at the repo made canopy's
-   updater show up in System Settings › Login Items as `install-runner.sh` from
+   background items after the executable, so pointing at the repo would show canopy's
+   updater in System Settings › Login Items as `install-runner.sh` from
    an "unidentified developer".
 
    Its log is `~/.canopy/updater.log`. Ask any box what it thinks with
@@ -317,6 +312,8 @@ What `pair` automates, for reference or a non-macOS box:
    up on its debug port.
 
 ## Commands
+
+`canopy-runner --help` lists them all. The ones you run by hand:
 
 - `run` (default when no subcommand is given) — the main watch loop. `--once`
   runs a single iteration (used by cron/tests/launchd health checks);
@@ -347,7 +344,7 @@ TOKEN=$(cat ~/.claude/canopy/workbench-token)
      -d '{"agent_slug":"echo","origin":"api","idempotency_key":"e2e-'$(date +%s)'"}'
    ```
 2. Within seconds: an emdash session appears live in the sidebar (created or
-   reused) running `/canopy:drain-turn echo`.
+   reused) running `/echo:turn` (a turn with no prompt runs the agent's full turn).
 3. Poll the turn until it resolves:
    ```bash
    curl {base}/api/harness/turns/{id} -H "Authorization: Bearer $TOKEN"
@@ -363,7 +360,7 @@ A MISSING db is a legitimate "no emdash here" and every read degrades
 gracefully to it (`"unknown"`/`[]`). But only `task_state` stays fail-soft on a
 genuine READ FAILURE too (any sqlite error degrades to `"unknown"`, because a
 false "gone" there would duplicate a live session) — `list_open_sessions` and
-`list_recently_archived_tasks` now raise `EmdashReadError` on a real failure,
+`list_recently_archived_tasks` raise `EmdashReadError` on a real failure,
 and the runner skips that session report rather than POSTing an empty list
 that would clear every binding server-side. Either way, a *silent* schema
 drift — emdash renaming a column one of these reads names — is the thing to
@@ -374,7 +371,7 @@ nothing else in the log.
 `verify-emdash` is the proactive guard. Run it after every emdash update:
 
 ```bash
-python3 -m canopy_runner.main verify-emdash --config ~/.canopy/runner.json
+canopy-runner verify-emdash --config ~/.canopy/runner.json
 ```
 
 It checks **four** surfaces, because canopy couples to emdash across four and
@@ -408,32 +405,17 @@ running skips the DOM probe, an emdash older than 1.2 skips the transcript
 check (it predates `provider_session_id`, the ground truth that check compares
 against). A check that goes red on a healthy box is a check that gets muted.
 
-### What emdash 1.2 changed
-
-Kept here as the worked example, because it is the release that showed one
-check was not enough. 1.2 moved **three** things at once:
-
-- dropped `conversations.last_interacted_at` (its own migration train copied
-  the values to `last_session_activity_at` first — that successor is emdash's
-  choice, not our guess). The schema check named it immediately.
-- changed the **worktree layout** from `worktrees/<repo>/emdash/<task>-<suffix>`
-  to `worktrees/<repo>-<8 hex>/emdash-<task>-<suffix>`. Nothing was watching
-  this, and nothing would have: sessions on the new layout resolved to no
-  transcript, so they streamed nothing and backfilled nothing, indefinitely,
-  with no error anywhere. This is why the `transcripts` check now exists.
-- added `deleted_at` to `tasks`/`projects`, and asks for live tasks as
-  `and(isNull(archivedAt), isNull(deletedAt))`. Canopy's reads now match that,
-  so a soft-deleted task stops being reported as an open session.
+The reads work on emdash before and after 1.2 (two boxes can be on different
+versions): `emdash.py`'s `REQUIRED_SCHEMA` and `OPTIONAL_SCHEMA` say which
+columns each has. Both worktree layouts resolve too:
+`worktrees/<repo>/emdash/<task>-<suffix>` and, from 1.2,
+`worktrees/<repo>-<8 hex>/emdash-<task>-<suffix>`.
 
 ## Windows
 
-The runner is **not** macOS-only, and never mostly was. Everything it does is
-portable — `inbox.py` shells out to `gog` and does date math,
-`cdp_control` drives emdash through `node`, `transcript`/`tail` are pure
-pathlib, and emdash itself ships `emdash-x64.exe` / `.msi`. What was macOS-only
-was the **supervision**: two launchd jobs, and one inline `launchctl kickstart`.
-
-That split now has exactly two homes:
+The runner is **not** macOS-only. Nearly everything it does is portable; only the
+**supervision** differs, and that split has exactly two homes, the installer and
+`platform_jobs.py`:
 
 | | macOS | Windows |
 |---|---|---|
@@ -473,12 +455,10 @@ Three Windows differences that are behaviour, not cosmetics:
 - **Same session boundary.** The tasks are registered for the interactive user,
   not as a Windows service, because the runner drives emdash's real UI over CDP
   and needs a desktop session. Logging out stops both jobs together — the same
-  limit the updater plist documents, with the same countermeasure (the
-  supervisor's dark-runner banner).
+  limit the updater plist documents; the box then shows as dark on its runner page.
 
-**What is verified, and what is not.** `platform_jobs` is unit-tested on both
-branches from either host (`tests/test_platform_jobs.py`), and the installer is
-parse- and PSScriptAnalyzer-clean. It has **not** been executed on a Windows
-box — there is none in the fleet yet. Treat the first Windows install as a
-bring-up: run it with `-NoTasks` first, confirm `canopy-runner update-check`
-answers, then register the tasks.
+**What is verified, and what is not.** `.github/workflows/runner-windows.yml` runs
+this package's tests and the downloadable installer's whole life (install, run,
+update, uninstall) on a real Windows machine. No workflow runs `install-runner.ps1`,
+so treat an install with it as a bring-up: run it with `-NoTasks` first, confirm
+`canopy-runner update-check` answers, then register the tasks.

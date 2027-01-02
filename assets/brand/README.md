@@ -5,9 +5,8 @@ row of three — rendered into every image the product ships. These files are
 **first-class committed assets**: consumers read them, they are never drawn
 just-in-time at build or runtime.
 
-It replaced the bare-branch tree on 2026-10-05 (the tree went spindly below 32px).
-Why it looks the way it does — and the two shapes it must not drift back into — is in
-the docstring of [`mark.py`](mark.py) and in
+Why it looks the way it does, and the two shapes it must not drift into, is in
+the docstring of [`mark.py`](mark.py).
 
 ## The one source of truth
 
@@ -48,8 +47,8 @@ second drawing of the shape to drift.
 
 ## Why committed, not generated on demand
 
-The mark used to be re-rendered at three different call sites (menu-bar icon, PWA
-icons, the `.app` icns) — three renderers that could drift, and a build that shelled
-out to Python to draw an icon every time. Committing the outputs makes the images a
+Rendering at each call site (menu-bar icon, PWA icons, the `.app` icns) would mean
+three renderers that can drift, and a build that shells out to Python to draw an
+icon every time. Committing the outputs makes the images a
 stable dependency: the menu-bar app and CI just read files, and the mark changes only
 when someone deliberately edits `mark.py` and regenerates.

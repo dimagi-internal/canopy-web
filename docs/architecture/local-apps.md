@@ -8,7 +8,7 @@ The catalog: an approved version is an `AppTemplateVersion` of an `AppTemplate` 
 
 ## Publishing
 
-`LOCAL_APPS_REQUIRE_APPROVAL` (`config/settings/base.py`, default off) decides whether a submission waits for approval. Off, a submission from anyone who can write content in any workspace is released at once by `services.submit`, shown as unreviewed, and reaches people at their next Start. An app's key stays with the workspace that first released it (`services.submit`), so only that workspace's people can change an app others already run. Steps 2 to 4 apply with the setting on.
+`LOCAL_APPS_REQUIRE_APPROVAL` (`config/settings/base.py`, default off) decides whether a submission waits for approval. Off, a submission from anyone who can write content in any workspace is released at once by `services.submit`, shown as unreviewed, and reaches people at their next Start. An app's key stays with the workspace that first released it (`services.submit`), so only that workspace's people can change an app others already run. Steps 2 and 3 apply with the setting on.
 
 1. `canopy-runner app pack` makes a deterministic zip; `app submit` (or `POST /api/local-apps/submissions/`) sends it. The server never runs it: `package.read` checks limits, paths and the manifest, and `package.facts` lists what reaches the network or starts processes.
 2. Submitting files the approval. Its snapshot names the sha256, so what is approved is what ships. The review page (`/w/<ws>/apps/personal/review/<id>`) shows the diff from the last release. Approving needs a superuser who didn't submit it (`LocalAppRelease.may_approve`). A lone superuser can't submit, since nobody could approve, so an agent or another person does.
@@ -41,4 +41,4 @@ The app holds no credential. The host calls `/api/harness/runners/{runner}/local
 
 ## What it doesn't protect against
 
-An app runs as the person and can read what they can read, including the runner's own credentials on disk. `disclosure` isn't enforced. What protects people is that only reviewed code is released. There's no signature beyond TLS, the server's sha256 and the approval record, because a compromised canopy-web can already start agent turns on these computers.
+An app runs as the person and can read what they can read, including the runner's own credentials on disk. `disclosure` isn't enforced. What protects people is review before release, and that holds only with `LOCAL_APPS_REQUIRE_APPROVAL` on: off, a release is marked unreviewed and nobody has read it. There's no signature beyond TLS, the server's sha256 and the approval record, because a compromised canopy-web can already start agent turns on these computers.

@@ -109,7 +109,9 @@ Plaintext messages (after decryption):
 
 Frames are never stored or logged, not even their sizes per frame (only totals).
 
-REST, for the signed-in person (session cookie or PAT):
+REST, for the signed-in person (session cookie or PAT). Opening and ending a session are the
+person's own acts: an agent's login, a turn's token and an act-as token are refused 403
+(`api.py::_the_person_themself`).
 - `GET /api/listen/runners`: their runners, each `{id, name, online}`. Online is
   `Runner.is_reachable`: the runner's daemon sent a heartbeat recently. It doesn't mean the
   control socket is up; when that socket is down, the runner's pending poll covers it.
@@ -152,7 +154,8 @@ WebSocket `/ws/listen/<sid>/?role=phone|laptop`:
   that socket with 4008. A frame sent while the other role is not connected waits in that
   socket's memory, at most 10 s and 64 frames, and goes on when the other side arrives, so
   neither side's first message is lost to who connected first; it is never written down.
-  Text from a client is ignored. Frames cross the channel layer as `bytes` in a
+  Text from a client is ignored, except the laptop's `bye` (Runner, step 7), whose reason is
+  logged. Frames cross the channel layer as `bytes` in a
   `listen.frame` group message, which msgpack (the Redis layer) carries exactly.
 - **Any web task:** the phone and the laptop may be on different web tasks or workers;
   the Redis pub/sub layer (`config/channel_layers.py`) carries frames and notices

@@ -29,7 +29,7 @@ Who asked is recorded on every turn (`initiator_*`), and the caller envelope ([a
 
 ## App entries: a confined turn writes as its asker, within one app
 
-One of two narrow exceptions to "an agent turn's caller token never writes" (the other: a confined email turn's reply on its own thread, above) (`apps/mcp/tools/app.py`, module docstring). A turn confined to an app entry ([host-sites.md](host-sites.md) § App entries) may run `app_act` / `app_tasks_act`, which change the app's records and its declared project's tasks AS the person who asked:
+One of the narrow exceptions to "an agent turn's caller token never writes" (the others, above: a confined email turn's reply on its own thread, a task's result, and driving the asker's open page) (`apps/mcp/tools/app.py`, module docstring). A turn confined to an app entry ([host-sites.md](host-sites.md) § App entries) may run `app_act` / `app_tasks_act`, which change the app's records and its declared project's tasks AS the person who asked:
 
 * **Only those two tools, only that app.** The app is read from the turn's own entry (`Turn.capability`), never an argument; a turn in read mode, a host site, the whole agent or a scoped token is refused (`tools/app.py::resolve`).
 * **Only a verified, active human asker**: the turn's initiator user, proven by this message (`caller_context.is_verified`), not an agent's login, not a contact; an unproven sender reaches nothing in the app even when a line names their address.

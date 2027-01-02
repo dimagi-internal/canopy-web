@@ -20,7 +20,7 @@ GitHub CI app --ask--> an owner's passkey --unlocks--> burst.py, on a canopy mac
   removes it before ending anything.
 - Each machine takes one job and powers off, which terminates it. `burst.py` asks AWS every 15 seconds which are gone and
   starts their replacements, in turns between the repos, while the jobs it last counted need them. It starts them one by one:
-  four side by side were up sooner, but ran their first tests at about half the speed. One that is not
+  four side by side are up sooner, but run their first tests at about half the speed. One that is not
   online 8 minutes after it started is ended and replaced.
 - `burst.py` stops every 15 minutes and canopy starts it again within a minute. Machines, running jobs and where new jobs go
   are untouched, so a 30-minute burst tests everything a longer one does.
@@ -40,8 +40,8 @@ switched off and so never starts by itself. That turn asks for a burst unless on
 always. The job's login can press that one button and nothing else.
 
 GitHub answers 60 calls an hour without a login, so a look reads at most five runs: those that have not begun, then the newest.
-Replayed over six days of December 2026, it saw all three days with a queue, each at the look where the queue began, and
-asked for nothing on the three without one.
+Both thresholds were set by replaying real days: with them it sees a queue at the look where the queue begins, and asks for
+nothing on a day without one.
 
 ## When it ends
 
@@ -125,13 +125,13 @@ the job out of its own clean-up.
 
 ## Why 16
 
-Replaying the busiest three hours of 23, 24 and 27 December 2026 (a 5-minute test job, up to 35 wanted at once):
+A replay of three busy hours (a 5-minute test job, up to 35 wanted at once) gives:
 
 | | 9 in 10 jobs start within | Cost of 3 hours |
 |---|---|---|
-| GitHub's machines, as it was | 9 minutes | - |
+| GitHub's machines only | 9 minutes | - |
 | up to 12, following the jobs | 10 minutes | $9 |
 | **up to 16, following the jobs** | **3 minutes** | **$10** |
 | 28 always on, split 16 to 12 | 8 minutes | $24 |
 
-A fixed split fails because the mix moves: canopy-web had half the work on one of those days and nine tenths on another.
+A fixed split fails because the mix moves: canopy-web can have half the work on one day and nine tenths on another.

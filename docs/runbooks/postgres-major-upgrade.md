@@ -14,6 +14,7 @@ Region `us-east-1`, account `858923557655`, profile `labs` (admin SSO;
 
 ## 1. What is on the instance
 
+As it stood going into 16 → 18 (sizes and versions are from then).
 `labs-jj-postgres`: db.m6g.large, gp3 100 GB (autoscale to 500), single-AZ, not
 public, parameter group `default.postgres16`, option group `default:postgres-16`,
 subnet group `labs-jj-db-subnet`, SG `sg-0b8f039813a358f85` (5432 only from the
@@ -278,13 +279,12 @@ Each app's **current production image** was run against the upgraded copy
 parameter group for 18 adds `client_connection_check_interval=60000`,
 `io_method=sync` and `allow_alter_system=0`; `rds.force_ssl=1` is unchanged.
 
-**After the cutover**, so local and CI match production again (all done for 18):
+**After the cutover**, so local and CI match production again (they are on 18 now):
 
 - **canopy-web**:
-  - `pgvector/pgvector:pg16` → `pgvector/pgvector:pg18` in `.github/workflows/ci.yml` (every service image and the changed-tests step), `scripts/ci_postgres_test_db.sh` (the `pgc` pg_dump/pg_restore image), `.github/workflows/contract-nightly.yml` and `docker-compose.yml`.
-  - Bump the migrated-test-DB cache key `pg-testdb-v2-` → `pg-testdb-v3-` in `.github/actions/postgres-test-db/action.yml`, because a pg16 dump must not be restored by the pg18 client path or the other way round.
-  - Update the comment above the cache step and the "PostgreSQL 16.13, pgvector 0.8.1" line in `docs/architecture/deploy.md`.
-- **connect-labs**: move the postgis tag (`18-3.6` for this upgrade) in `mirror-ci-images.yml`, both service images in `ci.yml`, the test-DB cache key in `.github/actions/setup-pytest/action.yml`, and `docker-compose.yml`. Run `gh workflow run mirror-ci-images.yml --ref <branch>` on the PR branch first, so the new tag is in GHCR before the PR's own CI pulls it.
+  - Move the `pgvector/pgvector:pg<major>` tag in `.github/workflows/ci.yml` (every service image and the changed-tests step), `scripts/ci_postgres_test_db.sh` (the `pgc` pg_dump/pg_restore image), `scripts/test_postgres.sh`, `.github/workflows/contract-nightly.yml`, `docker-compose.yml` and `frontend/e2e/backend.sh` (still `pg16`).
+  - Bump the migrated-test-DB cache key `pg-testdb-v<N>-` in `.github/actions/postgres-test-db/action.yml`, because one major's dump must not be restored by another's client, and the comment above the cache step.
+- **connect-labs** (its own repository): move the postgis tag (`18-3.6` for this upgrade) in `mirror-ci-images.yml`, both service images in `ci.yml`, the test-DB cache key in its `setup-pytest` action, and `docker-compose.yml`. Run `gh workflow run mirror-ci-images.yml --ref <branch>` on the PR branch first, so the new tag is in GHCR before the PR's own CI pulls it.
 - **ace-web**: `docker-compose.yml` `postgres:16` → `postgres:18` (local only).
 - **Every `docker-compose.yml`: move the data volume too.** From 18 the official image (and pgvector's and postgis's, built on it) keeps its data under `/var/lib/postgresql/18/docker` and refuses to start with a volume at the old `/var/lib/postgresql/data`, or with an older major's data anywhere under `/var/lib/postgresql`. Mount a NEW named volume at `/var/lib/postgresql`; the old volume's local data is not carried over (dump it first if you want it).
 - **umami**: nothing.

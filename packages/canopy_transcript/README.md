@@ -16,11 +16,13 @@ work, and this package is that work, in one place:
 | `batching` | byte-bounded batching for the retained-transcript endpoint |
 | `contract` | the CLI-neutral transcript row contract: shapes, ordinal rule, the server's and a producer's validators |
 
-It exists for the reason `canopy_cron` exists: the laptop runner and the cloud
-runner had independently written the *same functions* (byte-identical project
-dir encoding, two byte-chunkers, two block extractors), and one of them was
-quietly better than the other.
+The rest read one thing each off a transcript or a hook (a usage limit, a
+signed-out login, what a turn ended on, a session's subagents); each module's
+docstring says what.
 
-**Django-free and dependency-free by design.** The server imports it for
-`BLOCK_STRIDE` (which it previously documented in a comment rather than
-importing), and the cloud runner installs it on an EC2 box at boot.
+It exists for the reason `canopy_cron` exists: one implementation, so the laptop
+runner, the cloud runner and the server cannot disagree about a transcript.
+
+**Django-free and dependency-free by design.** The server imports it
+(`BLOCK_STRIDE` and the row `contract`, `apps/canopy_sessions/transcript_ingest.py`),
+and the cloud runner carries it on an EC2 box.

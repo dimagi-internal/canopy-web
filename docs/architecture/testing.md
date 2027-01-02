@@ -69,8 +69,8 @@ in-memory SQLite database by default on your machine (`config/settings/test.py`)
   The cache outlives a test's rolled-back rows, and SQLite hands the next test the same ids, so a
   counter, rate-limit window or memo keyed by id would otherwise answer for the wrong test. A
   suite never clears the cache itself; a test that clears it mid-test to model a cache expiry
-  still does. A new module-level memo keyed by row id or wall time is added to that fixture's
-  list.
+  still does. A new module-level memo keyed by row id or wall time is added to
+  `tests/fixtures/process_state.py`.
 - **A test that commits** (`transaction=True`) is cleaned up by deleting from the tables that hold
   rows, not by Django's TRUNCATE of every table (`conftest.py::_empty_the_tables_with_rows`).
 - **One rate-limit window per test** (`conftest.py::_one_rate_window`): windows count from the test's
@@ -86,8 +86,7 @@ in-memory SQLite database by default on your machine (`config/settings/test.py`)
 - **A file's world is built once, and still every test starts from it fresh.** A fixture that sets up
   rows is written `@built_once` (`tests/fixtures/built_once.py`, the SDK's `canopy_sdk/testing/built_once.py`), not `@pytest.fixture`. Its rows are
   made once per file and worker, inside a transaction that stays open; each test runs in its own
-  savepoint over them and gets its own copy of the objects, so a test may change both. Building a world
-  per test was a quarter of the suite's time. It may ask for `db`, `client`, other `@built_once`
+  savepoint over them and gets its own copy of the objects, so a test may change both. It may ask for `db`, `client`, other `@built_once`
   fixtures, and fixtures that only switch a setting or patch on; it returns its rows and changes
   nothing else. Keep `@pytest.fixture` for one that hands each test a fake (an AWS or Slack stand-in),
   and for one that yields: the decorator refuses both with the reason.
@@ -400,11 +399,7 @@ fake-timer test drives time itself, so the model leaves it alone.
 **In CI it blocks.** `PR frontend checks` runs the model on the test files the PR adds or
 edits (40 or fewer; a sweep across the suite is skipped), after the same files have passed with
 instant mocks; each test that fails only under the model fails the job, with an annotation on the
-PR and a line in the job summary. It warned only, at first: run across the whole suite (December
-2026) the model failed 43 tests in 12 files, which of them failed changed from run to run, and a
-blocking step would have failed PRs at random. Those were fixed at their causes, and the whole
-suite then passed under the model three runs in a row, so the step graduated to blocking. What
-they were, as the patterns to avoid:
+PR and a line in the job summary. The patterns to avoid:
 
 - **A check right after a `setTimeout(0)` or a few microtasks**, for something that waits on a
   mock (the `canopy-widget` frame harnesses, `canopy-ui`'s bridge, copy and HTTP-send tests, the
@@ -415,11 +410,10 @@ they were, as the patterns to avoid:
   `cleanup()`; `ConnectionPage` waits for the page to stop being busy, `aria-busy`).
 - **Driving a step before the page could have reached it**: a socket frame pushed before the
   conversation it belongs to is open, a write timed against a lease still opening.
-- **A real flicker** (`ChatPage.refusal`): the Turn Context preview was cleared while it re-asked,
-  so when the session's details landed after it the read-only label and its one action went away
-  for a round trip, leaving a composer that wrote into a caller's conversation.
-  `usePreviewRefusal` now keeps the last answer for the session until the new one lands, and a
-  test pins it.
+- **A real flicker**: clearing an answer while it is asked again. `usePreviewRefusal` keeps the
+  last Turn Context answer for the session until the new one lands (`ChatPage.refusal` pins it);
+  cleared, the read-only label goes away for a round trip and leaves a composer that writes into
+  a caller's conversation.
 
 A test that only counts many calls in sequence (`connectionCalls`' 600 writes) may answer them
 with a plain function: there is nothing to race, and 300 ms each would not fit the timeout.

@@ -28,13 +28,13 @@ connects the site and links it to the product in one step.
 
 A host site needs no agent, no page and no OAuth settings to report: its Name and its Signing keys URL (or a
 pasted Public key) are enough, and the page asks for no more. The site must be registered in the product's own workspace. Unlinking a site, revoking it or
-revoking a key stops it at once. Both credentials open the five calls below, for that one product, and nothing else.
+revoking a key stops it at once. Both credentials open the calls on this page, for that one product, and nothing else.
 
 ## 3. Send its areas
 
 An area is a part a user would recognise; most products have 5 to 20. Send them once, and again when they change: canopy
 applies the difference at once. `kind: foundation` marks one the others stand on (sign-in, an API), judged by whether it
-works; leave it out for a feature. An owner may change an area on the product's card, and their change stays.
+works; leave it out for a feature. An owner or admin may change an area on the product's card, and their change stays.
 
 ```yaml
 product: my-product
@@ -246,5 +246,5 @@ The `html` is part of the message: the same key with other HTML, or with none, i
 ## When it is refused
 
 `detail` starts with a code: `not_linked` (link the site on the product's card), `unknown_issuer` (no such site in that
-workspace, or revoked), `bad_signature` (canopy's keys for the site do not match), `wrong_audience`, `wrong_method`, `wrong_query`, `wrong_body`,
+workspace, or revoked), `ambiguous_issuer` (several workspaces use the name: send `canopy_workspace`), `bad_signature` (canopy's keys for the site do not match), `wrong_audience`, `wrong_method`, `wrong_query`, `wrong_body`,
 `expired`, `replayed`, `rate_limited`. A 422 names what is wrong in the report or the areas.

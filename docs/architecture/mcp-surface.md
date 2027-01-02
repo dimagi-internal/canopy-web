@@ -29,7 +29,9 @@ belongs in the route. There are **no web-app-only actions** (invites, roles, an
 agent's read mode and host sites, credentials, vaults and Slack config all work over
 MCP under the caller's role); do not add browser-only gates. Deliberate exceptions:
 `create_token` is not a tool (a raw PAT would land in a chat transcript; mint in the
-web app or with `/canopy:canopy-web-pat-mint`), a browser action that reveals or
+web app or with `/canopy:canopy-web-pat-mint`), nor is `mint_product_key` for the same
+reason, nor `approve_surface_share` (an admin's yes to a screen's code acting as an
+agent must not come from the model that wrote the screen), a browser action that reveals or
 changes a secret needs a passkey step-up a token can never hold
 (`apps/passkeys/stepup.py`; each route says in `api-surface.md` whether a token is
 refused or let through), and the OAuth consent page needs a person.
@@ -76,9 +78,9 @@ The turn is resolved from the connection's credential only: a caller token's tur
 
 `auth.py::CanopyPATVerifier` is the server's one `TokenVerifier`; every credential
 resolves to a canopy user, and there is no shared server bearer (do not reintroduce a
-`CANOPY_MCP_BEARER`-style token: every tool must run as a person). PATs, OAuth access
-tokens and delegated tokens resolve through `apps.tokens.principal.resolve_bearer`,
-the resolver REST and the WebSocket handshake use too.
+`CANOPY_MCP_BEARER`-style token: every tool must run as a person). PATs and OAuth access
+tokens resolve through `apps.tokens.principal.resolve_bearer`, the resolver REST and the
+WebSocket handshake use too; each other kind below has its own.
 
 * **PAT**: `Authorization: Bearer <raw>`; a miss is a 401.
 * **OAuth sign-in** (what MCP clients do by default): the 401 carries
@@ -111,8 +113,9 @@ the resolver REST and the WebSocket handshake use too.
 * **Coverage.** Every route minus `EXCLUDED` / `EXCLUDED_PREFIXES`, each with its
   reason: routes whose caller is not a person (runner protocol, a browser tab's
   plumbing, an embedding host's or contact's surface, anonymous reads, raw-bytes and
-  multipart routes), `create_token`, and a person's own agent-memory switches and HCP
-  grant/audit/client-registry routes (an agent must never turn those for itself).
+  multipart routes), routes that answer with a secret, calls only a screen makes, and a
+  person's own agent-memory switches and HCP grant/audit/client-registry routes (an agent
+  must never turn those for itself).
   `tests/test_mcp_api_tools.py` fails on an exclusion naming a route that no longer
   exists.
 * **Names.** The operationId, qualified by app only when two modules share it
@@ -123,7 +126,7 @@ the resolver REST and the WebSocket handshake use too.
   A route that names `{workspace}` in its path keeps its own argument.
 * **Identity.** The caller from the access token; a token with no canopy user is
   refused. Every call writes `MCPAuditLog`; every non-GET counts against the per-user
-  write limit (`rate_limit.py`).
+  write limit (`rate_limit.py`; a brain run spends a budget of its own).
 * **Collisions.** None allowed: FastMCP resolves hand-written tools ahead of providers,
   so a route sharing a hand-written tool's name would be unreachable;
   `tests/test_mcp_api_tools.py` fails on one. A hand-written tool that duplicates a
@@ -139,6 +142,7 @@ the resolver REST and the WebSocket handshake use too.
 | `site_tools`, `site_call`, `site_read` | `site.py`, page conversations only. The host's tools and resources AS THE VISITOR through `apps/host_grants/host_gateway.py`; refused, never falling back to the agent's own credential, when the visitor holds no unexpired grant. The turn is read from a credential (a caller token's own turn, else the turn of the chat the chat key names), never an argument. `site_call` re-checks site, grant freshness, resource, DPoP key and tool set on every call; the token never appears in a result, log or audit row, and never reaches a runner; it refuses a name this page declares as `page_<action>`. `site_read` reads only a link a site tool returned in THIS conversation (`host_gateway.remember_links` / `readable_link`), and its answer is never kept (the audit row records the URI only). A `data: sensitive` site may hold only `sensitive_data.SENSITIVE_CANOPY_TOOLS`. |
 | `current_page` | `page.py`: the page(s) the caller is looking at, narrowed to one chat by the chat key. |
 | `page_<action>` (dynamic) | `page_tools.py::PageActionProvider`: each open page's declared actions as per-caller tools, run by the browser tab (`apps/canopy_sessions/page_actions.py`; `wait_once` polls so no long call holds the shared sync thread). Static tools win, so a page cannot capture a canopy tool. Narrowest first: a chat key gives that chat's page; a confined caller token gets only its OWN conversation's page; otherwise the caller's own tabs. Added to a confined profile automatically (`published_profiles.PAGE_TOOLS`). |
+| `app_query`, `app_act`, `app_tasks_query`, `app_tasks_act` | `app.py`: one workspace app, as the verified person asking and with their own role in it. Only in a turn confined to an app entry, which names the app; never an argument, and refused to every other credential ([access-confinement-and-act-as.md § App entries](access-confinement-and-act-as.md#app-entries-a-confined-turn-writes-as-its-asker-within-one-app)). |
 | `propose_session_closes` / `close_proposed_sessions` | `close_review.py`: the close review on /ide and /supervisor. The close tool is app-only and refused to every credential but a person's host grant, so only a click closes; per session it re-checks the session is not running or waiting. |
 
 ## Mount + lifespan (`config/asgi.py`)

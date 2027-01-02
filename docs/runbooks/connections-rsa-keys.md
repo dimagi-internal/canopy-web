@@ -34,15 +34,15 @@ names both keys by kid, so moving a connection onto them is the owner re-sharing
 
 0. **The CLI minimum** is set (`CONNECTIONS_V3_MIN_CLI`). Machines move as their runners update;
    nothing to do.
-1. **Deploy the key stack.** `deploy/aws/canopy-web-connections-key.cfn.yaml` now holds `RsaKey`
-   and `RsaSignKey` beside the P-256 `ConnectionsKey`, which is unchanged. Update the stack by hand
+1. **Deploy the key stack.** `deploy/aws/canopy-web-connections-key.cfn.yaml` holds `RsaKey`
+   and `RsaSignKey` beside the P-256 `ConnectionsKey`. Update the stack by hand
    (the pipeline does not deploy it); its outputs `RsaKeyAlias` (`alias/canopy-web-connections-rsa`)
    and `RsaSignKeyAlias` (`alias/canopy-web-connections-rsa-sign`) are what the next step needs.
    Both keys are `Retain`: an envelope sealed to a deleted key is lost.
 2. **Point canopy-web at them.** Set the canopy-web stack's `ConnectionsServerRsaKmsKey` and
    `ConnectionsServerRsaSignKmsKey` parameters to those aliases and deploy. They reach the task as
    `CONNECTIONS_SERVER_RSA_KMS_KEY` and `CONNECTIONS_SERVER_RSA_SIGN_KMS_KEY`. Both empty (the
-   default) is v1 only, exactly as before; one alone counts as unset. Check:
+   default) is v1 only; one alone counts as unset. Check:
    `manage.py shell -c "from apps.connections import server_key_rsa as k; print(k.kid(k.RECIPIENT), k.kid(k.SIGNER))"`
    prints two kids, and a connection's share state carries `server.rsa`.
 3. **Owners re-share.** Each owner opens a connection's page (or "Re-share to upgrade" in

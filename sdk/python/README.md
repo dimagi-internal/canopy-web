@@ -64,7 +64,7 @@ library, address-pinned.
 INSTALLED_APPS += ["canopy_sdk.django"]          # app label: canopy_host
 MIDDLEWARE += ["canopy_sdk.django.middleware.CanopyPageTokenMiddleware"]  # optional
 CANOPY_HOST = {
-    "SIGNING_KEY": env("CANOPY_SIGNING_KEY"),     # Ed25519 or P-256 PEM — never RSA/HMAC
+    "SIGNING_KEY": env("CANOPY_SIGNING_KEY"),     # RSA-4096 PEM for a new key (Ed25519 or P-256 also work) — never HMAC
     "CANOPY_BASE_URL": "https://canopy.dimagi.com",
     "APP_NAME": "connect-labs",                   # your host-site name in canopy
     "WORKSPACE": "connect",                       # the canopy workspace it is registered in
@@ -264,7 +264,7 @@ and `docs/architecture/embedding-a-canopy-agent.md`.
 `canopy_sdk.ondemand` (the `ondemand` extra) runs a **dedicated capability** — an
 Android emulator, a simulation model, anything too heavy or too stateful for the
 web tier — on its own EC2 instance that is **stopped while idle** and started by
-its consumer when needed. It was extracted from ace-web's cloud mobile runner.
+its consumer when needed.
 The instance is never terminated: every idle path only stops it, so its disk
 (and anything the AMI baked) survives between uses.
 
@@ -888,10 +888,10 @@ cannot raise into your code or slow it.
 ## The live probe (optional, recommended)
 
 Conformance stops where a visitor starts: a REAL grant needs an ID-JAG signed by
-your key, which canopy never holds — so a broken chain used to surface only when
-a visitor asked an agent for something and it could not do it. A **probe
-identity** lets canopy walk the whole chain on a schedule, with nobody at a
-keyboard: your probe endpoint signs a real ID-JAG for ONE dedicated principal,
+your key, which canopy never holds — so without a probe a broken chain surfaces only
+when a visitor asks an agent for something and it cannot do it. A **probe
+identity** lets canopy walk the whole chain when someone presses **Test
+connection**, with no visitor present: your probe endpoint signs a real ID-JAG for ONE dedicated principal,
 canopy redeems it through the normal jwt-bearer path, and makes real MCP calls
 with the token.
 
@@ -933,7 +933,7 @@ plus the tool and arguments to call:
 Unconfigured, the endpoint answers 404 and your RFC 8414 metadata does not name
 it. Configured, the metadata carries `"canopy_probe_endpoint": "<ENDPOINT>"`.
 
-canopy asserts, every 30 minutes per host site and on **Test connection**:
+canopy asserts, on **Test connection** only (never on a clock):
 (a) the probe tool succeeds, (b) a tool outside the scope is not listed and is
 refused when called, (c) the same call without a valid DPoP proof (none, a
 stranger's key, a plain bearer) is refused. The same steps for your own CI or a
@@ -1008,7 +1008,7 @@ canopy account) is never redeemed one: an `id_jag` with a contact's arrival is
 ignored.
 
 ID-JAG (draft-ietf-oauth-identity-assertion-authz-grant):
-- header: `typ: "oauth-id-jag+jwt"`, `alg` EdDSA|ES256, `kid` = the host's
+- header: `typ: "oauth-id-jag+jwt"`, `alg` PS256|EdDSA|ES256, `kid` = the host's
   signing key (the one canopy already verifies assertions with).
 - claims:
   - `iss` = host issuer; `aud` = host issuer (the host grants for its own AS)
@@ -1126,8 +1126,8 @@ params)` of the JSON-RPC request (for `tools/call` the tool name and arguments, 
 `resources/read` the URI, its query pairs decoded, sorted and re-encoded with `urlencode`,
 so `%26` never hashes like `&`; a malformed string is hashed, never raised on). Pass
 `rpc=(method, params)` to `verify_execution` / `verify_view` and a statement lifted from
-one call cannot ride another on the same token (`wrong_request`). For one deploy window
-(0.22) the verifiers also accept a `resources/read` digest in the pre-0.22 form
+one call cannot ride another on the same token (`wrong_request`). The
+verifiers also accept a `resources/read` digest in the pre-0.22 form
 (`contract.rpc_matches`); the two forms agree on every URI whose query needs no escaping.
 
 If you release more to a person's View than to an agent, release it on a verified

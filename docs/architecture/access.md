@@ -211,7 +211,7 @@ agent's own login in a fifth, and a test person in a sixth. The only code that m
 fails on any other path and `tests/test_no_implicit_enrolment.py` pins `ensure_member`'s callers.
 
 * **An invite.** A workspace admin or owner invites an email address at a role they may grant
-  (`permissions.may_manage_member`: strictly below their own unless owner). Accepting grants that role, never lowering one already held.
+  (`permissions.may_manage_member`: strictly below their own unless owner or superuser). Accepting grants that role, never lowering one already held.
 * **An approved access request.** A person whose login email's domain is in `access_request_domains` may ask; a
   workspace admin or owner (a parent workspace's owners included) approves or denies. Approval is upgrade-only, so it
   never demotes a member. Notification is best-effort and never fails the request (`apps/workspaces/access_requests.py`).
@@ -308,8 +308,8 @@ its first kind's name), `apps/harness/triggers.py::KINDS`; routes in `api-turns-
   (`triggers.refusal`): every firing path refuses it, and the `trigger_stopped` alert stays open until the right
   returns or the trigger is paused or deleted (with no steward agent in the workspace, the agent's owner is told
   once). An edit that asks for what the creator may not have (auto, a job, switching it on) is refused when it is
-  saved (422, `schedule_services._check_creator_may`). A cron row with no creator fires as canopy's own; an `inbound_mail`
-  trigger with no creator is shut.
+  saved (422, `schedule_services._check_creator_may`). A cron row with no creator fires as canopy's own; any
+  other trigger with no creator is shut.
 * **How mail fires one** (`apps/harness/channels/email.py::trigger_behind_email`): THIS message is aligned (a
   `SenderTrust` exception never applies), no canopy user provably holds the address, exactly one enabled `inbound_mail`
   trigger of THIS agent is bound to the address and matches the subject pattern (two is ambiguous, so neither), and its

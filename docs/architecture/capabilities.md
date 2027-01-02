@@ -133,7 +133,7 @@ is set.
 - **Events:** every transition is an event with `source=capabilities`, `kind=capability.lease.<status>` and
   siblings (`services._event`, `services._cap_event`), readable at `GET /api/events/?source=capabilities`.
   `capability.exec.sent` carries `argv0` and `argc` only, never the arguments, which can carry paths and
-  credentials and are readable by every member of the workspace.
+  credentials and would be readable by every admin of the workspace.
 
 ## 5. Cost guards (each independent of the ones before it)
 

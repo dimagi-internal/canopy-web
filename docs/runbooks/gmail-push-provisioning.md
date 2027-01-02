@@ -5,7 +5,7 @@ explains what the steps mean; the page generates the exact commands from your
 workspace's own values, so you should not need to copy anything out of here.
 
 **Until it is provisioned, push is inert and mail is found by the runner's 300s
-poll — i.e. exactly today's behaviour.** That is the intended failure mode:
+poll.** That is the intended failure mode:
 shipping the receiver with no GCP side is safe, and the page says which mailboxes
 have no watch rather than pretending they are covered.
 
@@ -80,8 +80,8 @@ gog auth tokens delete <email> --client <old> -y
 rm "$HOME/Library/Application Support/gogcli/credentials-<old>.json"
 ```
 
-Watch out: two agents' credential files can hold the *same* client_id (ace and
-echo did — two files, one OAuth client), so check `account_clients` and
+Watch out: two agents' credential files can hold the *same* client_id
+(two files, one OAuth client), so check `account_clients` and
 `runner.json` for other users of a file before removing it. Also expect one
 transient `401` from `oauth2.googleapis.com/token` on the first arm after the
 switch, immediately followed by a successful arm; it self-corrects and is not

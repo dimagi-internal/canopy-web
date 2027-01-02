@@ -92,7 +92,8 @@ same set (moving between Gmail emails) or none (another site) leaves the person 
 - **Framing is paired, never open.** `/ext/panel/` is exempt from `X-Frame-Options` only with
   `frame-ancestors` listing exactly the allowed extension origins; with none configured it is a
   404. Every other page keeps `DENY`. The dynamic-view frame adds the same origins to its own
-  `frame-ancestors` (checked against every ancestor) and nothing else: still `sandbox
+  `frame-ancestors` (checked against every ancestor), beside canopy's own and, for an app page on a host site, that
+  site's registered ones (`apps/embedding/views_embed.py::embed_ancestors`); still `sandbox
   allow-scripts`, never `allow-same-origin`, `connect-src 'none'`. A bundle page's files carry the
   same `frame-ancestors` (`apps/workspace_apps/bundles.py::csp`), so it draws in the panel too, with
   `canopy.browser` from canopy's injected client. The service worker leaves
